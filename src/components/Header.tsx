@@ -30,6 +30,9 @@ export interface HeaderProps {
   onToggleCommentRail: () => void;
   settings: ViewSettings;
   onChangeSettings: (patch: Partial<ViewSettings>) => void;
+  /** Behind an identity-aware proxy (ADR-0007): the verified address. The Author
+   *  field then shows the proxy's name and cannot be edited. */
+  authorLockedTo?: string;
   settingsSaveError: boolean;
   onRetrySettings: () => void;
   /** Settings menu open-state is lifted to the Workspace so ⌘, can toggle it. */
@@ -94,6 +97,7 @@ export default function Header(props: HeaderProps) {
     onToggleCommentRail,
     settings,
     onChangeSettings,
+    authorLockedTo,
     settingsSaveError,
     onRetrySettings,
     settingsOpen,
@@ -287,9 +291,14 @@ export default function Header(props: HeaderProps) {
                 <input
                   value={settings.author}
                   onChange={(e) => onChangeSettings({ author: e.target.value })}
+                  readOnly={authorLockedTo !== undefined}
+                  title={authorLockedTo ? `Signed in as ${authorLockedTo}` : undefined}
                   placeholder="You"
                   className="w-full rounded-md border border-[var(--line-strong)] bg-[var(--bg)] px-2 py-1 text-[13px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 />
+                {authorLockedTo && (
+                  <div className="mt-1 text-[11px] text-[var(--faint)]">Set by your sign-in: {authorLockedTo}</div>
+                )}
               </div>
               <div className="my-1 border-t border-[var(--line)]" />
               <SettingRow

@@ -101,7 +101,7 @@ Edit options:
   --asset-root <dir> Folder images may load from (default: the doc's git repo, else its folder)
   --no-open          Don't auto-open the browser (also ACM_NO_OPEN=1; a set $BROWSER is the opener)
 
-Serve options (acm serve; see docs/serving-behind-a-proxy.md):
+Serve options (acm serve; see the docs: Serving behind a proxy):
   --iap-audience <aud> Verify Google Cloud IAP's signed header for this audience
                      (/projects/<number>/locations/<region>/services/<name>)
   --user-header <name> Trust this header for the user's address (e.g. X-Forwarded-Email);

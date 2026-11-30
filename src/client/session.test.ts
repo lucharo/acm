@@ -9,6 +9,18 @@ describe("parseAcmSession", () => {
     });
   });
 
+  test("carries the proxy identity of an acm serve session", () => {
+    expect(
+      parseAcmSession({ mode: "document", path: "/d.md", identity: { author: "ada", email: "ada@example.org" } }),
+    ).toEqual({ mode: "document", path: "/d.md", identity: { author: "ada", email: "ada@example.org" } });
+  });
+
+  test("rejects a malformed identity", () => {
+    expect(() => parseAcmSession({ mode: "document", path: "/d.md", identity: { author: 1 } })).toThrow(
+      "incompatible session",
+    );
+  });
+
   test("accepts a launcher session with recent documents", () => {
     expect(
       parseAcmSession({

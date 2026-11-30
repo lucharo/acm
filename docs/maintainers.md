@@ -24,7 +24,7 @@ The history tests run real git. A document's history is a bare git repository at
 - **The plain-text buffer is the file.** The editor's CodeMirror buffer mirrors the `.md` byte for byte; there is no second document model. Anything new must be expressible as CriticMarkup text ([ADR-0004](adr/0004-the-file-is-the-api.md)).
 - **It must work in the compiled binary.** `bun build --compile` does not embed files read from `node_modules` at runtime, so such reads work from source and break in `dist/acm`. Embed through a generated, gitignored module of `import … with { type: "file" }` statements, as `scripts/gen-embedded.ts` and `scripts/gen-embedded-dicts.ts` do. Verify by running `dist/acm <verb>` from a directory with no `node_modules` above it. `CLAUDE.md` has the full rule.
 - **The server decides merges.** Agent and editor writes 3-way merge on the server, which also guards the human's cursor ([ADR-0005](adr/0005-server-side-merge-authority.md)).
-- **Local only.** No accounts or cloud ([ADR-0006](adr/0006-local-only-no-accounts.md)).
+- **Local only.** No accounts or cloud ([ADR-0006](adr/0006-local-only-no-accounts.md)). `acm serve` runs behind someone else's identity-aware proxy and takes the author from it, still with no accounts of its own ([ADR-0007](adr/0007-proxy-verified-authors.md)).
 - **Port 12000 is for real editing.** `bun run dev` picks ports from 12001 up; tests let the OS assign one.
 
 ## Where the code lives
@@ -62,3 +62,4 @@ The history tests run real git. A document's history is a bare git repository at
 | [0004](adr/0004-the-file-is-the-api.md) | The file is the API |
 | [0005](adr/0005-server-side-merge-authority.md) | Server-side merge authority |
 | [0006](adr/0006-local-only-no-accounts.md) | Local only, no accounts |
+| [0007](adr/0007-proxy-verified-authors.md) | Behind an identity-aware proxy, the proxy's user is the author |

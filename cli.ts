@@ -87,6 +87,43 @@ if (invocation.kind === "agent") {
 }
 
 const assets = await loadStaticAssets();
+
+if (invocation.kind === "serve") {
+  // ADR-0007: one document behind an identity-aware proxy. No browser, no launcher,
+  // no Recent Documents: this runs on a server.
+  const { resolveServeOptions } = await import("./src/cli/serve");
+  const serve = resolveServeOptions(invocation, process.env);
+  if ("error" in serve) {
+    console.error(serve.error);
+    process.exit(2);
+  }
+  const target = prepareDocumentTarget(invocation.file, process.cwd(), "open-or-create");
+  if (!target.ok) {
+    console.error(`acm serve: ${target.message}`);
+    process.exit(2);
+  }
+  try {
+    const assetRoot = invocation.assetRoot ?? (process.env.ACM_ASSET_ROOT?.trim() || undefined);
+    const acm = startServer({
+      docPath: target.path,
+      port: serve.port,
+      hostname: serve.hostname,
+      allowedHosts: serve.allowedHosts,
+      assetRoot: assetRoot ? resolve(assetRoot) : undefined,
+      proxyIdentity: serve.proxyIdentity,
+      ...assets,
+    });
+    const hosts = serve.allowedHosts.length ? serve.allowedHosts.join(", ") : "any the proxy forwards";
+    console.log(
+      `\n  ACM serving ${target.path}\n  on ${serve.hostname}:${acm.port}\n  ${serve.identityLine}\n  hosts: ${hosts}\n`,
+    );
+  } catch (error) {
+    console.error(`acm serve: ${(error as Error).message}`);
+    process.exit(1);
+  }
+  await new Promise<never>(() => {}); // the server runs until the process is stopped
+}
+
 const preferredPort = invocation.port ?? 12000;
 const assetRootRaw = invocation.assetRoot ?? (process.env.ACM_ASSET_ROOT?.trim() || undefined);
 const assetRootArg = assetRootRaw ? resolve(assetRootRaw) : undefined;

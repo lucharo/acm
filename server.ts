@@ -382,10 +382,13 @@ export function startServer(opts: StartServerOptions): AcmServer {
   // A wrongly typed field is refused before anything is read or written (#90): a
   // client bug must never turn into `42` or `[object Object]` on disk.
   const badField = (message: string) => new Response(`Bad request: ${message}`, { status: 400 });
-  const decisionEventsFrom = (body: Record<string, unknown>): DecisionEvent[] | null => {
+  /** Behind a proxy the decision's actor is the verified address, whatever the
+   *  editor sent: the decision history is an audit record. */
+  const decisionEventsFrom = (body: Record<string, unknown>, user: ProxyUser | null): DecisionEvent[] | null => {
     if (body.decisionEvents === undefined) return [];
     if (!Array.isArray(body.decisionEvents) || !body.decisionEvents.every(isDecisionEvent)) return null;
-    return body.decisionEvents;
+    const events = body.decisionEvents as DecisionEvent[];
+    return user ? events.map((event) => ({ ...event, actor: user.email })) : events;
   };
   const persistDecisionEvents = async (events: DecisionEvent[]): Promise<void> => {
     await appendDecisionEvents(docPath, events);
@@ -534,7 +537,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
       if (pathname === "/api/doc" && req.method === "PUT") {
         const body = await jsonBody(req);
         if (!body) return badJson();
-        const decisionEvents = decisionEventsFrom(body);
+        const decisionEvents = decisionEventsFrom(body, user);
         if (!decisionEvents) return new Response("Bad request: invalid decision events", { status: 400 });
         if (!decisionDocumentMatches(body)) return decisionDocumentMismatch();
         if (body.serverEpoch !== serverEpoch) {
@@ -615,7 +618,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
       if (pathname === "/api/decisions" && req.method === "POST") {
         const body = await jsonBody(req);
         if (!body) return badJson();
-        const decisionEvents = decisionEventsFrom(body);
+        const decisionEvents = decisionEventsFrom(body, user);
         if (!decisionEvents) {
           return new Response("Bad request: invalid decision events", { status: 400 });
         }
@@ -742,7 +745,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
       if (pathname === "/api/agent-write" && req.method === "POST") {
         const body = await jsonBody(req);
         if (!body) return badJson();
-        const decisionEvents = decisionEventsFrom(body);
+        const decisionEvents = decisionEventsFrom(body, user);
         if (!decisionEvents) return new Response("Bad request: invalid decision events", { status: 400 });
         if (!decisionDocumentMatches(body)) return decisionDocumentMismatch();
         const { base, content } = body;
@@ -1031,7 +1034,8 @@ export function startServer(opts: StartServerOptions): AcmServer {
   });
 
   const boundPort = server.port ?? port;
-  (opts.log ?? console.log)(`ACM server on http://localhost:${boundPort} — doc: ${docPath}`);
+  const shownHost = !opts.hostname || opts.hostname === "127.0.0.1" ? "localhost" : opts.hostname;
+  (opts.log ?? console.log)(`ACM server on http://${shownHost}:${boundPort} — doc: ${docPath}`);
 
   // Register in ~/.config/acm/instances.json so `acm` verbs can resolve "the doc
   // open in the editor" without --doc/ACM_DOC. Fire-and-forget; liveness (pid

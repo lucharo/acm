@@ -84,7 +84,9 @@ _Avoid_: ask, ping.
 **Author**:
 The self-declared name a comment or suggestion is signed with (the `@name:`
 prefix). The human and agents are authors alike; the label carries no identity
-or authentication.
+or authentication. Behind an identity-aware proxy (`acm serve`, ADR-0007) the
+editor signs with the proxy's verified user instead, and provenance records
+their address.
 _Avoid_: user, account.
 
 **Applicable**:

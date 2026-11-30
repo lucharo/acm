@@ -1,0 +1,76 @@
+// `acm serve` (ADR-0007): the command line, the port the platform hands over, and
+// the refusal to serve without a way to know who people are.
+import { describe, expect, test } from "bun:test";
+import { HELP_TEXT, parseInvocation } from "./invocation";
+import { isAgentVerb } from "./verbs";
+import { DEFAULT_SERVE_PORT, resolveServeOptions, servePort } from "./serve";
+
+const parse = (...argv: string[]) => parseInvocation(["serve", ...argv], isAgentVerb);
+
+describe("acm serve parsing", () => {
+  test("a document and an IAP audience", () => {
+    expect(parse("draft.md", "--iap-audience", "/projects/1/locations/r/services/acm")).toEqual({
+      kind: "serve",
+      file: "draft.md",
+      iapAudience: "/projects/1/locations/r/services/acm",
+    });
+  });
+
+  test("a document, a header, a port, a bind address and hosts", () => {
+    expect(
+      parse("draft.md", "--user-header", "X-Forwarded-Email", "--port", "9000", "--bind", "127.0.0.1", "--allow-host", "a.example"),
+    ).toEqual({
+      kind: "serve",
+      file: "draft.md",
+      userHeader: "X-Forwarded-Email",
+      port: 9000,
+      bind: "127.0.0.1",
+      allowHosts: ["a.example"],
+    });
+  });
+
+  test("refuses to serve without a way to identify people", () => {
+    const result = parse("draft.md");
+    expect(result.kind).toBe("error");
+    expect((result as { message: string }).message).toContain("--iap-audience");
+  });
+
+  test("refuses both identity sources, a missing document, two documents and unknown flags", () => {
+    expect(parse("d.md", "--user-header", "X-E", "--iap-audience", "a").kind).toBe("error");
+    expect(parse("--user-header", "X-E").kind).toBe("error");
+    expect(parse("a.md", "b.md", "--user-header", "X-E").kind).toBe("error");
+    expect(parse("a.md", "--user-header", "X-E", "--open").kind).toBe("error");
+    expect(parse("a.md", "--user-header").kind).toBe("error");
+    expect(parse("a.md", "--user-header", "X-E", "--port", "70000").kind).toBe("error");
+  });
+
+  test("is listed in the help", () => {
+    expect(HELP_TEXT).toContain("acm serve <file.md>");
+    expect(parse("--help")).toEqual({ kind: "help" });
+  });
+});
+
+describe("acm serve options", () => {
+  test("the port: --port, else $PORT, else the default", () => {
+    expect(servePort(9000, "8081")).toBe(9000);
+    expect(servePort(undefined, "8081")).toBe(8081);
+    expect(servePort(undefined, undefined)).toBe(DEFAULT_SERVE_PORT);
+    expect(servePort(undefined, "eighty")).toEqual({ error: expect.stringContaining("$PORT") });
+  });
+
+  test("binds every interface by default and keeps named hosts", () => {
+    const options = resolveServeOptions(
+      { kind: "serve", file: "d.md", userHeader: "X-Forwarded-Email", allowHosts: ["Review.Example.org."] },
+      { PORT: "8081" },
+    );
+    expect(options).toMatchObject({ port: 8081, hostname: "0.0.0.0", allowedHosts: ["review.example.org"] });
+    expect("error" in options).toBe(false);
+  });
+
+  test("the header mode reads the named header", async () => {
+    const options = resolveServeOptions({ kind: "serve", file: "d.md", userHeader: "X-Forwarded-Email" }, {});
+    if ("error" in options) throw new Error(options.error);
+    const req = new Request("http://x/", { headers: { "x-forwarded-email": "ada@example.org" } });
+    expect(await options.proxyIdentity(req)).toEqual({ email: "ada@example.org", author: "ada" });
+  });
+});

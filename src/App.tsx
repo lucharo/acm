@@ -148,6 +148,17 @@ export default function App() {
   if (sessionError) return <SessionError message={sessionError} />;
   if (!session) return <LoadingSession />;
   if (session.mode === "launcher") return <Launcher session={session} />;
+  if (session.identity) {
+    // `acm serve` (ADR-0007): the proxy's verified user signs every comment.
+    const author = session.identity.author;
+    return (
+      <DocumentApp
+        {...viewSettings}
+        settings={{ ...viewSettings.settings, author }}
+        authorLockedTo={session.identity.email}
+      />
+    );
+  }
   return <DocumentApp {...viewSettings} />;
 }
 
@@ -156,7 +167,11 @@ function DocumentApp({
   onChangeSettings,
   settingsSaveError,
   retrySettings,
-}: ReturnType<typeof useViewSettings>) {
+  authorLockedTo,
+}: ReturnType<typeof useViewSettings> & {
+  /** Behind an identity-aware proxy: the verified address the Author is locked to. */
+  authorLockedTo?: string;
+}) {
   // Remote updates (WS push / reconnect resync / 409) are forwarded into the
   // Workspace once it has registered its handler. An update can arrive in the gap
   // between the initial GET (which mounts Workspace) and Workspace's effect — if
@@ -193,6 +208,7 @@ function DocumentApp({
       pendingRemote={pendingRemote}
       settings={settings}
       onChangeSettings={onChangeSettings}
+      authorLockedTo={authorLockedTo}
       settingsSaveError={settingsSaveError}
       onRetrySettings={retrySettings}
     />
@@ -243,6 +259,8 @@ interface WorkspaceProps {
   pendingRemote: React.MutableRefObject<{ content: string; version: number } | null>;
   settings: ViewSettings;
   onChangeSettings: (patch: Partial<ViewSettings>) => void;
+  /** Behind an identity-aware proxy: the verified address the Author is locked to. */
+  authorLockedTo?: string;
   settingsSaveError: boolean;
   onRetrySettings: () => void;
 }
@@ -262,6 +280,7 @@ function Workspace({
   pendingRemote,
   settings,
   onChangeSettings,
+  authorLockedTo,
   settingsSaveError,
   onRetrySettings,
 }: WorkspaceProps) {
@@ -1590,6 +1609,7 @@ function Workspace({
         onToggleCommentRail={toggleCommentRail}
         settings={settings}
         onChangeSettings={onChangeSettings}
+        authorLockedTo={authorLockedTo}
         settingsSaveError={settingsSaveError}
         onRetrySettings={onRetrySettings}
         settingsOpen={settingsOpen}

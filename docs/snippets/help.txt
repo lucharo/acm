@@ -6,6 +6,10 @@ Usage:
   acm edit                    Open the New / Open / Recent Documents launcher
   acm edit <file.md>          Open the file, creating it if missing
   acm skill                   Open your acm-user-preferences skill
+  acm serve <file.md> --iap-audience <aud> | --user-header <name>
+                              Serve one document behind an identity-aware proxy
+                              (e.g. Google Cloud IAP) that signs people in; each
+                              comment is signed with the proxy's verified user
   acm edit <file.md> --notify Also print one stdout line each time the person hands
                               the agent work (a comment, Ask agent to edit, Send to
                               agent); attaches to an editor already open on the file
@@ -42,5 +46,14 @@ Edit options:
                      default: ACM_ALLOWED_HOSTS, else this Mac's Tailscale name if up)
   --asset-root <dir> Folder images may load from (default: the doc's git repo, else its folder)
   --no-open          Don't auto-open the browser (also ACM_NO_OPEN=1; a set $BROWSER is the opener)
+
+Serve options (acm serve; see the docs: Serving behind a proxy):
+  --iap-audience <aud> Verify Google Cloud IAP's signed header for this audience
+                     (/projects/<number>/locations/<region>/services/<name>)
+  --user-header <name> Trust this header for the user's address (e.g. X-Forwarded-Email);
+                     only when ACM's port is reachable through the proxy alone
+  --port <n>         Port to listen on (default: $PORT, else 8080)
+  --bind <address>   Address to listen on (default 0.0.0.0)
+  --allow-host <name> Accept only these Host names (default: any the proxy forwards)
   -h, --help         Show this help
   -v, --version      Print the installed version
