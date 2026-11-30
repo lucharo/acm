@@ -120,7 +120,7 @@ async function docPathFrom(f: Flags): Promise<string> {
   // server, but it won't answer /api/doc. An UNREACHABLE candidate (probe timed
   // out — possibly alive but slow) makes resolution ambiguous the same way a
   // second live editor does: dropping it could pick the WRONG document.
-  const registered = (await liveInstances()).filter((entry) => !entry.auxiliary);
+  const registered = (await liveInstances()).filter((entry) => !entry.auxiliary && !entry.proxied);
   const states = await Promise.all(registered.map(probeInstanceState));
   const unreachable = registered.filter((_, i) => states[i] === "unreachable");
   if (unreachable.length > 0) {
@@ -1028,7 +1028,9 @@ async function anyLiveServer(): Promise<{ port: number } | null> {
   // Scan ALL instances before deciding: settings are global, so ANY unreachable
   // editor makes the write unsafe — routing through a different live one doesn't
   // help, and the answer must not depend on registry (port) order.
-  const registered = await liveInstances();
+  // A proxied `acm serve` keeps its people's settings in its own files and answers
+  // only proxy-verified requests: never route this machine's settings through it.
+  const registered = (await liveInstances()).filter((entry) => !entry.proxied);
   const states = await Promise.all(registered.map(probeInstanceState));
   const wedged = registered.find((_, i) => states[i] === "unreachable");
   if (wedged) {

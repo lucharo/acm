@@ -31,7 +31,9 @@ Give exactly one of `--iap-audience` or `--user-header`: `acm serve` refuses to 
 
 ## The file while it is served
 
-The file on the server is the source of truth for as long as it is served, with its history, provenance and decisions in the `.acm/` folder beside it. Run a single instance, since ACM merges writes inside one process, and keep the folder on storage that survives a restart. When the review ends, copy the `.md` file (and `.acm/` if you want its history) back to your machine and carry on with `acm edit`.
+The file on the server is the source of truth for as long as it is served, with its history, provenance and decisions in the `.acm/` folder beside it. Each person's settings and the server's pending decision retries live in ACM's config folder (`$XDG_CONFIG_HOME/acm`, else `~/.config/acm`). Run a single instance, since ACM merges writes inside one process, and keep the document's folder and the config folder on storage that survives a restart. Document history needs `git` on the server. When the review ends, copy the `.md` file (and `.acm/` if you want its history) back to your machine and carry on with `acm edit`.
+
+If two people sign in from the same browser, the second sign-in starts with a clean editor cache, so neither sees or uploads the other's settings.
 
 ## Example: Cloud Run with IAP
 
@@ -39,7 +41,7 @@ A container with the Linux release binary, the document on a Cloud Storage volum
 
 ```dockerfile
 FROM debian:stable-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git \
  && curl -fsSL https://raw.githubusercontent.com/lucharo/acm/main/install.sh | ACM_INSTALL_DIR=/usr/local/bin sh \
  && rm -rf /var/lib/apt/lists/*
 ENTRYPOINT ["acm", "serve"]
@@ -54,6 +56,7 @@ gcloud run deploy $SERVICE --project=$PROJECT --region=$REGION --source=. \
   --no-allow-unauthenticated --iap --max-instances=1 \
   --add-volume=name=doc,type=cloud-storage,bucket=$BUCKET \
   --add-volume-mount=volume=doc,mount-path=/doc \
+  --set-env-vars=XDG_CONFIG_HOME=/doc/.config \
   --args=/doc/draft.md,--iap-audience,/projects/$NUMBER/locations/$REGION/services/$SERVICE
 for who in you@example.org reviewer@example.org; do
   gcloud iap web add-iam-policy-binding --project=$PROJECT --region=$REGION \

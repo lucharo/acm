@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer, type AcmServer } from "../../server";
 import { headerIdentity } from "./proxyIdentity";
-import { createDecisionEvent } from "../lib/decision";
+import { createDecisionEvent, type DecisionEvent } from "../lib/decision";
+import { resolve as resolvePath } from "node:path";
 
 const HEADER = "x-forwarded-email";
 const live: AcmServer[] = [];
@@ -25,7 +26,10 @@ afterEach(() => {
   while (live.length) live.pop()!.stop();
 });
 
-async function boot(content = "The hall was loud.\n", opts: { allowedHosts?: string[] } = {}) {
+async function boot(
+  content = "The hall was loud.\n",
+  opts: { allowedHosts?: string[]; recovery?: DecisionEvent[] } = {},
+) {
   const docPath = join(mkdtempSync(join(tmpdir(), "acm-proxy-serve-")), "draft.md");
   await Bun.write(docPath, content);
   const acm = startServer({
@@ -34,6 +38,7 @@ async function boot(content = "The hall was loud.\n", opts: { allowedHosts?: str
     staticDir: "./dist",
     proxyIdentity: headerIdentity(HEADER),
     allowedHosts: opts.allowedHosts,
+    ...(opts.recovery ? { readDecisionRecoveryEvents: async () => opts.recovery! } : {}),
   });
   live.push(acm);
   const base = `http://127.0.0.1:${acm.server.port}`;
@@ -46,7 +51,7 @@ async function boot(content = "The hall was loud.\n", opts: { allowedHosts?: str
         ...extra,
       },
     });
-  return { docPath, base, as };
+  return { docPath, base, as, acm };
 }
 
 describe("acm serve request gate", () => {
@@ -149,5 +154,47 @@ describe("acm serve settings", () => {
     expect(put.status).toBe(200);
     expect(await (await as("ada@example.org", "/api/settings")).json()).toMatchObject({ settings: { theme: "dark" } });
     expect(await (await as("bob@example.org", "/api/settings")).json()).toEqual({});
+  });
+});
+
+describe("acm serve audit retries", () => {
+  test("a decision the server holds for recovery keeps the person who made it, whoever re-sends it", async () => {
+    const draft = {
+      action: "resolve" as const,
+      source: "gui" as const,
+      target: { kind: "comment" as const, id: "c1" },
+      anchor: "loud",
+      originalText: null,
+      proposedText: null,
+      resultingText: null,
+    };
+    const held = createDecisionEvent({ ...draft, actor: "ada@example.org" });
+    const fresh = createDecisionEvent({ ...draft, actor: "whoever" });
+    const { docPath, as } = await boot("The hall was loud.\n", { recovery: [held] });
+    const posted = await as("bob@example.org", "/api/decisions", {
+      method: "POST",
+      body: JSON.stringify({ documentPath: docPath, decisionEvents: [{ ...held, actor: "bob" }, fresh] }),
+    });
+    expect(posted.status).toBe(200);
+    const history = (await (await as("bob@example.org", "/api/decisions")).json()) as {
+      decisionEvents: { id: string; actor: string }[];
+    };
+    const actorOf = (id: string) => history.decisionEvents.find((e) => e.id === id)?.actor;
+    expect(actorOf(held.id)).toBe("ada@example.org");
+    expect(actorOf(fresh.id)).toBe("bob@example.org");
+  });
+});
+
+describe("acm serve in the instance registry", () => {
+  test("is registered as proxied, so local verbs never pick it implicitly", async () => {
+    const { docPath, acm } = await boot();
+    const file = join(process.env.XDG_CONFIG_HOME!, "acm", "instances.json");
+    let entry: { doc?: string; proxied?: boolean } | undefined;
+    for (let i = 0; i < 50 && !entry; i += 1) {
+      const all = (await Bun.file(file).exists()) ? ((await Bun.file(file).json()) as Record<string, typeof entry>) : {};
+      entry = all[String(acm.port)];
+      if (!entry) await Bun.sleep(20);
+    }
+    expect(entry).toMatchObject({ doc: resolvePath(docPath), proxied: true });
   });
 });

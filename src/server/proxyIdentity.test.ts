@@ -152,6 +152,30 @@ describe("iapIdentity", () => {
   });
 });
 
+describe("iapIdentity key outage", () => {
+  test("a failing key endpoint is asked at most once a minute", async () => {
+    const signer = await keyPair("k1");
+    let fetches = 0;
+    const identity = iapIdentity({
+      audience: AUDIENCE,
+      now: () => NOW,
+      fetchKeys: async () => {
+        fetches += 1;
+        throw new Error("key endpoint down");
+      },
+    });
+    const token = await sign(signer.privateKey, goodClaims);
+    const warn = console.error;
+    console.error = () => {};
+    try {
+      for (let i = 0; i < 5; i += 1) expect(await identity(request(token))).toBeNull();
+    } finally {
+      console.error = warn;
+    }
+    expect(fetches).toBe(1);
+  });
+});
+
 describe("userSettingsFile", () => {
   test("one file per address, the same whatever the case", () => {
     const ada = userSettingsFile({ email: "Ada@Example.org", author: "Ada" });

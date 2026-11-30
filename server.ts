@@ -383,12 +383,24 @@ export function startServer(opts: StartServerOptions): AcmServer {
   // client bug must never turn into `42` or `[object Object]` on disk.
   const badField = (message: string) => new Response(`Bad request: ${message}`, { status: 400 });
   /** Behind a proxy the decision's actor is the verified address, whatever the
-   *  editor sent: the decision history is an audit record. */
-  const decisionEventsFrom = (body: Record<string, unknown>, user: ProxyUser | null): DecisionEvent[] | null => {
+   *  editor sent: the decision history is an audit record. A retry of a decision
+   *  the server already holds for recovery keeps the stored event (and so the
+   *  person who made it), since any page may re-send what another person left. */
+  const decisionEventsFrom = async (
+    body: Record<string, unknown>,
+    user: ProxyUser | null,
+  ): Promise<DecisionEvent[] | null> => {
     if (body.decisionEvents === undefined) return [];
     if (!Array.isArray(body.decisionEvents) || !body.decisionEvents.every(isDecisionEvent)) return null;
     const events = body.decisionEvents as DecisionEvent[];
-    return user ? events.map((event) => ({ ...event, actor: user.email })) : events;
+    if (!user) return events;
+    const held = new Map<string, DecisionEvent>();
+    try {
+      for (const event of await readDecisionRecoveryEvents(docPath)) held.set(event.id, event);
+    } catch {
+      // An unreadable recovery store holds nothing to preserve here.
+    }
+    return events.map((event) => held.get(event.id) ?? { ...event, actor: user.email });
   };
   const persistDecisionEvents = async (events: DecisionEvent[]): Promise<void> => {
     await appendDecisionEvents(docPath, events);
@@ -537,7 +549,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
       if (pathname === "/api/doc" && req.method === "PUT") {
         const body = await jsonBody(req);
         if (!body) return badJson();
-        const decisionEvents = decisionEventsFrom(body, user);
+        const decisionEvents = await decisionEventsFrom(body, user);
         if (!decisionEvents) return new Response("Bad request: invalid decision events", { status: 400 });
         if (!decisionDocumentMatches(body)) return decisionDocumentMismatch();
         if (body.serverEpoch !== serverEpoch) {
@@ -618,7 +630,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
       if (pathname === "/api/decisions" && req.method === "POST") {
         const body = await jsonBody(req);
         if (!body) return badJson();
-        const decisionEvents = decisionEventsFrom(body, user);
+        const decisionEvents = await decisionEventsFrom(body, user);
         if (!decisionEvents) {
           return new Response("Bad request: invalid decision events", { status: 400 });
         }
@@ -745,7 +757,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
       if (pathname === "/api/agent-write" && req.method === "POST") {
         const body = await jsonBody(req);
         if (!body) return badJson();
-        const decisionEvents = decisionEventsFrom(body, user);
+        const decisionEvents = await decisionEventsFrom(body, user);
         if (!decisionEvents) return new Response("Bad request: invalid decision events", { status: 400 });
         if (!decisionDocumentMatches(body)) return decisionDocumentMismatch();
         const { base, content } = body;
@@ -1040,7 +1052,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
   // Register in ~/.config/acm/instances.json so `acm` verbs can resolve "the doc
   // open in the editor" without --doc/ACM_DOC. Fire-and-forget; liveness (pid
   // probing) is the authority, so no unregister-on-exit bookkeeping is needed.
-  void registerInstance(boundPort, docPath, opts.auxiliary).catch(() => {
+  void registerInstance(boundPort, docPath, opts.auxiliary, !!opts.proxyIdentity).catch(() => {
     console.error(
       "ACM warning: could not update the optional running-instance registry.",
     );

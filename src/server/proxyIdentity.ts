@@ -90,11 +90,14 @@ export function iapIdentity(opts: IapIdentityOptions): ProxyIdentity {
   const fetchKeys = opts.fetchKeys ?? fetchIapKeys;
   const now = opts.now ?? (() => Date.now() / 1000);
   const keys = new Map<string, CryptoKey>();
-  let fetchedAt = 0;
+  // When the last fetch STARTED, failed ones included, so an outage of the key
+  // endpoint cannot turn every unauthenticated request into an outbound fetch.
+  let attemptedAt = -Infinity;
   let refreshing: Promise<void> | null = null;
 
   async function refresh(): Promise<void> {
     refreshing ??= (async () => {
+      attemptedAt = Date.now();
       try {
         const set = await fetchKeys();
         for (const jwk of set.keys ?? []) {
@@ -108,7 +111,6 @@ export function iapIdentity(opts: IapIdentityOptions): ProxyIdentity {
           );
           keys.set(jwk.kid, key);
         }
-        fetchedAt = Date.now();
       } finally {
         refreshing = null;
       }
@@ -117,7 +119,7 @@ export function iapIdentity(opts: IapIdentityOptions): ProxyIdentity {
   }
 
   async function keyFor(kid: string): Promise<CryptoKey | null> {
-    if (!keys.has(kid) && Date.now() - fetchedAt >= KEY_REFRESH_MS) {
+    if (!keys.has(kid) && Date.now() - attemptedAt >= KEY_REFRESH_MS) {
       try {
         await refresh();
       } catch (error) {

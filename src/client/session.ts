@@ -63,3 +63,25 @@ export async function fetchAcmSession(): Promise<AcmSession> {
   if (!response.ok) throw new Error(`ACM session unavailable (${response.status})`);
   return parseAcmSession(await response.json());
 }
+
+const PROXY_USER_KEY = "acm-proxy-user";
+
+/** Behind an identity-aware proxy (`acm serve`) two people can sign in from one
+ *  browser, which shares one localStorage per origin. Before the editor reads its
+ *  cached settings, seen state, dictionary and pending decisions, drop the ones a
+ *  different signed-in person left, so none of them is uploaded into this
+ *  person's settings or replayed in their name. Returns whether it cleared. */
+export function isolateBrowserStateForUser(
+  storage: Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">,
+  email: string,
+): boolean {
+  if (storage.getItem(PROXY_USER_KEY) === email) return false;
+  const keys: string[] = [];
+  for (let i = 0; i < storage.length; i += 1) {
+    const key = storage.key(i);
+    if (key?.startsWith("acm-")) keys.push(key);
+  }
+  for (const key of keys) storage.removeItem(key);
+  storage.setItem(PROXY_USER_KEY, email);
+  return keys.some((key) => key !== PROXY_USER_KEY);
+}
