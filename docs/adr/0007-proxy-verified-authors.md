@@ -35,10 +35,12 @@ business while making attribution trustworthy where it matters.
 - Everyone the proxy lets in is a full participant (edit, comment, decide).
   Per-person access levels stay out of scope, as ADR-0006 says.
 - Each signed-in person keeps their own view settings and seen state, on the
-  server and in the browser's cache (a different sign-in clears it).
+  server and in the browser's cache (a different sign-in clears it). A tab
+  left open across a sign-in switch in one browser is not isolated; the guide
+  says to close it.
 - A proxied instance is marked in the instance registry: local `acm` verbs never
-  pick it implicitly or send it settings, and `acm edit` and the review
-  commands refuse its document rather than write past it.
+  pick it implicitly or send it settings, and `acm edit`, `acm import` and the
+  review commands refuse its document rather than write past it.
 - `--user-header` is safe only when ACM's port is reachable through the proxy
   alone; `--iap-audience` verifies the signature, so a request that bypassed
   IAP is refused even if the port is reachable.

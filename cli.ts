@@ -212,6 +212,8 @@ try {
         cwd: process.cwd(),
         ...assets,
         activateDocument: async (documentPath) => {
+          const served = await servedOwnerOf(documentPath);
+          if (served) throw new Error(servedDocumentMessage("acm edit", documentPath, served.port));
           const documentStartPort = launcher.port < 65_535 ? launcher.port + 1 : 0;
           const acm = startOnFreePort(documentStartPort, (documentPort) =>
             startServer({ docPath: documentPath, port: documentPort, assetRoot: assetRootArg, allowedHosts, ...assets }),

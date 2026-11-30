@@ -21,7 +21,7 @@ Give exactly one of `--iap-audience` or `--user-header`: `acm serve` refuses to 
 ## What people see
 
 - A request without a verified user gets `401`, the page included.
-- `acm edit` and the `acm` review commands on the same machine refuse a document `acm serve` is serving, rather than write past its sign-in.
+- `acm edit` (the launcher included), `acm import` and the `acm` review commands on the same machine refuse a document `acm serve` is serving, rather than write past its sign-in.
 - Everyone the proxy lets in can read, edit, comment and accept or reject, as in `acm edit`. Who gets in is the proxy's allow-list.
 - Comments are signed with the person's name, the part of their address before the `@`. The **Your name** setting shows it and cannot be changed.
 - Provenance and the decision history (`acm decisions`) record the full address for every write.
@@ -34,7 +34,7 @@ Give exactly one of `--iap-audience` or `--user-header`: `acm serve` refuses to 
 
 The file on the server is the source of truth for as long as it is served, with its history, provenance and decisions in the `.acm/` folder beside it. Each person's settings and the server's pending decision retries live in ACM's config folder (`$XDG_CONFIG_HOME/acm`, else `~/.config/acm`). Run a single instance, since ACM merges writes inside one process, and keep the document's folder and the config folder on storage that survives a restart. Document history needs `git` on the server. When the review ends, copy the `.md` file (and `.acm/` if you want its history) back to your machine and carry on with `acm edit`.
 
-If two people sign in from the same browser, the second sign-in starts with a clean editor cache, so neither sees or uploads the other's settings.
+If two people sign in from the same browser, the second sign-in starts with a clean editor cache, so neither sees or uploads the other's settings. Close the first person's tabs before switching: a tab left open keeps their settings and would save them as whoever is signed in now.
 
 ## Example: Cloud Run with IAP
 

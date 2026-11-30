@@ -46,7 +46,7 @@ import { matchCase } from "../lib/spellModel";
 import type { SpellVariant } from "../lib/viewSettings";
 import { seenStateForDocument } from "../lib/seenState";
 import { importDocument } from "./docxImport";
-import { servedDocumentMessage } from "./agentListen";
+import { servedDocumentMessage, servedOwnerOf } from "./agentListen";
 import {
   appendDecisionEvents,
   listDecisionEvents,
@@ -1299,7 +1299,10 @@ async function runImport(f: Flags): Promise<void> {
   }
   let imported: Awaited<ReturnType<typeof importDocument>>;
   try {
-    imported = await importDocument(src, outArg);
+    imported = await importDocument(src, outArg, fetch, async (outputPath) => {
+      const served = await servedOwnerOf(outputPath);
+      if (served) throw new Error(servedDocumentMessage("refused", outputPath, served.port).replace(/^refused: /, ""));
+    });
   } catch (error) {
     console.error(`acm import: ${(error as Error).message}`);
     process.exit(1);

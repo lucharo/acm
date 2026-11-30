@@ -8,6 +8,7 @@ import { HELP_TEXT, parseInvocation } from "./invocation";
 import { isAgentVerb } from "./verbs";
 import { DEFAULT_SERVE_PORT, resolveServeOptions, servePort } from "./serve";
 import { findEditorFor } from "./agentListen";
+import { strToU8, zipSync } from "fflate";
 
 const parse = (...argv: string[]) => parseInvocation(["serve", ...argv], isAgentVerb);
 
@@ -132,6 +133,33 @@ describe("a local verb on a document acm serve owns", () => {
     });
     expect(plain.exitCode).toBe(2);
     expect(plain.stderr.toString()).toContain("is being served by `acm serve`");
+  });
+
+  test("acm import refuses to overwrite it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "acm-serve-import-"));
+    const doc = join(dir, "draft.md");
+    writeFileSync(doc, "The hall was loud.\n");
+    const word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    writeFileSync(
+      join(dir, "source.docx"),
+      zipSync({
+        "word/document.xml": strToU8(
+          `<?xml version="1.0"?><w:document xmlns:w="${word}"><w:body><w:p><w:r><w:t>Replaced</w:t></w:r></w:p></w:body></w:document>`,
+        ),
+      }),
+    );
+    mkdirSync(join(dir, "config", "acm"), { recursive: true });
+    writeFileSync(
+      join(dir, "config", "acm", "instances.json"),
+      JSON.stringify({ "1": { port: 1, doc, pid: process.pid, startedAt: new Date().toISOString(), proxied: true } }),
+    );
+    const run = Bun.spawnSync(
+      ["bun", resolve(import.meta.dir, "../../cli.ts"), "import", join(dir, "source.docx"), doc],
+      { cwd: resolve(import.meta.dir, "../.."), env: { ...process.env, XDG_CONFIG_HOME: join(dir, "config") }, timeout: 15_000 },
+    );
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr.toString()).toContain("is being served by `acm serve`");
+    expect(readFileSync(doc, "utf8")).toBe("The hall was loud.\n");
   });
 
   test("findEditorFor returns the served instance unprobed", async () => {
