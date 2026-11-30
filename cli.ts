@@ -18,7 +18,7 @@ import { prepareDocumentTarget } from "./src/server/documentTarget";
 import { startLauncherServer } from "./src/server/launcher";
 import { recordRecentDocument } from "./src/server/recent";
 import { findUserReviewSkill, NO_REVIEW_PREFERENCES } from "./src/server/reviewSkill";
-import { findEditorFor, listenToEditor, startDetachedEditor } from "./src/cli/agentListen";
+import { findEditorFor, listenToEditor, servedDocumentMessage, startDetachedEditor } from "./src/cli/agentListen";
 
 function isBusyPort(error: unknown): boolean {
   return (error as { code?: string })?.code === "EADDRINUSE";
@@ -161,6 +161,10 @@ try {
       // Attach to an editor already open on this document, so the person's clicks in
       // that page reach the agent; --wait starts one that outlives it if none is open.
       let editor = await findEditorFor(target.path);
+      if (editor?.proxied) {
+        console.error(servedDocumentMessage(`acm edit --${invocation.listen}`, target.path, editor.port));
+        process.exit(2);
+      }
       if (!editor && invocation.listen === "wait") {
         const editArgs = [
           ...(invocation.open ? [] : ["--no-open"]),

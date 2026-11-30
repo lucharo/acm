@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { HELP_TEXT, parseInvocation } from "./invocation";
 import { isAgentVerb } from "./verbs";
 import { DEFAULT_SERVE_PORT, resolveServeOptions, servePort } from "./serve";
+import { findEditorFor } from "./agentListen";
 
 const parse = (...argv: string[]) => parseInvocation(["serve", ...argv], isAgentVerb);
 
@@ -98,6 +99,35 @@ describe("a local verb on a document acm serve owns", () => {
     );
     expect(run.exitCode).toBe(1);
     expect(run.stderr.toString()).toContain("is being served by `acm serve`");
+    expect(run.stderr.toString()).toContain("remove its :1 entry");
     expect(readFileSync(doc, "utf8")).toBe("The hall was loud.\n");
+
+    // acm edit --wait neither attaches to it nor starts a second writer on the file.
+    const wait = Bun.spawnSync(["bun", resolve(import.meta.dir, "../../cli.ts"), "edit", doc, "--wait", "--no-open"], {
+      cwd: resolve(import.meta.dir, "../.."),
+      env,
+      timeout: 15_000,
+    });
+    expect(wait.exitCode).toBe(2);
+    expect(wait.stderr.toString()).toContain("is being served by `acm serve`");
+  });
+
+  test("findEditorFor returns the served instance unprobed", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "acm-serve-find-"));
+    const doc = join(dir, "draft.md");
+    writeFileSync(doc, "x\n");
+    mkdirSync(join(dir, "config", "acm"), { recursive: true });
+    writeFileSync(
+      join(dir, "config", "acm", "instances.json"),
+      JSON.stringify({ "1": { port: 1, doc, pid: process.pid, startedAt: new Date().toISOString(), proxied: true } }),
+    );
+    const previous = process.env.XDG_CONFIG_HOME;
+    process.env.XDG_CONFIG_HOME = join(dir, "config");
+    try {
+      expect(await findEditorFor(doc)).toMatchObject({ port: 1, proxied: true });
+    } finally {
+      if (previous === undefined) delete process.env.XDG_CONFIG_HOME;
+      else process.env.XDG_CONFIG_HOME = previous;
+    }
   });
 });

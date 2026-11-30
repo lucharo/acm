@@ -46,6 +46,7 @@ import { matchCase } from "../lib/spellModel";
 import type { SpellVariant } from "../lib/viewSettings";
 import { seenStateForDocument } from "../lib/seenState";
 import { importDocument } from "./docxImport";
+import { servedDocumentMessage } from "./agentListen";
 import {
   appendDecisionEvents,
   listDecisionEvents,
@@ -731,11 +732,7 @@ async function commitWrite(
   // No live editor → write the file directly (single writer, no race).
   const live = await liveServerFor(docPath);
   if (live?.proxied) {
-    console.error(
-      `acm ${cmd}: ${docPath} is being served by \`acm serve\` (port ${live.port}) behind an ` +
-        `identity-aware proxy, so it takes writes from signed-in people only. Comment in the ` +
-        `browser, or stop acm serve first. Nothing written.`,
-    );
+    console.error(servedDocumentMessage(`acm ${cmd}`, docPath, live.port));
     if (snap) console.error(`  (pre-edit backup → ${snap})`);
     process.exit(1);
   }

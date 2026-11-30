@@ -393,7 +393,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
     if (body.decisionEvents === undefined) return [];
     if (!Array.isArray(body.decisionEvents) || !body.decisionEvents.every(isDecisionEvent)) return null;
     const events = body.decisionEvents as DecisionEvent[];
-    if (!user) return events;
+    if (!user || events.length === 0) return events;
     const held = new Map<string, DecisionEvent>();
     try {
       for (const event of await readDecisionRecoveryEvents(docPath)) held.set(event.id, event);

@@ -17,13 +17,27 @@ function samePath(a: string, b: string): boolean {
   }
 }
 
-/** The live editor serving `docPath`, if any (never the review-preferences one). */
+/** The live editor serving `docPath`, if any (never the review-preferences one).
+ *  A running `acm serve` on it is returned unprobed (it may listen off loopback),
+ *  marked `proxied`, so the caller refuses rather than attaching or starting a
+ *  second writer. */
 export async function findEditorFor(docPath: string): Promise<InstanceEntry | undefined> {
   for (const entry of await liveInstances()) {
     if (entry.auxiliary || !samePath(entry.doc, docPath)) continue;
+    if (entry.proxied) return entry;
     if ((await probeInstanceState(entry)) === "live") return entry;
   }
   return undefined;
+}
+
+/** The refusal for a local command on a document `acm serve` owns. */
+export function servedDocumentMessage(command: string, docPath: string, port: number): string {
+  return (
+    `${command}: ${docPath} is being served by \`acm serve\` (port ${port}) behind an identity-aware ` +
+    `proxy, so it takes writes from signed-in people only. Comment in the browser, or stop acm serve ` +
+    `first. Nothing written. (If acm serve is no longer running, remove its :${port} entry from ` +
+    `~/.config/acm/instances.json.)`
+  );
 }
 
 /** Print the editor's wake lines to stdout. `once` (--wait) returns 0 after the
