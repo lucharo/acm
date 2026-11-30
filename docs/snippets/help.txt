@@ -54,6 +54,7 @@ Serve options (acm serve; see the docs: Serving behind a proxy):
                      only when ACM's port is reachable through the proxy alone
   --port <n>         Port to listen on (default: $PORT, else 8080)
   --bind <address>   Address to listen on (default 0.0.0.0)
-  --allow-host <name> Accept only these Host names (default: any the proxy forwards)
+  --allow-host <name> Accept only these Host names (required with --user-header;
+                     with --iap-audience, default: any the proxy forwards)
   -h, --help         Show this help
   -v, --version      Print the installed version

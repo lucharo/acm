@@ -30,6 +30,12 @@ export async function findEditorFor(docPath: string): Promise<InstanceEntry | un
   return undefined;
 }
 
+/** A running `acm serve` that owns `docPath`, if any: local editors and verbs
+ *  refuse its document rather than write past its identity gate. */
+export async function servedOwnerOf(docPath: string): Promise<InstanceEntry | undefined> {
+  return (await liveInstances()).find((entry) => entry.proxied && samePath(entry.doc, docPath));
+}
+
 /** The refusal for a local command on a document `acm serve` owns. */
 export function servedDocumentMessage(command: string, docPath: string, port: number): string {
   return (

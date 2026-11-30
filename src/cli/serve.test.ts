@@ -39,13 +39,20 @@ describe("acm serve parsing", () => {
     expect((result as { message: string }).message).toContain("--iap-audience");
   });
 
+  test("a plain header needs a named host", () => {
+    const result = parse("draft.md", "--user-header", "X-Forwarded-Email");
+    expect(result.kind).toBe("error");
+    expect((result as { message: string }).message).toContain("--allow-host");
+  });
+
   test("refuses both identity sources, a missing document, two documents and unknown flags", () => {
-    expect(parse("d.md", "--user-header", "X-E", "--iap-audience", "a").kind).toBe("error");
-    expect(parse("--user-header", "X-E").kind).toBe("error");
-    expect(parse("a.md", "b.md", "--user-header", "X-E").kind).toBe("error");
-    expect(parse("a.md", "--user-header", "X-E", "--open").kind).toBe("error");
+    const host = ["--allow-host", "a.example"];
+    expect(parse("d.md", "--user-header", "X-E", "--iap-audience", "a", ...host).kind).toBe("error");
+    expect(parse("--user-header", "X-E", ...host).kind).toBe("error");
+    expect(parse("a.md", "b.md", "--user-header", "X-E", ...host).kind).toBe("error");
+    expect(parse("a.md", "--user-header", "X-E", "--open", ...host).kind).toBe("error");
     expect(parse("a.md", "--user-header").kind).toBe("error");
-    expect(parse("a.md", "--user-header", "X-E", "--port", "70000").kind).toBe("error");
+    expect(parse("a.md", "--user-header", "X-E", "--port", "70000", ...host).kind).toBe("error");
   });
 
   test("is listed in the help", () => {
@@ -67,7 +74,15 @@ describe("acm serve options", () => {
       { kind: "serve", file: "d.md", userHeader: "X-Forwarded-Email", allowHosts: ["Review.Example.org."] },
       { PORT: "8081" },
     );
-    expect(options).toMatchObject({ port: 8081, hostname: "0.0.0.0", allowedHosts: ["review.example.org"] });
+    expect(options).toMatchObject({
+      port: 8081,
+      hostname: "0.0.0.0",
+      allowedHosts: ["review.example.org"],
+      acceptAnyHost: false,
+    });
+    expect(
+      resolveServeOptions({ kind: "serve", file: "d.md", iapAudience: "/projects/1/locations/r/services/s" }, {}),
+    ).toMatchObject({ acceptAnyHost: true });
     expect("error" in options).toBe(false);
   });
 
@@ -110,6 +125,13 @@ describe("a local verb on a document acm serve owns", () => {
     });
     expect(wait.exitCode).toBe(2);
     expect(wait.stderr.toString()).toContain("is being served by `acm serve`");
+    const plain = Bun.spawnSync(["bun", resolve(import.meta.dir, "../../cli.ts"), "edit", doc, "--no-open"], {
+      cwd: resolve(import.meta.dir, "../.."),
+      env,
+      timeout: 15_000,
+    });
+    expect(plain.exitCode).toBe(2);
+    expect(plain.stderr.toString()).toContain("is being served by `acm serve`");
   });
 
   test("findEditorFor returns the served instance unprobed", async () => {

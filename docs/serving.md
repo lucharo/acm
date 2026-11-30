@@ -4,16 +4,16 @@
 
 ```sh
 acm serve draft.md --iap-audience /projects/123456789/locations/europe-west4/services/acm-review
-acm serve draft.md --user-header X-Forwarded-Email
+acm serve draft.md --user-header X-Forwarded-Email --allow-host review.example.org
 ```
 
 | Option | What it does | Default |
 | --- | --- | --- |
 | `--iap-audience <aud>` | Verify the signed header Google Cloud IAP adds (`x-goog-iap-jwt-assertion`) against Google's keys and this audience | none |
-| `--user-header <name>` | Trust this header for the user's address, as oauth2-proxy and most gateways set it | none |
+| `--user-header <name>` | Trust this header for the user's address, as oauth2-proxy and most gateways set it; needs `--allow-host` | none |
 | `--port <n>` | Port to listen on | `$PORT`, else `8080` |
 | `--bind <address>` | Address to listen on | `0.0.0.0` |
-| `--allow-host <name>` | Accept only these Host names; repeat for several | any the proxy forwards |
+| `--allow-host <name>` | Accept only these Host names; repeat for several | with `--iap-audience`, any the proxy forwards |
 | `--asset-root <dir>` | The folder images may load from | the document's git repository, else its folder |
 
 Give exactly one of `--iap-audience` or `--user-header`: `acm serve` refuses to start without a way to know who people are.
@@ -21,13 +21,14 @@ Give exactly one of `--iap-audience` or `--user-header`: `acm serve` refuses to 
 ## What people see
 
 - A request without a verified user gets `401`, the page included.
+- `acm edit` and the `acm` review commands on the same machine refuse a document `acm serve` is serving, rather than write past its sign-in.
 - Everyone the proxy lets in can read, edit, comment and accept or reject, as in `acm edit`. Who gets in is the proxy's allow-list.
 - Comments are signed with the person's name, the part of their address before the `@`. The **Your name** setting shows it and cannot be changed.
 - Provenance and the decision history (`acm decisions`) record the full address for every write.
 - Each person keeps their own view settings and seen state.
 
 !!! warning "`--user-header` trusts whoever can reach the port"
-    Anyone who reaches ACM's port without going through the proxy can type the header themselves. Use it only when the port is reachable through the proxy alone. `--iap-audience` checks a signature, so a request that skipped IAP is refused even if the port is reachable.
+    Anyone who reaches ACM's port without going through the proxy can type the header themselves. Use it only when the port is reachable through the proxy alone, and name the host people open with `--allow-host`, so a web page that rebinds its own name to the server cannot send the header either. `--iap-audience` checks a signature, so a request that skipped IAP is refused even if the port is reachable.
 
 ## The file while it is served
 

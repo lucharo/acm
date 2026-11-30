@@ -38,7 +38,7 @@ async function start() {
       return;
     } catch (error) {
       lastError = error;
-      await new Promise((done) => setTimeout(done, 500 * (attempt + 1)));
+      if (attempt < 2) await new Promise((done) => setTimeout(done, 500 * (attempt + 1)));
     }
   }
   root.render(<SessionError message={(lastError as Error).message} />);

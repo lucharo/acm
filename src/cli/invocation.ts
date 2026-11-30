@@ -108,7 +108,8 @@ Serve options (acm serve; see the docs: Serving behind a proxy):
                      only when ACM's port is reachable through the proxy alone
   --port <n>         Port to listen on (default: $PORT, else 8080)
   --bind <address>   Address to listen on (default 0.0.0.0)
-  --allow-host <name> Accept only these Host names (default: any the proxy forwards)
+  --allow-host <name> Accept only these Host names (required with --user-header;
+                     with --iap-audience, default: any the proxy forwards)
   -h, --help         Show this help
   -v, --version      Print the installed version`;
 
@@ -276,6 +277,14 @@ function parseServe(argv: string[]): ServeInvocation | { kind: "help" } | { kind
       message:
         "acm serve: say how the proxy identifies people: --iap-audience <aud> (Google Cloud IAP) or --user-header <name>.\n" +
         "ACM has no login of its own, so it refuses to serve without one.",
+    };
+  }
+  if (serve.userHeader && !serve.allowHosts?.length) {
+    return {
+      kind: "error",
+      message:
+        "acm serve: --user-header needs --allow-host <the name people open>: a plain header is trusted only\n" +
+        "for that host, so a page that rebinds its own name to this server cannot send the header itself.",
     };
   }
   if (serve.userHeader && serve.iapAudience) {

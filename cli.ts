@@ -18,7 +18,13 @@ import { prepareDocumentTarget } from "./src/server/documentTarget";
 import { startLauncherServer } from "./src/server/launcher";
 import { recordRecentDocument } from "./src/server/recent";
 import { findUserReviewSkill, NO_REVIEW_PREFERENCES } from "./src/server/reviewSkill";
-import { findEditorFor, listenToEditor, servedDocumentMessage, startDetachedEditor } from "./src/cli/agentListen";
+import {
+  findEditorFor,
+  listenToEditor,
+  servedDocumentMessage,
+  servedOwnerOf,
+  startDetachedEditor,
+} from "./src/cli/agentListen";
 
 function isBusyPort(error: unknown): boolean {
   return (error as { code?: string })?.code === "EADDRINUSE";
@@ -111,6 +117,7 @@ if (invocation.kind === "serve") {
       allowedHosts: serve.allowedHosts,
       assetRoot: assetRoot ? resolve(assetRoot) : undefined,
       proxyIdentity: serve.proxyIdentity,
+      acceptAnyHost: serve.acceptAnyHost,
       ...assets,
     });
     const hosts = serve.allowedHosts.length ? serve.allowedHosts.join(", ") : "any the proxy forwards";
@@ -155,16 +162,17 @@ try {
       console.error(`acm edit: ${target.message}`);
       process.exit(2);
     }
+    const served = await servedOwnerOf(target.path);
+    if (served) {
+      console.error(servedDocumentMessage("acm edit", target.path, served.port));
+      process.exit(2);
+    }
     // --notify / --wait (#31): stdout is for wake lines only, so the rest goes to stderr.
     const say = invocation.listen ? console.error : console.log;
     if (invocation.listen) {
       // Attach to an editor already open on this document, so the person's clicks in
       // that page reach the agent; --wait starts one that outlives it if none is open.
       let editor = await findEditorFor(target.path);
-      if (editor?.proxied) {
-        console.error(servedDocumentMessage(`acm edit --${invocation.listen}`, target.path, editor.port));
-        process.exit(2);
-      }
       if (!editor && invocation.listen === "wait") {
         const editArgs = [
           ...(invocation.open ? [] : ["--no-open"]),

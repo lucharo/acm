@@ -28,7 +28,7 @@ afterEach(() => {
 
 async function boot(
   content = "The hall was loud.\n",
-  opts: { allowedHosts?: string[]; recovery?: DecisionEvent[] } = {},
+  opts: { allowedHosts?: string[]; recovery?: DecisionEvent[]; acceptAnyHost?: boolean } = {},
 ) {
   const docPath = join(mkdtempSync(join(tmpdir(), "acm-proxy-serve-")), "draft.md");
   await Bun.write(docPath, content);
@@ -38,6 +38,8 @@ async function boot(
     staticDir: "./dist",
     proxyIdentity: headerIdentity(HEADER),
     allowedHosts: opts.allowedHosts,
+    // Most tests stand in for a signed identity (IAP), which accepts any forwarded Host.
+    acceptAnyHost: opts.acceptAnyHost ?? true,
     ...(opts.recovery ? { readDecisionRecoveryEvents: async () => opts.recovery! } : {}),
   });
   live.push(acm);
@@ -68,6 +70,12 @@ describe("acm serve request gate", () => {
     const named = await boot("x\n", { allowedHosts: ["review.example.org"] });
     expect((await named.as("ada@example.org", "/api/doc", {}, { host: "other.example.app" })).status).toBe(403);
     expect((await named.as("ada@example.org", "/api/doc", {}, { host: "review.example.org" })).status).toBe(200);
+  });
+
+  test("a plain-header identity keeps the Host check, so a rebound page cannot send the header", async () => {
+    const plain = await boot("x\n", { acceptAnyHost: false });
+    expect((await plain.as("ada@example.org", "/api/doc", {}, { host: "attacker.example" })).status).toBe(403);
+    expect((await plain.as("ada@example.org", "/api/doc")).status).toBe(200);
   });
 
   test("a cross-origin request is refused; the proxy's own https origin is not", async () => {

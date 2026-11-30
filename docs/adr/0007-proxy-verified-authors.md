@@ -22,8 +22,10 @@ business while making attribution trustworthy where it matters.
   `--user-header`; it refuses to start with neither. `acm edit` is unchanged:
   local, account-free, `@name` self-declared.
 - Every request without a verified user is refused (401), the page included.
-  The trust boundary is the proxy's allow-list; ACM accepts any Host the proxy
-  forwards unless `--allow-host` names some.
+  The trust boundary is the proxy's allow-list. With a signed identity
+  (`--iap-audience`) ACM accepts any Host the proxy forwards unless
+  `--allow-host` names some; a plain header (`--user-header`) needs
+  `--allow-host`, the DNS-rebinding guard that loopback gives `acm edit`.
 - Comments the editor writes are signed with the user's name (their address's
   local part), and the Author setting is locked to it. Provenance and the
   decision history record the full verified address for every write, which a
@@ -35,8 +37,8 @@ business while making attribution trustworthy where it matters.
 - Each signed-in person keeps their own view settings and seen state, on the
   server and in the browser's cache (a different sign-in clears it).
 - A proxied instance is marked in the instance registry: local `acm` verbs never
-  pick it implicitly or send it settings, and a write to its document is
-  refused rather than written past it.
+  pick it implicitly or send it settings, and `acm edit` and the review
+  commands refuse its document rather than write past it.
 - `--user-header` is safe only when ACM's port is reachable through the proxy
   alone; `--iap-audience` verifies the signature, so a request that bypassed
   IAP is refused even if the port is reachable.

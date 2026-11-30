@@ -82,6 +82,10 @@ export interface StartServerOptions {
    *  forwarded Host is accepted unless allowedHosts names some, comments are signed
    *  with the user's name, and provenance records their address. */
   proxyIdentity?: ProxyIdentity;
+  /** With proxyIdentity and no allowedHosts: accept any Host the proxy forwards.
+   *  Only for a signed identity (IAP): with a plain header, a DNS-rebound page
+   *  could otherwise send the header itself. */
+  acceptAnyHost?: boolean;
   /** Opened by the editor for itself: an `acm` verb never picks it implicitly. */
   auxiliary?: boolean;
   /** `acm edit --notify` (#31): receives one line per wake; counts as a listener. */
@@ -476,7 +480,9 @@ export function startServer(opts: StartServerOptions): AcmServer {
     maxRequestBodySize: 33 * 1024 * 1024,
 
     async fetch(req) {
-      const refused = refuseOutsideBoundary(req, allowedHosts, { anyHost: !!opts.proxyIdentity });
+      const refused = refuseOutsideBoundary(req, allowedHosts, {
+        anyHost: !!opts.proxyIdentity && !!opts.acceptAnyHost,
+      });
       if (refused) return refused;
       const user = opts.proxyIdentity ? await opts.proxyIdentity(req) : null;
       if (opts.proxyIdentity && !user) {

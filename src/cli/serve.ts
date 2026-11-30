@@ -15,6 +15,8 @@ export interface ServeOptions {
   hostname: string;
   allowedHosts: string[];
   proxyIdentity: ProxyIdentity;
+  /** Any forwarded Host is accepted (signed IAP identity, no hosts named). */
+  acceptAnyHost: boolean;
   /** One line saying how people are identified, for the startup message. */
   identityLine: string;
 }
@@ -44,6 +46,7 @@ export function resolveServeOptions(
       hostname: invocation.bind ?? "0.0.0.0",
       allowedHosts,
       proxyIdentity: iapIdentity({ audience: invocation.iapAudience }),
+      acceptAnyHost: allowedHosts.length === 0,
       identityLine: `people: verified by Google Cloud IAP (audience ${invocation.iapAudience})`,
     };
   }
@@ -53,6 +56,7 @@ export function resolveServeOptions(
     hostname: invocation.bind ?? "0.0.0.0",
     allowedHosts,
     proxyIdentity: headerIdentity(header),
+    acceptAnyHost: false,
     identityLine: `people: taken from the ${header} header (keep this port reachable through the proxy only)`,
   };
 }
