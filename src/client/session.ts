@@ -65,23 +65,52 @@ export async function fetchAcmSession(): Promise<AcmSession> {
 }
 
 const PROXY_USER_KEY = "acm-proxy-user";
+const PARKED_PREFIX = "acm-parked:";
+
+/** Pending decisions and quarantined recovery data are audit evidence: they are
+ *  parked for their owner, never deleted. */
+function isAuditEvidence(key: string): boolean {
+  return key.startsWith("acm-decision-outbox") || key.includes("quarantine");
+}
+
+const parkedPrefixFor = (email: string) => `${PARKED_PREFIX}${encodeURIComponent(email)}:`;
 
 /** Behind an identity-aware proxy (`acm serve`) two people can sign in from one
  *  browser, which shares one localStorage per origin. Before the editor reads its
- *  cached settings, seen state, dictionary and pending decisions, drop the ones a
- *  different signed-in person left, so none of them is uploaded into this
- *  person's settings or replayed in their name. Returns whether it cleared. */
+ *  cache, a different person's state is put away: their pending decisions and
+ *  quarantined recovery data are parked under their address (and come back when
+ *  they sign in again), and their settings, seen state and dictionary are dropped,
+ *  so nothing of theirs is uploaded into this person's settings or replayed in
+ *  their name. Returns whether anything changed. */
 export function isolateBrowserStateForUser(
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">,
   email: string,
 ): boolean {
-  if (storage.getItem(PROXY_USER_KEY) === email) return false;
+  const previous = storage.getItem(PROXY_USER_KEY);
+  if (previous === email) return false;
   const keys: string[] = [];
   for (let i = 0; i < storage.length; i += 1) {
     const key = storage.key(i);
-    if (key?.startsWith("acm-")) keys.push(key);
+    if (key?.startsWith("acm-") && key !== PROXY_USER_KEY && !key.startsWith(PARKED_PREFIX)) keys.push(key);
   }
-  for (const key of keys) storage.removeItem(key);
+  for (const key of keys) {
+    const value = storage.getItem(key);
+    if (isAuditEvidence(key) && value !== null) {
+      storage.setItem(`${parkedPrefixFor(previous ?? "")}${key}`, value);
+    }
+    storage.removeItem(key);
+  }
+  const mine = parkedPrefixFor(email);
+  const parked: string[] = [];
+  for (let i = 0; i < storage.length; i += 1) {
+    const key = storage.key(i);
+    if (key?.startsWith(mine)) parked.push(key);
+  }
+  for (const key of parked) {
+    const value = storage.getItem(key);
+    if (value !== null) storage.setItem(key.slice(mine.length), value);
+    storage.removeItem(key);
+  }
   storage.setItem(PROXY_USER_KEY, email);
-  return keys.some((key) => key !== PROXY_USER_KEY);
+  return keys.length > 0 || parked.length > 0;
 }

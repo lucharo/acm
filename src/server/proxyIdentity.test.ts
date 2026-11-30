@@ -152,6 +152,32 @@ describe("iapIdentity", () => {
   });
 });
 
+describe("iapIdentity concurrent sign-ins", () => {
+  test("requests that arrive while the keys are being fetched wait for that fetch", async () => {
+    const signer = await keyPair("k1");
+    let fetches = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((done) => (release = done));
+    const identity = iapIdentity({
+      audience: AUDIENCE,
+      now: () => NOW,
+      fetchKeys: async () => {
+        fetches += 1;
+        await gate;
+        return { keys: [signer.jwk] };
+      },
+    });
+    const token = await sign(signer.privateKey, goodClaims);
+    const first = identity(request(token));
+    const second = identity(request(token));
+    await Bun.sleep(10);
+    release();
+    expect(await first).toEqual({ email: "ada@example.org", author: "ada" });
+    expect(await second).toEqual({ email: "ada@example.org", author: "ada" });
+    expect(fetches).toBe(1);
+  });
+});
+
 describe("iapIdentity key outage", () => {
   test("a failing key endpoint is asked at most once a minute", async () => {
     const signer = await keyPair("k1");

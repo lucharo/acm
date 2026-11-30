@@ -125,12 +125,13 @@ function dispatchableDiff(before: string, after: string): { from: number; to: nu
   return { from: p, to: before.length - s, insert: after.slice(p, after.length - s) };
 }
 
-export default function App() {
-  const [session, setSession] = useState<AcmSession | null>(null);
+export default function App({ initialSession }: { initialSession?: AcmSession } = {}) {
+  const [session, setSession] = useState<AcmSession | null>(initialSession ?? null);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const viewSettings = useViewSettings();
 
   useEffect(() => {
+    if (initialSession) return; // main.tsx already read it (and settled the browser cache)
     let active = true;
     void fetchAcmSession().then(
       (next) => {
@@ -143,7 +144,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialSession]);
 
   if (sessionError) return <SessionError message={sessionError} />;
   if (!session) return <LoadingSession />;
@@ -223,7 +224,7 @@ function LoadingSession() {
   );
 }
 
-function SessionError({ message }: { message: string }) {
+export function SessionError({ message }: { message: string }) {
   return (
     <main className="flex h-full items-center justify-center bg-[var(--desk)] p-6 text-[var(--ink)]">
       <div className="max-w-md rounded-xl border border-[var(--line)] bg-[var(--panel)] p-5 shadow-sm">

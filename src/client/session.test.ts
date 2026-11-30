@@ -62,12 +62,29 @@ describe("isolateBrowserStateForUser", () => {
       "acm-proxy-user": "ada@example.org",
       "acm-settings": "{}",
       "acm-seen:%2Fd.md": "[]",
-      "acm-decision-outbox": "[]",
       "other-app": "x",
     });
     expect(isolateBrowserStateForUser(storage, "bob@example.org")).toBe(true);
     expect([...storage.data.keys()].sort()).toEqual(["acm-proxy-user", "other-app"]);
     expect(storage.getItem("acm-proxy-user")).toBe("bob@example.org");
+  });
+
+  test("parks another person's pending decisions and gives them back when they sign in again", () => {
+    const storage = memoryStorage({
+      "acm-proxy-user": "ada@example.org",
+      "acm-decision-outbox:%2Fd.md": "[ada-pending]",
+      "acm-decision-outbox:%2Fd.md:quarantine": "[ada-quarantined]",
+      "acm-settings": "{}",
+    });
+    isolateBrowserStateForUser(storage, "bob@example.org");
+    expect(storage.getItem("acm-decision-outbox:%2Fd.md")).toBeNull();
+    expect(storage.getItem("acm-settings")).toBeNull();
+    storage.setItem("acm-decision-outbox:%2Fd.md", "[bob-pending]");
+    isolateBrowserStateForUser(storage, "ada@example.org");
+    expect(storage.getItem("acm-decision-outbox:%2Fd.md")).toBe("[ada-pending]");
+    expect(storage.getItem("acm-decision-outbox:%2Fd.md:quarantine")).toBe("[ada-quarantined]");
+    isolateBrowserStateForUser(storage, "bob@example.org");
+    expect(storage.getItem("acm-decision-outbox:%2Fd.md")).toBe("[bob-pending]");
   });
 
   test("the same person keeps their cache", () => {

@@ -119,11 +119,16 @@ export function iapIdentity(opts: IapIdentityOptions): ProxyIdentity {
   }
 
   async function keyFor(kid: string): Promise<CryptoKey | null> {
-    if (!keys.has(kid) && Date.now() - attemptedAt >= KEY_REFRESH_MS) {
-      try {
-        await refresh();
-      } catch (error) {
-        console.error(`ACM warning: ${(error as Error).message}`);
+    if (!keys.has(kid)) {
+      // Wait for a fetch already under way (another request started it), and start
+      // a new one only once the interval since the last attempt has passed.
+      const pending = refreshing ?? (Date.now() - attemptedAt >= KEY_REFRESH_MS ? refresh() : null);
+      if (pending) {
+        try {
+          await pending;
+        } catch (error) {
+          console.error(`ACM warning: ${(error as Error).message}`);
+        }
       }
     }
     return keys.get(kid) ?? null;

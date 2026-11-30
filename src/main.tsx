@@ -1,6 +1,6 @@
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
-import App from "./App";
+import App, { SessionError } from "./App";
 import { fetchAcmSession, isolateBrowserStateForUser } from "./client/session";
 import "katex/dist/katex.min.css";
 import "./index.css";
@@ -24,15 +24,23 @@ const root = host._acmRoot ?? (host._acmRoot = createRoot(container));
 // Behind an identity-aware proxy, settle whose browser cache this is before any
 // hook reads it (see isolateBrowserStateForUser). A failed fetch leaves App to
 // report the session error as before.
+// App's settings hooks read and upload that cache as soon as they mount, so a
+// session that cannot be read shows the error without mounting them.
 async function start() {
-  try {
-    const session = await fetchAcmSession();
-    if (session.mode === "document" && session.identity) {
-      isolateBrowserStateForUser(localStorage, session.identity.email);
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const session = await fetchAcmSession();
+      if (session.mode === "document" && session.identity) {
+        isolateBrowserStateForUser(localStorage, session.identity.email);
+      }
+      root.render(<App initialSession={session} />);
+      return;
+    } catch (error) {
+      lastError = error;
+      await new Promise((done) => setTimeout(done, 500 * (attempt + 1)));
     }
-  } catch {
-    // App fetches the session again and shows the error.
   }
-  root.render(<App />);
+  root.render(<SessionError message={(lastError as Error).message} />);
 }
 void start();

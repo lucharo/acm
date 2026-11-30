@@ -1,6 +1,9 @@
 // `acm serve` (ADR-0007): the command line, the port the platform hands over, and
 // the refusal to serve without a way to know who people are.
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { HELP_TEXT, parseInvocation } from "./invocation";
 import { isAgentVerb } from "./verbs";
 import { DEFAULT_SERVE_PORT, resolveServeOptions, servePort } from "./serve";
@@ -72,5 +75,29 @@ describe("acm serve options", () => {
     if ("error" in options) throw new Error(options.error);
     const req = new Request("http://x/", { headers: { "x-forwarded-email": "ada@example.org" } });
     expect(await options.proxyIdentity(req)).toEqual({ email: "ada@example.org", author: "ada" });
+  });
+});
+
+describe("a local verb on a document acm serve owns", () => {
+  test("is refused, even when the server listens where loopback cannot reach it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "acm-serve-owned-"));
+    const doc = join(dir, "draft.md");
+    writeFileSync(doc, "The hall was loud.\n");
+    mkdirSync(join(dir, "config", "acm"), { recursive: true });
+    // A live pid (this test) on a port nothing listens on: a probe would read "dead".
+    writeFileSync(
+      join(dir, "config", "acm", "instances.json"),
+      JSON.stringify({
+        "1": { port: 1, doc, pid: process.pid, startedAt: new Date().toISOString(), proxied: true },
+      }),
+    );
+    const env = { ...process.env, XDG_CONFIG_HOME: join(dir, "config") };
+    const run = Bun.spawnSync(
+      ["bun", resolve(import.meta.dir, "../../cli.ts"), "comment", "The hall was loud.", "cut", "--doc", doc],
+      { cwd: resolve(import.meta.dir, "../.."), env, timeout: 15_000 },
+    );
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr.toString()).toContain("is being served by `acm serve`");
+    expect(readFileSync(doc, "utf8")).toBe("The hall was loud.\n");
   });
 });
