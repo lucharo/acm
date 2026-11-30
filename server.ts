@@ -42,6 +42,7 @@ import {
   readDecisionHistory,
 } from "./src/server/decisions";
 import { isLoopbackHost, refuseOutsideBoundary, resolveAllowedHosts, serveAppAsset } from "./src/server/http";
+import { userSettingsFile, type ProxyIdentity, type ProxyUser } from "./src/server/proxyIdentity";
 import { createUserReviewSkill, findUserReviewSkill, NO_REVIEW_PREFERENCES } from "./src/server/reviewSkill";
 import { tailscaleDnsName } from "./src/server/tailscale";
 import { mergeConfigPatch } from "./src/lib/seenState";
@@ -74,6 +75,13 @@ export interface StartServerOptions {
   assetRoot?: string;
   /** Remote host names accepted besides loopback (#73), e.g. a Tailscale name. */
   allowedHosts?: readonly string[];
+  /** Address to bind (default 127.0.0.1). `acm serve` binds 0.0.0.0 behind a proxy. */
+  hostname?: string;
+  /** `acm serve` (ADR-0007): who each request is from, as an identity-aware proxy
+   *  vouches. When set, a request without a verified user is refused (401), any
+   *  forwarded Host is accepted unless allowedHosts names some, comments are signed
+   *  with the user's name, and provenance records their address. */
+  proxyIdentity?: ProxyIdentity;
   /** Opened by the editor for itself: an `acm` verb never picks it implicitly. */
   auxiliary?: boolean;
   /** `acm edit --notify` (#31): receives one line per wake; counts as a listener. */
@@ -421,8 +429,12 @@ export function startServer(opts: StartServerOptions): AcmServer {
   };
   const decisionDocumentMatches = (body: Record<string, unknown>): boolean =>
     body.documentPath === docPath;
-  const authorFrom = (body: Record<string, unknown>, fallback: string): string =>
-    typeof body.author === "string" && body.author.trim() ? body.author.trim() : fallback;
+  /** The comment label: the proxy-verified user's name when there is one, else
+   *  the self-declared author in the body. */
+  const authorFrom = (body: Record<string, unknown>, fallback: string, user: ProxyUser | null): string =>
+    user ? user.author : typeof body.author === "string" && body.author.trim() ? body.author.trim() : fallback;
+  /** Who provenance records: the verified address behind a proxy, else the label. */
+  const provenanceAuthor = (label: string, user: ProxyUser | null): string => user?.email ?? label;
   const decisionDocumentMismatch = () =>
     Response.json(
       {
@@ -441,7 +453,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
   // the next free port). The friendly "die with a message" treatment is applied
   // only at the direct-run entry point below (serveOrDie), not to every caller.
   const server = Bun.serve({
-    hostname: "127.0.0.1",
+    hostname: opts.hostname ?? "127.0.0.1",
     port,
     // Hard body cap aligned with the asset route's 32 MB intent (plus header
     // room) — a chunked upload with no Content-Length aborts here instead of
@@ -449,8 +461,14 @@ export function startServer(opts: StartServerOptions): AcmServer {
     maxRequestBodySize: 33 * 1024 * 1024,
 
     async fetch(req) {
-      const refused = refuseOutsideBoundary(req, allowedHosts);
+      const refused = refuseOutsideBoundary(req, allowedHosts, { anyHost: !!opts.proxyIdentity });
       if (refused) return refused;
+      const user = opts.proxyIdentity ? await opts.proxyIdentity(req) : null;
+      if (opts.proxyIdentity && !user) {
+        return new Response("Unauthorized: ACM serves requests that come through its identity-aware proxy only", {
+          status: 401,
+        });
+      }
       const url = new URL(req.url);
       const { pathname } = url;
 
@@ -460,7 +478,11 @@ export function startServer(opts: StartServerOptions): AcmServer {
       }
 
       if (pathname === "/api/session" && req.method === "GET") {
-        return Response.json({ mode: "document", path: docPath });
+        return Response.json({
+          mode: "document",
+          path: docPath,
+          ...(user ? { identity: { author: user.author, email: user.email } } : {}),
+        });
       }
 
       if (pathname === "/api/review-skill" && req.method === "GET") {
@@ -471,7 +493,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
       // second editor. Loopback only, like the launcher (#73): the new port can't
       // be reached through a single tunnel.
       if (pathname === "/api/review-skill/open" && req.method === "POST") {
-        if (!isLoopbackHost(req.headers.get("host"))) {
+        if (opts.proxyIdentity || !isLoopbackHost(req.headers.get("host"))) {
           return Response.json({ error: "Run acm skill on the computer running ACM." }, { status: 409 });
         }
         try {
@@ -542,7 +564,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
             return Response.json({ content: disk, version, conflict: "stale" }, { status: 409 });
           }
           const r = await commitWrite(content, base, undefined, {
-            author: authorFrom(body, "You"),
+            author: provenanceAuthor(authorFrom(body, "You", user), user),
             source: "human",
             operation: "edit",
             decisionEvents,
@@ -673,7 +695,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
         if (!decisionDocumentMatches(body)) return decisionDocumentMismatch();
         const { anchor, text, author } = body as { anchor: unknown; text: unknown; author: unknown };
         if (author !== undefined && typeof author !== "string") return badField("author must be a string");
-        const commentAuthor = authorFrom(body, "You"); // one resolved author for the marker and provenance
+        const commentAuthor = authorFrom(body, "You", user); // one resolved author for the marker and provenance
         if (typeof text !== "string" || !text) {
           return new Response("Bad request: text must be a non-empty string", { status: 400 });
         }
@@ -702,7 +724,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
             next = insertComment(before, anchor as number, text, commentAuthor);
           }
           const r = await commitWrite(next, before, undefined, {
-            author: commentAuthor,
+            author: provenanceAuthor(commentAuthor, user),
             source: "human",
             operation: "comment",
           });
@@ -733,7 +755,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
         return withLock(async () => {
           const r = await commitWrite(content, base, changedFragments(base, content), {
             guardCursor: true, // checked under the file lock, on the write's own snapshot (#98, #115)
-            author: authorFrom(body, "Agent"),
+            author: provenanceAuthor(authorFrom(body, "Agent", user), user),
             source: body.source === "restore" ? "restore" : "agent", // `acm restore` (#100)
             operation: typeof body.operation === "string" && body.operation.trim()
               ? body.operation.trim()
@@ -937,7 +959,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
       // fresh install). The browser keeps localStorage as an instant cache; this
       // file is the source of truth across instances/restarts.
       if (pathname === "/api/settings" && req.method === "GET") {
-        return Response.json(await readConfig<Record<string, unknown>>(SETTINGS_FILE, {}));
+        return Response.json(await readConfig<Record<string, unknown>>(user ? userSettingsFile(user) : SETTINGS_FILE, {}));
       }
 
       // PUT /api/settings → MERGE a partial patch ({settings} or one
@@ -948,7 +970,8 @@ export function startServer(opts: StartServerOptions): AcmServer {
         const patch = await jsonBody(req);
         if (!patch) return badJson();
         return withLock(async () => {
-          await updateConfig<Record<string, unknown>>(SETTINGS_FILE, {}, (current) =>
+          // Behind a proxy each person keeps their own view settings and seen state.
+          await updateConfig<Record<string, unknown>>(user ? userSettingsFile(user) : SETTINGS_FILE, {}, (current) =>
             mergeConfigPatch(current, patch),
           );
           void publishAgentStatus(); // the Author setting decides whose turn a thread is

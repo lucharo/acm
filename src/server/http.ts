@@ -39,8 +39,33 @@ export function isAllowedOrigin(req: Request, allowed: ReadonlySet<string> = new
   }
 }
 
-/** The 403 for a request outside the boundary, or null to let it through. */
-export function refuseOutsideBoundary(req: Request, allowed: ReadonlySet<string>): Response | null {
+/** Behind an identity-aware proxy (`acm serve`) the proxy's verified identity is
+ *  the boundary, so any Host it forwards is accepted unless hosts were named; the
+ *  Origin must still match the Host (same-origin), over http or https. */
+export function isSameOrigin(req: Request): boolean {
+  const origin = req.headers.get("origin");
+  if (!origin) return true;
+  try {
+    const originUrl = new URL(origin);
+    return (
+      originUrl.host.toLowerCase() === req.headers.get("host")?.toLowerCase() &&
+      (originUrl.protocol === "http:" || originUrl.protocol === "https:")
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** The 403 for a request outside the boundary, or null to let it through.
+ *  `anyHost`: behind a proxy with no named hosts (see {@link isSameOrigin}). */
+export function refuseOutsideBoundary(
+  req: Request,
+  allowed: ReadonlySet<string>,
+  opts: { anyHost?: boolean } = {},
+): Response | null {
+  if (opts.anyHost && allowed.size === 0) {
+    return isSameOrigin(req) ? null : new Response("Forbidden: cross-origin requests are not allowed", { status: 403 });
+  }
   if (!isAllowedHost(req.headers.get("host"), allowed)) {
     return new Response(
       "Forbidden: ACM accepts loopback requests only (for remote access: acm edit <file> --allow-host <name>, or ACM_ALLOWED_HOSTS)",
