@@ -13,6 +13,22 @@ export interface EditInvocation {
   listen?: "notify" | "wait";
 }
 
+/** `acm serve <file.md>` (ADR-0007): one document behind an identity-aware proxy. */
+export interface ServeInvocation {
+  kind: "serve";
+  file: string;
+  /** Port to listen on (default: $PORT, else 8080). */
+  port?: number;
+  /** Address to bind (default 0.0.0.0). */
+  bind?: string;
+  /** Trust this header for the signed-in user's address. */
+  userHeader?: string;
+  /** Verify Google Cloud IAP's signed assertion for this audience. */
+  iapAudience?: string;
+  allowHosts?: string[];
+  assetRoot?: string;
+}
+
 export type Invocation =
   | { kind: "overview" }
   | { kind: "help" }
@@ -20,6 +36,7 @@ export type Invocation =
   | { kind: "agent"; verb: string; args: string[] }
   | { kind: "verb-help"; text: string }
   | EditInvocation
+  | ServeInvocation
   | { kind: "error"; message: string };
 
 export const OVERVIEW_TEXT = `ACM — Agent CriticMarkup
@@ -43,6 +60,10 @@ Usage:
   acm edit                    Open the New / Open / Recent Documents launcher
   acm edit <file.md>          Open the file, creating it if missing
   acm skill                   Open your acm-user-preferences skill
+  acm serve <file.md> --iap-audience <aud> | --user-header <name>
+                              Serve one document behind an identity-aware proxy
+                              (e.g. Google Cloud IAP) that signs people in; each
+                              comment is signed with the proxy's verified user
   acm edit <file.md> --notify Also print one stdout line each time the person hands
                               the agent work (a comment, Ask agent to edit, Send to
                               agent); attaches to an editor already open on the file
@@ -79,6 +100,16 @@ Edit options:
                      default: ACM_ALLOWED_HOSTS, else this Mac's Tailscale name if up)
   --asset-root <dir> Folder images may load from (default: the doc's git repo, else its folder)
   --no-open          Don't auto-open the browser (also ACM_NO_OPEN=1; a set $BROWSER is the opener)
+
+Serve options (acm serve; see the docs: Serving behind a proxy):
+  --iap-audience <aud> Verify Google Cloud IAP's signed header for this audience
+                     (/projects/<number>/locations/<region>/services/<name>)
+  --user-header <name> Trust this header for the user's address (e.g. X-Forwarded-Email);
+                     only when ACM's port is reachable through the proxy alone
+  --port <n>         Port to listen on (default: $PORT, else 8080)
+  --bind <address>   Address to listen on (default 0.0.0.0)
+  --allow-host <name> Accept only these Host names (required with --user-header;
+                     with --iap-audience, default: any the proxy forwards)
   -h, --help         Show this help
   -v, --version      Print the installed version`;
 
@@ -120,6 +151,7 @@ export function parseInvocation(
     if (flags.includes("--help") || flags.includes("-h")) return { kind: "verb-help", text: verbHelp(first) };
     return { kind: "agent", verb: first, args };
   }
+  if (first === "serve") return parseServe(argv.slice(1));
   if (first !== "edit" && first !== "skill") {
     if (!first.startsWith("-")) {
       return {
@@ -198,4 +230,65 @@ export function parseInvocation(
     };
   }
   return edit;
+}
+
+function parseServe(argv: string[]): ServeInvocation | { kind: "help" } | { kind: "error"; message: string } {
+  const serve: Partial<ServeInvocation> & { kind: "serve" } = { kind: "serve" };
+  const valueOf = (index: number, what: string): string | { error: string } => {
+    const raw = argv[index + 1];
+    return raw === undefined || raw.startsWith("-") ? { error: `acm serve: ${argv[index]} requires ${what}` } : raw;
+  };
+  for (let index = 0; index < argv.length; index += 1) {
+    const flag = argv[index];
+    if (flag === "-h" || flag === "--help") return { kind: "help" };
+    const takes: Record<string, string> = {
+      "--port": "an integer from 0 to 65535",
+      "--bind": "an address",
+      "--user-header": "a header name",
+      "--iap-audience": "an audience",
+      "--allow-host": "a host name",
+      "--asset-root": "a folder",
+    };
+    if (flag in takes) {
+      const raw = valueOf(index, takes[flag]);
+      if (typeof raw !== "string") return { kind: "error", message: raw.error };
+      index += 1;
+      if (flag === "--port") {
+        const port = Number(raw);
+        if (!Number.isInteger(port) || port < 0 || port > 65_535) {
+          return { kind: "error", message: `acm serve: --port requires ${takes[flag]}` };
+        }
+        serve.port = port;
+      } else if (flag === "--bind") serve.bind = raw;
+      else if (flag === "--user-header") serve.userHeader = raw;
+      else if (flag === "--iap-audience") serve.iapAudience = raw;
+      else if (flag === "--allow-host") serve.allowHosts = [...(serve.allowHosts ?? []), raw];
+      else serve.assetRoot = raw;
+      continue;
+    }
+    if (flag.startsWith("-")) return { kind: "error", message: `acm serve: unknown option ${flag}` };
+    if (serve.file !== undefined) return { kind: "error", message: "acm serve: pass one Markdown document" };
+    serve.file = flag;
+  }
+  if (serve.file === undefined) return { kind: "error", message: "acm serve: name the document: acm serve <file.md>" };
+  if (!serve.userHeader && !serve.iapAudience) {
+    return {
+      kind: "error",
+      message:
+        "acm serve: say how the proxy identifies people: --iap-audience <aud> (Google Cloud IAP) or --user-header <name>.\n" +
+        "ACM has no login of its own, so it refuses to serve without one.",
+    };
+  }
+  if (serve.userHeader && !serve.allowHosts?.length) {
+    return {
+      kind: "error",
+      message:
+        "acm serve: --user-header needs --allow-host <the name people open>: a plain header is trusted only\n" +
+        "for that host, so a page that rebinds its own name to this server cannot send the header itself.",
+    };
+  }
+  if (serve.userHeader && serve.iapAudience) {
+    return { kind: "error", message: "acm serve: use --iap-audience or --user-header, not both" };
+  }
+  return serve as ServeInvocation;
 }

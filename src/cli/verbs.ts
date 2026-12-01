@@ -46,6 +46,7 @@ import { matchCase } from "../lib/spellModel";
 import type { SpellVariant } from "../lib/viewSettings";
 import { seenStateForDocument } from "../lib/seenState";
 import { importDocument } from "./docxImport";
+import { servedDocumentMessage, servedOwnerOf } from "./agentListen";
 import {
   appendDecisionEvents,
   listDecisionEvents,
@@ -120,7 +121,7 @@ async function docPathFrom(f: Flags): Promise<string> {
   // server, but it won't answer /api/doc. An UNREACHABLE candidate (probe timed
   // out — possibly alive but slow) makes resolution ambiguous the same way a
   // second live editor does: dropping it could pick the WRONG document.
-  const registered = (await liveInstances()).filter((entry) => !entry.auxiliary);
+  const registered = (await liveInstances()).filter((entry) => !entry.auxiliary && !entry.proxied);
   const states = await Promise.all(registered.map(probeInstanceState));
   const unreachable = registered.filter((_, i) => states[i] === "unreachable");
   if (unreachable.length > 0) {
@@ -149,7 +150,9 @@ async function docPathFrom(f: Flags): Promise<string> {
  *  timed out (rather than refused) still counts: the editor may be alive but slow
  *  (loaded machine), so the write must still route through it (or fail), never
  *  fall back to a direct write that could clobber unsaved human edits. */
-async function liveServerFor(docPath: string): Promise<{ port: number; doc: string } | null> {
+async function liveServerFor(
+  docPath: string,
+): Promise<{ port: number; doc: string; proxied?: boolean } | null> {
   // Compare canonical paths (#99): a symlinked directory or a relative path that
   // resolves through a link names the same file, and must still find its editor.
   // `doc` is the editor's own spelling, which its routes check `documentPath` against.
@@ -159,6 +162,10 @@ async function liveServerFor(docPath: string): Promise<{ port: number; doc: stri
   const owners = (await liveInstances())
     .filter((e) => canonicalPath(e.doc) === want)
     .sort((a, b) => Number(b.doc === docPath) - Number(a.doc === docPath));
+  // A running `acm serve` (ADR-0007) owns its document even when it listens on an
+  // address other than loopback, where the probe below would read it as dead.
+  const served = owners.find((e) => e.proxied);
+  if (served) return { port: served.port, doc: served.doc, proxied: true };
   let unreachable: { port: number; doc: string } | null = null;
   for (const e of owners) {
     const state = await probeInstanceState(e);
@@ -724,6 +731,11 @@ async function commitWrite(
   // edit and the human's concurrent typing 3-way merge instead of clobbering (#38).
   // No live editor → write the file directly (single writer, no race).
   const live = await liveServerFor(docPath);
+  if (live?.proxied) {
+    console.error(servedDocumentMessage(`acm ${cmd}`, docPath, live.port));
+    if (snap) console.error(`  (pre-edit backup → ${snap})`);
+    process.exit(1);
+  }
   let final = after;
   let viaEditorPort: number | null = null;
   const commitDirect = async () => {
@@ -1028,7 +1040,9 @@ async function anyLiveServer(): Promise<{ port: number } | null> {
   // Scan ALL instances before deciding: settings are global, so ANY unreachable
   // editor makes the write unsafe — routing through a different live one doesn't
   // help, and the answer must not depend on registry (port) order.
-  const registered = await liveInstances();
+  // A proxied `acm serve` keeps its people's settings in its own files and answers
+  // only proxy-verified requests: never route this machine's settings through it.
+  const registered = (await liveInstances()).filter((entry) => !entry.proxied);
   const states = await Promise.all(registered.map(probeInstanceState));
   const wedged = registered.find((_, i) => states[i] === "unreachable");
   if (wedged) {
@@ -1285,7 +1299,10 @@ async function runImport(f: Flags): Promise<void> {
   }
   let imported: Awaited<ReturnType<typeof importDocument>>;
   try {
-    imported = await importDocument(src, outArg);
+    imported = await importDocument(src, outArg, fetch, async (outputPath) => {
+      const served = await servedOwnerOf(outputPath);
+      if (served) throw new Error(servedDocumentMessage("refused", outputPath, served.port).replace(/^refused: /, ""));
+    });
   } catch (error) {
     console.error(`acm import: ${(error as Error).message}`);
     process.exit(1);
