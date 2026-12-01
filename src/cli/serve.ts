@@ -2,10 +2,17 @@
 // One document behind an identity-aware proxy. The proxy signs people in; ACM
 // reads who each request is from and refuses any request without one. What the
 // platform hands over (a port in $PORT) is honoured, so the same command runs on
-// Cloud Run, a VM or a container behind oauth2-proxy.
+// a laptop behind a Cloudflare tunnel, on Cloud Run behind IAP, or in a container
+// behind oauth2-proxy.
 
 import { parseAllowedHosts } from "../server/http";
-import { headerIdentity, iapIdentity, type ProxyIdentity } from "../server/proxyIdentity";
+import {
+  cloudflareAccessIdentity,
+  headerIdentity,
+  iapIdentity,
+  isCloudflareTeam,
+  type ProxyIdentity,
+} from "../server/proxyIdentity";
 import type { ServeInvocation } from "./invocation";
 
 export const DEFAULT_SERVE_PORT = 8080;
@@ -40,23 +47,38 @@ export function resolveServeOptions(
   const port = servePort(invocation.port, env.PORT);
   if (typeof port !== "number") return port;
   const allowedHosts = parseAllowedHosts(invocation.allowHosts ?? []);
-  if (invocation.iapAudience) {
+  const hostname = invocation.bind ?? "0.0.0.0";
+  // A signed identity proves the request came through the proxy, so any Host it
+  // forwards is fine; a plain header keeps the named hosts (the parser requires them).
+  const signed = { port, hostname, allowedHosts, acceptAnyHost: allowedHosts.length === 0 };
+  if (invocation.auth === "cloudflare") {
+    if (!isCloudflareTeam(invocation.team!)) {
+      return { error: `acm serve: --team must be the <team> of <team>.cloudflareaccess.com (got ${JSON.stringify(invocation.team)})` };
+    }
     return {
-      port,
-      hostname: invocation.bind ?? "0.0.0.0",
-      allowedHosts,
-      proxyIdentity: iapIdentity({ audience: invocation.iapAudience }),
-      acceptAnyHost: allowedHosts.length === 0,
-      identityLine: `people: verified by Google Cloud IAP (audience ${invocation.iapAudience})`,
+      ...signed,
+      proxyIdentity: cloudflareAccessIdentity({
+        team: invocation.team!,
+        audience: invocation.audience!,
+        agents: new Map(invocation.agents ?? []),
+      }),
+      identityLine: `people: verified by Cloudflare Access (${invocation.team}.cloudflareaccess.com)`,
+    };
+  }
+  if (invocation.auth === "iap") {
+    return {
+      ...signed,
+      proxyIdentity: iapIdentity({ audience: invocation.audience! }),
+      identityLine: `people: verified by Google Cloud IAP (audience ${invocation.audience})`,
     };
   }
   const header = invocation.userHeader!;
   return {
     port,
-    hostname: invocation.bind ?? "0.0.0.0",
+    hostname,
     allowedHosts,
-    proxyIdentity: headerIdentity(header),
     acceptAnyHost: false,
+    proxyIdentity: headerIdentity(header),
     identityLine: `people: taken from the ${header} header (keep this port reachable through the proxy only)`,
   };
 }

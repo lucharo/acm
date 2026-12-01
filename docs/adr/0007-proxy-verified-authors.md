@@ -1,14 +1,15 @@
 # Behind an identity-aware proxy, the proxy's user is the author
 
 Amends [ADR-0006](0006-local-only-no-accounts.md). Some reviewers cannot install
-ACM or reach the author's machine over a personal tunnel, but can sign in to a
-proxy their organisation already runs (Google Cloud IAP, oauth2-proxy, a
-corporate gateway). `acm serve <file.md>` runs one document behind such a proxy.
-The proxy does the login and the allow-list; ACM still has no accounts, no user
-store and no permission tiers. What changes is the author: when ACM is told how
-to read the proxy's verified user (`--iap-audience` checks IAP's signed header,
-`--user-header` trusts a plain one), that user, not a typed `@name`, signs what
-they write.
+ACM, but can sign in to a proxy: Cloudflare Access in front of the author's own
+tunnel (the `acm --share` idea of ADR-0006, with a sign-in in front), Google
+Cloud IAP, oauth2-proxy. `acm serve <file.md>` runs one document behind such a
+proxy. The proxy does the login and the allow-list; ACM still has no accounts,
+no user store and no permission tiers. What changes is the author: when ACM is
+told how to read the proxy's verified user (`--auth cloudflare` and `--auth iap`
+check the proxy's signed header, `--auth header` trusts a plain one), that user,
+not a typed `@name`, signs what they write. An agent admitted with a Cloudflare
+service token signs with the name the operator gives its Client ID.
 
 The alternatives were to keep the self-declared `@name` behind the proxy (a
 reviewer forgets to set it and every comment reads `@You`, and nothing ties a
@@ -18,14 +19,14 @@ business while making attribution trustworthy where it matters.
 
 ## Consequences
 
-- Only `acm serve` reads an identity, and only with `--iap-audience` or
-  `--user-header`; it refuses to start with neither. `acm edit` is unchanged:
+- Only `acm serve` reads an identity, and only with `--auth`; it refuses to
+  start without one. `acm edit` is unchanged:
   local, account-free, `@name` self-declared.
 - Every request without a verified user is refused (401), the page included.
   The trust boundary is the proxy's allow-list. With a signed identity
-  (`--iap-audience`) ACM accepts any Host the proxy forwards unless
-  `--allow-host` names some; a plain header (`--user-header`) needs
-  `--allow-host`, the DNS-rebinding guard that loopback gives `acm edit`.
+  (`cloudflare`, `iap`) ACM accepts any Host the proxy forwards unless
+  `--allow-host` names some; a plain header (`header`) needs `--allow-host`,
+  the DNS-rebinding guard that loopback gives `acm edit`.
 - Comments the editor writes are signed with the user's name (their address's
   local part), and the Author setting is locked to it. Provenance and the
   decision history record the full verified address for every write, which a
@@ -41,9 +42,9 @@ business while making attribution trustworthy where it matters.
 - A proxied instance is marked in the instance registry: local `acm` verbs never
   pick it implicitly or send it settings, and `acm edit`, `acm import` and the
   review commands refuse its document rather than write past it.
-- `--user-header` is safe only when ACM's port is reachable through the proxy
-  alone; `--iap-audience` verifies the signature, so a request that bypassed
-  IAP is refused even if the port is reachable.
+- `--auth header` is safe only when ACM's port is reachable through the proxy
+  alone; `cloudflare` and `iap` verify the signature, so a request that bypassed
+  the proxy is refused even if the port is reachable.
 - The file on the server is the source of truth while it is served: run one
   instance (one writer) with the file on persistent storage, and copy it back
   when the review ends.

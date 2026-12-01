@@ -12,52 +12,78 @@ import { strToU8, zipSync } from "fflate";
 
 const parse = (...argv: string[]) => parseInvocation(["serve", ...argv], isAgentVerb);
 
-describe("acm serve parsing", () => {
-  test("a document and an IAP audience", () => {
-    expect(parse("draft.md", "--iap-audience", "/projects/1/locations/r/services/acm")).toEqual({
-      kind: "serve",
-      file: "draft.md",
-      iapAudience: "/projects/1/locations/r/services/acm",
-    });
-  });
+const message = (result: ReturnType<typeof parse>) => (result as { message?: string }).message ?? "";
 
-  test("a document, a header, a port, a bind address and hosts", () => {
+describe("acm serve parsing", () => {
+  test("Cloudflare Access: a team, an AUD tag and named agents", () => {
     expect(
-      parse("draft.md", "--user-header", "X-Forwarded-Email", "--port", "9000", "--bind", "127.0.0.1", "--allow-host", "a.example"),
+      parse("draft.md", "--auth", "cloudflare", "--team", "luis", "--audience", "abc123", "--agent", "id1.access=claude", "--bind", "127.0.0.1"),
     ).toEqual({
       kind: "serve",
       file: "draft.md",
+      auth: "cloudflare",
+      team: "luis",
+      audience: "abc123",
+      agents: [["id1.access", "claude"]],
+      bind: "127.0.0.1",
+    });
+  });
+
+  test("Google Cloud IAP: an audience", () => {
+    expect(parse("draft.md", "--auth", "iap", "--audience", "/projects/1/locations/r/services/acm")).toEqual({
+      kind: "serve",
+      file: "draft.md",
+      auth: "iap",
+      audience: "/projects/1/locations/r/services/acm",
+    });
+  });
+
+  test("a plain header: a header, a port and hosts", () => {
+    expect(
+      parse("draft.md", "--auth", "header", "--user-header", "X-Forwarded-Email", "--port", "9000", "--allow-host", "a.example"),
+    ).toEqual({
+      kind: "serve",
+      file: "draft.md",
+      auth: "header",
       userHeader: "X-Forwarded-Email",
       port: 9000,
-      bind: "127.0.0.1",
       allowHosts: ["a.example"],
     });
   });
 
-  test("refuses to serve without a way to identify people", () => {
-    const result = parse("draft.md");
-    expect(result.kind).toBe("error");
-    expect((result as { message: string }).message).toContain("--iap-audience");
+  test("refuses to serve without a proxy", () => {
+    expect(message(parse("draft.md"))).toContain("--auth cloudflare");
   });
 
-  test("a plain header needs a named host", () => {
-    const result = parse("draft.md", "--user-header", "X-Forwarded-Email");
-    expect(result.kind).toBe("error");
-    expect((result as { message: string }).message).toContain("--allow-host");
+  test("each proxy asks for what it needs", () => {
+    expect(message(parse("d.md", "--auth", "cloudflare", "--audience", "abc"))).toContain("--team");
+    expect(message(parse("d.md", "--auth", "cloudflare", "--team", "t"))).toContain("--audience");
+    expect(message(parse("d.md", "--auth", "iap"))).toContain("--audience");
+    expect(message(parse("d.md", "--auth", "header", "--user-header", "X-E"))).toContain("--allow-host");
+    expect(message(parse("d.md", "--auth", "header", "--allow-host", "a.example"))).toContain("--user-header");
   });
 
-  test("refuses both identity sources, a missing document, two documents and unknown flags", () => {
-    const host = ["--allow-host", "a.example"];
-    expect(parse("d.md", "--user-header", "X-E", "--iap-audience", "a", ...host).kind).toBe("error");
-    expect(parse("--user-header", "X-E", ...host).kind).toBe("error");
-    expect(parse("a.md", "b.md", "--user-header", "X-E", ...host).kind).toBe("error");
-    expect(parse("a.md", "--user-header", "X-E", "--open", ...host).kind).toBe("error");
-    expect(parse("a.md", "--user-header").kind).toBe("error");
-    expect(parse("a.md", "--user-header", "X-E", "--port", "70000", ...host).kind).toBe("error");
+  test("refuses an option that belongs to another proxy, an unknown proxy and malformed values", () => {
+    expect(message(parse("d.md", "--auth", "iap", "--audience", "a", "--team", "t"))).toContain("does not apply");
+    expect(message(parse("d.md", "--auth", "iap", "--audience", "a", "--agent", "x=y"))).toContain("does not apply");
+    expect(message(parse("d.md", "--auth", "header", "--user-header", "X", "--allow-host", "h", "--audience", "a"))).toContain(
+      "does not apply",
+    );
+    expect(message(parse("d.md", "--auth", "cloudflare", "--team", "t", "--audience", "a", "--user-header", "X"))).toContain(
+      "does not apply",
+    );
+    expect(parse("d.md", "--auth", "okta").kind).toBe("error");
+    expect(parse("d.md", "--auth", "cloudflare", "--team", "t", "--audience", "a", "--agent", "noequals").kind).toBe("error");
+    expect(parse("d.md", "--auth", "iap", "--audience", "a", "--port", "70000").kind).toBe("error");
+    expect(parse("a.md", "b.md", "--auth", "iap", "--audience", "a").kind).toBe("error");
+    expect(parse("--auth", "iap", "--audience", "a").kind).toBe("error");
+    // An omitted value never swallows the next option.
+    expect(message(parse("d.md", "--auth", "iap", "--audience", "--help"))).toContain("--audience requires");
+    expect(message(parse("d.md", "--auth", "cloudflare", "--team", "--audience", "a"))).toContain("--team requires");
   });
 
   test("is listed in the help", () => {
-    expect(HELP_TEXT).toContain("acm serve <file.md>");
+    expect(HELP_TEXT).toContain("acm serve <file.md> --auth cloudflare|iap|header");
     expect(parse("--help")).toEqual({ kind: "help" });
   });
 });
@@ -70,25 +96,31 @@ describe("acm serve options", () => {
     expect(servePort(undefined, "eighty")).toEqual({ error: expect.stringContaining("$PORT") });
   });
 
-  test("binds every interface by default and keeps named hosts", () => {
-    const options = resolveServeOptions(
-      { kind: "serve", file: "d.md", userHeader: "X-Forwarded-Email", allowHosts: ["Review.Example.org."] },
+  test("a plain header keeps its named hosts; a signed identity accepts any forwarded Host", () => {
+    const header = resolveServeOptions(
+      { kind: "serve", file: "d.md", auth: "header", userHeader: "X-Forwarded-Email", allowHosts: ["Review.Example.org."] },
       { PORT: "8081" },
     );
-    expect(options).toMatchObject({
-      port: 8081,
-      hostname: "0.0.0.0",
-      allowedHosts: ["review.example.org"],
-      acceptAnyHost: false,
-    });
+    expect(header).toMatchObject({ port: 8081, hostname: "0.0.0.0", allowedHosts: ["review.example.org"], acceptAnyHost: false });
     expect(
-      resolveServeOptions({ kind: "serve", file: "d.md", iapAudience: "/projects/1/locations/r/services/s" }, {}),
+      resolveServeOptions({ kind: "serve", file: "d.md", auth: "iap", audience: "/projects/1/locations/r/services/s" }, {}),
     ).toMatchObject({ acceptAnyHost: true });
-    expect("error" in options).toBe(false);
+    expect(
+      resolveServeOptions({ kind: "serve", file: "d.md", auth: "cloudflare", team: "luis", audience: "abc" }, {}),
+    ).toMatchObject({ acceptAnyHost: true, identityLine: expect.stringContaining("luis.cloudflareaccess.com") });
+  });
+
+  test("refuses a Cloudflare team that is not a host label", () => {
+    expect(
+      resolveServeOptions({ kind: "serve", file: "d.md", auth: "cloudflare", team: "evil.example/x", audience: "abc" }, {}),
+    ).toEqual({ error: expect.stringContaining("--team") });
   });
 
   test("the header mode reads the named header", async () => {
-    const options = resolveServeOptions({ kind: "serve", file: "d.md", userHeader: "X-Forwarded-Email" }, {});
+    const options = resolveServeOptions(
+      { kind: "serve", file: "d.md", auth: "header", userHeader: "X-Forwarded-Email", allowHosts: ["a.example"] },
+      {},
+    );
     if ("error" in options) throw new Error(options.error);
     const req = new Request("http://x/", { headers: { "x-forwarded-email": "ada@example.org" } });
     expect(await options.proxyIdentity(req)).toEqual({ email: "ada@example.org", author: "ada" });
