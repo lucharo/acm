@@ -3,6 +3,8 @@
 // key, the expected audience and issuer, and the clock.
 import { describe, expect, test } from "bun:test";
 import {
+  CLOUDFLARE_ASSERTION_HEADER,
+  cloudflareAccessIdentity,
   headerIdentity,
   IAP_ASSERTION_HEADER,
   IAP_ISSUER,
@@ -208,5 +210,96 @@ describe("userSettingsFile", () => {
     expect(ada).toBe(userSettingsFile({ email: "ada@example.org", author: "ada" }));
     expect(ada).not.toBe(userSettingsFile({ email: "bob@example.org", author: "bob" }));
     expect(ada).toMatch(/^settings\.user-[0-9a-f]+\.json$/);
+  });
+});
+
+describe("cloudflareAccessIdentity", () => {
+  const TEAM_ORIGIN = "https://luis.cloudflareaccess.com";
+  const AUD = "32eafc7626e974616deaf0dc3ce63d7bcbed58a2731e84d06bc3cdf1b53c4228";
+
+  async function rsaPair(kid: string) {
+    const pair = await crypto.subtle.generateKey(
+      { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+      true,
+      ["sign", "verify"],
+    );
+    const jwk = (await crypto.subtle.exportKey("jwk", pair.publicKey)) as JsonWebKey;
+    return { privateKey: pair.privateKey, jwk: { kid, kty: "RSA", alg: "RS256", use: "sig", n: jwk.n, e: jwk.e } };
+  }
+
+  async function rsSign(privateKey: CryptoKey, claims: Record<string, unknown>, kid = "cf1"): Promise<string> {
+    const input = `${b64url(JSON.stringify({ alg: "RS256", kid, typ: "JWT" }))}.${b64url(JSON.stringify(claims))}`;
+    const signature = new Uint8Array(
+      await crypto.subtle.sign({ name: "RSASSA-PKCS1-v1_5" }, privateKey, new TextEncoder().encode(input)),
+    );
+    return `${input}.${b64url(signature)}`;
+  }
+
+  const base = { aud: [AUD], iss: TEAM_ORIGIN, iat: NOW - 10, nbf: NOW - 10, exp: NOW + 600, type: "app" };
+  const cfRequest = (token: string) =>
+    new Request("http://review.example.org/api/doc", { headers: { [CLOUDFLARE_ASSERTION_HEADER]: token } });
+
+  async function setup() {
+    const signer = await rsaPair("cf1");
+    const identity = cloudflareAccessIdentity({
+      team: "luis",
+      audience: AUD,
+      agents: new Map([["88bf3b6d86161464f6509f7219099e57.access", "claude"]]),
+      now: () => NOW,
+      fetchKeys: async () => ({ keys: [signer.jwk] }),
+    });
+    return { signer, identity };
+  }
+
+  test("a person signed in through Access is their email", async () => {
+    const { signer, identity } = await setup();
+    expect(await identity(cfRequest(await rsSign(signer.privateKey, { ...base, email: "ada@gmail.com" })))).toEqual({
+      email: "ada@gmail.com",
+      author: "ada",
+    });
+  });
+
+  test("an agent's service token takes its given name; provenance keeps the Client ID", async () => {
+    const { signer, identity } = await setup();
+    const token = await rsSign(signer.privateKey, {
+      ...base,
+      common_name: "88bf3b6d86161464f6509f7219099e57.access",
+      service_token_id: "88bf3b6d86161464f6509f7219099e57.access",
+      service_token_status: true,
+    });
+    expect(await identity(cfRequest(token))).toEqual({
+      email: "service-token:88bf3b6d86161464f6509f7219099e57.access",
+      author: "claude",
+    });
+  });
+
+  test("an unnamed service token is signed agent- and the start of its ID", async () => {
+    const { signer, identity } = await setup();
+    const token = await rsSign(signer.privateKey, { ...base, service_token_id: "0123456789abcdef.access" });
+    expect(await identity(cfRequest(token))).toEqual({ email: "service-token:0123456789abcdef.access", author: "agent-01234567" });
+  });
+
+  test("refuses another team, another app, a token not yet valid, and IAP's header", async () => {
+    const { signer, identity } = await setup();
+    for (const claims of [
+      { ...base, email: "ada@gmail.com", iss: "https://evil.cloudflareaccess.com" },
+      { ...base, email: "ada@gmail.com", aud: ["another-app"] },
+      { ...base, email: "ada@gmail.com", nbf: NOW + 600 },
+      { ...base, email: "ada@gmail.com", exp: NOW - 600 },
+    ]) {
+      expect(await identity(cfRequest(await rsSign(signer.privateKey, claims)))).toBeNull();
+    }
+    const token = await rsSign(signer.privateKey, { ...base, email: "ada@gmail.com" });
+    expect(await identity(new Request("http://x/", { headers: { [IAP_ASSERTION_HEADER]: token } }))).toBeNull();
+  });
+
+  test("refuses an ES256 token even under a known key id (no algorithm switching)", async () => {
+    const { identity } = await setup();
+    const ec = await keyPair("cf1");
+    expect(await identity(cfRequest(await sign(ec.privateKey, { ...base, email: "ada@gmail.com" }, { alg: "ES256", kid: "cf1" })))).toBeNull();
+  });
+
+  test("refuses a team name that is not a host label", () => {
+    expect(() => cloudflareAccessIdentity({ team: "evil.example/x", audience: AUD })).toThrow("team");
   });
 });

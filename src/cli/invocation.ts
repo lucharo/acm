@@ -21,10 +21,16 @@ export interface ServeInvocation {
   port?: number;
   /** Address to bind (default 0.0.0.0). */
   bind?: string;
-  /** Trust this header for the signed-in user's address. */
+  /** Which proxy signs people in. */
+  auth: "cloudflare" | "iap" | "header";
+  /** cloudflare: the <team> of <team>.cloudflareaccess.com. */
+  team?: string;
+  /** cloudflare: the Access application's AUD tag; iap: /projects/<n>/locations/<r>/services/<s>. */
+  audience?: string;
+  /** header: the header holding the signed-in user's address. */
   userHeader?: string;
-  /** Verify Google Cloud IAP's signed assertion for this audience. */
-  iapAudience?: string;
+  /** cloudflare: a name for each agent's service token, Client ID → name. */
+  agents?: [string, string][];
   allowHosts?: string[];
   assetRoot?: string;
 }
@@ -60,10 +66,11 @@ Usage:
   acm edit                    Open the New / Open / Recent Documents launcher
   acm edit <file.md>          Open the file, creating it if missing
   acm skill                   Open your acm-user-preferences skill
-  acm serve <file.md> --iap-audience <aud> | --user-header <name>
-                              Serve one document behind an identity-aware proxy
-                              (e.g. Google Cloud IAP) that signs people in; each
-                              comment is signed with the proxy's verified user
+  acm serve <file.md> --auth cloudflare|iap|header ...
+                              Serve one document to the people (and agents) a
+                              sign-in proxy lets in, such as Cloudflare Access in
+                              front of a tunnel from your laptop; each comment is
+                              signed with the proxy's verified user
   acm edit <file.md> --notify Also print one stdout line each time the person hands
                               the agent work (a comment, Ask agent to edit, Send to
                               agent); attaches to an editor already open on the file
@@ -102,14 +109,19 @@ Edit options:
   --no-open          Don't auto-open the browser (also ACM_NO_OPEN=1; a set $BROWSER is the opener)
 
 Serve options (acm serve; see the docs: Serving behind a proxy):
-  --iap-audience <aud> Verify Google Cloud IAP's signed header for this audience
-                     (/projects/<number>/locations/<region>/services/<name>)
-  --user-header <name> Trust this header for the user's address (e.g. X-Forwarded-Email);
-                     only when ACM's port is reachable through the proxy alone
+  --auth cloudflare --team <team> --audience <aud-tag>
+                     Cloudflare Access (any sign-in it offers: Google, GitHub, email
+                     code); checks its signed header. --agent <client-id>=<name>
+                     names an agent's service token (repeatable)
+  --auth iap --audience </projects/<n>/locations/<region>/services/<name>>
+                     Google Cloud IAP; checks its signed header
+  --auth header --user-header <name> --allow-host <host>
+                     Trust a header the proxy sets (oauth2-proxy and the like); only
+                     when ACM's port is reachable through the proxy alone
   --port <n>         Port to listen on (default: $PORT, else 8080)
-  --bind <address>   Address to listen on (default 0.0.0.0)
-  --allow-host <name> Accept only these Host names (required with --user-header;
-                     with --iap-audience, default: any the proxy forwards)
+  --bind <address>   Address to listen on (default 0.0.0.0; 127.0.0.1 beside a tunnel)
+  --allow-host <name> Accept only these Host names (required with header;
+                     otherwise default: any the proxy forwards)
   -h, --help         Show this help
   -v, --version      Print the installed version`;
 
@@ -234,61 +246,73 @@ export function parseInvocation(
 
 function parseServe(argv: string[]): ServeInvocation | { kind: "help" } | { kind: "error"; message: string } {
   const serve: Partial<ServeInvocation> & { kind: "serve" } = { kind: "serve" };
-  const valueOf = (index: number, what: string): string | { error: string } => {
-    const raw = argv[index + 1];
-    return raw === undefined || raw.startsWith("-") ? { error: `acm serve: ${argv[index]} requires ${what}` } : raw;
+  const fail = (message: string) => ({ kind: "error" as const, message: `acm serve: ${message}` });
+  const takes: Record<string, string> = {
+    "--auth": "cloudflare, iap or header",
+    "--team": "a Cloudflare team name",
+    "--audience": "an audience",
+    "--user-header": "a header name",
+    "--agent": "<client-id>=<name>",
+    "--port": "an integer from 0 to 65535",
+    "--bind": "an address",
+    "--allow-host": "a host name",
+    "--asset-root": "a folder",
   };
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
     if (flag === "-h" || flag === "--help") return { kind: "help" };
-    const takes: Record<string, string> = {
-      "--port": "an integer from 0 to 65535",
-      "--bind": "an address",
-      "--user-header": "a header name",
-      "--iap-audience": "an audience",
-      "--allow-host": "a host name",
-      "--asset-root": "a folder",
-    };
     if (flag in takes) {
-      const raw = valueOf(index, takes[flag]);
-      if (typeof raw !== "string") return { kind: "error", message: raw.error };
+      const raw = argv[index + 1];
+      if (raw === undefined || (raw.startsWith("-") && flag !== "--audience")) return fail(`${flag} requires ${takes[flag]}`);
       index += 1;
-      if (flag === "--port") {
+      if (flag === "--auth") {
+        if (raw !== "cloudflare" && raw !== "iap" && raw !== "header") return fail(`--auth requires ${takes[flag]}`);
+        serve.auth = raw;
+      } else if (flag === "--port") {
         const port = Number(raw);
-        if (!Number.isInteger(port) || port < 0 || port > 65_535) {
-          return { kind: "error", message: `acm serve: --port requires ${takes[flag]}` };
-        }
+        if (!Number.isInteger(port) || port < 0 || port > 65_535) return fail(`--port requires ${takes[flag]}`);
         serve.port = port;
-      } else if (flag === "--bind") serve.bind = raw;
+      } else if (flag === "--agent") {
+        const at = raw.indexOf("=");
+        if (at <= 0 || at === raw.length - 1) return fail(`--agent requires ${takes[flag]}`);
+        serve.agents = [...(serve.agents ?? []), [raw.slice(0, at), raw.slice(at + 1)]];
+      } else if (flag === "--team") serve.team = raw;
+      else if (flag === "--audience") serve.audience = raw;
       else if (flag === "--user-header") serve.userHeader = raw;
-      else if (flag === "--iap-audience") serve.iapAudience = raw;
+      else if (flag === "--bind") serve.bind = raw;
       else if (flag === "--allow-host") serve.allowHosts = [...(serve.allowHosts ?? []), raw];
       else serve.assetRoot = raw;
       continue;
     }
-    if (flag.startsWith("-")) return { kind: "error", message: `acm serve: unknown option ${flag}` };
-    if (serve.file !== undefined) return { kind: "error", message: "acm serve: pass one Markdown document" };
+    if (flag.startsWith("-")) return fail(`unknown option ${flag}`);
+    if (serve.file !== undefined) return fail("pass one Markdown document");
     serve.file = flag;
   }
-  if (serve.file === undefined) return { kind: "error", message: "acm serve: name the document: acm serve <file.md>" };
-  if (!serve.userHeader && !serve.iapAudience) {
-    return {
-      kind: "error",
-      message:
-        "acm serve: say how the proxy identifies people: --iap-audience <aud> (Google Cloud IAP) or --user-header <name>.\n" +
+  if (serve.file === undefined) return fail("name the document: acm serve <file.md>");
+  if (!serve.auth) {
+    return fail(
+      "say which proxy signs people in: --auth cloudflare, --auth iap or --auth header.\n" +
         "ACM has no login of its own, so it refuses to serve without one.",
-    };
+    );
   }
-  if (serve.userHeader && !serve.allowHosts?.length) {
-    return {
-      kind: "error",
-      message:
-        "acm serve: --user-header needs --allow-host <the name people open>: a plain header is trusted only\n" +
-        "for that host, so a page that rebinds its own name to this server cannot send the header itself.",
-    };
+  const misplaced = (name: string, ok: boolean) => (!ok ? fail(`${name} does not apply to --auth ${serve.auth}`) : null);
+  const wrong =
+    misplaced("--team", serve.team === undefined || serve.auth === "cloudflare") ??
+    misplaced("--agent", serve.agents === undefined || serve.auth === "cloudflare") ??
+    misplaced("--audience", serve.audience === undefined || serve.auth !== "header") ??
+    misplaced("--user-header", serve.userHeader === undefined || serve.auth === "header");
+  if (wrong) return wrong;
+  if (serve.auth === "cloudflare" && (!serve.team || !serve.audience)) {
+    return fail("--auth cloudflare needs --team <team> (from <team>.cloudflareaccess.com) and --audience <the app's AUD tag>");
   }
-  if (serve.userHeader && serve.iapAudience) {
-    return { kind: "error", message: "acm serve: use --iap-audience or --user-header, not both" };
+  if (serve.auth === "iap" && !serve.audience) {
+    return fail("--auth iap needs --audience /projects/<number>/locations/<region>/services/<name>");
+  }
+  if (serve.auth === "header" && (!serve.userHeader || !serve.allowHosts?.length)) {
+    return fail(
+      "--auth header needs --user-header <name> and --allow-host <the name people open>: a plain header is\n" +
+        "trusted only for that host, so a page that rebinds its own name to this server cannot send it.",
+    );
   }
   return serve as ServeInvocation;
 }
