@@ -47,18 +47,26 @@ The document never leaves your machine. A Cloudflare tunnel carries the traffic 
 
 1. **Sign-in.** In the Cloudflare dashboard, under **Zero Trust → Integrations → Identity providers**, add Google (or the one-time PIN, which emails a code). Your team name is the `<team>` of your team domain, `<team>.cloudflareaccess.com`.
 2. **Who may enter.** Under **Zero Trust → Access controls → Applications**, create a **Self-hosted and private** application with the public hostname `review.example.com` and a policy that allows the people you name (`you@gmail.com`, `reviewer@example.org`). For agents, create a token under **Access controls → Service credentials → Service Tokens** and add a second policy with the action **Service Auth** that includes it. Copy its **Application Audience (AUD) Tag** from **Edit → Additional settings**.
-3. **Serve and tunnel.**
+3. **The tunnel, once.**
+
+    ```sh
+    cloudflared tunnel login
+    cloudflared tunnel create acm-review
+    cloudflared tunnel route dns acm-review review.example.com
+    ```
+
+4. **Serve.** Both commands keep running, so start each in its own terminal:
 
     ```sh
     acm serve draft.md --auth cloudflare --team myteam --audience <aud-tag> --bind 127.0.0.1 \
       --agent <client-id>=claude
-    cloudflared tunnel login
-    cloudflared tunnel create acm-review
-    cloudflared tunnel route dns acm-review review.example.com
+    ```
+
+    ```sh
     cloudflared tunnel run --url http://127.0.0.1:8080 acm-review
     ```
 
-4. Send people `https://review.example.com`. They sign in and comment; you see each comment arrive in the file.
+5. Send people `https://review.example.com`. They sign in and comment; you see each comment arrive in the file.
 
 A quick tunnel (`cloudflared tunnel --url …`, a `trycloudflare.com` address) has no Access in front of it, so `acm serve` would refuse every request: use a named tunnel as above.
 

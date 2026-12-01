@@ -273,6 +273,17 @@ describe("cloudflareAccessIdentity", () => {
     });
   });
 
+  test("a service token that carries only common_name is named the same way", async () => {
+    const { signer, identity } = await setup();
+    const named = await rsSign(signer.privateKey, { ...base, common_name: "88bf3b6d86161464f6509f7219099e57.access" });
+    expect(await identity(cfRequest(named))).toEqual({
+      email: "service-token:88bf3b6d86161464f6509f7219099e57.access",
+      author: "claude",
+    });
+    const unnamed = await rsSign(signer.privateKey, { ...base, common_name: "fedcba9876543210.access" });
+    expect(await identity(cfRequest(unnamed))).toEqual({ email: "service-token:fedcba9876543210.access", author: "agent-fedcba98" });
+  });
+
   test("an unnamed service token is signed agent- and the start of its ID", async () => {
     const { signer, identity } = await setup();
     const token = await rsSign(signer.privateKey, { ...base, service_token_id: "0123456789abcdef.access" });
