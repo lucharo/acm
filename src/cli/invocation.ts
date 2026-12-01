@@ -263,7 +263,7 @@ function parseServe(argv: string[]): ServeInvocation | { kind: "help" } | { kind
     if (flag === "-h" || flag === "--help") return { kind: "help" };
     if (flag in takes) {
       const raw = argv[index + 1];
-      if (raw === undefined || (raw.startsWith("-") && flag !== "--audience")) return fail(`${flag} requires ${takes[flag]}`);
+      if (raw === undefined || raw.startsWith("-")) return fail(`${flag} requires ${takes[flag]}`);
       index += 1;
       if (flag === "--auth") {
         if (raw !== "cloudflare" && raw !== "iap" && raw !== "header") return fail(`--auth requires ${takes[flag]}`);

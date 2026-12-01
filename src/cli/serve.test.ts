@@ -77,6 +77,9 @@ describe("acm serve parsing", () => {
     expect(parse("d.md", "--auth", "iap", "--audience", "a", "--port", "70000").kind).toBe("error");
     expect(parse("a.md", "b.md", "--auth", "iap", "--audience", "a").kind).toBe("error");
     expect(parse("--auth", "iap", "--audience", "a").kind).toBe("error");
+    // An omitted value never swallows the next option.
+    expect(message(parse("d.md", "--auth", "iap", "--audience", "--help"))).toContain("--audience requires");
+    expect(message(parse("d.md", "--auth", "cloudflare", "--team", "--audience", "a"))).toContain("--team requires");
   });
 
   test("is listed in the help", () => {
