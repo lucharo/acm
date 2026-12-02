@@ -58,5 +58,6 @@ if (import.meta.main) {
     parseSums(readFileSync(sumsPath, "utf8")),
   );
   writeFileSync(formulaPath, updated);
-  console.log(`${formulaPath} now points at ${version}`);
+  const named = updated.match(/releases\/download\/(v[^/]+)\//)?.[1];
+  console.log(`${formulaPath} points at ${named}${named === `v${version.replace(/^v/, "")}` ? "" : ` (kept: ${version} is older)`}`);
 }
