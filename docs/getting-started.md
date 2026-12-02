@@ -56,7 +56,7 @@ brew tap lucharo/acm https://github.com/lucharo/acm.git
 brew install lucharo/acm/acm
 ```
 
-This installs only the `acm` binary, into Homebrew's `bin`. Add the `acm-review` skill with `npx skills add lucharo/acm --skill acm-review`, or run the installer above once. `brew upgrade` then keeps `acm` current: each release updates the formula.
+This installs only the `acm` binary, into Homebrew's `bin`. Add the `acm-review` skill with `npx skills add lucharo/acm --skill acm-review`; skip the installer above, which would put a second `acm` in `~/.local/bin` that can shadow Homebrew's. `brew upgrade` then keeps `acm` current: each release updates the formula.
 
 ### From source
 

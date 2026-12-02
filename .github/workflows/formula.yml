@@ -8,6 +8,13 @@ on:
     paths: [Formula/**, .github/workflows/formula.yml]
   pull_request:
     paths: [Formula/**, .github/workflows/formula.yml]
+  # The release workflow calls it on the formula commit it pushed (see release.yml).
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit whose Formula/acm.rb to check
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -23,6 +30,8 @@ jobs:
         runner: [macos-15, macos-15-intel, ubuntu-24.04]
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: Homebrew/actions/setup-homebrew@main
       - name: Put the formula in a local tap
         run: |
