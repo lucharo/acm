@@ -60,7 +60,7 @@ test("updateFormula refuses a formula missing an asset's url and sha256 pair", (
 });
 
 test("the fixture formula names v0.0.1 for every asset", () => {
-  expect(FORMULA.match(/download\/v[^/]+\//g)).toEqual(Array(3).fill("download/v0.0.1/"));
+  expect([...(FORMULA.match(/download\/v[^/]+\//g) ?? [])]).toEqual(Array(3).fill("download/v0.0.1/"));
 });
 
 test("updateFormula never moves the formula back to an older release", () => {
