@@ -56,7 +56,7 @@ brew tap lucharo/acm https://github.com/lucharo/acm.git
 brew install lucharo/acm/acm
 ```
 
-This installs only the `acm` binary, into Homebrew's `bin`. Add the `acm-review` skill with `npx skills add lucharo/acm --skill acm-review`; skip the installer above, which would put a second `acm` in `~/.local/bin` that can shadow Homebrew's. `brew upgrade` then keeps `acm` current: each release updates the formula.
+This installs only the `acm` binary, into Homebrew's `bin`. Add the `acm-review` skill for every project with `npx skills add lucharo/acm --skill acm-review --global`; skip the installer above, which would put a second `acm` in `~/.local/bin` that can shadow Homebrew's. `brew upgrade` then keeps `acm` current: each release updates the formula.
 
 ### From source
 
@@ -133,7 +133,7 @@ It replaces the installed binary and the skill in place. An editor that is alrea
 
 When the skill has changed, the previous copy moves to a timestamped folder under `~/.agents/skill-backups/`, so any edits you made by hand are kept.
 
-With Homebrew, run `brew upgrade lucharo/acm/acm` instead. From a clone, run `git pull` and `bun run setup`. If you edited the installed skill, setup stops before changing anything; `bun run setup --force` backs it up the same way, then replaces it.
+With Homebrew, run `brew upgrade lucharo/acm/acm` for the binary and the same `npx skills add lucharo/acm --skill acm-review --global` for the skill, since the formula does not carry it. From a clone, run `git pull` and `bun run setup`. If you edited the installed skill, setup stops before changing anything; `bun run setup --force` backs it up the same way, then replaces it.
 
 ## Import a Google Doc
 
