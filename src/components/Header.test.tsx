@@ -39,6 +39,13 @@ function renderHeader(extra: Partial<Parameters<typeof Header>[0]> = {}): string
 }
 
 describe("header information architecture", () => {
+  test("an open document's header names the file and the product in full", () => {
+    const html = renderHeader({ documentPath: "/home/me/specs/plan.md" });
+    // The file name, then the product's full name on the line under it.
+    expect(html).toMatch(/>plan\.md<\/span><span[^>]*>ACM · Agent CriticMarkup<\/span>/);
+    expect(html).not.toContain("reviewing with agents");
+  });
+
   test("keeps document controls left and review controls right", () => {
     const html = renderHeader();
     const toc = html.indexOf('aria-label="Table of contents"');
