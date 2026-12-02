@@ -69,3 +69,60 @@ jobs:
           flags=()
           if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$TAG" --verify-tag --generate-notes "${flags[@]}" release/*
+
+  formula:
+    name: Update the Homebrew formula
+    needs: publish
+    # A prerelease must never become the version `brew install` picks.
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - name: Point Formula/acm.rb at the release and commit it to main
+        id: commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # Read the checksums back from the published release, not the build artifacts.
+          gh release download "$TAG" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Another commit can reach main between checkout and push: rebuild the formula on the
+          # new main and try again, never force-pushing over it.
+          for attempt in 1 2 3 4 5; do
+            git fetch origin main
+            git reset --hard origin/main
+            bun run scripts/update-formula.ts "$TAG" "$RUNNER_TEMP/SHA256SUMS"
+            ruby -c Formula/acm.rb
+            if git diff --quiet -- Formula/acm.rb; then
+              echo "Formula/acm.rb already points at $TAG or a newer release"
+              break
+            fi
+            git add Formula/acm.rb
+            git commit -m "chore: point the Homebrew formula at $TAG"
+            if git push origin HEAD:main; then break; fi
+            if [ "$attempt" = 5 ]; then echo "main kept moving; push failed 5 times" >&2; exit 1; fi
+            sleep $((attempt * 5))
+          done
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  # A push made with the workflow token starts no workflow, so the Formula checks would never
+  # see the release's formula: run them here, on the commit just pushed.
+  formula-check:
+    name: Check the released formula
+    needs: formula
+    uses: ./.github/workflows/formula.yml
+    with:
+      ref: ${{ needs.formula.outputs.sha }}

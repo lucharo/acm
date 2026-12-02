@@ -1,0 +1,43 @@
+name: Formula
+
+# Installs, tests and audits Formula/acm.rb with a real Homebrew whenever the
+# formula or this workflow changes, on each platform the formula ships.
+on:
+  push:
+    branches: [main]
+    paths: [Formula/**, .github/workflows/formula.yml]
+  pull_request:
+    paths: [Formula/**, .github/workflows/formula.yml]
+  # The release workflow calls it on the formula commit it pushed (see release.yml).
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit whose Formula/acm.rb to check
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  brew:
+    name: brew install, test and audit (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: Homebrew/actions/setup-homebrew@main
+      - name: Put the formula in a local tap
+        run: |
+          brew tap-new --no-git local/acm
+          cp Formula/acm.rb "$(brew --repository local/acm)/Formula/acm.rb"
+      - run: brew install --formula local/acm/acm
+      - run: brew test local/acm/acm
+      - run: brew audit --strict --online --formula local/acm/acm
+      - run: acm --version
