@@ -107,7 +107,7 @@ jobs:
             bun run scripts/update-formula.ts "$TAG" "$RUNNER_TEMP/SHA256SUMS"
             ruby -c Formula/acm.rb
             if git diff --quiet -- Formula/acm.rb; then
-              echo "Formula/acm.rb already points at $TAG"
+              echo "Formula/acm.rb already points at $TAG or a newer release"
               break
             fi
             git add Formula/acm.rb

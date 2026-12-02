@@ -20,9 +20,18 @@ export function parseSums(text: string): Map<string, string> {
   return sums;
 }
 
+export function compareVersions(a: string, b: string): number {
+  const [x, y] = [a, b].map((v) => v.split(".").map(Number));
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i];
+  return 0;
+}
+
 export function updateFormula(formula: string, version: string, sums: Map<string, string>): string {
   const bare = version.replace(/^v/, "");
   if (!/^\d+\.\d+\.\d+$/.test(bare)) throw new Error(`not a release version: ${version}`);
+  // A late or rerun job for an older release must not move Homebrew backwards.
+  const current = formula.match(/releases\/download\/v(\d+\.\d+\.\d+)\//)?.[1];
+  if (current && compareVersions(bare, current) < 0) return formula;
   let out = formula;
   for (const asset of FORMULA_ASSETS) {
     const sha = sums.get(asset);

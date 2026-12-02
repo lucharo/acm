@@ -53,3 +53,14 @@ test("updateFormula refuses a formula missing an asset's url and sha256 pair", (
     "the formula has no url and sha256 pair for acm-linux-x64",
   );
 });
+
+test("updateFormula never moves the formula back to an older release", () => {
+  const newer = updateFormula(FORMULA, "v0.3.1", parseSums(SUMS));
+  const sums = parseSums(SUMS.replace(A, "e".repeat(64)));
+
+  expect(updateFormula(newer, "v0.3.0", sums)).toBe(newer);
+  expect(updateFormula(newer, "v0.2.9", sums)).toBe(newer);
+  // The same release again rewrites its checksums (a rerun), and a newer one moves on.
+  expect(pairs(updateFormula(newer, "v0.3.1", sums))[0]).toEndWith("e".repeat(64));
+  expect(pairs(updateFormula(newer, "v0.10.0", sums))[0]).toContain("/v0.10.0/");
+});
