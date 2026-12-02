@@ -22,6 +22,7 @@ nav = [
   { "Reviewing" = "reviewing.md" },
   { "Agents" = "agents.md" },
   { "CLI reference" = "cli.md" },
+  { "Serving behind a proxy" = "serving.md" },
   { "CriticMarkup syntax" = "syntax.md" },
   { "Troubleshooting" = "troubleshooting.md" },
   { "Maintainers" = "maintainers.md" },

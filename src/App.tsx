@@ -125,12 +125,13 @@ function dispatchableDiff(before: string, after: string): { from: number; to: nu
   return { from: p, to: before.length - s, insert: after.slice(p, after.length - s) };
 }
 
-export default function App() {
-  const [session, setSession] = useState<AcmSession | null>(null);
+export default function App({ initialSession }: { initialSession?: AcmSession } = {}) {
+  const [session, setSession] = useState<AcmSession | null>(initialSession ?? null);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const viewSettings = useViewSettings();
 
   useEffect(() => {
+    if (initialSession) return; // main.tsx already read it (and settled the browser cache)
     let active = true;
     void fetchAcmSession().then(
       (next) => {
@@ -143,11 +144,22 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialSession]);
 
   if (sessionError) return <SessionError message={sessionError} />;
   if (!session) return <LoadingSession />;
   if (session.mode === "launcher") return <Launcher session={session} />;
+  if (session.identity) {
+    // `acm serve` (ADR-0007): the proxy's verified user signs every comment.
+    const author = session.identity.author;
+    return (
+      <DocumentApp
+        {...viewSettings}
+        settings={{ ...viewSettings.settings, author }}
+        authorLockedTo={session.identity.email}
+      />
+    );
+  }
   return <DocumentApp {...viewSettings} />;
 }
 
@@ -156,7 +168,11 @@ function DocumentApp({
   onChangeSettings,
   settingsSaveError,
   retrySettings,
-}: ReturnType<typeof useViewSettings>) {
+  authorLockedTo,
+}: ReturnType<typeof useViewSettings> & {
+  /** Behind an identity-aware proxy: the verified address the Author is locked to. */
+  authorLockedTo?: string;
+}) {
   // Remote updates (WS push / reconnect resync / 409) are forwarded into the
   // Workspace once it has registered its handler. An update can arrive in the gap
   // between the initial GET (which mounts Workspace) and Workspace's effect — if
@@ -193,6 +209,7 @@ function DocumentApp({
       pendingRemote={pendingRemote}
       settings={settings}
       onChangeSettings={onChangeSettings}
+      authorLockedTo={authorLockedTo}
       settingsSaveError={settingsSaveError}
       onRetrySettings={retrySettings}
     />
@@ -207,7 +224,7 @@ function LoadingSession() {
   );
 }
 
-function SessionError({ message }: { message: string }) {
+export function SessionError({ message }: { message: string }) {
   return (
     <main className="flex h-full items-center justify-center bg-[var(--desk)] p-6 text-[var(--ink)]">
       <div className="max-w-md rounded-xl border border-[var(--line)] bg-[var(--panel)] p-5 shadow-sm">
@@ -243,6 +260,8 @@ interface WorkspaceProps {
   pendingRemote: React.MutableRefObject<{ content: string; version: number } | null>;
   settings: ViewSettings;
   onChangeSettings: (patch: Partial<ViewSettings>) => void;
+  /** Behind an identity-aware proxy: the verified address the Author is locked to. */
+  authorLockedTo?: string;
   settingsSaveError: boolean;
   onRetrySettings: () => void;
 }
@@ -262,6 +281,7 @@ function Workspace({
   pendingRemote,
   settings,
   onChangeSettings,
+  authorLockedTo,
   settingsSaveError,
   onRetrySettings,
 }: WorkspaceProps) {
@@ -515,6 +535,7 @@ function Workspace({
   );
 
   // The comment composer (state + post/suggest-edit actions) — see hooks/useComposer.
+  const reportComposerError = useCallback((message: string) => pushToast(message, "error"), [pushToast]);
   const {
     composing,
     draft,
@@ -530,6 +551,7 @@ function Workspace({
     settings.author,
     setSeen,
     editor.setComposerAnchor,
+    reportComposerError,
   );
 
   useEffect(() => {
@@ -1588,6 +1610,7 @@ function Workspace({
         onToggleCommentRail={toggleCommentRail}
         settings={settings}
         onChangeSettings={onChangeSettings}
+        authorLockedTo={authorLockedTo}
         settingsSaveError={settingsSaveError}
         onRetrySettings={onRetrySettings}
         settingsOpen={settingsOpen}

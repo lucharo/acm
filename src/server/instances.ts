@@ -16,6 +16,11 @@ export interface InstanceEntry {
   /** Opened by the editor for itself (review preferences), not by the user for a
    *  document: never the implicit target of an `acm` verb. `--doc` still finds it. */
   auxiliary?: boolean;
+  /** `acm serve` behind an identity-aware proxy (ADR-0007): it answers only
+   *  proxy-verified requests, so local verbs never pick it implicitly or send it
+   *  settings. A write to its document still routes to it (and is refused), never
+   *  past it to the file. */
+  proxied?: boolean;
 }
 
 const FILE = "instances.json";
@@ -30,7 +35,12 @@ function isAlive(pid: number): boolean {
 }
 
 /** Record this process as the ACM serving `doc` on `port` (prunes dead entries). */
-export async function registerInstance(port: number, doc: string, auxiliary = false): Promise<void> {
+export async function registerInstance(
+  port: number,
+  doc: string,
+  auxiliary = false,
+  proxied = false,
+): Promise<void> {
   await updateConfig<Record<string, InstanceEntry>>(FILE, {}, (current) => {
     const all = { ...current };
     for (const [key, e] of Object.entries(all)) {
@@ -42,6 +52,7 @@ export async function registerInstance(port: number, doc: string, auxiliary = fa
       pid: process.pid,
       startedAt: new Date().toISOString(),
       ...(auxiliary ? { auxiliary } : {}),
+      ...(proxied ? { proxied } : {}),
     };
     return all;
   });

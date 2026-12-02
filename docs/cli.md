@@ -80,6 +80,10 @@ The old spelling `acm notes.md` is refused with a hint to use `acm edit notes.md
 
 Opens your `acm-user-preferences` skill in the editor. The skill is yours and ACM doesn't maintain it: your agent creates it when you tell it a lasting preference or ask it to interview you, or use **Create your preferences** in Settings. Until it exists, `acm skill` says so and exits. Takes the same `--port`, `--allow-host`, `--asset-root` and `--no-open` options as `acm edit`.
 
+## acm serve { data-toc-label="serve" }
+
+Serves one document to the people and agents a sign-in proxy lets in: Cloudflare Access in front of a tunnel from your laptop (`--auth cloudflare`), Google Cloud IAP (`--auth iap`), or any proxy that passes the user in a header (`--auth header`). Each person's comments are signed with the user the proxy vouches for. See [Serving behind a proxy](serving.md) for every option, a laptop setup and a Cloud Run example.
+
 ## acm threads { data-toc-label="threads" }
 
 Lists every comment thread, SUGGEST cards included: id, message count, authors, flags and the start of the anchor. Inline suggestions without a comment are not listed. The `#id` is for reference; commands match by text.

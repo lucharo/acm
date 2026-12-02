@@ -103,6 +103,8 @@ export async function importDocument(
   source: string,
   output?: string,
   fetchDocument: FetchDocument = fetch,
+  /** Throws to stop the write (a document `acm serve` owns, ADR-0007). */
+  beforeWrite?: (outputPath: string) => Promise<void>,
 ): Promise<ImportDocumentResult> {
   let bytes: Uint8Array;
   let defaultName: string;
@@ -120,6 +122,7 @@ export async function importDocument(
   const outputPath = resolve(output ?? defaultName);
   if (!/\.md$/i.test(outputPath)) throw new Error("output must be a .md file");
   const imported = convertDocx(bytes);
+  await beforeWrite?.(outputPath);
   await Bun.write(outputPath, imported.markdown);
   return { ...imported, outputPath };
 }

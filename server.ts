@@ -42,6 +42,7 @@ import {
   readDecisionHistory,
 } from "./src/server/decisions";
 import { isLoopbackHost, refuseOutsideBoundary, resolveAllowedHosts, serveAppAsset } from "./src/server/http";
+import { userSettingsFile, type ProxyIdentity, type ProxyUser } from "./src/server/proxyIdentity";
 import { createUserReviewSkill, findUserReviewSkill, NO_REVIEW_PREFERENCES } from "./src/server/reviewSkill";
 import { tailscaleDnsName } from "./src/server/tailscale";
 import { mergeConfigPatch } from "./src/lib/seenState";
@@ -74,6 +75,17 @@ export interface StartServerOptions {
   assetRoot?: string;
   /** Remote host names accepted besides loopback (#73), e.g. a Tailscale name. */
   allowedHosts?: readonly string[];
+  /** Address to bind (default 127.0.0.1). `acm serve` binds 0.0.0.0 behind a proxy. */
+  hostname?: string;
+  /** `acm serve` (ADR-0007): who each request is from, as an identity-aware proxy
+   *  vouches. When set, a request without a verified user is refused (401), any
+   *  forwarded Host is accepted unless allowedHosts names some, comments are signed
+   *  with the user's name, and provenance records their address. */
+  proxyIdentity?: ProxyIdentity;
+  /** With proxyIdentity and no allowedHosts: accept any Host the proxy forwards.
+   *  Only for a signed identity (IAP): with a plain header, a DNS-rebound page
+   *  could otherwise send the header itself. */
+  acceptAnyHost?: boolean;
   /** Opened by the editor for itself: an `acm` verb never picks it implicitly. */
   auxiliary?: boolean;
   /** `acm edit --notify` (#31): receives one line per wake; counts as a listener. */
@@ -374,10 +386,25 @@ export function startServer(opts: StartServerOptions): AcmServer {
   // A wrongly typed field is refused before anything is read or written (#90): a
   // client bug must never turn into `42` or `[object Object]` on disk.
   const badField = (message: string) => new Response(`Bad request: ${message}`, { status: 400 });
-  const decisionEventsFrom = (body: Record<string, unknown>): DecisionEvent[] | null => {
+  /** Behind a proxy the decision's actor is the verified address, whatever the
+   *  editor sent: the decision history is an audit record. A retry of a decision
+   *  the server already holds for recovery keeps the stored event (and so the
+   *  person who made it), since any page may re-send what another person left. */
+  const decisionEventsFrom = async (
+    body: Record<string, unknown>,
+    user: ProxyUser | null,
+  ): Promise<DecisionEvent[] | null> => {
     if (body.decisionEvents === undefined) return [];
     if (!Array.isArray(body.decisionEvents) || !body.decisionEvents.every(isDecisionEvent)) return null;
-    return body.decisionEvents;
+    const events = body.decisionEvents as DecisionEvent[];
+    if (!user || events.length === 0) return events;
+    const held = new Map<string, DecisionEvent>();
+    try {
+      for (const event of await readDecisionRecoveryEvents(docPath)) held.set(event.id, event);
+    } catch {
+      // An unreadable recovery store holds nothing to preserve here.
+    }
+    return events.map((event) => held.get(event.id) ?? { ...event, actor: user.email });
   };
   const persistDecisionEvents = async (events: DecisionEvent[]): Promise<void> => {
     await appendDecisionEvents(docPath, events);
@@ -421,8 +448,12 @@ export function startServer(opts: StartServerOptions): AcmServer {
   };
   const decisionDocumentMatches = (body: Record<string, unknown>): boolean =>
     body.documentPath === docPath;
-  const authorFrom = (body: Record<string, unknown>, fallback: string): string =>
-    typeof body.author === "string" && body.author.trim() ? body.author.trim() : fallback;
+  /** The comment label: the proxy-verified user's name when there is one, else
+   *  the self-declared author in the body. */
+  const authorFrom = (body: Record<string, unknown>, fallback: string, user: ProxyUser | null): string =>
+    user ? user.author : typeof body.author === "string" && body.author.trim() ? body.author.trim() : fallback;
+  /** Who provenance records: the verified address behind a proxy, else the label. */
+  const provenanceAuthor = (label: string, user: ProxyUser | null): string => user?.email ?? label;
   const decisionDocumentMismatch = () =>
     Response.json(
       {
@@ -441,7 +472,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
   // the next free port). The friendly "die with a message" treatment is applied
   // only at the direct-run entry point below (serveOrDie), not to every caller.
   const server = Bun.serve({
-    hostname: "127.0.0.1",
+    hostname: opts.hostname ?? "127.0.0.1",
     port,
     // Hard body cap aligned with the asset route's 32 MB intent (plus header
     // room) — a chunked upload with no Content-Length aborts here instead of
@@ -449,8 +480,16 @@ export function startServer(opts: StartServerOptions): AcmServer {
     maxRequestBodySize: 33 * 1024 * 1024,
 
     async fetch(req) {
-      const refused = refuseOutsideBoundary(req, allowedHosts);
+      const refused = refuseOutsideBoundary(req, allowedHosts, {
+        anyHost: !!opts.proxyIdentity && !!opts.acceptAnyHost,
+      });
       if (refused) return refused;
+      const user = opts.proxyIdentity ? await opts.proxyIdentity(req) : null;
+      if (opts.proxyIdentity && !user) {
+        return new Response("Unauthorized: ACM serves requests that come through its identity-aware proxy only", {
+          status: 401,
+        });
+      }
       const url = new URL(req.url);
       const { pathname } = url;
 
@@ -460,7 +499,11 @@ export function startServer(opts: StartServerOptions): AcmServer {
       }
 
       if (pathname === "/api/session" && req.method === "GET") {
-        return Response.json({ mode: "document", path: docPath });
+        return Response.json({
+          mode: "document",
+          path: docPath,
+          ...(user ? { identity: { author: user.author, email: user.email } } : {}),
+        });
       }
 
       if (pathname === "/api/review-skill" && req.method === "GET") {
@@ -471,7 +514,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
       // second editor. Loopback only, like the launcher (#73): the new port can't
       // be reached through a single tunnel.
       if (pathname === "/api/review-skill/open" && req.method === "POST") {
-        if (!isLoopbackHost(req.headers.get("host"))) {
+        if (opts.proxyIdentity || !isLoopbackHost(req.headers.get("host"))) {
           return Response.json({ error: "Run acm skill on the computer running ACM." }, { status: 409 });
         }
         try {
@@ -512,7 +555,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
       if (pathname === "/api/doc" && req.method === "PUT") {
         const body = await jsonBody(req);
         if (!body) return badJson();
-        const decisionEvents = decisionEventsFrom(body);
+        const decisionEvents = await decisionEventsFrom(body, user);
         if (!decisionEvents) return new Response("Bad request: invalid decision events", { status: 400 });
         if (!decisionDocumentMatches(body)) return decisionDocumentMismatch();
         if (body.serverEpoch !== serverEpoch) {
@@ -542,7 +585,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
             return Response.json({ content: disk, version, conflict: "stale" }, { status: 409 });
           }
           const r = await commitWrite(content, base, undefined, {
-            author: authorFrom(body, "You"),
+            author: provenanceAuthor(authorFrom(body, "You", user), user),
             source: "human",
             operation: "edit",
             decisionEvents,
@@ -593,7 +636,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
       if (pathname === "/api/decisions" && req.method === "POST") {
         const body = await jsonBody(req);
         if (!body) return badJson();
-        const decisionEvents = decisionEventsFrom(body);
+        const decisionEvents = await decisionEventsFrom(body, user);
         if (!decisionEvents) {
           return new Response("Bad request: invalid decision events", { status: 400 });
         }
@@ -673,7 +716,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
         if (!decisionDocumentMatches(body)) return decisionDocumentMismatch();
         const { anchor, text, author } = body as { anchor: unknown; text: unknown; author: unknown };
         if (author !== undefined && typeof author !== "string") return badField("author must be a string");
-        const commentAuthor = authorFrom(body, "You"); // one resolved author for the marker and provenance
+        const commentAuthor = authorFrom(body, "You", user); // one resolved author for the marker and provenance
         if (typeof text !== "string" || !text) {
           return new Response("Bad request: text must be a non-empty string", { status: 400 });
         }
@@ -702,7 +745,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
             next = insertComment(before, anchor as number, text, commentAuthor);
           }
           const r = await commitWrite(next, before, undefined, {
-            author: commentAuthor,
+            author: provenanceAuthor(commentAuthor, user),
             source: "human",
             operation: "comment",
           });
@@ -720,7 +763,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
       if (pathname === "/api/agent-write" && req.method === "POST") {
         const body = await jsonBody(req);
         if (!body) return badJson();
-        const decisionEvents = decisionEventsFrom(body);
+        const decisionEvents = await decisionEventsFrom(body, user);
         if (!decisionEvents) return new Response("Bad request: invalid decision events", { status: 400 });
         if (!decisionDocumentMatches(body)) return decisionDocumentMismatch();
         const { base, content } = body;
@@ -733,7 +776,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
         return withLock(async () => {
           const r = await commitWrite(content, base, changedFragments(base, content), {
             guardCursor: true, // checked under the file lock, on the write's own snapshot (#98, #115)
-            author: authorFrom(body, "Agent"),
+            author: provenanceAuthor(authorFrom(body, "Agent", user), user),
             source: body.source === "restore" ? "restore" : "agent", // `acm restore` (#100)
             operation: typeof body.operation === "string" && body.operation.trim()
               ? body.operation.trim()
@@ -937,7 +980,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
       // fresh install). The browser keeps localStorage as an instant cache; this
       // file is the source of truth across instances/restarts.
       if (pathname === "/api/settings" && req.method === "GET") {
-        return Response.json(await readConfig<Record<string, unknown>>(SETTINGS_FILE, {}));
+        return Response.json(await readConfig<Record<string, unknown>>(user ? userSettingsFile(user) : SETTINGS_FILE, {}));
       }
 
       // PUT /api/settings → MERGE a partial patch ({settings} or one
@@ -948,7 +991,8 @@ export function startServer(opts: StartServerOptions): AcmServer {
         const patch = await jsonBody(req);
         if (!patch) return badJson();
         return withLock(async () => {
-          await updateConfig<Record<string, unknown>>(SETTINGS_FILE, {}, (current) =>
+          // Behind a proxy each person keeps their own view settings and seen state.
+          await updateConfig<Record<string, unknown>>(user ? userSettingsFile(user) : SETTINGS_FILE, {}, (current) =>
             mergeConfigPatch(current, patch),
           );
           void publishAgentStatus(); // the Author setting decides whose turn a thread is
@@ -1008,12 +1052,13 @@ export function startServer(opts: StartServerOptions): AcmServer {
   });
 
   const boundPort = server.port ?? port;
-  (opts.log ?? console.log)(`ACM server on http://localhost:${boundPort} — doc: ${docPath}`);
+  const shownHost = !opts.hostname || opts.hostname === "127.0.0.1" ? "localhost" : opts.hostname;
+  (opts.log ?? console.log)(`ACM server on http://${shownHost}:${boundPort} — doc: ${docPath}`);
 
   // Register in ~/.config/acm/instances.json so `acm` verbs can resolve "the doc
   // open in the editor" without --doc/ACM_DOC. Fire-and-forget; liveness (pid
   // probing) is the authority, so no unregister-on-exit bookkeeping is needed.
-  void registerInstance(boundPort, docPath, opts.auxiliary).catch(() => {
+  void registerInstance(boundPort, docPath, opts.auxiliary, !!opts.proxyIdentity).catch(() => {
     console.error(
       "ACM warning: could not update the optional running-instance registry.",
     );
