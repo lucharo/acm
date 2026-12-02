@@ -171,22 +171,16 @@ export default function Header(props: HeaderProps) {
             <span className="truncate text-[15px] font-medium text-[var(--ink)]" title={documentPath}>
               {documentFileName(documentPath)}
             </span>
-            <span className="truncate text-[11px] text-[var(--faint)]">ACM · reviewing with agents</span>
+            <span className="truncate text-[11px] text-[var(--faint)]">ACM · Agent CriticMarkup</span>
           </span>
         </span>
       ) : null}
       {toolbar ? <div className="mx-auto hidden lg:flex">{toolbar}</div> : null}
-      <span className={`hidden text-[13px] font-semibold tracking-tight min-[360px]:inline ${documentPath ? "!hidden" : ""}`}>
-        ACM <span className="hidden text-[var(--faint)] sm:inline">· Agent CriticMarkup</span>
-        {documentPath && (
-          <span
-            className="ml-1 inline-block max-w-[40vw] truncate align-bottom text-[var(--muted)]"
-            title={documentPath}
-          >
-            · {documentFileName(documentPath)}
-          </span>
-        )}
-      </span>
+      {documentPath ? null : (
+        <span className="hidden text-[13px] font-semibold tracking-tight min-[360px]:inline">
+          ACM <span className="hidden text-[var(--faint)] sm:inline">· Agent CriticMarkup</span>
+        </span>
+      )}
 
       <div className="ml-auto flex flex-wrap items-center justify-end gap-2 gap-y-1">
         {issues && issues.count > 0 ? (
