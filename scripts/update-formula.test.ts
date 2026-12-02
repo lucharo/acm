@@ -3,7 +3,12 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseSums, updateFormula } from "./update-formula";
 
-const FORMULA = readFileSync(resolve(import.meta.dir, "..", "Formula", "acm.rb"), "utf8");
+// The shipped formula, pinned to an old release so the tests keep passing after each release
+// moves Formula/acm.rb forward (the updater refuses to go backwards).
+const FORMULA = readFileSync(resolve(import.meta.dir, "..", "Formula", "acm.rb"), "utf8").replace(
+  /\/releases\/download\/v\d+\.\d+\.\d+\//g,
+  "/releases/download/v0.0.1/",
+);
 const A = "a".repeat(64);
 const B = "b".repeat(64);
 const C = "c".repeat(64);
@@ -52,6 +57,10 @@ test("updateFormula refuses a formula missing an asset's url and sha256 pair", (
   expect(() => updateFormula(formula, "0.3.1", parseSums(SUMS))).toThrow(
     "the formula has no url and sha256 pair for acm-linux-x64",
   );
+});
+
+test("the fixture formula names v0.0.1 for every asset", () => {
+  expect(FORMULA.match(/download\/v[^/]+\//g)).toEqual(Array(3).fill("download/v0.0.1/"));
 });
 
 test("updateFormula never moves the formula back to an older release", () => {
