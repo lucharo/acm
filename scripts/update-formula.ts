@@ -36,12 +36,18 @@ export function updateFormula(formula: string, version: string, sums: Map<string
   for (const asset of FORMULA_ASSETS) {
     const sha = sums.get(asset);
     if (!sha) throw new Error(`SHA256SUMS does not list ${asset}`);
+    // Global: one asset can back more than one block (acm-linux-x64 serves
+    // Linux on_intel and on_arm).
     const pattern = new RegExp(
       `(url "https://github\\.com/lucharo/acm/releases/download/)v[^/"]+(/${asset}"\\n\\s*sha256 ")[0-9a-f]{64}(")`,
+      "g",
     );
-    if (!pattern.test(out)) throw new Error(`the formula has no url and sha256 pair for ${asset}`);
+    if (!out.match(pattern)) throw new Error(`the formula has no url and sha256 pair for ${asset}`);
     out = out.replace(pattern, `$1v${bare}$2${sha}$3`);
   }
+  // A block whose asset is not in FORMULA_ASSETS would keep the old release.
+  const stale = [...out.matchAll(/releases\/download\/(v[^/"]+)\/([^"]+)"/g)].find((m) => m[1] !== `v${bare}`);
+  if (stale) throw new Error(`the formula's url for ${stale[2]} was not rewritten`);
   return out;
 }
 

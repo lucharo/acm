@@ -36,6 +36,7 @@ test("updateFormula points every asset of the shipped formula at the new release
     `${base}/acm-darwin-arm64 ${A}`,
     `${base}/acm-darwin-x64 ${B}`,
     `${base}/acm-linux-x64 ${C}`,
+    `${base}/acm-linux-x64 ${C}`,
   ]);
   const otherLines = (text: string) => text.split("\n").filter((line) => !/url "|sha256 "/.test(line));
   expect(otherLines(updated)).toEqual(otherLines(FORMULA));
@@ -52,15 +53,23 @@ test("updateFormula refuses SHA256SUMS that lacks a formula asset", () => {
 });
 
 test("updateFormula refuses a formula missing an asset's url and sha256 pair", () => {
-  const formula = FORMULA.replace(/acm-linux-x64/, "acm-linux-arm64");
+  const formula = FORMULA.replace(/acm-linux-x64/g, "acm-linux-arm64");
 
   expect(() => updateFormula(formula, "0.3.1", parseSums(SUMS))).toThrow(
     "the formula has no url and sha256 pair for acm-linux-x64",
   );
 });
 
+test("updateFormula refuses a formula with a url it cannot rewrite", () => {
+  const formula = FORMULA.replace(/acm-linux-x64/, "acm-linux-arm64");
+
+  expect(() => updateFormula(formula, "0.3.1", parseSums(SUMS))).toThrow(
+    "the formula's url for acm-linux-arm64 was not rewritten",
+  );
+});
+
 test("the fixture formula names v0.0.1 for every asset", () => {
-  expect([...(FORMULA.match(/download\/v[^/]+\//g) ?? [])]).toEqual(Array(3).fill("download/v0.0.1/"));
+  expect([...(FORMULA.match(/download\/v[^/]+\//g) ?? [])]).toEqual(Array(4).fill("download/v0.0.1/"));
 });
 
 test("updateFormula never moves the formula back to an older release", () => {
