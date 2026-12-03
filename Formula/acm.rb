@@ -29,11 +29,14 @@ class Acm < Formula
     end
   end
 
+  # Releases ship no Linux arm64 binary. Homebrew validates every OS and arch
+  # when it taps a trusted tap, so arm64 Linux still needs a url, or tapping
+  # fails ("Invalid formula (arm64_linux)") on every Mac too. The arch
+  # dependency stops an install there.
   on_linux do
-    on_intel do
-      url "https://github.com/lucharo/acm/releases/download/v0.2.1/acm-linux-x64"
-      sha256 "ba1cd8f306be5d738b058cec635ef25efe00b54a5e06f0b36c0c3883606bbbf8"
-    end
+    depends_on arch: :x86_64
+    url "https://github.com/lucharo/acm/releases/download/v0.2.1/acm-linux-x64"
+    sha256 "ba1cd8f306be5d738b058cec635ef25efe00b54a5e06f0b36c0c3883606bbbf8"
   end
 
   def install
