@@ -29,8 +29,18 @@ class Acm < Formula
     end
   end
 
+  # Releases ship no Linux arm64 binary. Homebrew validates every OS and arch
+  # when it taps a trusted tap, so arm64 Linux still needs a url, or tapping
+  # fails ("Invalid formula (arm64_linux)") on every Mac too. It gets the x64
+  # asset, and the arch dependency stops an install there. `brew audit` allows
+  # url only inside on_intel or on_arm, hence the two blocks.
   on_linux do
+    depends_on arch: :x86_64
     on_intel do
+      url "https://github.com/lucharo/acm/releases/download/v0.2.1/acm-linux-x64"
+      sha256 "ba1cd8f306be5d738b058cec635ef25efe00b54a5e06f0b36c0c3883606bbbf8"
+    end
+    on_arm do
       url "https://github.com/lucharo/acm/releases/download/v0.2.1/acm-linux-x64"
       sha256 "ba1cd8f306be5d738b058cec635ef25efe00b54a5e06f0b36c0c3883606bbbf8"
     end
