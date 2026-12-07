@@ -80,6 +80,18 @@ function run(args: string[], env: Record<string, string | undefined>, cwd: strin
 const listening = async (port: number | string) =>
   ((await (await fetch(`http://127.0.0.1:${port}/api/agent`)).json()) as { listening: number }).listening;
 
+/** The listener count once it reaches `want`, or the last count after a bounded wait:
+ *  an attached CLI prints its banner before its event stream registers. */
+async function listeningReaches(port: number | string, want: number, ms = 5_000): Promise<number> {
+  const deadline = Date.now() + ms;
+  let count = await listening(port);
+  while (count !== want && Date.now() < deadline) {
+    await Bun.sleep(50);
+    count = await listening(port);
+  }
+  return count;
+}
+
 const post = (port: number | string, path: string, body: Record<string, unknown>) =>
   fetch(`http://127.0.0.1:${port}${path}`, {
     method: "POST",
@@ -153,7 +165,7 @@ describe("acm edit <file.md> launched by an agent listens without --notify", () 
 
     const acm = run(["edit", ws.docPath, "--no-open"], { ...ws.env, CODEX_THREAD_ID: "019a5c1e-7f42-7d31-9b1a-2f0c8e4d6a10" }, ws.home);
     await acm.until("stderr", new RegExp(`listening to the editor at http://localhost:${editor.port}`));
-    expect(await listening(editor.port)).toBe(1);
+    expect(await listeningReaches(editor.port, 1)).toBe(1);
     expect(acm.out.stdout).toBe("");
   });
 });
