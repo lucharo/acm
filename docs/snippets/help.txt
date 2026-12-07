@@ -13,7 +13,8 @@ Usage:
                               signed with the proxy's verified user
   acm edit <file.md> --notify Also print one stdout line each time the person hands
                               the agent work (a comment, Ask agent to edit, Send to
-                              agent); attaches to an editor already open on the file
+                              agent); attaches to an editor already open on the file.
+                              The default when an agent runs acm edit <file.md>
   acm edit <file.md> --wait   Exit with the first such line (at once if work is
                               already pending); the editor keeps running
 
@@ -47,6 +48,8 @@ Edit options:
                      default: ACM_ALLOWED_HOSTS, else this Mac's Tailscale name if up)
   --asset-root <dir> Folder images may load from (default: the doc's git repo, else its folder)
   --no-open          Don't auto-open the browser (also ACM_NO_OPEN=1; a set $BROWSER is the opener)
+  --no-notify        Don't listen, even when an agent runs acm edit (also ACM_NOTIFY=0;
+                     ACM_NOTIFY=1 listens whoever runs it)
 
 Serve options (acm serve; see the docs: Serving behind a proxy):
   --auth cloudflare --team <team> --audience <aud-tag>

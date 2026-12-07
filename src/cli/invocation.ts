@@ -11,6 +11,32 @@ export interface EditInvocation {
   open: boolean;
   /** #31: --notify prints a line per wake while the editor runs; --wait exits on the first. */
   listen?: "notify" | "wait";
+  /** `listen` came from the default (an agent launched acm, or ACM_NOTIFY=1), not a flag. */
+  listenByDefault?: true;
+}
+
+type Env = Record<string, string | undefined>;
+
+/** The variables a coding agent sets in the shells it runs commands in. Each is confirmed
+ *  in the harness itself, not guessed:
+ *  - Pi: `PI_CODING_AGENT=true`, set by its CLI and RPC entry points;
+ *  - Claude Code: `CLAUDECODE=1`, exported to its shell;
+ *  - Codex: `CODEX_THREAD_ID`, injected into every command it runs
+ *    (openai/codex `codex-rs/protocol/src/shell_environment.rs`). */
+export const AGENT_ENV_MARKERS = ["PI_CODING_AGENT", "CLAUDECODE", "CODEX_THREAD_ID"] as const;
+
+const isSet = (value: string | undefined) => {
+  const trimmed = value?.trim();
+  return !!trimmed && trimmed !== "0";
+};
+
+/** Whether `acm edit <file.md>` listens (as --notify) when no listen flag was passed:
+ *  ACM_NOTIFY=0 turns it off and any other ACM_NOTIFY turns it on, for anyone; with
+ *  ACM_NOTIFY unset, it listens when an agent launched it (AGENT_ENV_MARKERS). */
+export function listensByDefault(env: Env): boolean {
+  const notify = env.ACM_NOTIFY?.trim();
+  if (notify) return notify !== "0";
+  return AGENT_ENV_MARKERS.some((name) => isSet(env[name]));
 }
 
 /** `acm serve <file.md>` (ADR-0007): one document behind an identity-aware proxy. */
@@ -73,7 +99,8 @@ Usage:
                               signed with the proxy's verified user
   acm edit <file.md> --notify Also print one stdout line each time the person hands
                               the agent work (a comment, Ask agent to edit, Send to
-                              agent); attaches to an editor already open on the file
+                              agent); attaches to an editor already open on the file.
+                              The default when an agent runs acm edit <file.md>
   acm edit <file.md> --wait   Exit with the first such line (at once if work is
                               already pending); the editor keeps running
 
@@ -107,6 +134,8 @@ Edit options:
                      default: ACM_ALLOWED_HOSTS, else this Mac's Tailscale name if up)
   --asset-root <dir> Folder images may load from (default: the doc's git repo, else its folder)
   --no-open          Don't auto-open the browser (also ACM_NO_OPEN=1; a set $BROWSER is the opener)
+  --no-notify        Don't listen, even when an agent runs acm edit (also ACM_NOTIFY=0;
+                     ACM_NOTIFY=1 listens whoever runs it)
 
 Serve options (acm serve; see the docs: Serving behind a proxy):
   --auth cloudflare --team <team> --audience <aud-tag>
@@ -152,6 +181,7 @@ export function verbHelp(verb: string): string {
 export function parseInvocation(
   argv: string[],
   isAgentVerb: (value?: string) => boolean,
+  env: Env = {},
 ): Invocation {
   const first = argv[0];
   if (first === undefined) return { kind: "overview" };
@@ -179,6 +209,7 @@ export function parseInvocation(
 
   const edit: EditInvocation = { kind: "edit", open: true };
   if (first === "skill") edit.reviewSkill = true;
+  let noNotify = false;
   for (let index = 1; index < argv.length; index += 1) {
     const value = argv[index];
     if (value === "-h" || value === "--help") return { kind: "help" };
@@ -193,6 +224,10 @@ export function parseInvocation(
         return { kind: "error", message: "acm edit: use --notify or --wait, not both" };
       }
       edit.listen = mode;
+      continue;
+    }
+    if (value === "--no-notify") {
+      noNotify = true;
       continue;
     }
     if (value === "--port") {
@@ -233,6 +268,14 @@ export function parseInvocation(
       return { kind: "error", message: "acm edit: pass one Markdown document at a time" };
     }
     edit.file = value;
+  }
+  if (noNotify && edit.listen) {
+    return { kind: "error", message: `acm edit: use --${edit.listen} or --no-notify, not both` };
+  }
+  // An agent that opens a document listens by default; the launcher and `acm skill` never do.
+  if (!edit.listen && !noNotify && edit.file !== undefined && !edit.reviewSkill && listensByDefault(env)) {
+    edit.listen = "notify";
+    edit.listenByDefault = true;
   }
   if (edit.listen && (edit.reviewSkill || edit.file === undefined)) {
     const verb = edit.reviewSkill ? "skill" : "edit";

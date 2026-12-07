@@ -3,7 +3,8 @@
 // wake lines, so a line-watcher (Claude Code's Monitor tool) wakes the agent on each;
 // everything else goes to stderr. When an editor is already open on the document,
 // the CLI attaches to it (GET /api/agent/events) instead of starting a second one,
-// so the clicks in the page the person is using reach the agent.
+// so the clicks in the page the person is using reach the agent. An agent that runs
+// plain `acm edit <file.md>` gets --notify by default (listensByDefault in invocation.ts).
 
 import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
@@ -101,10 +102,12 @@ function selfCommand(): string[] {
 }
 
 /** Start a detached editor on `docPath` that outlives this process (--wait with no
- *  editor open), then wait for it to register. */
+ *  editor open), then wait for it to register. Its stdout goes nowhere, so it never
+ *  listens itself (--no-notify), even though it inherits the agent's environment:
+ *  otherwise the page would say an agent listens after the --wait has exited. */
 export async function startDetachedEditor(docPath: string, editArgs: string[]): Promise<InstanceEntry> {
   const [command, ...prefix] = selfCommand();
-  const child = spawn(command, [...prefix, "edit", docPath, ...editArgs], {
+  const child = spawn(command, [...prefix, "edit", docPath, "--no-notify", ...editArgs], {
     detached: true,
     stdio: "ignore",
     env: process.env,
