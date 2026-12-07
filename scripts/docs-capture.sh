@@ -20,6 +20,9 @@ work="$(mktemp -d)"
 export XDG_CONFIG_HOME="$work/config"
 mkdir -p "$XDG_CONFIG_HOME" "$work/bin" "$work/docs"
 unset ACM_DOC ACM_AUTHOR ACM_PORT
+# The captures show a person's terminal: `acm edit <file.md>` listens by default under
+# an agent (AGENT_ENV_MARKERS in src/cli/invocation.ts), which moves its banner to stderr.
+unset ACM_NOTIFY PI_CODING_AGENT CLAUDECODE CODEX_THREAD_ID
 # No Tailscale discovery: the captures must not carry this machine's host name.
 export ACM_ALLOWED_HOSTS=""
 printf '#!/usr/bin/env bash\nexec bun "%s/cli.ts" "$@"\n' "$repo" > "$work/bin/acm"

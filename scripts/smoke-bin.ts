@@ -2,10 +2,12 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { strToU8, zipSync } from "fflate";
+import { personEnv } from "../src/cli/testEnv";
 
 const binary = resolve(import.meta.dir, `../dist/${process.platform === "win32" ? "acm.exe" : "acm"}`);
 const dir = realpathSync(mkdtempSync(join(tmpdir(), "acm-bin-smoke-")));
-const isolatedEnv = { ...process.env, XDG_CONFIG_HOME: join(dir, ".config") };
+// A person's terminal: `acm edit <file.md>` listens by default under an agent.
+const isolatedEnv = { ...personEnv(process.env), XDG_CONFIG_HOME: join(dir, ".config") };
 
 interface PipedProcess {
   stdout: ReadableStream<Uint8Array>;
@@ -138,6 +140,29 @@ try {
     await stop(direct);
   }
 
+  // Launched by an agent (Pi's marker), the same command listens: the banner moves to
+  // stderr and the page reports one listener.
+  const agentEdit = Bun.spawn([binary, "edit", documentPath, "--no-open", "--port", "0"], {
+    cwd: dir,
+    env: { ...isolatedEnv, PI_CODING_AGENT: "true" },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  try {
+    const url = await waitForUrl(
+      { stdout: agentEdit.stderr, exited: agentEdit.exited, kill: () => agentEdit.kill() },
+      /ACM ready → (http:\/\/localhost:\d+)/,
+      "editor an agent launched",
+    );
+    const agent = (await (await fetch(`${url}/api/agent`)).json()) as { listening?: number };
+    if (agent.listening !== 1) {
+      throw new Error(`compiled editor an agent launched is not listening: ${JSON.stringify(agent)}`);
+    }
+  } finally {
+    agentEdit.kill();
+    await agentEdit.exited;
+  }
+
   const launcher = Bun.spawn([binary, "edit", "--no-open", "--port", "0"], {
     cwd: dir,
     env: isolatedEnv,
@@ -180,7 +205,7 @@ try {
   }
 
   console.log(
-    "compiled binary smoke: overview + no alias + import + spell suggest + direct edit + launcher handoff passed outside node_modules",
+    "compiled binary smoke: overview + no alias + import + spell suggest + direct edit + agent listen + launcher handoff passed outside node_modules",
   );
 } finally {
   rmSync(dir, { recursive: true, force: true });

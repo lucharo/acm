@@ -370,9 +370,13 @@ Skip any section the human is still actively rewriting.
 
 The person can wake you from the editor instead of switching to your chat: **Ask agent to edit** on a
 thread, each comment when they turn on "Notify agent on each comment", and **Send N to agent**
-at the end of a round. You hear it by listening:
+at the end of a round. You hear it by listening, which is the default when you run
+`acm edit <file.md>`: ACM sees your harness's variable (`PI_CODING_AGENT`, `CLAUDECODE` or
+`CODEX_THREAD_ID`) and behaves as `--notify`, so that command's stdout carries only wake lines
+and everything else goes to stderr. `--no-notify` (or `ACM_NOTIFY=0`) turns it off.
 
-- **Claude Code:** start the editor once in the background (`acm edit <file.md> --no-open`),
+- **Claude Code:** start the editor once in the background (`acm edit <file.md> --no-open --no-notify`,
+  so it does not listen itself and the header stops saying an agent listens when your Monitor ends),
   then run `acm edit <file.md> --notify --no-open` under the **Monitor** tool. It attaches to
   the open editor and prints one stdout line per hand-over, each a wake:
   `acm: ask #id Luis "anchor"`, `acm: comment #id …`, `acm: review 3 threads waiting (…)`,
@@ -415,7 +419,7 @@ result within ~1s — and they refuse rather than clobber on conflict.
 
 ```
 acm threads [--json]              # read/verify: each thread's anchor, authors, count, [SUGGEST], [seen], [edit requested], [your turn]
-acm edit <file.md> --notify       # listen: one stdout line per hand-over from the person (run under Monitor)
+acm edit <file.md> [--notify]     # listen: one stdout line per hand-over from the person (run under Monitor); the default under an agent, --no-notify turns it off
 acm edit <file.md> --wait         # listen once: exit on the first hand-over (or at once if some is unanswered)
 acm comment "<span>" "<text>"     # NEW comment anchored on the unique prose <span>: {==span==}{>>@you: text<<}
 acm comment … --group <id>        # tag the note as part of group <id> (NOTE[g:id]: …; Resolve all in the GUI)

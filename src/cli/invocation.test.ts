@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { parseInvocation } from "./invocation";
+import { AGENT_ENV_MARKERS, listensByDefault, parseInvocation, type EditInvocation } from "./invocation";
 
 const agentVerbs = new Set(["threads", "reply", "import"]);
-const parse = (argv: string[]) => parseInvocation(argv, (value) => !!value && agentVerbs.has(value));
+const parse = (argv: string[], env: Record<string, string | undefined> = {}) =>
+  parseInvocation(argv, (value) => !!value && agentVerbs.has(value), env);
 
 describe("parseInvocation", () => {
   test("bare acm is explanatory and starts no editor", () => {
@@ -10,7 +11,7 @@ describe("parseInvocation", () => {
   });
 
   test("acm --version and -v print the version, with or without edit (#55)", () => {
-    expect([["--version"], ["-v"], ["edit", "--version"], ["edit", "essay.md", "-v"]].map(parse)).toEqual([
+    expect([["--version"], ["-v"], ["edit", "--version"], ["edit", "essay.md", "-v"]].map((argv) => parse(argv))).toEqual([
       { kind: "version" },
       { kind: "version" },
       { kind: "version" },
@@ -113,6 +114,17 @@ describe("parseInvocation", () => {
     });
   });
 
+  test("--no-notify is refused beside --notify or --wait", () => {
+    expect(parse(["edit", "a.md", "--no-notify", "--notify"])).toEqual({
+      kind: "error",
+      message: "acm edit: use --notify or --no-notify, not both",
+    });
+    expect(parse(["edit", "a.md", "--wait", "--no-notify"])).toEqual({
+      kind: "error",
+      message: "acm edit: use --wait or --no-notify, not both",
+    });
+  });
+
   test("invalid edit options fail before starting a server", () => {
     expect(parse(["edit", "--port", "nope"])).toEqual({
       kind: "error",
@@ -122,6 +134,50 @@ describe("parseInvocation", () => {
       kind: "error",
       message: "acm edit: pass one Markdown document at a time",
     });
+  });
+});
+
+describe("an agent that runs acm edit <file.md> listens by default", () => {
+  const notifying = (file = "notes.md"): EditInvocation => ({ kind: "edit", file, open: true, listen: "notify", listenByDefault: true });
+  const plain: EditInvocation = { kind: "edit", file: "notes.md", open: true };
+
+  test("each agent's marker turns --notify on: Pi, Claude Code, Codex", () => {
+    expect(AGENT_ENV_MARKERS).toEqual(["PI_CODING_AGENT", "CLAUDECODE", "CODEX_THREAD_ID"]);
+    expect(parse(["edit", "notes.md"], { PI_CODING_AGENT: "true" })).toEqual(notifying());
+    expect(parse(["edit", "notes.md"], { CLAUDECODE: "1" })).toEqual(notifying());
+    expect(parse(["edit", "notes.md"], { CODEX_THREAD_ID: "019a5c1e-7f42-7d31-9b1a-2f0c8e4d6a10" })).toEqual(notifying());
+  });
+
+  test("a person's shell, with no marker, sees no change", () => {
+    expect(parse(["edit", "notes.md"], {})).toEqual(plain);
+    expect(parse(["edit", "notes.md"], { PI_CODING_AGENT: "", CLAUDECODE: "0", CODEX_THREAD_ID: " " })).toEqual(plain);
+  });
+
+  test("ACM_NOTIFY=0 or --no-notify turns the default off", () => {
+    expect(parse(["edit", "notes.md"], { CLAUDECODE: "1", ACM_NOTIFY: "0" })).toEqual(plain);
+    expect(parse(["edit", "notes.md", "--no-notify"], { CLAUDECODE: "1" })).toEqual(plain);
+    // The flag beats the variable both ways.
+    expect(parse(["edit", "notes.md", "--no-notify"], { ACM_NOTIFY: "1" })).toEqual(plain);
+  });
+
+  test("ACM_NOTIFY=1 turns it on for anyone", () => {
+    expect(parse(["edit", "notes.md"], { ACM_NOTIFY: "1" })).toEqual(notifying());
+    expect(listensByDefault({ ACM_NOTIFY: "1" })).toBe(true);
+    expect(listensByDefault({ ACM_NOTIFY: "0", PI_CODING_AGENT: "true" })).toBe(false);
+    expect(listensByDefault({ ACM_NOTIFY: "" })).toBe(false);
+  });
+
+  test("an explicit --wait or --notify still wins over the environment", () => {
+    expect(parse(["edit", "notes.md", "--wait"], { CLAUDECODE: "1" })).toEqual({ ...plain, listen: "wait" });
+    expect(parse(["edit", "notes.md", "--wait"], { ACM_NOTIFY: "0" })).toEqual({ ...plain, listen: "wait" });
+    expect(parse(["edit", "notes.md", "--notify"], { ACM_NOTIFY: "0" })).toEqual({ ...plain, listen: "notify" });
+  });
+
+  test("the launcher and acm skill never listen, marker or not", () => {
+    const env = { PI_CODING_AGENT: "true", ACM_NOTIFY: "1" };
+    expect(parse(["edit"], env)).toEqual({ kind: "edit", open: true });
+    expect(parse(["skill"], env)).toEqual({ kind: "edit", reviewSkill: true, open: true });
+    expect(parse(["edit", "--no-notify"], {})).toEqual({ kind: "edit", open: true });
   });
 });
 

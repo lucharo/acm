@@ -57,7 +57,7 @@ async function loadStaticAssets(): Promise<{
   return { staticDir: resolve(import.meta.dir, "dist"), staticAssets };
 }
 
-const invocation = parseInvocation(process.argv.slice(2), isAgentVerb);
+const invocation = parseInvocation(process.argv.slice(2), isAgentVerb, process.env);
 
 if (invocation.kind === "overview") {
   console.log(OVERVIEW_TEXT);
@@ -168,7 +168,11 @@ try {
       process.exit(2);
     }
     // --notify / --wait (#31): stdout is for wake lines only, so the rest goes to stderr.
+    // An agent gets --notify without asking for it (listenByDefault), so say why.
     const say = invocation.listen ? console.error : console.log;
+    const defaultLine = invocation.listenByDefault
+      ? "\n  listening: wake lines on stdout, the default when an agent runs acm edit (--no-notify turns it off)"
+      : "";
     if (invocation.listen) {
       // Attach to an editor already open on this document, so the person's clicks in
       // that page reach the agent; --wait starts one that outlives it if none is open.
@@ -183,7 +187,7 @@ try {
         editor = await startDetachedEditor(target.path, editArgs);
       }
       if (editor) {
-        say(`\n  ACM listening to the editor at http://localhost:${editor.port}\n  editing: ${target.path}\n`);
+        say(`\n  ACM listening to the editor at http://localhost:${editor.port}\n  editing: ${target.path}${defaultLine}\n`);
         process.exit(await listenToEditor(editor.port, invocation.listen === "wait"));
       }
     }
@@ -202,7 +206,7 @@ try {
     await rememberRecentDocument(target.path);
     const url = `http://localhost:${acm.port}`;
     if (target.created) say(`Created new document: ${target.path}`);
-    say(`\n  ACM ready → ${url}\n  editing: ${target.path}${remoteLine}\n`);
+    say(`\n  ACM ready → ${url}\n  editing: ${target.path}${remoteLine}${defaultLine}\n`);
     if (invocation.open) openBrowser(url);
   } else {
     let launcher: ReturnType<typeof startLauncherServer>;

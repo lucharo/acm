@@ -2,6 +2,7 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { personEnv } from "./testEnv";
 
 const cli = resolve(import.meta.dir, "../../cli.ts");
 // runBriefly caps a hung CLI at 15 s, so each test needs more than the 5 s default.
@@ -28,7 +29,7 @@ async function runBriefly(
   const proc = Bun.spawn([process.execPath, cli, ...args], {
     cwd,
     // ACM_ALLOWED_HOSTS="" skips Tailscale discovery at startup.
-    env: { ...process.env, HOME: cwd, CLAUDE_CONFIG_DIR: "", XDG_CONFIG_HOME: configHome, ACM_ALLOWED_HOSTS: "" },
+    env: { ...personEnv(process.env), HOME: cwd, CLAUDE_CONFIG_DIR: "", XDG_CONFIG_HOME: configHome, ACM_ALLOWED_HOSTS: "" },
     stdout: "pipe",
     stderr: "pipe",
   });

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { personEnv } from "./testEnv";
 
 // `acm edit` flags reach the server it starts: --asset-root (#64) lets a doc
 // outside any git repo show a parent-relative image; --allow-host (#73) admits a
@@ -21,7 +22,7 @@ afterEach(async () => {
 });
 
 async function startEdit(cwd: string, args: string[], env: Record<string, string> = {}): Promise<string> {
-  const { ACM_ASSET_ROOT: _drop, ...base } = process.env;
+  const { ACM_ASSET_ROOT: _drop, ...base } = personEnv(process.env);
   const proc = Bun.spawn([process.execPath, cli, "edit", ...args, "--no-open", "--port", "0"], {
     cwd,
     env: { ...base, XDG_CONFIG_HOME: join(cwd, ".config"), ACM_ALLOWED_HOSTS: "", ...env },

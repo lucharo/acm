@@ -67,8 +67,9 @@ Opens one document in the editor, creating the file if it is missing. With no fi
 | `--allow-host <name>` | Also accept requests for this host name, such as the Mac's Tailscale name; repeat for several | `ACM_ALLOWED_HOSTS`, else this Mac's Tailscale name when Tailscale is up |
 | `--asset-root <dir>` | The folder images may load from | `ACM_ASSET_ROOT`, else the document's git repository, else its folder |
 | `--no-open` | Do not open a browser tab (`ACM_NO_OPEN=1` does the same; a set `$BROWSER` is used as the opener) | open one |
-| `--notify` | Also print one stdout line each time you hand the agent work, for as long as the editor runs; attaches to an editor already open on the file. See [Waking the agent](agents.md#waking-the-agent-from-the-editor) | off |
+| `--notify` | Also print one stdout line each time you hand the agent work, for as long as the editor runs; attaches to an editor already open on the file. See [Waking the agent](agents.md#waking-the-agent-from-the-editor) | on when an agent runs `acm edit <file.md>` (Pi, Claude Code or Codex); off in your own terminal |
 | `--wait` | Exit with the first such line, or at once when sent work is unanswered; the editor keeps running | off |
+| `--no-notify` | Do not listen, even when an agent runs the command (`ACM_NOTIFY=0` does the same; `ACM_NOTIFY=1` listens whoever runs it) | listen only under an agent |
 
 ```text
 --8<-- "edit.txt"
