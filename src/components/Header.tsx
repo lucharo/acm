@@ -171,7 +171,7 @@ export default function Header(props: HeaderProps) {
             <span className="truncate text-[15px] font-medium text-[var(--ink)]" title={documentPath}>
               {documentFileName(documentPath)}
             </span>
-            <span className="truncate text-[11px] text-[var(--faint)]">ACM · Agent CriticMarkup</span>
+            <span className="truncate text-[11px] text-[var(--faint)]">ACM · editing with agents</span>
           </span>
         </span>
       ) : null}

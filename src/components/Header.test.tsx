@@ -39,10 +39,10 @@ function renderHeader(extra: Partial<Parameters<typeof Header>[0]> = {}): string
 }
 
 describe("header information architecture", () => {
-  test("an open document's header names the file and the product in full", () => {
+  test("an open document's header names the file, then says it is edited with agents", () => {
     const html = renderHeader({ documentPath: "/home/me/specs/plan.md" });
-    // The file name, then the product's full name on the line under it.
-    expect(html).toMatch(/>plan\.md<\/span><span[^>]*>ACM · Agent CriticMarkup<\/span>/);
+    // The file name, then what the editor is for on the line under it.
+    expect(html).toMatch(/>plan\.md<\/span><span[^>]*>ACM · editing with agents<\/span>/);
     expect(html).not.toContain("reviewing with agents");
   });
 
