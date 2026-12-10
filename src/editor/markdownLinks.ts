@@ -65,9 +65,16 @@ const definitionsCache = new WeakMap<Text, CachedDefinitions>();
 const EMPTY_DEFINITIONS: ReadonlyMap<string, string> = new Map();
 
 /** CommonMark §4.7 label normalisation: trim, collapse whitespace runs, and
- *  Unicode case-fold (`ß` / `ẞ` → `ss`, Greek final sigma `ς` → `σ`, etc.). */
+ *  Unicode case-fold. Splitting on `ı` (U+0131) keeps Turkish dotless i distinct
+ *  from ASCII `i` (the sole Unicode equivalence-class collision of
+ *  lower→upper→lower) while preserving `ß`/`ẞ` → `ss` and final sigma `ς` → `σ`. */
 export function normalizeLinkLabel(label: string): string {
-  return label.trim().replace(/\s+/g, " ").toLowerCase().toUpperCase().toLowerCase();
+  return label
+    .trim()
+    .replace(/\s+/g, " ")
+    .split("\u0131")
+    .map((part) => part.toLowerCase().toUpperCase().toLowerCase())
+    .join("\u0131");
 }
 
 /** Slice `[from, to)` excluding embedded `QuoteMark` continuation markers inside
@@ -210,21 +217,23 @@ const NAMED_ENTITIES: ReadonlyMap<string, string> = new Map([
   ["trade", "\u2122"],
 ]);
 
-let entityDecoderEl: HTMLTextAreaElement | null | undefined;
+let entityDecoderEl: HTMLTextAreaElement | null = null;
 
 function decodeNamedEntity(name: string, match: string): string {
   const known = NAMED_ENTITIES.get(name);
   if (known !== undefined) return known;
-  if (typeof document === "undefined") return match;
-  if (entityDecoderEl === undefined) {
-    entityDecoderEl =
-      typeof document.createElement === "function"
-        ? document.createElement("textarea")
-        : null;
+  if (typeof document === "undefined" || typeof document.createElement !== "function") {
+    return match;
   }
-  if (!entityDecoderEl) return match;
+  if (!entityDecoderEl || entityDecoderEl.ownerDocument !== document) {
+    entityDecoderEl = document.createElement("textarea");
+  }
   entityDecoderEl.innerHTML = match;
-  return entityDecoderEl.value;
+  const decoded = entityDecoderEl.value;
+  // HTML5 legacy prefix decoding leaves the original trailing `;` intact (e.g.
+  // `&notit;` → `¬it;`). Since `&semi;` is already in NAMED_ENTITIES, any
+  // decoded string still ending in `;` is a partial/unrecognized match.
+  return decoded.endsWith(";") ? match : decoded;
 }
 
 function decodeNumericEntity(raw: string, radix: 10 | 16): string {

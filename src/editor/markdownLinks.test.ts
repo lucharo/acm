@@ -25,12 +25,23 @@ function stateOf(doc: string) {
 }
 
 describe("normalizeLinkLabel and collectLinkDefinitions", () => {
-  test("normalizes whitespace runs and applies Unicode case folding", () => {
+  test("normalizes whitespace runs and applies Unicode case folding without merging dotless i", () => {
     expect(normalizeLinkLabel("  My   Ref\nLabel  ")).toBe("my ref label");
     expect(normalizeLinkLabel("Straße")).toBe(normalizeLinkLabel("STRASSE"));
     expect(normalizeLinkLabel("ẞ")).toBe("ss");
     expect(normalizeLinkLabel("όδος")).toBe(normalizeLinkLabel("ΌΔΟΣ"));
+    expect(normalizeLinkLabel("ı")).not.toBe(normalizeLinkLabel("i"));
     expect(normalizeLinkLabel("   ")).toBe("");
+
+    const doc = [
+      "See [i] and [ı].",
+      "",
+      "[i]: https://example.com/latin",
+      "[ı]: https://example.com/turkish",
+    ].join("\n");
+    const state = stateOf(doc);
+    expect(resolveLinkAtPos(state, doc.indexOf("[i]") + 1)?.href).toBe("https://example.com/latin");
+    expect(resolveLinkAtPos(state, doc.indexOf("[ı]") + 1)?.href).toBe("https://example.com/turkish");
   });
 
   test("excludes blockquote continuation markers from multiline reference definitions and uses", () => {
@@ -246,6 +257,39 @@ describe("resolveLinkAtPos", () => {
     expect(resolveLinkAtPos(state, doc.indexOf("bad1") + 1)).toBeNull();
     expect(resolveLinkAtPos(state, doc.indexOf("bad2") + 1)).toBeNull();
     expect(resolveLinkAtPos(state, doc.indexOf("bad3") + 1)).toBeNull();
+  });
+
+  test("rejects HTML5 legacy prefix matches like &notit; while still decoding full named entities in a browser DOM", () => {
+    const prevDocument = globalThis.document;
+    const fakeDoc = {
+      createElement() {
+        let html = "";
+        return {
+          ownerDocument: fakeDoc,
+          set innerHTML(v: string) {
+            html = v;
+          },
+          get value() {
+            // Simulate browser HTML5 textarea parsing: legacy `&not` prefix
+            // decodes `&notit;` to `¬it;`, while `&eacute;` decodes to `é`.
+            if (html === "&notit;") return "¬it;";
+            if (html === "&eacute;") return "é";
+            return html;
+          },
+        };
+      },
+    };
+    (globalThis as unknown as { document: unknown }).document = fakeDoc;
+    try {
+      expect(decodeMarkdownDestination("https://example.com/?q=&notit;")).toBe(
+        "https://example.com/?q=&notit;",
+      );
+      expect(decodeMarkdownDestination("https://example.com/caf&eacute;")).toBe(
+        "https://example.com/café",
+      );
+    } finally {
+      (globalThis as unknown as { document: unknown }).document = prevDocument;
+    }
   });
 
   test("resolves bare mailto: URLs and single-part domain email autolinks without doubling or allowing unsafe schemes", () => {
