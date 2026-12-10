@@ -1,5 +1,140 @@
 import type { CommentRailMode } from "./viewSettings";
-import type { SidebarCard } from "./types";
+import type { CritToken, SidebarCard } from "./types";
+import { anchorHighlightFor } from "./criticmarkup";
+
+/** Reading-area track geometry (CSS px).
+ *  PAGE_TRACK_WIDTH wraps the 720px `.cm-content` sheet with 10px of desk room
+ *  on each side for the sheet shadow and scrollbar without opening a wide void
+ *  between the page and the comment cards. */
+export const PAGE_TRACK_WIDTH = 740;
+export const RAIL_TRACK_WIDTH = 320;
+export const CARD_LEFT = 10;
+export const CARD_CONNECTOR_Y = 20;
+export const CONNECTOR_TEXT_GAP = 10;
+
+/** 3-column symmetric reading grid: keeps `<main>` dead centre on wide viewports
+ *  (`W >= PAGE_TRACK_WIDTH + 2 * RAIL_TRACK_WIDTH`) with 0px shift when the
+ *  comment rail opens or closes, shifts only the minimum necessary at
+ *  intermediate widths, and shrinks `<main>` cleanly down to the mobile cutoff. */
+export function readingGridColumns(railExpanded: boolean): string {
+  const rightMin = railExpanded ? `${RAIL_TRACK_WIDTH}px` : "0px";
+  return `minmax(0, 1fr) minmax(0, ${PAGE_TRACK_WIDTH}px) minmax(${rightMin}, 1fr)`;
+}
+
+export interface VisualLineRect {
+  top: number;
+  bottom: number;
+  right: number;
+  width: number;
+}
+
+/** Rightmost x coordinate for the connector origin on the anchor's visual line:
+ *  starts right after the last visible content on that same wrapped visual line
+ *  (never drawing through intervening prose), clamped to `maxRight`. */
+export function visualLineEndX(
+  lineRects: ReadonlyArray<VisualLineRect>,
+  anchorTop: number,
+  anchorBottom: number,
+  anchorRight: number,
+  fallbackRight: number,
+  maxRight: number,
+): number {
+  let contentEnd = -Infinity;
+  for (const r of lineRects) {
+    if (r.width <= 0) continue;
+    const overlap = Math.min(r.bottom, anchorBottom) - Math.max(r.top, anchorTop);
+    if (overlap > 2) contentEnd = Math.max(contentEnd, r.right);
+  }
+  const baseRight = contentEnd > -Infinity ? Math.max(anchorRight, contentEnd) : fallbackRight;
+  return Math.min(maxRight, baseRight + CONNECTOR_TEXT_GAP);
+}
+
+/** SVG path connecting the visual line's end (`startX, startY`) to the active
+ *  card (`endX, endY`). Runs strictly horizontal while level — and when
+ *  vertically offset, stays horizontal out to `pageEdgeX` so the curve bends
+ *  only in the desk gap, never across neighbouring lines of prose. */
+export function connectorPath(
+  startX: number,
+  startY: number,
+  pageEdgeX: number,
+  endX: number,
+  endY: number,
+): string {
+  if (Math.abs(endY - startY) <= 0.5) {
+    return `M ${startX} ${startY} L ${endX} ${endY}`;
+  }
+  const bendStart = Math.max(startX, Math.min(pageEdgeX, endX));
+  const midX = bendStart + (endX - bendStart) * 0.5;
+  if (bendStart > startX + 0.5) {
+    return `M ${startX} ${startY} L ${bendStart} ${startY} C ${midX} ${startY}, ${midX} ${endY}, ${endX} ${endY}`;
+  }
+  return `M ${startX} ${startY} C ${midX} ${startY}, ${midX} ${endY}, ${endX} ${endY}`;
+}
+
+export interface MeasuredCard {
+  id: string;
+  anchorY: number;
+  startX: number;
+  height: number;
+}
+
+export interface CardLayout {
+  anchorY: number; // document-space Y of the anchored visual line midpoint
+  cardY: number; // document-space Y of the card top (after greedy stacking)
+  startX: number; // sidebar-local X where the connector starts
+}
+
+/** Place cards alongside their anchored visual lines with non-destructive
+ *  magnetic focus: resting cards stack downward with `bubbleGap`, while the
+ *  active card floats level with its own anchor line (`cardY + connectorOffsetY === anchorY`
+ *  unless clamped at `minTop`). */
+export function layoutSidebarCards(
+  measured: ReadonlyArray<MeasuredCard>,
+  activeItemId: string | null,
+  opts?: { bubbleGap?: number; minTop?: number; connectorOffsetY?: number },
+): Map<string, CardLayout> {
+  const bubbleGap = opts?.bubbleGap ?? 16;
+  const minTop = opts?.minTop ?? 8;
+  const connectorOffsetY = opts?.connectorOffsetY ?? CARD_CONNECTOR_Y;
+  const sorted = [...measured].sort((a, b) => a.anchorY - b.anchorY);
+  const next = new Map<string, CardLayout>();
+
+  let prevBottom = -Infinity;
+  for (const m of sorted) {
+    const idealTop = Math.max(minTop, m.anchorY - connectorOffsetY);
+    const greedyY = Math.max(idealTop, prevBottom + bubbleGap);
+    prevBottom = greedyY + (m.height || 80);
+    const active = m.id === activeItemId;
+    next.set(m.id, { anchorY: m.anchorY, cardY: active ? idealTop : greedyY, startX: m.startX });
+  }
+  return next;
+}
+
+/** Visible document-offset range each sidebar card anchors to, so vertical
+ *  alignment measures the first visual line of the highlighted span (or inline
+ *  suggestion) rather than the trailing comment delimiter. Point comments, empty
+ *  highlights and standalone block insertions are omitted so callers fall back
+ *  to `card.from`. */
+export function cardAnchorRanges(
+  doc: string,
+  cards: readonly SidebarCard[],
+  tokens: CritToken[],
+): Map<string, { from: number; to: number }> {
+  const ranges = new Map<string, { from: number; to: number }>();
+  for (const card of cards) {
+    if (card.kind === "comment") {
+      const root = card.comments[0];
+      if (!root) continue;
+      const hl = anchorHighlightFor(doc, root, tokens);
+      if (hl?.type === "highlight" && hl.to - hl.from > 6) {
+        ranges.set(card.id, { from: hl.from + 3, to: hl.to - 3 });
+      }
+    } else if (!card.standalone && card.suggestion.to - card.suggestion.from > 6) {
+      ranges.set(card.id, { from: card.suggestion.from + 3, to: card.suggestion.to - 3 });
+    }
+  }
+  return ranges;
+}
 
 /** The status pill is a viewport control, while review cards track document
  * scroll. Hide the pill whenever a card occupies its corner; the card is then

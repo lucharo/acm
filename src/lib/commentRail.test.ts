@@ -1,13 +1,23 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  CARD_CONNECTOR_Y,
+  CARD_LEFT,
+  PAGE_TRACK_WIDTH,
+  RAIL_TRACK_WIDTH,
+  cardAnchorRanges,
   commentEdgeVisible,
   commentRailExpanded,
   commentStatusOccluded,
+  connectorPath,
   anchorNeedsCentring,
   innerScrollerTakesWheel,
+  layoutSidebarCards,
+  readingGridColumns,
   stepReviewCard,
+  visualLineEndX,
 } from "./commentRail";
+import { groupCards, scanTokens } from "./criticmarkup";
 import type { SidebarCard } from "./types";
 import type { WheelBox } from "./commentRail";
 
@@ -122,5 +132,149 @@ describe("anchorNeedsCentring (#43)", () => {
 
   test("centres an anchor above the top or off-screen", () => {
     expect([anchorNeedsCentring(90, 110, 100, 900), anchorNeedsCentring(2000, 2020, 100, 900)]).toEqual([true, true]);
+  });
+});
+
+describe("centred reading grid layout", () => {
+  test("uses a symmetric 3-column grid so opening the rail keeps the page centred on wide viewports", () => {
+    expect(PAGE_TRACK_WIDTH).toBe(740);
+    expect(RAIL_TRACK_WIDTH).toBe(320);
+    expect(CARD_LEFT).toBe(10);
+    expect(CARD_CONNECTOR_Y).toBe(20);
+    expect(readingGridColumns(false)).toBe("minmax(0, 1fr) minmax(0, 740px) minmax(0px, 1fr)");
+    expect(readingGridColumns(true)).toBe("minmax(0, 1fr) minmax(0, 740px) minmax(320px, 1fr)");
+  });
+});
+
+describe("visualLineEndX", () => {
+  test("picks the rightmost rect on the anchor's visual line and ignores other wrapped lines", () => {
+    const rects = [
+      // Visual lines 1-3 of a wrapped paragraph fill the full prose width (680)
+      { top: 343, bottom: 361, right: 680, width: 640 },
+      { top: 370, bottom: 388, right: 676, width: 636 },
+      { top: 397, bottom: 415, right: 682, width: 642 },
+      // Visual line 4 is a short final line ending at x=420
+      { top: 424, bottom: 442, right: 200, width: 160 },
+      { top: 424, bottom: 442, right: 420, width: 220 },
+    ];
+    expect(visualLineEndX(rects, 424, 442, 160, 680, 720)).toBe(430);
+  });
+
+  test("starts after intervening text when the highlight is on the left of a full line", () => {
+    const rects = [
+      { top: 424, bottom: 442, right: 180, width: 140 },
+      { top: 424, bottom: 442, right: 665, width: 485 },
+    ];
+    expect(visualLineEndX(rects, 424, 442, 180, 680, 720)).toBe(675);
+  });
+
+  test("ignores zero-width trailing whitespace rects on the visual line", () => {
+    const rects = [
+      { top: 424, bottom: 442, right: 310, width: 120 },
+      { top: 424, bottom: 442, right: 690, width: 0 },
+    ];
+    expect(visualLineEndX(rects, 424, 442, 310, 680, 720)).toBe(320);
+  });
+
+  test("clamps the origin dot to maxRight so wide lines never spill past the page edge", () => {
+    const rects = [{ top: 424, bottom: 442, right: 718, width: 678 }];
+    expect(visualLineEndX(rects, 424, 442, 718, 680, 720)).toBe(720);
+  });
+
+  test("falls back when no rendered line rects overlap the anchor line", () => {
+    expect(visualLineEndX([], 424, 442, 180, 680, 720)).toBe(690);
+  });
+});
+
+describe("connectorPath", () => {
+  test("draws a straight horizontal line when the anchor and card entry are level", () => {
+    expect(connectorPath(-40, 433, -10, 10, 433)).toBe("M -40 433 L 10 433");
+  });
+
+  test("stays strictly horizontal across the page and bends only in the desk gap when vertically offset", () => {
+    expect(connectorPath(-200, 14, -10, 10, 28)).toBe(
+      "M -200 14 L -10 14 C 0 14, 0 28, 10 28",
+    );
+  });
+
+  test("curves directly when startX is already at or right of pageEdgeX", () => {
+    expect(connectorPath(-4, 14, -10, 10, 28)).toBe(
+      "M -4 14 C 3 14, 3 28, 10 28",
+    );
+  });
+});
+
+describe("layoutSidebarCards", () => {
+  test("aligns the active card header level with its anchor line midpoint", () => {
+    const out = layoutSidebarCards(
+      [{ id: "c1", anchorY: 433, startX: -35, height: 120 }],
+      "c1",
+    );
+    expect(out.get("c1")).toEqual({ anchorY: 433, cardY: 413, startX: -35 });
+  });
+
+  test("clamps cards near the top of the document to minTop", () => {
+    const out = layoutSidebarCards(
+      [{ id: "top", anchorY: 14, startX: -40, height: 100 }],
+      "top",
+    );
+    expect(out.get("top")).toEqual({ anchorY: 14, cardY: 8, startX: -40 });
+  });
+
+  test("stacks resting neighbours downward while lifting the active card magnetically to its anchor line", () => {
+    const out = layoutSidebarCards(
+      [
+        { id: "c1", anchorY: 200, startX: -30, height: 100 },
+        { id: "c2", anchorY: 230, startX: -45, height: 90 },
+      ],
+      "c2",
+    );
+    expect(out.get("c1")).toEqual({ anchorY: 200, cardY: 180, startX: -30 });
+    expect(out.get("c2")).toEqual({ anchorY: 230, cardY: 210, startX: -45 });
+
+    const resting = layoutSidebarCards(
+      [
+        { id: "c1", anchorY: 200, startX: -30, height: 100 },
+        { id: "c2", anchorY: 230, startX: -45, height: 90 },
+      ],
+      null,
+    );
+    // c1 occupies 180..280, + 16px gap => c2 rests at 296
+    expect(resting.get("c2")).toEqual({ anchorY: 230, cardY: 296, startX: -45 });
+  });
+});
+
+describe("cardAnchorRanges", () => {
+  test("resolves highlight inner spans and inline suggestion spans while skipping point comments and standalone blocks", () => {
+    const doc = [
+      "First {==highlighted phrase==}{>>@alice: note<<} end.",
+      "Second {>>@bob: point note<<} here.",
+      "Empty {====}{>>@carol: empty<<} here.",
+      "Inline {++added words++} edit.",
+      "",
+      "{++## Standalone section\n\nParagraph text++}",
+    ].join("\n");
+    const tokens = scanTokens(doc);
+    const cards = groupCards(tokens, doc);
+    const ranges = cardAnchorRanges(doc, cards, tokens);
+
+    const bySnippet = (snippet: string) => {
+      const card = cards.find((c) => doc.slice(c.from, c.to).includes(snippet));
+      expect(card).toBeDefined();
+      return ranges.get(card!.id);
+    };
+
+    const hlRange = bySnippet("@alice");
+    expect(hlRange).toBeDefined();
+    expect(doc.slice(hlRange!.from, hlRange!.to)).toBe("highlighted phrase");
+
+    expect(bySnippet("@bob")).toBeUndefined();
+    expect(bySnippet("@carol")).toBeUndefined();
+
+    const inlineIns = bySnippet("added words");
+    expect(inlineIns).toBeDefined();
+    expect(doc.slice(inlineIns!.from, inlineIns!.to)).toBe("added words");
+
+    expect(bySnippet("Standalone section")).toBeUndefined();
   });
 });

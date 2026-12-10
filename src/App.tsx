@@ -32,7 +32,13 @@ import { documentTabTitle } from "./lib/documentTitle";
 import ContextMenu from "./components/ContextMenu";
 import type { MenuItem, MenuState } from "./components/ContextMenu";
 import type { ViewSettings } from "./lib/viewSettings";
-import { anchorNeedsCentring, commentEdgeVisible, commentRailExpanded, stepReviewCard } from "./lib/commentRail";
+import {
+  anchorNeedsCentring,
+  commentEdgeVisible,
+  commentRailExpanded,
+  readingGridColumns,
+  stepReviewCard,
+} from "./lib/commentRail";
 import { isPrintShortcut } from "./lib/printShortcut";
 import { useViewSettings, useSeenState, useDictionary, fetchConfig } from "./hooks/useConfigState";
 import {
@@ -335,6 +341,7 @@ function Workspace({
     groupMembersOf,
     groupNotesOf,
     anchoredCardIds,
+    anchorRangeByCardId,
   } = useDocDerived(doc);
 
   // "Seen" tracking — content-keyed, non-destructive (state + persistence in
@@ -1662,22 +1669,20 @@ function Workspace({
       ) : null}
 
       <div className="flex min-h-0 flex-1">
-        {/* Reading area: the editor (page) and the comment column are ONE centred
-            group so comments sit just right of the page (short connectors), with the
-            page background filling the outer margins. */}
+        {/* Reading area: full-width 3-column symmetric grid so the page stays
+            dead centre on wide viewports when the comment rail opens or closes,
+            and shifts only the minimum needed at intermediate widths. */}
         <div
           ref={readingRef}
-          className={`flex min-w-0 flex-1 justify-center ${settings.page ? "bg-[var(--desk)]" : "bg-[var(--panel)]"}`}
+          className={`flex min-w-0 flex-1 ${settings.page ? "bg-[var(--desk)]" : "bg-[var(--panel)]"}`}
         >
           <div
-            className="grid min-w-0 transition-[grid-template-columns,max-width] duration-200 ease-out"
+            className="grid min-w-0 w-full transition-[grid-template-columns] duration-200 ease-out"
             style={{
-              width: "100%",
-              maxWidth: railExpanded ? 1100 : 780,
-              gridTemplateColumns: railExpanded ? "minmax(0, 1fr) 20rem" : "minmax(0, 1fr) 0rem",
+              gridTemplateColumns: readingGridColumns(railExpanded),
             }}
           >
-            <main className="relative min-w-0 flex-1 overflow-hidden">
+            <main className="relative col-start-2 min-w-0 overflow-hidden">
               <div
                 ref={editor.containerRef}
                 className="h-full w-full"
@@ -1702,7 +1707,11 @@ function Workspace({
             </main>
             {railSurfaceMounted ? (
               <aside
-                className={`min-w-0 overflow-hidden transition-opacity duration-200 ${railExpanded ? "opacity-100" : "pointer-events-none opacity-0"}`}
+                className={`col-start-3 w-full max-w-80 min-w-0 justify-self-start transition-opacity duration-200 ${
+                  railExpanded
+                    ? "overflow-x-visible overflow-y-clip opacity-100"
+                    : "pointer-events-none overflow-hidden opacity-0"
+                }`}
                 aria-hidden={!railExpanded}
               >
                 <div className="h-full w-80">
@@ -1732,6 +1741,7 @@ function Workspace({
                     }}
 
                     anchoredCardIds={anchoredCardIds}
+                    anchorRangeByCardId={anchorRangeByCardId}
                     onApplySuggestion={(c) =>
                       runSuggestionEdit(
                         c,

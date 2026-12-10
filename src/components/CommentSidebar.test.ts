@@ -801,3 +801,154 @@ describe("suggested edits shown word by word (#32)", () => {
     expect(html).toContain(">it is great</p>");
   });
 });
+
+describe("visual-line connector alignment and vertical clipping", () => {
+  const globals = globalThis as unknown as Record<string, unknown>;
+  const STUBBED = ["window", "ResizeObserver", "IS_REACT_ACT_ENVIRONMENT", "IS_REACT_NATIVE_TEST_ENVIRONMENT"];
+  const saved = new Map<string, unknown>();
+  let renderer: ReactTestRenderer | undefined;
+
+  beforeAll(() => {
+    for (const key of STUBBED) saved.set(key, globals[key]);
+    globals.IS_REACT_ACT_ENVIRONMENT = true;
+    globals.IS_REACT_NATIVE_TEST_ENVIRONMENT = true;
+  });
+
+  afterAll(() => {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete globals[key];
+      else globals[key] = value;
+    }
+  });
+
+  afterEach(() => {
+    act(() => renderer?.unmount());
+    renderer = undefined;
+    delete globals.window;
+    delete globals.ResizeObserver;
+  });
+
+  test("anchors an active wrapped-line highlight to its visual line rather than the paragraph top", () => {
+    globals.window = { addEventListener() {}, removeEventListener() {} };
+    globals.ResizeObserver = class {
+      observe() {}
+      disconnect() {}
+    };
+
+    const card: SidebarCard = {
+      kind: "comment",
+      id: "c1",
+      from: 210,
+      to: 240,
+      comments: [
+        { id: "c1", type: "comment", from: 210, to: 240, raw: "{>>@alice: note<<}", author: "alice", body: "note" },
+      ],
+    };
+
+    // Sidebar container sits at x=1538, y=59; contentDOM sits at x=808..1528, y=83 (10px left of container).
+    // Logical paragraph starts at lineBlockAt.top = 260 (screen y = 343),
+    // while the highlighted phrase sits on visual line 4 at screen y = 424..442 (midpoint = 433 => column y = 374).
+    const fakeView = {
+      state: {
+        doc: { length: 500 },
+        selection: { main: { from: 0, to: 0 } },
+        field: () => undefined,
+      },
+      dom: { querySelector: () => null },
+      scrollDOM: {
+        scrollTop: 0,
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      contentDOM: {
+        getBoundingClientRect: () => ({ left: 808, right: 1528, top: 83, bottom: 922, width: 720, height: 839 }),
+      },
+      documentPadding: { top: 0, bottom: 0 },
+      lineBlockAt: (pos: number) =>
+        pos === 500 ? { top: 800, bottom: 839, height: 39 } : { top: 260, bottom: 400, height: 140 },
+      coordsAtPos: (pos: number) =>
+        pos === 190 ? { left: 848, right: 980, top: 424, bottom: 442 } : null,
+      domAtPos: () => ({ node: {}, offset: 0 }),
+      requestMeasure: ({ read, write }: { read: (v: unknown) => unknown; write: (d: unknown) => void }) => {
+        write(read(fakeView));
+      },
+    };
+
+    const noop = () => {};
+    act(() => {
+      renderer = create(
+        createElement(CommentSidebar as never, {
+          view: fakeView,
+          cards: [card],
+          richPreview: true,
+          activeId: "c1",
+          seenIds: new Set<string>(),
+          showSeen: false,
+          unseenCount: 1,
+          onToggleSeen: noop,
+          repositionKey: 0,
+          replyTarget: null,
+          onResolveThread: noop,
+          onDeleteComment: noop,
+          onEditComment: () => true,
+          onEditSuggestion: () => true,
+          onReply: noop,
+          onReplyAndSeen: noop,
+          onSuggestEdit: noop,
+          onAskAgent: noop,
+          onApplySuggestion: noop,
+          onApplyAndResolveSuggestion: noop,
+          onRejectSuggestionEdit: noop,
+          applicableSuggestionIds: new Set<string>(),
+          anchorRangeByCardId: new Map([["c1", { from: 190, to: 207 }]]),
+          groupOf: new Map(),
+          groupNotesOf: new Map(),
+          groupMembersOf: new Map(),
+          onGroupResolveNotes: noop,
+          onGroupEdit: noop,
+          onGroupApplyAndResolve: noop,
+          onLocate: noop,
+          onAcceptSuggestion: noop,
+          onRejectSuggestion: noop,
+          onFocusThread: noop,
+          composerOpen: false,
+          composerKind: "comment",
+          composerDraft: "",
+          composerAnchored: false,
+          onComposerDraftChange: noop,
+          onPostComment: noop,
+          onPostCommentSeen: noop,
+          onCancelComposer: noop,
+        } as never),
+        {
+          createNodeMock: (el) => {
+            const props = el.props as { className?: string };
+            if (el.type === "div" && props.className === "relative h-full w-full") {
+              return {
+                getBoundingClientRect: () => ({ left: 1538, right: 1858, top: 59, bottom: 950, width: 320, height: 891 }),
+                addEventListener() {},
+                removeEventListener() {},
+              };
+            }
+            return {
+              style: {},
+              offsetHeight: 120,
+              addEventListener() {},
+              removeEventListener() {},
+            };
+          },
+        },
+      );
+    });
+
+    const svg = renderer!.root.find((n) => n.type === "svg" && n.props.style?.overflow === "visible");
+    const circle = svg.findByType("circle");
+    const path = svg.findByType("path");
+
+    // Visual line 4 midpoint: (424 + 442) / 2 - 59 = 374 (NOT paragraph top 284 + 7 = 291)
+    expect(circle.props.cy).toBe(374);
+    expect(path.props.d).toContain("L 10 374");
+    // Connector wrapper clips vertically (never spills onto header) while staying horizontally visible
+    expect(svg.parent?.props.style).toEqual({ overflowX: "visible", overflowY: "clip" });
+  });
+});

@@ -197,18 +197,19 @@ const pageBreaksTheme = EditorView.theme({
       letterSpacing: "0.02em",
     },
   },
-  // Fixed page-position chip, bottom-left of the editor frame.
+  // Fixed page-position chip, bottom-left of the editor frame. Compact enough
+  // to stay clear of the prose column inside the 740px page track.
   ".cm-acm-pagechip": {
     position: "absolute",
-    left: "10px",
-    bottom: "10px",
+    left: "6px",
+    bottom: "8px",
     zIndex: "10",
-    padding: "2px 8px",
+    padding: "1px 6px",
     borderRadius: "999px",
     border: "1px solid var(--line)",
     backgroundColor: "var(--panel)",
     color: "var(--muted)",
-    fontSize: "11px",
+    fontSize: "10px",
     fontFamily: "ui-sans-serif, system-ui, sans-serif",
     userSelect: "none",
     pointerEvents: "none",

@@ -23,8 +23,19 @@ import { MOD } from "../lib/platform";
 import type { SidebarCard, CommentToken, SuggestionToken } from "../lib/types";
 import { suggestionReplacement } from "../lib/criticmarkup";
 import type { SuggestionGroupMember } from "../lib/criticmarkup";
-import { commentStatusOccluded, innerScrollerTakesWheel, stepReviewCard } from "../lib/commentRail";
-import type { WheelBox } from "../lib/commentRail";
+import {
+  CARD_CONNECTOR_Y,
+  CARD_LEFT,
+  CONNECTOR_TEXT_GAP,
+  commentStatusOccluded,
+  connectorPath,
+  innerScrollerTakesWheel,
+  layoutSidebarCards,
+  stepReviewCard,
+  visualLineEndX,
+} from "../lib/commentRail";
+import type { CardLayout, VisualLineRect, WheelBox } from "../lib/commentRail";
+import { composerAnchorField } from "../editor/composerAnchor";
 import { EDIT_REQUEST_TEXT, noteGroupId, noteText, threadEditRequested, withNoteGroup } from "../lib/commentGroups";
 import type { GroupNoteMember, ReviewGroupInfo } from "../lib/commentGroups";
 import { commentSegments } from "../lib/commentLinks";
@@ -72,6 +83,9 @@ interface CommentSidebarProps {
   /** Comment cards anchored to a highlighted span; only these offer Ask agent to edit, as a
    *  SUGGEST reply on a point comment has no span to apply to. */
   anchoredCardIds?: Set<string>;
+  /** Visible document-offset span each card anchors to (e.g. highlight inner text
+   *  rather than the trailing `{>>` comment marker), for visual-line alignment. */
+  anchorRangeByCardId?: Map<string, { from: number; to: number }>;
   /** Apply a structured `SUGGEST:` comment — replace its anchored span with the
    *  proposed wording. */
   onApplySuggestion: (comment: CommentToken) => void;
@@ -124,7 +138,6 @@ interface CommentSidebarProps {
 }
 
 const BUBBLE_GAP = 16;
-const CARD_LEFT = 18; // px from the column's left edge to the card
 const COMPOSER_ID = "__acm-comment-composer__";
 
 // Re-exported so existing `import { MOD } from "./CommentSidebar"` callers keep
@@ -132,20 +145,70 @@ const COMPOSER_ID = "__acm-comment-composer__";
 export { MOD };
 export { handleCommentKey };
 
-interface CardLayout {
-  anchorY: number; // document-space Y of the anchored line
-  cardY: number; // document-space Y of the card top (after greedy stacking)
-}
-
 function layoutsEqual(a: Map<string, CardLayout>, b: Map<string, CardLayout>): boolean {
   if (a.size !== b.size) return false;
   for (const [id, la] of a) {
     const lb = b.get(id);
-    if (!lb || Math.abs(la.cardY - lb.cardY) > 0.5 || Math.abs(la.anchorY - lb.anchorY) > 0.5) {
+    if (
+      !lb ||
+      Math.abs(la.cardY - lb.cardY) > 0.5 ||
+      Math.abs(la.anchorY - lb.anchorY) > 0.5 ||
+      Math.abs(la.startX - lb.startX) > 0.5
+    ) {
       return false;
     }
   }
   return true;
+}
+
+function readComposerRange(view: EditorView | null): { from: number; to: number } {
+  if (!view) return { from: 0, to: 0 };
+  const deco = view.state.field(composerAnchorField, false);
+  if (deco) {
+    let found: { from: number; to: number } | null = null;
+    deco.between(0, view.state.doc.length, (from, to) => {
+      if (!found) found = { from, to };
+      return false;
+    });
+    if (found) return found;
+  }
+  const sel = view.state.selection.main;
+  return { from: sel.from, to: sel.to };
+}
+
+function collectLineContentRects(lineEl: Element, range: Range): VisualLineRect[] {
+  const rects: VisualLineRect[] = [];
+  const visit = (node: Node) => {
+    if (node.nodeType === 3) {
+      if (!node.textContent) return;
+      range.selectNodeContents(node);
+      for (const r of range.getClientRects()) {
+        if (r.width > 0) rects.push(r);
+      }
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    const el = node as Element;
+    if (
+      el.classList.contains("cm-crit-controls") ||
+      el.classList.contains("cm-crit-comment-anchor--folded")
+    ) {
+      return;
+    }
+    if (
+      el.childNodes.length === 0 ||
+      el.tagName === "IMG" ||
+      el.classList.contains("cm-crit-comment-anchor") ||
+      el.classList.contains("cm-math-widget")
+    ) {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0) rects.push(r);
+      return;
+    }
+    for (const child of el.childNodes) visit(child);
+  };
+  for (const child of lineEl.childNodes) visit(child);
+  return rects;
 }
 
 export function standaloneAdditionTitle(source: string): string {
@@ -185,6 +248,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     onAskAgent,
     agentAvailable = false,
     anchoredCardIds,
+    anchorRangeByCardId,
     onApplySuggestion,
     onApplyAndResolveSuggestion,
     groupOf,
@@ -239,10 +303,29 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   // they can fade. Used for BOTH layout and render so hidden cards take no space.
   const visibleCards = visibleReviewCards(cards, seenIds, showSeen, exiting);
 
-  const composerFrom = composerOpen && view ? view.state.selection.main.to : 0;
+  const composerRange = composerOpen ? readComposerRange(view) : { from: 0, to: 0 };
   const layoutItems = [
-    ...visibleCards.map((card) => ({ id: card.id, from: card.from })),
-    ...(composerOpen ? [{ id: COMPOSER_ID, from: composerFrom }] : []),
+    ...visibleCards.map((card) => {
+      const span = anchorRangeByCardId?.get(card.id);
+      return {
+        id: card.id,
+        from: card.from,
+        anchorFrom: span ? span.from : card.from,
+        anchorTo: span ? span.to : card.from,
+        standalone: card.kind === "suggestion" && card.standalone,
+      };
+    }),
+    ...(composerOpen
+      ? [
+          {
+            id: COMPOSER_ID,
+            from: composerRange.from,
+            anchorFrom: composerRange.from,
+            anchorTo: composerRange.to,
+            standalone: false,
+          },
+        ]
+      : []),
   ];
 
   // Recompute the layout only when the STRUCTURE changes — the set of thread ids and
@@ -250,7 +333,9 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   // render (groupThreads rebuilds it), so depending on it re-measured constantly,
   // often against not-yet-settled editor geometry → the "all cards lift up" glitch.
   // `from` is included because typing ABOVE a comment legitimately shifts its anchor.
-  const structureKey = layoutItems.map((item) => `${item.id}:${item.from}`).join("|");
+  const structureKey = layoutItems
+    .map((item) => `${item.id}:${item.from}:${item.anchorFrom}:${item.anchorTo}`)
+    .join("|");
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const statusRef = useRef<HTMLDivElement | null>(null);
@@ -260,9 +345,9 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   const layoutRef = useRef<Map<string, CardLayout>>(new Map());
   const measureRetriesRef = useRef(0);
   const [layout, setLayout] = useState<Map<string, CardLayout>>(() => new Map());
-  // X (sidebar-local) of the page's right edge — where connectors originate.
-  // Negative when the page sits left of this column (the usual case).
-  const [originX, setOriginX] = useState(0);
+  // X (sidebar-local) of the page's right edge — where curved connectors bend
+  // outside the page sheet. Negative when the page sits left of this column.
+  const [pageEdgeX, setPageEdgeX] = useState(0);
 
   const [replyingId, setReplyingId] = useState<string | null>(null);
   const [replyDraft, setReplyDraft] = useState("");
@@ -341,26 +426,109 @@ export default function CommentSidebar(props: CommentSidebarProps) {
         // the top. Bail; WRITE keeps the last-good layout and retries next frame.
         if (contentRect.height === 0 || cRect.height === 0) return { valid: false as const };
         const padTop = view0.documentPadding.top;
-        const docTop = contentRect.top + view0.scrollDOM.scrollTop - cRect.top + padTop;
+        const scrollTop = view0.scrollDOM.scrollTop;
+        const docTop = contentRect.top + scrollTop - cRect.top + padTop;
+        const docLen = view0.state.doc.length;
+        const clampPos = (pos: number) => Math.max(0, Math.min(pos, docLen));
+        const contentPadRight =
+          typeof getComputedStyle === "function" && view0.contentDOM instanceof Element
+            ? parseFloat(getComputedStyle(view0.contentDOM).paddingRight) || 0
+            : 0;
+        const proseRight = contentRect.right - contentPadRight;
+        const fallbackStartX = Math.min(contentRect.right, proseRight + CONNECTOR_TEXT_GAP) - cRect.left;
+        const measureRange = typeof document !== "undefined" ? document.createRange() : null;
+        const lineRectsCache = new Map<Element, VisualLineRect[]>();
+        const rectsForLine = (lineEl: Element): VisualLineRect[] => {
+          let cached = lineRectsCache.get(lineEl);
+          if (!cached) {
+            cached = measureRange ? collectLineContentRects(lineEl, measureRange) : [];
+            lineRectsCache.set(lineEl, cached);
+          }
+          return cached;
+        };
+
         const measured = layoutItems.map((item) => {
+          const height = cardRefs.current.get(item.id)?.offsetHeight ?? 0;
           const tableMarker = view0.dom.querySelector<HTMLElement>(
             `[data-comment-from="${item.from}"]`,
           );
           const tableCell = tableMarker?.closest<HTMLElement>("th,td");
           const cellRect = tableCell?.getBoundingClientRect();
+          if (cellRect) {
+            const tableRight = tableCell?.closest("table")?.getBoundingClientRect().right ?? proseRight;
+            return {
+              id: item.id,
+              anchorY: cellRect.top - cRect.top + scrollTop + Math.min(18, cellRect.height / 2),
+              startX: Math.min(contentRect.right, tableRight + CONNECTOR_TEXT_GAP) - cRect.left,
+              height,
+            };
+          }
+
+          const aFrom = clampPos(item.anchorFrom);
+          const aTo = clampPos(item.anchorTo);
+          if (item.standalone) {
+            const block = view0.lineBlockAt(aFrom);
+            return {
+              id: item.id,
+              anchorY: docTop + block.top + Math.min(CARD_CONNECTOR_Y, block.height / 2),
+              startX: fallbackStartX,
+              height,
+            };
+          }
+
+          const candidatePositions = [aFrom, aTo, clampPos(item.from)];
+          let coords: ReturnType<EditorView["coordsAtPos"]> = null;
+          let coordsPos = aFrom;
+          for (let i = 0; i < candidatePositions.length && !coords; i += 1) {
+            const pos = candidatePositions[i];
+            if (i > 0 && pos === candidatePositions[i - 1]) continue;
+            coords = i === 0
+              ? (view0.coordsAtPos(pos, 1) ?? view0.coordsAtPos(pos, -1))
+              : view0.coordsAtPos(pos, -1);
+            if (coords) coordsPos = pos;
+          }
+
+          if (coords) {
+            const anchorY = (coords.top + coords.bottom) / 2 - cRect.top + scrollTop;
+            let lineRects: VisualLineRect[] = [];
+            try {
+              const dom = view0.domAtPos(coordsPos);
+              const node = dom.node as Node | null;
+              const el = node && node.nodeType === 1 ? (node as Element) : node?.parentElement ?? null;
+              const lineEl = el?.closest?.(".cm-line") ?? null;
+              if (lineEl) lineRects = rectsForLine(lineEl);
+            } catch {
+              // Off-DOM position: fall back to prose right edge.
+            }
+            const endViewportX = visualLineEndX(
+              lineRects,
+              coords.top,
+              coords.bottom,
+              coords.right,
+              proseRight,
+              contentRect.right,
+            );
+            return {
+              id: item.id,
+              anchorY,
+              startX: endViewportX - cRect.left,
+              height,
+            };
+          }
+
+          const block = view0.lineBlockAt(aFrom);
           return {
             id: item.id,
-            anchorY: cellRect
-              ? cellRect.top - cRect.top + view0.scrollDOM.scrollTop + Math.min(18, cellRect.height / 2)
-              : docTop + view0.lineBlockAt(item.from).top,
-            height: cardRefs.current.get(item.id)?.offsetHeight ?? 0,
+            anchorY: docTop + block.top + Math.min(14, block.height / 2),
+            startX: fallbackStartX,
+            height,
           };
         });
         // Bottom of the LAST text line in column coords — the reference for how far
         // the card stack overflows the prose (independent of any applied spacer,
         // so there's no feedback loop with the padding this ultimately drives).
-        const lastLineBottom = docTop + view0.lineBlockAt(view0.state.doc.length).bottom;
-        return { valid: true as const, measured, origin: contentRect.right - cRect.left, lastLineBottom };
+        const lastLineBottom = docTop + view0.lineBlockAt(docLen).bottom;
+        return { valid: true as const, measured, pageEdge: contentRect.right - cRect.left, lastLineBottom };
       },
       write(data) {
         if (!data.valid) {
@@ -373,10 +541,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
           return;
         }
         measureRetriesRef.current = 0;
-        const { measured, origin, lastLineBottom } = data;
-        const sorted = [...measured].sort((a, b) => a.anchorY - b.anchorY);
-        const next = new Map<string, CardLayout>();
-        const h = (m: (typeof sorted)[number]) => m.height || 80;
+        const { measured, pageEdge, lastLineBottom } = data;
 
         // MAGNETIC focus, non-destructive: the ACTIVE card floats AT its own anchor
         // line (it's z-10, so it sits on top), while every other card keeps its
@@ -386,32 +551,25 @@ export default function CommentSidebar(props: CommentSidebarProps) {
         const activeThread = activeId
           ? visibleCards.find((t) => t.id === activeId || t.comments.some((c) => c.id === activeId))
           : null;
-        const activeItemId = composerOpen ? COMPOSER_ID : activeThread?.id;
-
-        let prevBottom = -Infinity;
-        for (const m of sorted) {
-          const greedyY = Math.max(m.anchorY, prevBottom + BUBBLE_GAP);
-          prevBottom = greedyY + h(m);
-          const active = m.id === activeItemId;
-          next.set(m.id, { anchorY: m.anchorY, cardY: active ? m.anchorY : greedyY });
-        }
+        const activeItemId = composerOpen ? COMPOSER_ID : (activeThread?.id ?? null);
+        const next = layoutSidebarCards(measured, activeItemId, { bubbleGap: BUBBLE_GAP });
 
         let maxBottom = 0;
-        for (const m of sorted) {
+        for (const m of measured) {
           const l = next.get(m.id);
-          if (l) maxBottom = Math.max(maxBottom, l.cardY + h(m));
+          if (l) maxBottom = Math.max(maxBottom, l.cardY + (m.height || 80));
         }
         if (!layoutsEqual(next, layoutRef.current)) {
           layoutRef.current = next;
           setLayout(next);
         }
-        setOriginX((prev) => (Math.abs(prev - origin) > 0.5 ? origin : prev));
+        setPageEdgeX((prev) => (Math.abs(prev - pageEdge) > 0.5 ? pageEdge : prev));
         // Card-stack overflow BELOW the last text line — extra scroll the reader
         // needs to reach the lowest card. RESET to 0 with no visible cards (e.g.
         // everything seen), so stale reach never lingers as a blank gap.
         if (onContentExtent) {
           onContentExtent(
-            sorted.length > 0 && maxBottom > lastLineBottom
+            measured.length > 0 && maxBottom > lastLineBottom
               ? Math.ceil(maxBottom - lastLineBottom) + 24
               : 0,
           );
@@ -472,11 +630,15 @@ export default function CommentSidebar(props: CommentSidebarProps) {
       settle = setTimeout(() => recomputeRef.current(), 120);
     };
     scrollEl.addEventListener("scroll", onScroll, { passive: true });
-    const ro = new ResizeObserver(() => recomputeRef.current());
+    const onResize = () => recomputeRef.current();
+    window.addEventListener("resize", onResize);
+    const ro = new ResizeObserver(onResize);
     ro.observe(scrollEl);
+    if (containerRef.current) ro.observe(containerRef.current);
     return () => {
       if (settle) clearTimeout(settle);
       scrollEl.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onResize);
       ro.disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -589,40 +751,45 @@ export default function CommentSidebar(props: CommentSidebarProps) {
         </div>
       ) : (
         <>
-          {/* Connector layer — overflow-visible so the active thread's line can run
-              left across the gutter to the page edge. Transformed with the cards. */}
-          <svg
-            ref={connTrackRef}
-            className="pointer-events-none absolute inset-0 h-full w-full"
-            style={{ overflow: "visible" }}
-            aria-hidden="true"
+          {/* Connector layer — horizontally visible so the active thread's line
+              reaches left to the end of its anchored visual line, vertically
+              clipped so scrolled-off connectors never spill onto the header. */}
+          <div
+            className="pointer-events-none absolute inset-0"
+            style={{ overflowX: "visible", overflowY: "clip" }}
           >
-            {activeLayout
-              ? (() => {
-                  const startX = originX;
-                  const startY = activeLayout.anchorY + 7;
-                  const endX = CARD_LEFT;
-                  const endY = activeLayout.cardY + 18;
-                  const midX = startX + (endX - startX) * 0.5;
-                  const stroke = composerOpen
-                    ? "var(--crit-comment)"
-                    : authorColor(active?.comments[0]?.author ?? null);
-                  return (
-                    <g>
-                      <circle cx={startX} cy={startY} r={2} fill={stroke} opacity={0.85} />
-                      <path
-                        d={`M ${startX} ${startY} C ${midX} ${startY}, ${midX} ${endY}, ${endX} ${endY}`}
-                        fill="none"
-                        stroke={stroke}
-                        strokeWidth={1}
-                        strokeLinecap="round"
-                        opacity={0.45}
-                      />
-                    </g>
-                  );
-                })()
-              : null}
-          </svg>
+            <svg
+              ref={connTrackRef}
+              className="pointer-events-none absolute inset-0 h-full w-full"
+              style={{ overflow: "visible" }}
+              aria-hidden="true"
+            >
+              {activeLayout
+                ? (() => {
+                    const startX = activeLayout.startX;
+                    const startY = activeLayout.anchorY;
+                    const endX = CARD_LEFT;
+                    const endY = activeLayout.cardY + CARD_CONNECTOR_Y;
+                    const stroke = composerOpen
+                      ? "var(--crit-comment)"
+                      : authorColor(active?.comments[0]?.author ?? null);
+                    return (
+                      <g>
+                        <circle cx={startX} cy={startY} r={2.5} fill={stroke} opacity={0.9} />
+                        <path
+                          d={connectorPath(startX, startY, pageEdgeX, endX, endY)}
+                          fill="none"
+                          stroke={stroke}
+                          strokeWidth={1.5}
+                          strokeLinecap="round"
+                          opacity={0.65}
+                        />
+                      </g>
+                    );
+                  })()
+                : null}
+            </svg>
+          </div>
 
           {/* Cards — clipped so off-screen (translated) cards don't spill upward. */}
           <div className="absolute inset-0 overflow-hidden">
