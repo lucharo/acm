@@ -386,4 +386,24 @@ describe("link preview styling and syntax hiding", () => {
     const inlineEnd = doc.indexOf(" here.");
     expect(hidden(doc, line2Pos, [{ from: 0, to: inlineEnd }])).toEqual([]);
   });
+
+  test("single-part email autolinks and Unicode case-folded blockquote references style cleanly", () => {
+    const doc = [
+      "Ping <admin@localhost>, see [STRASSE], and:",
+      "",
+      "> [multi",
+      "> line]",
+      "",
+      "[Straße]: https://example.com/strasse",
+      "> [multi",
+      "> line]: https://example.com/bq",
+    ].join("\n");
+    const firstPartEnd = doc.indexOf("\n\n[Straße]");
+    const marks = linkMarks(doc, undefined, [{ from: 0, to: firstPartEnd }]);
+    expect(marks.map((m) => ({ text: m.text, title: m.title }))).toEqual([
+      { text: "<admin@localhost>", title: expect.stringContaining("admin@localhost") },
+      { text: "[STRASSE]", title: expect.stringContaining("https://example.com/strasse") },
+      { text: "[multi\n> line]", title: expect.stringContaining("https://example.com/bq") },
+    ]);
+  });
 });

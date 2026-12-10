@@ -25,9 +25,46 @@ function stateOf(doc: string) {
 }
 
 describe("normalizeLinkLabel and collectLinkDefinitions", () => {
-  test("normalizes case, surrounding whitespace, and internal whitespace runs", () => {
+  test("normalizes whitespace runs and applies Unicode case folding", () => {
     expect(normalizeLinkLabel("  My   Ref\nLabel  ")).toBe("my ref label");
+    expect(normalizeLinkLabel("Straße")).toBe(normalizeLinkLabel("STRASSE"));
+    expect(normalizeLinkLabel("ẞ")).toBe("ss");
+    expect(normalizeLinkLabel("όδος")).toBe(normalizeLinkLabel("ΌΔΟΣ"));
     expect(normalizeLinkLabel("   ")).toBe("");
+  });
+
+  test("excludes blockquote continuation markers from multiline reference definitions and uses", () => {
+    const doc = [
+      "> [multi",
+      "> line]: https://example.com/bq",
+      "",
+      "> > [deep",
+      "> > ref]: https://example.com/bq2",
+      "",
+      "Use [multi line] and [deep ref] outside, and inside:",
+      "",
+      "> [multi",
+      "> line]",
+      "",
+      "> > [**deep",
+      "> > ref**][deep",
+      "> > ref]",
+    ].join("\n");
+    const state = stateOf(doc);
+
+    expect([...collectLinkDefinitions(state).entries()]).toEqual([
+      ["multi line", "https://example.com/bq"],
+      ["deep ref", "https://example.com/bq2"],
+    ]);
+    expect(resolveLinkAtPos(state, doc.indexOf("Use [multi line]") + 6)?.href).toBe(
+      "https://example.com/bq",
+    );
+    expect(resolveLinkAtPos(state, doc.lastIndexOf("> [multi") + 4)?.href).toBe(
+      "https://example.com/bq",
+    );
+    expect(resolveLinkAtPos(state, doc.lastIndexOf("**deep") + 3)?.href).toBe(
+      "https://example.com/bq2",
+    );
   });
 
   test("collects definitions across the whole document with first-definition precedence", () => {
@@ -165,13 +202,18 @@ describe("resolveLinkAtPos", () => {
     expect(decodeMarkdownDestination("https://example.com/?a=1&#38;b=&#x26;c=&#0;")).toBe(
       "https://example.com/?a=1&b=&c=\uFFFD",
     );
+    // Inherited Object.prototype names must stay verbatim, never resolve to functions.
+    expect(decodeMarkdownDestination("https://example.com/&constructor;&toString;&__proto__;")).toBe(
+      "https://example.com/&constructor;&toString;&__proto__;",
+    );
 
     const doc = [
-      "Inline [search](https://example.com/?a=1&amp;b=2) and [escaped](https://example.com/?a=1\\&amp;b=2).",
-      "Ref [q] and auto <https://example.com/?a=1&amp;b=2> and bare https://example.com/?a=1&amp;b=2.",
+      "Inline [search](https://example.com/?a=1&amp;b=2) and [escaped](https://example.com/?a=1\\&amp;b=2) and [proto](https://example.com/&constructor;).",
+      "Ref [q], unicode [STRASSE], auto <https://example.com/?a=1&amp;b=2> and bare https://example.com/?a=1&amp;b=2.",
       "Obfuscated [bad1](&#x6a;avascript:alert(1)) and [bad2](java&Tab;script:alert(1)) and [bad3](javascript&colon;alert(1)).",
       "",
       "[q]: https://example.com/?a=1&amp;b=2",
+      "[Straße]: https://example.com/strasse",
     ].join("\n");
     const state = stateOf(doc);
 
@@ -181,8 +223,14 @@ describe("resolveLinkAtPos", () => {
     expect(resolveLinkAtPos(state, doc.indexOf("escaped") + 1)?.href).toBe(
       "https://example.com/?a=1&amp;b=2",
     );
+    expect(resolveLinkAtPos(state, doc.indexOf("proto") + 1)?.href).toBe(
+      "https://example.com/&constructor;",
+    );
     expect(resolveLinkAtPos(state, doc.indexOf("[q]") + 1)?.href).toBe(
       "https://example.com/?a=1&b=2",
+    );
+    expect(resolveLinkAtPos(state, doc.indexOf("STRASSE") + 1)?.href).toBe(
+      "https://example.com/strasse",
     );
     expect(resolveLinkAtPos(state, doc.lastIndexOf("https://example.com/?a=1&amp;b=2") + 5)?.href).toBe(
       "https://example.com/?a=1&b=2",
@@ -200,17 +248,24 @@ describe("resolveLinkAtPos", () => {
     expect(resolveLinkAtPos(state, doc.indexOf("bad3") + 1)).toBeNull();
   });
 
-  test("resolves bare mailto: URLs without doubling the scheme and rejects other explicit schemes with @", () => {
-    const doc = "Email mailto:hi@example.com or hi@example.com, not ftp://user@example.com.";
+  test("resolves bare mailto: URLs and single-part domain email autolinks without doubling or allowing unsafe schemes", () => {
+    const doc = "Email mailto:hi@example.com, hi@example.com, <admin@localhost>, not ftp://user@example.com or <ftp://user@localhost>.";
     const state = stateOf(doc);
 
     expect(resolveLinkAtPos(state, doc.indexOf("mailto:hi@example.com") + 4)?.href).toBe(
       "mailto:hi@example.com",
     );
-    expect(resolveLinkAtPos(state, doc.indexOf("or hi@example.com") + 5)?.href).toBe(
+    expect(resolveLinkAtPos(state, doc.indexOf(", hi@example.com") + 4)?.href).toBe(
       "mailto:hi@example.com",
     );
+    expect(resolveLinkAtPos(state, doc.indexOf("<admin@localhost>") + 3)).toEqual({
+      from: doc.indexOf("<admin@localhost>"),
+      to: doc.indexOf("<admin@localhost>") + "<admin@localhost>".length,
+      href: "mailto:admin@localhost",
+      displayUrl: "admin@localhost",
+    });
     expect(resolveLinkAtPos(state, doc.indexOf("ftp://user@example.com") + 4)).toBeNull();
+    expect(resolveLinkAtPos(state, doc.indexOf("<ftp://user@localhost>") + 4)).toBeNull();
   });
 
   test("returns null for unresolved brackets, unsafe schemes, relative links, code, comments, images, and tables", () => {

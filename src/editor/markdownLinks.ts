@@ -29,6 +29,7 @@ export interface ResolvedExternalLink extends ResolvedLink {
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 const EXPLICIT_SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 const EMAIL_ADDRESS = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const AUTOLINK_EMAIL = /^[^\s@]+@[^\s@]+$/;
 const FOOTNOTE_LABEL = /^\^[^\s]+$/;
 const CRITIC_DELIMITER = /\{(?:\+\+|--|~~|==|>>)|(?:\+\+|--|~~|==|<<)\}/;
 const NON_CONTAINER_BLOCKS = new Set([
@@ -63,9 +64,36 @@ interface CachedDefinitions {
 const definitionsCache = new WeakMap<Text, CachedDefinitions>();
 const EMPTY_DEFINITIONS: ReadonlyMap<string, string> = new Map();
 
-/** CommonMark §4.7 label normalisation: trim, collapse whitespace runs, case-fold. */
+/** CommonMark §4.7 label normalisation: trim, collapse whitespace runs, and
+ *  Unicode case-fold (`ß` / `ẞ` → `ss`, Greek final sigma `ς` → `σ`, etc.). */
 export function normalizeLinkLabel(label: string): string {
-  return label.trim().replace(/\s+/g, " ").toLowerCase();
+  return label.trim().replace(/\s+/g, " ").toLowerCase().toUpperCase().toLowerCase();
+}
+
+/** Slice `[from, to)` excluding embedded `QuoteMark` continuation markers inside
+ *  blockquotes (`> [multi\n> line]: url` or `> [multi\n> line]`). */
+function extractLabelText(doc: Text, tree: Tree, from: number, to: number): string {
+  const quoteMarks: { from: number; to: number }[] = [];
+  tree.iterate({
+    from,
+    to,
+    enter(node) {
+      if (node.name === "QuoteMark" && node.from >= from && node.to <= to) {
+        quoteMarks.push({ from: node.from, to: node.to });
+        return false;
+      }
+      return;
+    },
+  });
+  if (quoteMarks.length === 0) return doc.sliceString(from, to);
+  let out = "";
+  let pos = from;
+  for (const mark of quoteMarks) {
+    if (mark.from > pos) out += doc.sliceString(pos, mark.from);
+    pos = mark.to;
+  }
+  if (pos < to) out += doc.sliceString(pos, to);
+  return out;
 }
 
 /** Fast check for `]:` across CM6 rope chunks without flattening the whole doc. */
@@ -106,7 +134,7 @@ export function collectLinkDefinitions(state: EditorState): ReadonlyMap<string, 
         const labelNode = node.node.getChild("LinkLabel");
         const urlNode = node.node.getChild("URL");
         if (labelNode && urlNode && labelNode.to - labelNode.from >= 2) {
-          const rawLabel = doc.sliceString(labelNode.from + 1, labelNode.to - 1);
+          const rawLabel = extractLabelText(doc, tree, labelNode.from + 1, labelNode.to - 1);
           if (!FOOTNOTE_LABEL.test(rawLabel.trim())) {
             const label = normalizeLinkLabel(rawLabel);
             if (label && !defs.has(label)) {
@@ -133,57 +161,59 @@ function unwrapAngleBrackets(raw: string): string {
   return raw.startsWith("<") && raw.endsWith(">") ? raw.slice(1, -1) : raw;
 }
 
-const NAMED_ENTITIES: Readonly<Record<string, string>> = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-  nbsp: "\u00a0",
-  Tab: "\t",
-  NewLine: "\n",
-  colon: ":",
-  sol: "/",
-  bsol: "\\",
-  num: "#",
-  percnt: "%",
-  quest: "?",
-  equals: "=",
-  plus: "+",
-  commat: "@",
-  lpar: "(",
-  rpar: ")",
-  lsqb: "[",
-  rsqb: "]",
-  lcub: "{",
-  rcub: "}",
-  verbar: "|",
-  semi: ";",
-  comma: ",",
-  period: ".",
-  excl: "!",
-  ast: "*",
-  dollar: "$",
-  Hat: "^",
-  lowbar: "_",
-  grave: "`",
-  tilde: "~",
-  ndash: "\u2013",
-  mdash: "\u2014",
-  lsquo: "\u2018",
-  rsquo: "\u2019",
-  ldquo: "\u201c",
-  rdquo: "\u201d",
-  hellip: "\u2026",
-  copy: "\u00a9",
-  reg: "\u00ae",
-  trade: "\u2122",
-};
+// Map (not a plain object) so inherited Object.prototype keys like
+// `&constructor;` or `&toString;` never match as entities.
+const NAMED_ENTITIES: ReadonlyMap<string, string> = new Map([
+  ["amp", "&"],
+  ["lt", "<"],
+  ["gt", ">"],
+  ["quot", '"'],
+  ["apos", "'"],
+  ["nbsp", "\u00a0"],
+  ["Tab", "\t"],
+  ["NewLine", "\n"],
+  ["colon", ":"],
+  ["sol", "/"],
+  ["bsol", "\\"],
+  ["num", "#"],
+  ["percnt", "%"],
+  ["quest", "?"],
+  ["equals", "="],
+  ["plus", "+"],
+  ["commat", "@"],
+  ["lpar", "("],
+  ["rpar", ")"],
+  ["lsqb", "["],
+  ["rsqb", "]"],
+  ["lcub", "{"],
+  ["rcub", "}"],
+  ["verbar", "|"],
+  ["semi", ";"],
+  ["comma", ","],
+  ["period", "."],
+  ["excl", "!"],
+  ["ast", "*"],
+  ["dollar", "$"],
+  ["Hat", "^"],
+  ["lowbar", "_"],
+  ["grave", "`"],
+  ["tilde", "~"],
+  ["ndash", "\u2013"],
+  ["mdash", "\u2014"],
+  ["lsquo", "\u2018"],
+  ["rsquo", "\u2019"],
+  ["ldquo", "\u201c"],
+  ["rdquo", "\u201d"],
+  ["hellip", "\u2026"],
+  ["copy", "\u00a9"],
+  ["reg", "\u00ae"],
+  ["trade", "\u2122"],
+]);
 
 let entityDecoderEl: HTMLTextAreaElement | null | undefined;
 
 function decodeNamedEntity(name: string, match: string): string {
-  const known = NAMED_ENTITIES[name];
+  const known = NAMED_ENTITIES.get(name);
   if (known !== undefined) return known;
   if (typeof document === "undefined") return match;
   if (entityDecoderEl === undefined) {
@@ -334,7 +364,11 @@ function isOwnedByEnclosingLink(
   return resolveLinkNode(state, link, defs ?? collectLinkDefinitions(state)) !== null;
 }
 
-/** Resolve a lezer `Link` node (inline or reference) against document definitions. */
+/** Resolve a lezer `Link` node (inline or reference) against document definitions.
+ *  Resolution intentionally follows `@lezer/markdown`'s AST so the editor agrees
+ *  with ACM's other Markdown surfaces (tables, print, comment placement) rather
+ *  than maintaining a parallel inline parser for upstream lezer's single-pass
+ *  limit on unescaped nested brackets (`[see [note]](url)`). */
 export function resolveLinkNode(
   state: EditorState,
   node: SyntaxNode,
@@ -354,12 +388,13 @@ export function resolveLinkNode(
   }
 
   // Reference link: full `[text][label]`, collapsed `[label][]`, or shortcut `[label]`.
+  const tree = syntaxTree(state);
   const labelNode = node.getChild("LinkLabel");
   let rawLabel: string;
   if (labelNode && labelNode.to - labelNode.from > 2) {
-    rawLabel = state.doc.sliceString(labelNode.from + 1, labelNode.to - 1);
+    rawLabel = extractLabelText(state.doc, tree, labelNode.from + 1, labelNode.to - 1);
   } else {
-    rawLabel = state.doc.sliceString(marks[0].to, marks[1].from);
+    rawLabel = extractLabelText(state.doc, tree, marks[0].to, marks[1].from);
   }
   const normalized = normalizeLinkLabel(rawLabel);
   if (!normalized) return null;
@@ -384,8 +419,14 @@ export function resolveAutolinkNode(
   const urlNode = node.getChild("URL");
   if (!urlNode) return null;
   const raw = state.doc.sliceString(urlNode.from, urlNode.to).trim();
-  const resolved =
-    resolveExternalHref(raw) ?? (EMAIL_ADDRESS.test(raw) ? resolveBareExternalHref(raw) : null);
+  const resolved = EXPLICIT_SCHEME.test(raw)
+    ? resolveExternalHref(raw)
+    : AUTOLINK_EMAIL.test(raw)
+      ? (() => {
+          const mailto = resolveExternalHref(`mailto:${raw}`);
+          return mailto ? { href: mailto.href, displayUrl: raw } : null;
+        })()
+      : null;
   return resolved ? { from: node.from, to: node.to, ...resolved } : null;
 }
 
