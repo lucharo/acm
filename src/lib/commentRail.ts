@@ -136,6 +136,31 @@ export function cardAnchorRanges(
   return ranges;
 }
 
+/** Resolved document offset for revealing or scrolling to a review card/thread:
+ *  matches the anchor start used by `CommentSidebar` layout (`hl.from + 3` for
+ *  a highlight-anchored thread, `suggestion.from + 3` for an inline suggestion,
+ *  otherwise `item.from`), so activating a multi-line anchor always brings its
+ *  active card into view rather than stopping at the trailing `{>>`. */
+export function reviewAnchorPos(
+  item: { id: string; from: number },
+  anchorRanges?: ReadonlyMap<string, { from: number; to: number }>,
+): number {
+  return anchorRanges?.get(item.id)?.from ?? item.from;
+}
+
+/** Resolved anchor offset for a comment thread against a freshly-edited buffer
+ *  (before React state re-derives `anchorRangeByCardId`). */
+export function threadAnchorPos(
+  content: string,
+  thread: { from: number; comments: readonly { from: number }[] },
+  tokens: CritToken[],
+): number {
+  const root = thread.comments[0];
+  if (!root) return thread.from;
+  const hl = anchorHighlightFor(content, root, tokens);
+  return hl?.type === "highlight" && hl.to - hl.from > 6 ? hl.from + 3 : thread.from;
+}
+
 /** The status pill is a viewport control, while review cards track document
  * scroll. Hide the pill whenever a card occupies its corner; the card is then
  * already visible, so the pill's jump action is redundant until scrolling

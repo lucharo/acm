@@ -14,7 +14,9 @@ import {
   innerScrollerTakesWheel,
   layoutSidebarCards,
   readingGridColumns,
+  reviewAnchorPos,
   stepReviewCard,
+  threadAnchorPos,
   visualLineEndX,
 } from "./commentRail";
 import { groupCards, scanTokens } from "./criticmarkup";
@@ -276,5 +278,20 @@ describe("cardAnchorRanges", () => {
     expect(doc.slice(inlineIns!.from, inlineIns!.to)).toBe("added words");
 
     expect(bySnippet("Standalone section")).toBeUndefined();
+  });
+
+  test("reviewAnchorPos and threadAnchorPos resolve to the highlight start so multi-line reveal matches layout", () => {
+    const doc = "Lead {==first line\nsecond line\nthird line==}{>>@alice: note<<} tail {>>@bob: point<<}";
+    const tokens = scanTokens(doc);
+    const cards = groupCards(tokens, doc);
+    const ranges = cardAnchorRanges(doc, cards, tokens);
+
+    const hlCard = cards.find((c) => doc.slice(c.from, c.to).includes("@alice"))!;
+    const pointCard = cards.find((c) => doc.slice(c.from, c.to).includes("@bob"))!;
+
+    expect(reviewAnchorPos(hlCard, ranges)).toBe(doc.indexOf("first line"));
+    expect(threadAnchorPos(doc, hlCard, tokens)).toBe(doc.indexOf("first line"));
+    expect(reviewAnchorPos(pointCard, ranges)).toBe(pointCard.from);
+    expect(threadAnchorPos(doc, pointCard, tokens)).toBe(pointCard.from);
   });
 });
