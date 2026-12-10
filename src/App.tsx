@@ -40,7 +40,7 @@ import {
   readingGridColumns,
   reviewAnchorPos,
   stepReviewCard,
-  threadAnchorPos,
+  tokenAnchorPos,
 } from "./lib/commentRail";
 import { isPrintShortcut } from "./lib/printShortcut";
 import { useViewSettings, useSeenState, useDictionary, fetchConfig } from "./hooks/useConfigState";
@@ -714,7 +714,7 @@ function Workspace({
     const ordered = [...threads].sort((a, b) => a.from - b.from);
     const unseen = ordered.filter((t) => !t.comments.every((c) => seen.has(commentKey(c))));
     const target = (unseen.length ? unseen : ordered).at(-1)!;
-    const targetPos = reviewAnchorPos(target, anchorRangeByCardId);
+    const targetPos = tokenAnchorPos(target, cards, anchorRangeByCardId);
     requestAnimationFrame(() => {
       v.dispatch({ effects: EditorView.scrollIntoView(targetPos, { y: "center" }) });
     });
@@ -750,12 +750,14 @@ function Workspace({
       setActiveId(token.id);
       const v = editor.viewRef.current;
       if (!v) return;
-      const pos = isComment(token)
-        ? threadAnchorPos(doc, { from: token.from, comments: [token] }, tokens)
-        : token.from;
-      v.dispatch({ effects: EditorView.scrollIntoView(pos, { y: "center" }) });
+      v.dispatch({
+        effects: EditorView.scrollIntoView(
+          tokenAnchorPos(token, cards, anchorRangeByCardId),
+          { y: "center" },
+        ),
+      });
     },
-    [editor.viewRef, doc, tokens],
+    [editor.viewRef, cards, anchorRangeByCardId],
   );
 
   // Locate an edit: scroll a span into view and flash it (no cursor move). Used by
@@ -898,15 +900,20 @@ function Workspace({
   const focusThread = useCallback(
     (
       thread: CommentThread,
-      ranges: ReadonlyMap<string, { from: number; to: number }> = anchorRangeByCardId,
+      ranges?: ReadonlyMap<string, { from: number; to: number }>,
     ) => {
       // A suggestion card may have no comments — fall back to the card's own id so it
       // still activates (and the editor scrolls to its anchor).
       setActiveId(thread.comments[0]?.id ?? thread.id);
       const v = editor.viewRef.current;
-      if (v) revealReviewAnchor(v, reviewAnchorPos(thread, ranges));
+      if (v) {
+        const pos = ranges
+          ? reviewAnchorPos(thread, ranges)
+          : tokenAnchorPos(thread, cards, anchorRangeByCardId);
+        revealReviewAnchor(v, pos);
+      }
     },
-    [editor.viewRef, revealReviewAnchor, anchorRangeByCardId],
+    [editor.viewRef, revealReviewAnchor, cards, anchorRangeByCardId],
   );
 
   const focusMobileReviewCard = useCallback(
@@ -946,13 +953,13 @@ function Workspace({
         setActiveId(target ? target.comments[0].id : null);
         const v = editor.viewRef.current;
         if (target && v) {
-          const targetPos = reviewAnchorPos(target, anchorRangeByCardId);
+          const targetPos = tokenAnchorPos(target, cards, anchorRangeByCardId);
           if (commentRailWideEnough) revealReviewAnchor(v, targetPos);
           else v.dispatch({ effects: EditorView.scrollIntoView(targetPos, mobileReviewScrollOptions()) });
         }
       }
     },
-    [seen, threads, editor.viewRef, commentRailWideEnough, revealReviewAnchor, anchorRangeByCardId],
+    [seen, threads, cards, editor.viewRef, commentRailWideEnough, revealReviewAnchor, anchorRangeByCardId],
   );
 
   // Clicking comment-anchored highlighted text focuses its comment (same as the
@@ -1288,6 +1295,8 @@ function Workspace({
       v.dispatch({ changes: { from: thread.to, insert: formatComment(settings.author, text) } });
       const content = v.state.doc.toString();
       const afterTokens = scanTokens(content);
+      const afterCards = groupCards(afterTokens, content);
+      const afterRanges = cardAnchorRanges(content, afterCards, afterTokens);
       const after = groupThreads(afterTokens.filter(isComment), content);
       const grown = after.find((t) => t.from <= thread.from && thread.from <= t.to) ?? thread;
       const next = new Set(seen);
@@ -1301,7 +1310,7 @@ function Workspace({
       const target = ordered.slice(idx + 1).find(isUnseen) ?? ordered.find(isUnseen) ?? null;
       setActiveId(target ? target.comments[0].id : null);
       if (target) {
-        const targetPos = threadAnchorPos(content, target, afterTokens);
+        const targetPos = tokenAnchorPos(target, afterCards, afterRanges);
         if (commentRailWideEnough) revealReviewAnchor(v, targetPos);
         else v.dispatch({ effects: EditorView.scrollIntoView(targetPos, mobileReviewScrollOptions()) });
       }
@@ -1344,7 +1353,7 @@ function Workspace({
       const last = [...threads].sort((a, b) => a.from - b.from).at(-1);
       if (v && last) {
         v.dispatch({
-          effects: EditorView.scrollIntoView(reviewAnchorPos(last, anchorRangeByCardId), { y: "center" }),
+          effects: EditorView.scrollIntoView(tokenAnchorPos(last, cards, anchorRangeByCardId), { y: "center" }),
         });
       }
     };
@@ -1380,7 +1389,7 @@ function Workspace({
       { id: "spell-review", label: "Review spelling", disabled: !settings.spellcheck, run: openSpellReview },
       { id: "toc", label: tocOpen ? "Hide table of contents" : "Show table of contents", run: () => setTocOpen((o) => !o) },
     ];
-  }, [editor.viewRef, threads, anchorRangeByCardId, wrapDoc, formatTableSource, hasSelection, openComposer, openSuggestionComposer, diagnostics.length, goToFirstIssue, requestPrint, settings, onChangeSettings, tocOpen, openSpellReview, commentsEdgeVisible, toggleCommentRail]);
+  }, [editor.viewRef, threads, cards, anchorRangeByCardId, wrapDoc, formatTableSource, hasSelection, openComposer, openSuggestionComposer, diagnostics.length, goToFirstIssue, requestPrint, settings, onChangeSettings, tocOpen, openSpellReview, commentsEdgeVisible, toggleCommentRail]);
 
 
   // ── Right-click context menu ──────────────────────────────────────────────────

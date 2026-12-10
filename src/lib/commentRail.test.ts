@@ -16,7 +16,7 @@ import {
   readingGridColumns,
   reviewAnchorPos,
   stepReviewCard,
-  threadAnchorPos,
+  tokenAnchorPos,
   visualLineEndX,
 } from "./commentRail";
 import { groupCards, scanTokens } from "./criticmarkup";
@@ -280,18 +280,36 @@ describe("cardAnchorRanges", () => {
     expect(bySnippet("Standalone section")).toBeUndefined();
   });
 
-  test("reviewAnchorPos and threadAnchorPos resolve to the highlight start so multi-line reveal matches layout", () => {
-    const doc = "Lead {==first line\nsecond line\nthird line==}{>>@alice: note<<} tail {>>@bob: point<<}";
+  test("reviewAnchorPos and tokenAnchorPos resolve root comments, replies, and suggestions to the card's anchor start", () => {
+    const doc = [
+      "Lead {==first line\nsecond line\nthird line==}{>>@alice: root<<}{>>@bob: reply<<} tail",
+      "Point {>>@carol: solo<<}{>>@dave: solo reply<<} end",
+      "Edit {++added span++}{>>@eve: suggestion reply<<} done",
+      "Bare {==plain highlight==}.",
+    ].join("\n");
     const tokens = scanTokens(doc);
     const cards = groupCards(tokens, doc);
     const ranges = cardAnchorRanges(doc, cards, tokens);
 
+    const tokenContaining = (snippet: string) => {
+      const t = tokens.find((tok) => tok.raw.includes(snippet));
+      expect(t).toBeDefined();
+      return t!;
+    };
     const hlCard = cards.find((c) => doc.slice(c.from, c.to).includes("@alice"))!;
-    const pointCard = cards.find((c) => doc.slice(c.from, c.to).includes("@bob"))!;
+    const rootComment = tokenContaining("@alice: root");
+    const replyComment = tokenContaining("@bob: reply");
+    const pointRoot = tokenContaining("@carol: solo");
+    const pointReply = tokenContaining("@dave: solo reply");
+    const suggestionReply = tokenContaining("@eve: suggestion reply");
+    const bareHighlight = tokenContaining("plain highlight");
 
     expect(reviewAnchorPos(hlCard, ranges)).toBe(doc.indexOf("first line"));
-    expect(threadAnchorPos(doc, hlCard, tokens)).toBe(doc.indexOf("first line"));
-    expect(reviewAnchorPos(pointCard, ranges)).toBe(pointCard.from);
-    expect(threadAnchorPos(doc, pointCard, tokens)).toBe(pointCard.from);
+    expect(tokenAnchorPos(rootComment, cards, ranges)).toBe(doc.indexOf("first line"));
+    expect(tokenAnchorPos(replyComment, cards, ranges)).toBe(doc.indexOf("first line"));
+    expect(tokenAnchorPos(pointRoot, cards, ranges)).toBe(pointRoot.from);
+    expect(tokenAnchorPos(pointReply, cards, ranges)).toBe(pointRoot.from);
+    expect(tokenAnchorPos(suggestionReply, cards, ranges)).toBe(doc.indexOf("added span"));
+    expect(tokenAnchorPos(bareHighlight, cards, ranges)).toBe(bareHighlight.from);
   });
 });

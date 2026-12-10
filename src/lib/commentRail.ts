@@ -148,17 +148,20 @@ export function reviewAnchorPos(
   return anchorRanges?.get(item.id)?.from ?? item.from;
 }
 
-/** Resolved anchor offset for a comment thread against a freshly-edited buffer
- *  (before React state re-derives `anchorRangeByCardId`). */
-export function threadAnchorPos(
-  content: string,
-  thread: { from: number; comments: readonly { from: number }[] },
-  tokens: CritToken[],
+/** Resolved anchor offset for jumping to any CriticMarkup token or thread
+ *  (e.g. Alt+J / Alt+K, comment dot click, inbox advance): finds the containing
+ *  sidebar card — handling replies on multi-line highlights and replies on
+ *  suggestions as well as root comments — and returns the same anchor start
+ *  `CommentSidebar` lays out at, falling back to `token.from`. */
+export function tokenAnchorPos(
+  token: { id: string; from: number },
+  cards: readonly SidebarCard[],
+  anchorRanges?: ReadonlyMap<string, { from: number; to: number }>,
 ): number {
-  const root = thread.comments[0];
-  if (!root) return thread.from;
-  const hl = anchorHighlightFor(content, root, tokens);
-  return hl?.type === "highlight" && hl.to - hl.from > 6 ? hl.from + 3 : thread.from;
+  const card = cards.find(
+    (c) => c.id === token.id || c.comments.some((comment) => comment.id === token.id),
+  );
+  return card ? reviewAnchorPos(card, anchorRanges) : token.from;
 }
 
 /** The status pill is a viewport control, while review cards track document
