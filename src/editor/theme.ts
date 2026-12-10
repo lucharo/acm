@@ -49,9 +49,11 @@ export const acmTheme: Extension = EditorView.theme(
       backgroundColor: "var(--cm-selection)",
     },
     // The browser's native selection belongs to whichever control has focus. When
-    // the review composer takes focus, this mapped mark keeps its anchor visible.
+    // the review composer takes focus, this mapped mark keeps its anchor visible,
+    // with the same colourblind-safe bottom accent as an active comment highlight.
     ".cm-composer-anchor": {
       backgroundColor: "var(--cm-selection)",
+      boxShadow: "inset 0 -2px 0 var(--crit-comment)",
       borderRadius: "2px",
     },
 

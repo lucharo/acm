@@ -88,6 +88,7 @@ export function useComposer(
   setSeen: React.Dispatch<React.SetStateAction<Set<string>>>,
   setComposerAnchor: (range: ComposerAnchorRange | null) => void,
   onError: (message: string) => void,
+  onRevealAnchor?: (view: EditorView, pos: number) => void,
 ) {
   const [composing, setComposing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -112,13 +113,16 @@ export function useComposer(
     const range = widenToLiterals(content, sel.from, sel.to);
     commentRange.current = range;
     setComposerAnchor(range);
+    // Keep the composer card visible when a multi-line selection starts above
+    // the viewport or near the bottom edge (CommentSidebar anchors to range.from).
+    onRevealAnchor?.(v, range.from);
     // Tell the composer up front whether this selection anchors as a span or will
     // fall back to a point comment (selection cuts markup / crosses a paragraph).
     setComposerAnchored(wrappableSpan(content, range.from, range.to));
     setComposerKind(kind);
     setDraft("");
     setComposing(true);
-  }, [viewRef, setComposerAnchor]);
+  }, [viewRef, setComposerAnchor, onRevealAnchor]);
 
   const openComposer = useCallback(() => openSelectionComposer("comment"), [openSelectionComposer]);
   const openSuggestionComposer = useCallback(

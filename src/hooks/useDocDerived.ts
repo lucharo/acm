@@ -23,6 +23,7 @@ import type { SuggestionGroupMember } from "../lib/criticmarkup";
 import { isComment } from "../lib/types";
 import { noteGroupMembers } from "../lib/commentGroups";
 import type { ReviewGroupInfo } from "../lib/commentGroups";
+import { cardAnchorRanges } from "../lib/commentRail";
 import type { SidebarCard } from "../lib/types";
 
 export function useDocDerived(doc: string) {
@@ -102,6 +103,10 @@ export function useDocDerived(doc: string) {
       ),
     [cards, doc, tokens],
   );
+  const anchorRangeByCardId = useMemo(
+    () => cardAnchorRanges(doc, cards, tokens),
+    [doc, cards, tokens],
+  );
 
   // Review groups: SUGGEST[g:id] edits (#21) and NOTE[g:id] notes (#77) sharing an
   // id. Only real groups (≥2 members in total) get the group surface.
@@ -165,6 +170,7 @@ export function useDocDerived(doc: string) {
     groupMembersOf,
     groupNotesOf,
     anchoredCardIds,
+    anchorRangeByCardId,
   };
 }
 

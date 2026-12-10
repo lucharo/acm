@@ -32,7 +32,16 @@ import { documentTabTitle } from "./lib/documentTitle";
 import ContextMenu from "./components/ContextMenu";
 import type { MenuItem, MenuState } from "./components/ContextMenu";
 import type { ViewSettings } from "./lib/viewSettings";
-import { anchorNeedsCentring, commentEdgeVisible, commentRailExpanded, stepReviewCard } from "./lib/commentRail";
+import {
+  anchorNeedsCentring,
+  cardAnchorRanges,
+  commentEdgeVisible,
+  commentRailExpanded,
+  readingGridColumns,
+  reviewAnchorPos,
+  stepReviewCard,
+  tokenAnchorPos,
+} from "./lib/commentRail";
 import { isPrintShortcut } from "./lib/printShortcut";
 import { useViewSettings, useSeenState, useDictionary, fetchConfig } from "./hooks/useConfigState";
 import {
@@ -335,6 +344,7 @@ function Workspace({
     groupMembersOf,
     groupNotesOf,
     anchoredCardIds,
+    anchorRangeByCardId,
   } = useDocDerived(doc);
 
   // "Seen" tracking — content-keyed, non-destructive (state + persistence in
@@ -534,6 +544,18 @@ function Workspace({
     [editor.viewRef],
   );
 
+  // Travel to a card's or composer's anchor (#43): an anchor already comfortably
+  // in view stays put, so clicking a visible card or opening a composer does not
+  // move the page; otherwise it lands in the MIDDLE of the view so the active
+  // card or composer box is never clipped above the top or cut off at the bottom.
+  const revealReviewAnchor = useCallback((v: EditorView, from: number) => {
+    const coords = v.coordsAtPos(from, 1) ?? v.coordsAtPos(from, -1);
+    const box = v.scrollDOM.getBoundingClientRect();
+    if (!coords || anchorNeedsCentring(coords.top, coords.bottom, box.top, box.bottom)) {
+      v.dispatch({ effects: EditorView.scrollIntoView(from, { y: "center" }) });
+    }
+  }, []);
+
   // The comment composer (state + post/suggest-edit actions) — see hooks/useComposer.
   const reportComposerError = useCallback((message: string) => pushToast(message, "error"), [pushToast]);
   const {
@@ -552,6 +574,7 @@ function Workspace({
     setSeen,
     editor.setComposerAnchor,
     reportComposerError,
+    revealReviewAnchor,
   );
 
   useEffect(() => {
@@ -691,8 +714,9 @@ function Workspace({
     const ordered = [...threads].sort((a, b) => a.from - b.from);
     const unseen = ordered.filter((t) => !t.comments.every((c) => seen.has(commentKey(c))));
     const target = (unseen.length ? unseen : ordered).at(-1)!;
+    const targetPos = tokenAnchorPos(target, cards, anchorRangeByCardId);
     requestAnimationFrame(() => {
-      v.dispatch({ effects: EditorView.scrollIntoView(target.from, { y: "center" }) });
+      v.dispatch({ effects: EditorView.scrollIntoView(targetPos, { y: "center" }) });
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -726,9 +750,14 @@ function Workspace({
       setActiveId(token.id);
       const v = editor.viewRef.current;
       if (!v) return;
-      v.dispatch({ effects: EditorView.scrollIntoView(token.from, { y: "center" }) });
+      v.dispatch({
+        effects: EditorView.scrollIntoView(
+          tokenAnchorPos(token, cards, anchorRangeByCardId),
+          { y: "center" },
+        ),
+      });
     },
-    [editor.viewRef],
+    [editor.viewRef, cards, anchorRangeByCardId],
   );
 
   // Locate an edit: scroll a span into view and flash it (no cursor move). Used by
@@ -868,37 +897,39 @@ function Workspace({
   );
 
   // ── Comment threads ───────────────────────────────────────────────────────────
-  // Travel to a card's anchor (#43): an anchor already comfortably in view stays
-  // put, so clicking a visible card does not move the page; otherwise it lands in
-  // the MIDDLE of the view, not at the bottom edge where "nearest" left it with its
-  // card cut off. The magnetic card then floats to the anchor line.
-  const revealReviewAnchor = useCallback((v: EditorView, from: number) => {
-    const coords = v.coordsAtPos(from);
-    const box = v.scrollDOM.getBoundingClientRect();
-    if (!coords || anchorNeedsCentring(coords.top, coords.bottom, box.top, box.bottom)) {
-      v.dispatch({ effects: EditorView.scrollIntoView(from, { y: "center" }) });
-    }
-  }, []);
-
   const focusThread = useCallback(
-    (thread: CommentThread) => {
+    (
+      thread: CommentThread,
+      ranges?: ReadonlyMap<string, { from: number; to: number }>,
+    ) => {
       // A suggestion card may have no comments — fall back to the card's own id so it
       // still activates (and the editor scrolls to its anchor).
       setActiveId(thread.comments[0]?.id ?? thread.id);
       const v = editor.viewRef.current;
-      if (v) revealReviewAnchor(v, thread.from);
+      if (v) {
+        const pos = ranges
+          ? reviewAnchorPos(thread, ranges)
+          : tokenAnchorPos(thread, cards, anchorRangeByCardId);
+        revealReviewAnchor(v, pos);
+      }
     },
-    [editor.viewRef, revealReviewAnchor],
+    [editor.viewRef, revealReviewAnchor, cards, anchorRangeByCardId],
   );
 
   const focusMobileReviewCard = useCallback(
-    (card: SidebarCard) => {
+    (
+      card: SidebarCard,
+      ranges: ReadonlyMap<string, { from: number; to: number }> = anchorRangeByCardId,
+    ) => {
       setActiveId(card.comments[0]?.id ?? card.id);
       editor.viewRef.current?.dispatch({
-        effects: EditorView.scrollIntoView(card.from, mobileReviewScrollOptions()),
+        effects: EditorView.scrollIntoView(
+          reviewAnchorPos(card, ranges),
+          mobileReviewScrollOptions(),
+        ),
       });
     },
-    [editor.viewRef],
+    [editor.viewRef, anchorRangeByCardId],
   );
 
   const toggleSeen = useCallback(
@@ -922,12 +953,13 @@ function Workspace({
         setActiveId(target ? target.comments[0].id : null);
         const v = editor.viewRef.current;
         if (target && v) {
-          if (commentRailWideEnough) revealReviewAnchor(v, target.from);
-          else v.dispatch({ effects: EditorView.scrollIntoView(target.from, mobileReviewScrollOptions()) });
+          const targetPos = tokenAnchorPos(target, cards, anchorRangeByCardId);
+          if (commentRailWideEnough) revealReviewAnchor(v, targetPos);
+          else v.dispatch({ effects: EditorView.scrollIntoView(targetPos, mobileReviewScrollOptions()) });
         }
       }
     },
-    [seen, threads, editor.viewRef, commentRailWideEnough, revealReviewAnchor],
+    [seen, threads, cards, editor.viewRef, commentRailWideEnough, revealReviewAnchor, anchorRangeByCardId],
   );
 
   // Clicking comment-anchored highlighted text focuses its comment (same as the
@@ -1129,7 +1161,9 @@ function Workspace({
       // Move on to the next card still in the rail (#43), read from the edited
       // buffer because every offset after the resolved span has shifted.
       const after = v.state.doc.toString();
-      const afterCards = groupCards(scanTokens(after), after);
+      const afterTokens = scanTokens(after);
+      const afterCards = groupCards(afterTokens, after);
+      const afterRanges = cardAnchorRanges(after, afterCards, afterTokens);
       const seenIds = new Set(
         afterCards
           .filter((card) => card.kind === "comment" && card.comments.every((c) => seen.has(commentKey(c))))
@@ -1139,8 +1173,8 @@ function Workspace({
       const resolvedEnd = edit.from + edit.insert.length;
       const next = remaining.find((card) => card.from >= resolvedEnd) ?? remaining[0] ?? null;
       if (!next) setActiveId(null);
-      else if (commentRailWideEnough) focusThread(next);
-      else focusMobileReviewCard(next);
+      else if (commentRailWideEnough) focusThread(next, afterRanges);
+      else focusMobileReviewCard(next, afterRanges);
     },
     [editor.viewRef, settings.author, settings.showSeen, seen, focusThread, focusMobileReviewCard, commentRailWideEnough],
   );
@@ -1260,7 +1294,10 @@ function Workspace({
       if (!v) return;
       v.dispatch({ changes: { from: thread.to, insert: formatComment(settings.author, text) } });
       const content = v.state.doc.toString();
-      const after = groupThreads(scanTokens(content).filter(isComment), content);
+      const afterTokens = scanTokens(content);
+      const afterCards = groupCards(afterTokens, content);
+      const afterRanges = cardAnchorRanges(content, afterCards, afterTokens);
+      const after = groupThreads(afterTokens.filter(isComment), content);
       const grown = after.find((t) => t.from <= thread.from && thread.from <= t.to) ?? thread;
       const next = new Set(seen);
       for (const c of grown.comments) next.add(commentKey(c));
@@ -1272,8 +1309,11 @@ function Workspace({
       const isUnseen = (t: CommentThread) => !t.comments.every((c) => next.has(commentKey(c)));
       const target = ordered.slice(idx + 1).find(isUnseen) ?? ordered.find(isUnseen) ?? null;
       setActiveId(target ? target.comments[0].id : null);
-      if (target && commentRailWideEnough) revealReviewAnchor(v, target.from);
-      else if (target) v.dispatch({ effects: EditorView.scrollIntoView(target.from, mobileReviewScrollOptions()) });
+      if (target) {
+        const targetPos = tokenAnchorPos(target, afterCards, afterRanges);
+        if (commentRailWideEnough) revealReviewAnchor(v, targetPos);
+        else v.dispatch({ effects: EditorView.scrollIntoView(targetPos, mobileReviewScrollOptions()) });
+      }
     },
     [editor.viewRef, settings.author, seen, revealReviewAnchor, commentRailWideEnough],
   );
@@ -1285,7 +1325,10 @@ function Workspace({
       onReject: (from, to) => applyMutation(from, to, "reject"),
       onCommentClick: (from) => {
         const hit = tokens.find((t) => isComment(t) && t.from === from);
-        if (hit) setActiveId(hit.id);
+        if (!hit) return;
+        const card = cards.find((c) => c.comments.some((cc) => cc.id === hit.id));
+        if (card && commentRailWideEnough) focusThread(card);
+        else setActiveId(hit.id);
       },
       onAcceptSuggestion: (from) => {
         const hit = tokens.find((t): t is CommentToken => isComment(t) && t.from === from);
@@ -1302,13 +1345,17 @@ function Workspace({
         if (hit) runSuggestionEdit(hit, "reject");
       },
     };
-  }, [applyMutation, defaultApplyDiscussion, tokens, runSuggestionEdit]);
+  }, [applyMutation, defaultApplyDiscussion, tokens, cards, commentRailWideEnough, focusThread, runSuggestionEdit]);
 
   const paletteActions = useMemo<PaletteAction[]>(() => {
     const goToLastThread = () => {
       const v = editor.viewRef.current;
       const last = [...threads].sort((a, b) => a.from - b.from).at(-1);
-      if (v && last) v.dispatch({ effects: EditorView.scrollIntoView(last.from, { y: "center" }) });
+      if (v && last) {
+        v.dispatch({
+          effects: EditorView.scrollIntoView(tokenAnchorPos(last, cards, anchorRangeByCardId), { y: "center" }),
+        });
+      }
     };
     const format = (cmd: typeof toggleStrong) => () => {
       const v = editor.viewRef.current;
@@ -1342,7 +1389,7 @@ function Workspace({
       { id: "spell-review", label: "Review spelling", disabled: !settings.spellcheck, run: openSpellReview },
       { id: "toc", label: tocOpen ? "Hide table of contents" : "Show table of contents", run: () => setTocOpen((o) => !o) },
     ];
-  }, [editor.viewRef, threads, wrapDoc, formatTableSource, hasSelection, openComposer, openSuggestionComposer, diagnostics.length, goToFirstIssue, requestPrint, settings, onChangeSettings, tocOpen, openSpellReview, commentsEdgeVisible, toggleCommentRail]);
+  }, [editor.viewRef, threads, cards, anchorRangeByCardId, wrapDoc, formatTableSource, hasSelection, openComposer, openSuggestionComposer, diagnostics.length, goToFirstIssue, requestPrint, settings, onChangeSettings, tocOpen, openSpellReview, commentsEdgeVisible, toggleCommentRail]);
 
 
   // ── Right-click context menu ──────────────────────────────────────────────────
@@ -1662,22 +1709,20 @@ function Workspace({
       ) : null}
 
       <div className="flex min-h-0 flex-1">
-        {/* Reading area: the editor (page) and the comment column are ONE centred
-            group so comments sit just right of the page (short connectors), with the
-            page background filling the outer margins. */}
+        {/* Reading area: full-width 3-column symmetric grid so the page stays
+            dead centre on wide viewports when the comment rail opens or closes,
+            and shifts only the minimum needed at intermediate widths. */}
         <div
           ref={readingRef}
-          className={`flex min-w-0 flex-1 justify-center ${settings.page ? "bg-[var(--desk)]" : "bg-[var(--panel)]"}`}
+          className={`flex min-w-0 flex-1 ${settings.page ? "bg-[var(--desk)]" : "bg-[var(--panel)]"}`}
         >
           <div
-            className="grid min-w-0 transition-[grid-template-columns,max-width] duration-200 ease-out"
+            className="grid min-w-0 w-full transition-[grid-template-columns] duration-200 ease-out"
             style={{
-              width: "100%",
-              maxWidth: railExpanded ? 1100 : 780,
-              gridTemplateColumns: railExpanded ? "minmax(0, 1fr) 20rem" : "minmax(0, 1fr) 0rem",
+              gridTemplateColumns: readingGridColumns(railExpanded),
             }}
           >
-            <main className="relative min-w-0 flex-1 overflow-hidden">
+            <main className="relative col-start-2 min-w-0 overflow-hidden">
               <div
                 ref={editor.containerRef}
                 className="h-full w-full"
@@ -1702,7 +1747,11 @@ function Workspace({
             </main>
             {railSurfaceMounted ? (
               <aside
-                className={`min-w-0 overflow-hidden transition-opacity duration-200 ${railExpanded ? "opacity-100" : "pointer-events-none opacity-0"}`}
+                className={`col-start-3 w-full max-w-80 min-w-0 justify-self-start transition-opacity duration-200 ${
+                  railExpanded
+                    ? "overflow-x-visible overflow-y-clip opacity-100"
+                    : "pointer-events-none overflow-hidden opacity-0"
+                }`}
                 aria-hidden={!railExpanded}
               >
                 <div className="h-full w-80">
@@ -1732,6 +1781,7 @@ function Workspace({
                     }}
 
                     anchoredCardIds={anchoredCardIds}
+                    anchorRangeByCardId={anchorRangeByCardId}
                     onApplySuggestion={(c) =>
                       runSuggestionEdit(
                         c,
