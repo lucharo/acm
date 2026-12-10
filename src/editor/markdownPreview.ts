@@ -649,6 +649,25 @@ function selectionOnRange(view: EditorView, from: number, to: number): boolean {
 
 const hiddenMark = Decoration.replace({});
 
+/** Emit single-line hidden replace ranges across `[from, to)` without ever
+ *  replacing a line break — ViewPlugin decorations that cross a newline throw
+ *  in CodeMirror 6 (e.g. a multiline `[label](url\n "title")` destination). */
+function pushHiddenWithoutLineBreaks(
+  doc: EditorState["doc"],
+  from: number,
+  to: number,
+  ranges: Range<Decoration>[],
+): void {
+  let pos = from;
+  while (pos < to) {
+    const line = doc.lineAt(pos);
+    const end = Math.min(to, line.to);
+    if (end > pos) ranges.push(hiddenMark.range(pos, end));
+    if (end >= to) break;
+    pos = line.to + 1;
+  }
+}
+
 export function previewStyleNeedsRebuild(change: {
   docChanged: boolean;
   viewportChanged: boolean;
@@ -718,7 +737,7 @@ export function buildStyle(view: EditorView): DecorationSet {
         if (name === "Autolink") {
           if (!seenLinks.has(node.from)) {
             seenLinks.add(node.from);
-            const resolved = resolveAutolinkNode(view.state, node.node);
+            const resolved = resolveAutolinkNode(view.state, node.node, linkDefs);
             if (resolved && resolved.to > resolved.from) {
               ranges.push(linkMarkDecoration(resolved).range(resolved.from, resolved.to));
             }
@@ -848,7 +867,7 @@ export function buildHide(view: EditorView): DecorationSet {
                   ranges.push(hiddenMark.range(marks[0].from, marks[0].to));
                 }
                 if (marks[1].from < node.to) {
-                  ranges.push(hiddenMark.range(marks[1].from, node.to));
+                  pushHiddenWithoutLineBreaks(view.state.doc, marks[1].from, node.to, ranges);
                 }
               }
             }
@@ -862,7 +881,7 @@ export function buildHide(view: EditorView): DecorationSet {
             seenLinks.add(node.from);
             if (
               !selectionOnRange(view, node.from, node.to) &&
-              resolveAutolinkNode(view.state, node.node)
+              resolveAutolinkNode(view.state, node.node, linkDefs)
             ) {
               for (const mark of node.node.getChildren("LinkMark")) {
                 if (mark.from !== mark.to) ranges.push(hiddenMark.range(mark.from, mark.to));

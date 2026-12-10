@@ -133,8 +133,100 @@ function unwrapAngleBrackets(raw: string): string {
   return raw.startsWith("<") && raw.endsWith(">") ? raw.slice(1, -1) : raw;
 }
 
-function unescapeMarkdownUrl(raw: string): string {
-  return raw.replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, "$1");
+const NAMED_ENTITIES: Readonly<Record<string, string>> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: "\u00a0",
+  Tab: "\t",
+  NewLine: "\n",
+  colon: ":",
+  sol: "/",
+  bsol: "\\",
+  num: "#",
+  percnt: "%",
+  quest: "?",
+  equals: "=",
+  plus: "+",
+  commat: "@",
+  lpar: "(",
+  rpar: ")",
+  lsqb: "[",
+  rsqb: "]",
+  lcub: "{",
+  rcub: "}",
+  verbar: "|",
+  semi: ";",
+  comma: ",",
+  period: ".",
+  excl: "!",
+  ast: "*",
+  dollar: "$",
+  Hat: "^",
+  lowbar: "_",
+  grave: "`",
+  tilde: "~",
+  ndash: "\u2013",
+  mdash: "\u2014",
+  lsquo: "\u2018",
+  rsquo: "\u2019",
+  ldquo: "\u201c",
+  rdquo: "\u201d",
+  hellip: "\u2026",
+  copy: "\u00a9",
+  reg: "\u00ae",
+  trade: "\u2122",
+};
+
+let entityDecoderEl: HTMLTextAreaElement | null | undefined;
+
+function decodeNamedEntity(name: string, match: string): string {
+  const known = NAMED_ENTITIES[name];
+  if (known !== undefined) return known;
+  if (typeof document === "undefined") return match;
+  if (entityDecoderEl === undefined) {
+    entityDecoderEl =
+      typeof document.createElement === "function"
+        ? document.createElement("textarea")
+        : null;
+  }
+  if (!entityDecoderEl) return match;
+  entityDecoderEl.innerHTML = match;
+  return entityDecoderEl.value;
+}
+
+function decodeNumericEntity(raw: string, radix: 10 | 16): string {
+  const code = Number.parseInt(raw, radix);
+  if (
+    !Number.isFinite(code) ||
+    code <= 0 ||
+    code > 0x10ffff ||
+    (code >= 0xd800 && code <= 0xdfff)
+  ) {
+    return "\uFFFD";
+  }
+  return String.fromCodePoint(code);
+}
+
+const DESTINATION_TOKEN =
+  /\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])|&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([a-zA-Z][a-zA-Z0-9]+));/g;
+
+/** Single-pass CommonMark destination decoding: backslash-escaped ASCII
+ *  punctuation and HTML character references are decoded together so an escaped
+ *  literal like `\&amp;` becomes `&amp;` rather than `&`. */
+export function decodeMarkdownDestination(raw: string): string {
+  return raw.replace(
+    DESTINATION_TOKEN,
+    (match, escaped?: string, dec?: string, hex?: string, named?: string) => {
+      if (escaped !== undefined) return escaped;
+      if (dec !== undefined) return decodeNumericEntity(dec, 10);
+      if (hex !== undefined) return decodeNumericEntity(hex, 16);
+      if (named !== undefined) return decodeNamedEntity(named, match);
+      return match;
+    },
+  );
 }
 
 /** Trim CriticMarkup delimiters and trailing sentence punctuation from a bare GFM URL. */
@@ -182,11 +274,13 @@ function resolveExternalHref(raw: string): { href: string; displayUrl: string } 
   }
 }
 
-/** Validate a bare GFM URL (`https://…`, `http://…`, `www.…`, or `user@host`). */
+/** Validate a bare GFM URL (`https://…`, `http://…`, `mailto:…`, `www.…`, or `user@host`). */
 function resolveBareExternalHref(raw: string): { href: string; displayUrl: string } | null {
   const trimmed = raw.trim();
   if (!trimmed || CONTROL_CHARS.test(trimmed)) return null;
-  if (/^https?:\/\//i.test(trimmed)) return resolveExternalHref(trimmed);
+  // Handle explicit schemes first so bare `mailto:hi@example.com` (or an unsafe
+  // scheme containing `@`) is never prefixed with a second `mailto:`.
+  if (EXPLICIT_SCHEME.test(trimmed)) return resolveExternalHref(trimmed);
   if (/^www\./i.test(trimmed)) {
     const resolved = resolveExternalHref(`https://${trimmed}`);
     return resolved ? { href: resolved.href, displayUrl: trimmed } : null;
@@ -203,7 +297,7 @@ function resolveBareExternalHref(raw: string): { href: string; displayUrl: strin
 function classifyDestination(
   rawInput: string,
 ): { href: string | null; displayUrl: string } | null {
-  const raw = unescapeMarkdownUrl(unwrapAngleBrackets(rawInput.trim())).trim();
+  const raw = decodeMarkdownDestination(unwrapAngleBrackets(rawInput.trim())).trim();
   if (!raw || CONTROL_CHARS.test(raw)) return null;
   if (EXPLICIT_SCHEME.test(raw)) return resolveExternalHref(raw);
   try {
@@ -212,6 +306,32 @@ function classifyDestination(
   } catch {
     return null;
   }
+}
+
+function enclosingLinkAncestor(node: SyntaxNode): SyntaxNode | null {
+  for (let cur = node.parent; cur; cur = cur.parent) {
+    if (cur.name === "Link") return cur;
+    if (cur.name === "Document" || IGNORED_ANCESTORS.has(cur.name)) return null;
+  }
+  return null;
+}
+
+function isOwnedByEnclosingLink(
+  state: EditorState,
+  node: SyntaxNode,
+  defs?: ReadonlyMap<string, string>,
+): boolean {
+  const link = enclosingLinkAncestor(node);
+  if (!link) return false;
+  const marks = link.getChildren("LinkMark");
+  if (
+    marks.length >= 3 &&
+    state.doc.sliceString(marks[2].from, marks[2].to) === "(" &&
+    node.from >= marks[2].to
+  ) {
+    return true;
+  }
+  return resolveLinkNode(state, link, defs ?? collectLinkDefinitions(state)) !== null;
 }
 
 /** Resolve a lezer `Link` node (inline or reference) against document definitions. */
@@ -255,8 +375,12 @@ export function resolveLinkNode(
 export function resolveAutolinkNode(
   state: EditorState,
   node: SyntaxNode,
+  defs?: ReadonlyMap<string, string>,
 ): ResolvedExternalLink | null {
   if (node.name !== "Autolink") return null;
+  // CommonMark forbids links inside links: an autolink inside a resolved Link's
+  // label belongs to the enclosing Link, not a separate nested link.
+  if (isOwnedByEnclosingLink(state, node, defs)) return null;
   const urlNode = node.getChild("URL");
   if (!urlNode) return null;
   const raw = state.doc.sliceString(urlNode.from, urlNode.to).trim();
@@ -272,25 +396,17 @@ export function resolveUrlNode(
   defs?: ReadonlyMap<string, string>,
 ): ResolvedExternalLink | null {
   if (node.name !== "URL") return null;
-  const parent = node.parent;
-  const parentName = parent?.name;
+  const parentName = node.parent?.name;
   if (parentName === "Autolink" || parentName === "Image") return null;
-  if (parentName === "Link" && parent) {
-    // Inside a real link, the enclosing Link owns styling and navigation.
-    // Inside an unresolved bracketed note like `[see https://example.com]`, a
-    // bare URL in the bracketed text is still a bare URL; an inline `(url)`
-    // destination (e.g. an unsafe `javascript:` target) is never treated as bare.
-    const marks = parent.getChildren("LinkMark");
-    if (marks.length >= 3 && state.doc.sliceString(marks[2].from, marks[2].to) === "(" && node.from >= marks[2].to) {
-      return null;
-    }
-    if (resolveLinkNode(state, parent, defs ?? collectLinkDefinitions(state))) return null;
-  }
+  // Inside a real link (even nested in **bold**, *italic*, etc.), the enclosing
+  // Link owns styling and navigation. Inside an unresolved bracketed note like
+  // `[**Note https://example.com**]`, a bare URL in the text still resolves.
+  if (isOwnedByEnclosingLink(state, node, defs)) return null;
 
   const raw = state.doc.sliceString(node.from, node.to);
   if (parentName === "LinkReference") {
     const angle = raw.startsWith("<") && raw.endsWith(">");
-    const inner = unescapeMarkdownUrl(angle ? raw.slice(1, -1) : raw).trim();
+    const inner = decodeMarkdownDestination(angle ? raw.slice(1, -1) : raw).trim();
     const resolved = resolveExternalHref(inner);
     if (!resolved) return null;
     return {
@@ -350,21 +466,16 @@ function resolveLinkFromNode(
       return null;
     }
     if (cur.name === "Autolink") {
-      const resolved = resolveAutolinkNode(state, cur);
+      const resolved = resolveAutolinkNode(state, cur, defs);
       if (resolved && pos >= resolved.from && pos <= resolved.to) return resolved;
-      return null;
+      continue;
     }
     if (cur.name === "URL") {
       const resolved = resolveUrlNode(state, cur, defs);
       if (resolved && pos >= resolved.from && pos <= resolved.to) return resolved;
-      // Keep walking up for URLs owned by an enclosing Autolink, Link, or Image-in-Link.
-      if (
-        cur.parent?.name !== "Autolink" &&
-        cur.parent?.name !== "Image" &&
-        cur.parent?.name !== "Link"
-      ) {
-        return null;
-      }
+      // Keep walking up in case this URL sits inside an Autolink, Link (possibly
+      // nested under StrongEmphasis/Emphasis/etc.), or Image-in-Link.
+      continue;
     }
   }
   return null;

@@ -333,11 +333,57 @@ describe("link preview styling and syntax hiding", () => {
     expect(hidden(doc)).toEqual([]);
   });
 
-  test("a link whose label text is a URL uses the destination URL in its hover hint", () => {
-    const doc = "Visit [https://label.example](https://target.example) now.";
+  test("a link whose label text is a URL (plain, formatted, or autolink) emits one mark pointing at the destination", () => {
+    const doc = [
+      "Visit [https://label.example](https://target.example) now.",
+      "Bold [**See https://label.example here**](https://target.example) now.",
+      "Auto [**<https://label.example>**](https://target.example) now.",
+    ].join("\n");
     const marks = linkMarks(doc);
-    expect(marks.map((m) => m.text)).toEqual(["[https://label.example](https://target.example)"]);
-    expect(marks[0].title).toContain("https://target.example");
-    expect(marks[0].title).not.toContain("label.example");
+    expect(marks.map((m) => ({ text: m.text, title: m.title }))).toEqual([
+      {
+        text: "[https://label.example](https://target.example)",
+        title: expect.stringContaining("https://target.example"),
+      },
+      {
+        text: "[**See https://label.example here**](https://target.example)",
+        title: expect.stringContaining("https://target.example"),
+      },
+      {
+        text: "[**<https://label.example>**](https://target.example)",
+        title: expect.stringContaining("https://target.example"),
+      },
+    ]);
+    for (const m of marks) {
+      expect(m.title).not.toContain("label.example");
+    }
+  });
+
+  test("a multiline link destination or reference label never emits a line-break-crossing replace decoration", () => {
+    const doc = [
+      'Inline [label](https://example.com/\n "title") here.',
+      "Ref [label][multi\nline] here.",
+      "",
+      "[multi line]: https://example.com/ref",
+    ].join("\n");
+    const view = viewOf(doc);
+    const hideRanges: { from: number; to: number; text: string }[] = [];
+    buildHide(view).between(0, doc.length, (from, to) => {
+      hideRanges.push({ from, to, text: doc.slice(from, to) });
+      expect(view.state.doc.lineAt(from).number).toBe(view.state.doc.lineAt(to).number);
+      expect(doc.slice(from, to)).not.toContain("\n");
+    });
+    expect(hideRanges.map((r) => r.text)).toEqual([
+      "[",
+      "](https://example.com/",
+      ' "title")',
+      "[",
+      "][multi",
+      "line]",
+    ]);
+    // Cursor on line 2 of the multiline link still reveals the entire link's syntax.
+    const line2Pos = doc.indexOf('"title"');
+    const inlineEnd = doc.indexOf(" here.");
+    expect(hidden(doc, line2Pos, [{ from: 0, to: inlineEnd }])).toEqual([]);
   });
 });

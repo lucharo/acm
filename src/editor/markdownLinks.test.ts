@@ -7,6 +7,7 @@ import { CriticMarkup } from "./criticMarkupParser";
 import { standaloneInsertionTokensField } from "./standaloneInsertion";
 import {
   collectLinkDefinitions,
+  decodeMarkdownDestination,
   linkHoverTitle,
   normalizeLinkLabel,
   proseLinkEventHandlers,
@@ -122,20 +123,94 @@ describe("resolveLinkAtPos", () => {
     expect(resolveLinkAtPos(state, urlEnd + 2)).toBeNull();
   });
 
-  test("resolves the destination (not the label URL) when link text contains a URL, and keeps bare URLs inside unresolved brackets clickable", () => {
+  test("resolves the destination (not the label URL) when link text contains a URL, including inside formatting or autolinks, and keeps bare URLs inside unresolved brackets clickable", () => {
     const doc = [
       "Wrapped [https://label.example](https://target.example) here.",
+      "Formatted [**See https://label.example here**](https://target.example) here.",
+      "Autolink label [**<https://label.example>**](https://target.example) here.",
       "Note [see https://note.example/doc for details] here.",
+      "Bold note [**see https://boldnote.example/doc here**] here.",
+      "Bracketed auto [<https://autonote.example/doc>] here.",
     ].join("\n");
     const state = stateOf(doc);
 
     expect(resolveLinkAtPos(state, doc.indexOf("label.example") + 2)?.href).toBe(
       "https://target.example/",
     );
-    expect(resolveLinkAtPos(state, doc.indexOf("see ") + 1)).toBeNull();
+    expect(resolveLinkAtPos(state, doc.indexOf("See https://label.example") + 6)?.href).toBe(
+      "https://target.example/",
+    );
+    expect(resolveLinkAtPos(state, doc.indexOf("<https://label.example>") + 4)?.href).toBe(
+      "https://target.example/",
+    );
+    expect(resolveLinkAtPos(state, doc.indexOf("see https://note") + 1)).toBeNull();
     expect(resolveLinkAtPos(state, doc.indexOf("note.example") + 2)?.href).toBe(
       "https://note.example/doc",
     );
+    expect(resolveLinkAtPos(state, doc.indexOf("boldnote.example") + 2)?.href).toBe(
+      "https://boldnote.example/doc",
+    );
+    expect(resolveLinkAtPos(state, doc.indexOf("autonote.example") + 2)?.href).toBe(
+      "https://autonote.example/doc",
+    );
+  });
+
+  test("decodes Markdown character references in inline and reference destinations while preserving escaped literals and autolinks", () => {
+    expect(decodeMarkdownDestination("https://example.com/?a=1&amp;b=2")).toBe(
+      "https://example.com/?a=1&b=2",
+    );
+    expect(decodeMarkdownDestination("https://example.com/?a=1\\&amp;b=2")).toBe(
+      "https://example.com/?a=1&amp;b=2",
+    );
+    expect(decodeMarkdownDestination("https://example.com/?a=1&#38;b=&#x26;c=&#0;")).toBe(
+      "https://example.com/?a=1&b=&c=\uFFFD",
+    );
+
+    const doc = [
+      "Inline [search](https://example.com/?a=1&amp;b=2) and [escaped](https://example.com/?a=1\\&amp;b=2).",
+      "Ref [q] and auto <https://example.com/?a=1&amp;b=2> and bare https://example.com/?a=1&amp;b=2.",
+      "Obfuscated [bad1](&#x6a;avascript:alert(1)) and [bad2](java&Tab;script:alert(1)) and [bad3](javascript&colon;alert(1)).",
+      "",
+      "[q]: https://example.com/?a=1&amp;b=2",
+    ].join("\n");
+    const state = stateOf(doc);
+
+    expect(resolveLinkAtPos(state, doc.indexOf("search") + 1)?.href).toBe(
+      "https://example.com/?a=1&b=2",
+    );
+    expect(resolveLinkAtPos(state, doc.indexOf("escaped") + 1)?.href).toBe(
+      "https://example.com/?a=1&amp;b=2",
+    );
+    expect(resolveLinkAtPos(state, doc.indexOf("[q]") + 1)?.href).toBe(
+      "https://example.com/?a=1&b=2",
+    );
+    expect(resolveLinkAtPos(state, doc.lastIndexOf("https://example.com/?a=1&amp;b=2") + 5)?.href).toBe(
+      "https://example.com/?a=1&b=2",
+    );
+    // Autolink and bare URL keep `&amp;` verbatim per CommonMark/GFM.
+    expect(resolveLinkAtPos(state, doc.indexOf("<https://example.com/?a=1&amp;b=2>") + 5)?.href).toBe(
+      "https://example.com/?a=1&amp;b=2",
+    );
+    expect(resolveLinkAtPos(state, doc.indexOf("bare https://example.com/?a=1&amp;b=2") + 10)?.href).toBe(
+      "https://example.com/?a=1&amp;b=2",
+    );
+    // Entity-obfuscated unsafe schemes are rejected.
+    expect(resolveLinkAtPos(state, doc.indexOf("bad1") + 1)).toBeNull();
+    expect(resolveLinkAtPos(state, doc.indexOf("bad2") + 1)).toBeNull();
+    expect(resolveLinkAtPos(state, doc.indexOf("bad3") + 1)).toBeNull();
+  });
+
+  test("resolves bare mailto: URLs without doubling the scheme and rejects other explicit schemes with @", () => {
+    const doc = "Email mailto:hi@example.com or hi@example.com, not ftp://user@example.com.";
+    const state = stateOf(doc);
+
+    expect(resolveLinkAtPos(state, doc.indexOf("mailto:hi@example.com") + 4)?.href).toBe(
+      "mailto:hi@example.com",
+    );
+    expect(resolveLinkAtPos(state, doc.indexOf("or hi@example.com") + 5)?.href).toBe(
+      "mailto:hi@example.com",
+    );
+    expect(resolveLinkAtPos(state, doc.indexOf("ftp://user@example.com") + 4)).toBeNull();
   });
 
   test("returns null for unresolved brackets, unsafe schemes, relative links, code, comments, images, and tables", () => {
