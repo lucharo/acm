@@ -125,10 +125,14 @@ export const acmTheme: Extension = EditorView.theme(
       textDecoration: "underline",
       textUnderlineOffset: "2px",
     },
+    "&.cm-mod-held .cm-md-link-openable": {
+      cursor: "pointer",
+    },
     // Footnotes: `[^id]` references and `[^id]:` labels are clickable (jump to the
-    // note / back to the reference — see footnotes.ts). Cursor affordance only; the
-    // common reference also carries .cm-md-link colour from lezer.
+    // note / back to the reference — see footnotes.ts). Colour lives here directly
+    // now that unresolved `[…]` nodes no longer receive `.cm-md-link`.
     ".cm-footnote-ref, .cm-footnote-def-label": {
+      color: "var(--author-0)",
       cursor: "pointer",
     },
     ".cm-footnote-ref:hover, .cm-footnote-def-label:hover": {

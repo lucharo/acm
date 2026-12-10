@@ -189,3 +189,221 @@ describe("underline preview (<u>…</u>, #38)", () => {
     expect(underlined("<u>one</u> and <u>two</u>")).toEqual(["one", "two"]);
   });
 });
+
+describe("link preview styling and syntax hiding", () => {
+  function viewOf(doc: string, focus?: number, visible?: { from: number; to: number }[]) {
+    const state = EditorState.create({
+      doc,
+      selection: focus === undefined ? undefined : { anchor: focus },
+      extensions: [
+        markdown({ base: markdownLanguage, extensions: [CriticMarkup] }),
+        standaloneInsertionTokensField,
+      ],
+    });
+    return {
+      state,
+      visibleRanges: visible ?? [{ from: 0, to: doc.length }],
+      hasFocus: focus !== undefined,
+    } as unknown as EditorView;
+  }
+
+  function linkMarks(doc: string, focus?: number, visible?: { from: number; to: number }[]) {
+    const out: { text: string; className: string; title: string | null }[] = [];
+    buildStyle(viewOf(doc, focus, visible)).between(0, doc.length, (from, to, deco) => {
+      const cls = typeof deco.spec.class === "string" ? deco.spec.class : "";
+      if (cls.split(/\s+/).includes("cm-md-link")) {
+        out.push({
+          text: doc.slice(from, to),
+          className: cls,
+          title: (deco.spec.attributes as Record<string, string> | undefined)?.title ?? null,
+        });
+      }
+    });
+    return out;
+  }
+
+  function hidden(doc: string, focus?: number, visible?: { from: number; to: number }[]): string[] {
+    const out: string[] = [];
+    buildHide(viewOf(doc, focus, visible)).between(0, doc.length, (from, to) => {
+      out.push(doc.slice(from, to));
+    });
+    return out;
+  }
+
+  test("unresolved bracketed notes are neither styled as links nor stripped of their brackets", () => {
+    const doc = "In the draft, **[run C]** and [pending citation] stay plain.";
+    expect(linkMarks(doc)).toEqual([]);
+    expect(hidden(doc)).toEqual(["**", "**"]);
+  });
+
+  test("formatting inside unresolved brackets still renders with brackets intact", () => {
+    const doc = "Note [**bold note**] here.";
+    expect(linkMarks(doc)).toEqual([]);
+    expect(hidden(doc)).toEqual(["**", "**"]);
+  });
+
+  test("unresolved full, collapsed, and empty links are not styled or hidden", () => {
+    const doc = "Try [click][nope], [nope][], [defined][nope], and [empty]().\n\n[defined]: https://example.com/defined\n[empty]: https://example.com/empty";
+    const firstLineEnd = doc.indexOf("\n");
+    const firstLineVisible = [{ from: 0, to: firstLineEnd }];
+
+    expect(linkMarks(doc, undefined, firstLineVisible)).toEqual([]);
+    expect(hidden(doc, undefined, firstLineVisible)).toEqual([]);
+  });
+
+  test("inline links keep link style, carry a hover hint, and hide their full destination including title off the active line", () => {
+    const doc = 'See [CommonMark](https://spec.commonmark.org/ "Spec") now.';
+    const marks = linkMarks(doc);
+    expect(marks).toHaveLength(1);
+    expect(marks[0].text).toBe('[CommonMark](https://spec.commonmark.org/ "Spec")');
+    expect(marks[0].className).toContain("cm-md-link-openable");
+    expect(marks[0].title).toContain("https://spec.commonmark.org/");
+    expect(hidden(doc)).toEqual(["[", '](https://spec.commonmark.org/ "Spec")']);
+    // On the active line, markers reveal while the link keeps its style and tooltip.
+    expect(hidden(doc, 0)).toEqual([]);
+    expect(linkMarks(doc, 0)).toHaveLength(1);
+  });
+
+  test("defined full, collapsed, and shortcut reference links style cleanly even when defined below the viewport", () => {
+    const filler = "Ordinary paragraph text.\n\n".repeat(1200);
+    const firstLine = "Full [Guide][guide], collapsed [spec][], shortcut [GUIDE].";
+    const doc = `${firstLine}\n\n${filler}[guide]: https://commonmark.org/help/\n[spec]: https://spec.commonmark.org/`;
+    const topVisible = [{ from: 0, to: firstLine.length }];
+
+    const marks = linkMarks(doc, undefined, topVisible);
+    expect(marks.map((m) => m.text)).toEqual(["[Guide][guide]", "[spec][]", "[GUIDE]"]);
+    expect(marks.map((m) => m.title)).toEqual([
+      expect.stringContaining("https://commonmark.org/help/"),
+      expect.stringContaining("https://spec.commonmark.org/"),
+      expect.stringContaining("https://commonmark.org/help/"),
+    ]);
+    expect(hidden(doc, undefined, topVisible)).toEqual([
+      "[",
+      "][guide]",
+      "[",
+      "][]",
+      "[",
+      "]",
+    ]);
+  });
+
+  test("reference definitions keep their colon visible and style their URL", () => {
+    const doc = "[guide]: https://commonmark.org/help/";
+    expect(hidden(doc)).toEqual([]);
+    expect(linkMarks(doc).map((m) => m.text)).toEqual(["https://commonmark.org/help/"]);
+    expect(linkMarks(doc)[0].title).toContain("https://commonmark.org/help/");
+  });
+
+  test("autolinks and bare URLs are styled with hover hints; trailing punctuation and CriticMarkup stay outside", () => {
+    const doc = "Auto <https://example.com/auto>, bare https://example.com/bare; www.example.com/x and {==https://example.com/cm==}{>>@You: ok<<}.";
+    const marks = linkMarks(doc);
+    expect(marks.map((m) => m.text)).toEqual([
+      "<https://example.com/auto>",
+      "https://example.com/bare",
+      "www.example.com/x",
+      "https://example.com/cm",
+    ]);
+    for (const m of marks) {
+      expect(m.className).toContain("cm-md-link-openable");
+      expect(m.title).toBeTruthy();
+    }
+    expect(hidden(doc)).toEqual(["<", ">"]);
+    expect(hidden(doc, 0)).toEqual([]);
+  });
+
+  test("unsafe links stay raw and relative inline links keep style without a click-to-open hint", () => {
+    const doc = "Bad [js](javascript:alert(1)), <javascript:alert(1)>, and local [sec](#methods).";
+    const marks = linkMarks(doc);
+    expect(marks).toEqual([
+      { text: "[sec](#methods)", className: "cm-md-link", title: null },
+    ]);
+    expect(hidden(doc)).toEqual(["[", "](#methods)"]);
+  });
+
+  test("footnotes are not misstyled as links even when a definition body is a single word", () => {
+    const doc = "Claim[^1] and note[^2].\n\n[^1]: Full footnote.\n\n[^2]: singleword";
+    expect(linkMarks(doc)).toEqual([]);
+    expect(hidden(doc)).toEqual([]);
+  });
+
+  test("a bare URL inside an unresolved bracketed note styles only the URL and keeps the brackets", () => {
+    const doc = "Note [see https://note.example/doc for details] here.";
+    const marks = linkMarks(doc);
+    expect(marks.map((m) => m.text)).toEqual(["https://note.example/doc"]);
+    expect(hidden(doc)).toEqual([]);
+  });
+
+  test("a link whose label text is a URL (plain, formatted, or autolink) emits one mark pointing at the destination", () => {
+    const doc = [
+      "Visit [https://label.example](https://target.example) now.",
+      "Bold [**See https://label.example here**](https://target.example) now.",
+      "Auto [**<https://label.example>**](https://target.example) now.",
+    ].join("\n");
+    const marks = linkMarks(doc);
+    expect(marks.map((m) => ({ text: m.text, title: m.title }))).toEqual([
+      {
+        text: "[https://label.example](https://target.example)",
+        title: expect.stringContaining("https://target.example"),
+      },
+      {
+        text: "[**See https://label.example here**](https://target.example)",
+        title: expect.stringContaining("https://target.example"),
+      },
+      {
+        text: "[**<https://label.example>**](https://target.example)",
+        title: expect.stringContaining("https://target.example"),
+      },
+    ]);
+    for (const m of marks) {
+      expect(m.title).not.toContain("label.example");
+    }
+  });
+
+  test("a multiline link destination or reference label never emits a line-break-crossing replace decoration", () => {
+    const doc = [
+      'Inline [label](https://example.com/\n "title") here.',
+      "Ref [label][multi\nline] here.",
+      "",
+      "[multi line]: https://example.com/ref",
+    ].join("\n");
+    const view = viewOf(doc);
+    const hideRanges: { from: number; to: number; text: string }[] = [];
+    buildHide(view).between(0, doc.length, (from, to) => {
+      hideRanges.push({ from, to, text: doc.slice(from, to) });
+      expect(view.state.doc.lineAt(from).number).toBe(view.state.doc.lineAt(to).number);
+      expect(doc.slice(from, to)).not.toContain("\n");
+    });
+    expect(hideRanges.map((r) => r.text)).toEqual([
+      "[",
+      "](https://example.com/",
+      ' "title")',
+      "[",
+      "][multi",
+      "line]",
+    ]);
+    // Cursor on line 2 of the multiline link still reveals the entire link's syntax.
+    const line2Pos = doc.indexOf('"title"');
+    const inlineEnd = doc.indexOf(" here.");
+    expect(hidden(doc, line2Pos, [{ from: 0, to: inlineEnd }])).toEqual([]);
+  });
+
+  test("single-part email autolinks and Unicode case-folded blockquote references style cleanly", () => {
+    const doc = [
+      "Ping <admin@localhost>, see [STRASSE], and:",
+      "",
+      "> [multi",
+      "> line]",
+      "",
+      "[Straße]: https://example.com/strasse",
+      "> [multi",
+      "> line]: https://example.com/bq",
+    ].join("\n");
+    const firstPartEnd = doc.indexOf("\n\n[Straße]");
+    const marks = linkMarks(doc, undefined, [{ from: 0, to: firstPartEnd }]);
+    expect(marks.map((m) => ({ text: m.text, title: m.title }))).toEqual([
+      { text: "<admin@localhost>", title: expect.stringContaining("admin@localhost") },
+      { text: "[STRASSE]", title: expect.stringContaining("https://example.com/strasse") },
+      { text: "[multi\n> line]", title: expect.stringContaining("https://example.com/bq") },
+    ]);
+  });
+});

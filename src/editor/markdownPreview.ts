@@ -40,6 +40,15 @@ import { appendRichBlocks, appendRichInline } from "./richMarkdown";
 import { appendMath, findMathRanges } from "./math";
 import { standaloneInsertionTokens } from "./standaloneInsertion";
 import { assetStatus, imageFailureText } from "./imageFailure";
+import {
+  collectLinkDefinitions,
+  linkMarkDecoration,
+  modKeyHoverPlugin,
+  proseLinkHandler,
+  resolveAutolinkNode,
+  resolveLinkNode,
+  resolveUrlNode,
+} from "./markdownLinks";
 import { acceptedMarkdown, scanTokens } from "../lib/criticmarkup";
 import { isComment } from "../lib/types";
 
@@ -472,15 +481,14 @@ export function tableCellLinkSelection(
 }
 
 // Marks that, when present as a node's child, denote raw markdown syntax we hide.
-// NB: ListMark is NOT here — it's special-cased in buildHide (rendered as a bullet
-// for unordered lists, left visible for ordered) rather than hidden outright.
+// NB: ListMark, LinkMark, and URL are NOT here — ListMark renders a bullet, and
+// Link/Autolink hide their own syntax only when resolved to a real link so plain
+// bracketed notes like `[run C]` keep their literal brackets.
 const HIDDEN_MARK_NODES = new Set<string>([
   "HeaderMark",
   "EmphasisMark",
   "CodeMark",
   "QuoteMark",
-  "LinkMark", // the [, ], (, ) brackets and url delimiters
-  "URL", // bare url text inside ( ) — hide so only link text shows
   // NB: fenced-code nodes (CodeInfo/CodeText/CodeMark fences) are intentionally
   // NOT hidden — hiding CodeText would make code blocks vanish. Inline code keeps
   // its backticks hidden via CodeMark above.
@@ -537,8 +545,6 @@ function inlineMarkClass(name: string): string | null {
       return "cm-md-em";
     case "InlineCode":
       return "cm-md-code";
-    case "Link":
-      return "cm-md-link";
     case "Blockquote":
       return "cm-md-quote";
     // ListItem text stays normal colour — the bullet (rendered in buildHide) carries
@@ -643,6 +649,25 @@ function selectionOnRange(view: EditorView, from: number, to: number): boolean {
 
 const hiddenMark = Decoration.replace({});
 
+/** Emit single-line hidden replace ranges across `[from, to)` without ever
+ *  replacing a line break — ViewPlugin decorations that cross a newline throw
+ *  in CodeMirror 6 (e.g. a multiline `[label](url\n "title")` destination). */
+function pushHiddenWithoutLineBreaks(
+  doc: EditorState["doc"],
+  from: number,
+  to: number,
+  ranges: Range<Decoration>[],
+): void {
+  let pos = from;
+  while (pos < to) {
+    const line = doc.lineAt(pos);
+    const end = Math.min(to, line.to);
+    if (end > pos) ranges.push(hiddenMark.range(pos, end));
+    if (end >= to) break;
+    pos = line.to + 1;
+  }
+}
+
 export function previewStyleNeedsRebuild(change: {
   docChanged: boolean;
   viewportChanged: boolean;
@@ -667,6 +692,8 @@ export function buildStyle(view: EditorView): DecorationSet {
   // out-of-order input — heading marks and inline marks can interleave.
   const ranges: Range<Decoration>[] = [];
   const standaloneInsertions = standaloneInsertionTokens(view.state);
+  const linkDefs = collectLinkDefinitions(view.state);
+  const seenLinks = new Set<number>();
   const quoteLineClass = Decoration.line({ class: "cm-md-quote-line" });
 
   for (const { from: vFrom, to: vTo } of view.visibleRanges) {
@@ -696,6 +723,36 @@ export function buildStyle(view: EditorView): DecorationSet {
         if (hClass) {
           ranges.push(Decoration.mark({ class: hClass }).range(node.from, node.to));
           return;
+        }
+        if (name === "Link") {
+          if (!seenLinks.has(node.from)) {
+            seenLinks.add(node.from);
+            const resolved = resolveLinkNode(view.state, node.node, linkDefs);
+            if (resolved && resolved.to > resolved.from) {
+              ranges.push(linkMarkDecoration(resolved).range(resolved.from, resolved.to));
+            }
+          }
+          return;
+        }
+        if (name === "Autolink") {
+          if (!seenLinks.has(node.from)) {
+            seenLinks.add(node.from);
+            const resolved = resolveAutolinkNode(view.state, node.node, linkDefs);
+            if (resolved && resolved.to > resolved.from) {
+              ranges.push(linkMarkDecoration(resolved).range(resolved.from, resolved.to));
+            }
+          }
+          return false;
+        }
+        if (name === "URL") {
+          if (!seenLinks.has(node.from)) {
+            seenLinks.add(node.from);
+            const resolved = resolveUrlNode(view.state, node.node, linkDefs);
+            if (resolved && resolved.to > resolved.from) {
+              ranges.push(linkMarkDecoration(resolved).range(resolved.from, resolved.to));
+            }
+          }
+          return false;
         }
         const iClass = inlineMarkClass(name);
         if (iClass && node.to > node.from) {
@@ -756,6 +813,8 @@ const styleViewPlugin = ViewPlugin.fromClass(
 export function buildHide(view: EditorView): DecorationSet {
   const ranges: Range<Decoration>[] = [];
   const standaloneInsertions = standaloneInsertionTokens(view.state);
+  const linkDefs = collectLinkDefinitions(view.state);
+  const seenLinks = new Set<number>();
 
   for (const { from: vFrom, to: vTo } of view.visibleRanges) {
     syntaxTree(view.state).iterate({
@@ -790,6 +849,47 @@ export function buildHide(view: EditorView): DecorationSet {
         // not be supplied by a ViewPlugin. Never emit nested hide ranges: when
         // active, every cell and delimiter must remain raw and editable.
         if (name === "Table" || name === "FencedCode" || name === "CodeBlock") return false;
+        // Reference definitions (`[ref]: url`) stay visibly raw — never hide `:`.
+        if (name === "LinkReference") return false;
+
+        // Real links hide their brackets and destination/label off the active
+        // line; unresolved bracketed text like `[run C]` keeps its brackets.
+        if (name === "Link") {
+          if (!seenLinks.has(node.from)) {
+            seenLinks.add(node.from);
+            if (
+              !selectionOnRange(view, node.from, node.to) &&
+              resolveLinkNode(view.state, node.node, linkDefs)
+            ) {
+              const marks = node.node.getChildren("LinkMark");
+              if (marks.length >= 2) {
+                if (marks[0].from !== marks[0].to) {
+                  ranges.push(hiddenMark.range(marks[0].from, marks[0].to));
+                }
+                if (marks[1].from < node.to) {
+                  pushHiddenWithoutLineBreaks(view.state.doc, marks[1].from, node.to, ranges);
+                }
+              }
+            }
+          }
+          return;
+        }
+
+        // Valid autolinks (`<https://…>`) hide their `<` and `>` off the active line.
+        if (name === "Autolink") {
+          if (!seenLinks.has(node.from)) {
+            seenLinks.add(node.from);
+            if (
+              !selectionOnRange(view, node.from, node.to) &&
+              resolveAutolinkNode(view.state, node.node, linkDefs)
+            ) {
+              for (const mark of node.node.getChildren("LinkMark")) {
+                if (mark.from !== mark.to) ranges.push(hiddenMark.range(mark.from, mark.to));
+              }
+            }
+          }
+          return false;
+        }
 
         // Images: replace the whole `![alt](url)` with the rendered image (off
         // the active line). `return false` throughout — the node's LinkMark/URL
@@ -821,10 +921,6 @@ export function buildHide(view: EditorView): DecorationSet {
 
         if (!HIDDEN_MARK_NODES.has(name)) return;
         if (node.from === node.to) return;
-        // Only hide a URL when it's the target of an inline [text](url) link; a
-        // bare/autolink URL in prose must stay visible (GFM emits a top-level URL
-        // node for those too).
-        if (name === "URL" && node.node.parent?.name !== "Link") return;
         // Reveal markers on the active line so they can be edited. Setext
         // HeaderMark needs the parent heading's active state too because its
         // title and underline occupy different lines.
@@ -1041,10 +1137,12 @@ const blockPreviewField = StateField.define<DecorationSet>({
   ],
 });
 
-/** The live-preview extension: inline styling/hiding plus block table previews. */
+/** The live-preview extension: inline styling/hiding, prose link navigation, and block previews. */
 export const markdownPreview: Extension = [
   styleViewPlugin,
   hideViewPlugin,
+  proseLinkHandler(),
+  modKeyHoverPlugin,
   mathFocusExtension,
   mathPreviewField,
   blockPreviewField,
