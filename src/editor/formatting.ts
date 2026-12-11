@@ -708,6 +708,35 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
           scrollIntoView: tr.scrollIntoView,
         };
       }
+      const autoBoundary = bareOrAutolinkCovering(start, pos, pos);
+      if (autoBoundary && autoBoundary.kind === "autolink") {
+        if (pos === autoBoundary.textTo) {
+          const nextPos = autoBoundary.to + edit.insert.length;
+          return {
+            changes: { from: autoBoundary.to, to: autoBoundary.to, insert: edit.insert },
+            selection: EditorSelection.cursor(nextPos),
+            effects: [
+              ...tr.effects,
+              setPendingFormats.of({ pos: nextPos, formats: activePending.formats }),
+            ],
+            userEvent: eventName,
+            scrollIntoView: tr.scrollIntoView,
+          };
+        }
+        if (pos === autoBoundary.textFrom) {
+          const nextPos = autoBoundary.from + edit.insert.length;
+          return {
+            changes: { from: autoBoundary.from, to: autoBoundary.from, insert: edit.insert },
+            selection: EditorSelection.cursor(nextPos),
+            effects: [
+              ...tr.effects,
+              setPendingFormats.of({ pos: nextPos, formats: activePending.formats }),
+            ],
+            userEvent: eventName,
+            scrollIntoView: tr.scrollIntoView,
+          };
+        }
+      }
       return {
         changes: tr.changes,
         selection: EditorSelection.cursor(pos + edit.insert.length),
@@ -818,10 +847,14 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
       };
     }
 
-    // Typing/pasting formatted text strictly inside a bare URL or autolink
-    // converts it into `[label](dest)` so the original destination is never corrupted.
+    // Typing/pasting formatted text inside a bare URL (strict interior) or
+    // anywhere inside an autolink (including `<|url>` and `<url|>`) converts it
+    // into `[label](dest)` so the original destination is never corrupted.
     const bareLink = bareOrAutolinkCovering(start, pos, pos);
-    if (bareLink && bareLink.textFrom < pos && pos < bareLink.textTo) {
+    if (
+      bareLink &&
+      (bareLink.kind === "autolink" || (bareLink.textFrom < pos && pos < bareLink.textTo))
+    ) {
       const prefix = escapeLinkLabel(start.doc.sliceString(bareLink.textFrom, pos));
       const suffix = escapeLinkLabel(start.doc.sliceString(pos, bareLink.textTo));
       const inserted = `${lead}${open}${escapeLinkLabel(core)}${close}${trail}`;
@@ -1196,9 +1229,19 @@ function toggleCommand(marker: ToggleMarker): Command {
           const exitPos = boundaryEnd !== null ? Math.max(boundaryEnd, enclosing.closeTo) : enclosing.closeTo;
           const active = activeInlineFormats(state);
           const remaining = new Set<InlineFormatKind>();
-          if (active.bold && kind !== "bold") remaining.add("bold");
-          if (active.italic && kind !== "italic") remaining.add("italic");
-          if (active.underline && kind !== "underline") remaining.add("underline");
+          // Only arm formats whose enclosing syntax was actually exited at
+          // `exitPos` — formats still supplied by an outer enclosing span (e.g.
+          // exiting `*b*` inside `**a *b*|c**`) continue naturally without
+          // emitting a duplicate wrapper.
+          if (active.bold && kind !== "bold" && enclosingFormatSpan(state, exitPos, "bold") === null) {
+            remaining.add("bold");
+          }
+          if (active.italic && kind !== "italic" && enclosingFormatSpan(state, exitPos, "italic") === null) {
+            remaining.add("italic");
+          }
+          if (active.underline && kind !== "underline" && enclosingFormatSpan(state, exitPos, "underline") === null) {
+            remaining.add("underline");
+          }
           view.dispatch({
             selection: EditorSelection.cursor(exitPos),
             effects: setPendingFormats.of(

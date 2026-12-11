@@ -735,6 +735,19 @@ describe("rich-preview formatting shortcuts (Mod-b, Mod-i, Mod-u)", () => {
     });
     for (const ch of "next") typeText(view2, ch);
     expect(view2.state.doc.toString()).toBe("Hello ***word***_next_");
+
+    // Exiting inner italic inside an outer bold span (`**a *b|*c**`) must NOT
+    // re-arm bold (which is still supplied by the outer `**...**`).
+    const inner = editor("**a *b*c**", "**a *b".length, true);
+    press(inner, "Mod-i");
+    expect(inner.state.doc.toString()).toBe("**a *b*c**");
+    expect(activeInlineFormats(inner.state)).toEqual({
+      bold: true,
+      italic: false,
+      underline: false,
+    });
+    typeText(inner, "x");
+    expect(inner.state.doc.toString()).toBe("**a *b*xc**");
   });
 
   test("raw mode (without standaloneInsertionTokensField) never throws from toolbar/popover queries", () => {
@@ -791,6 +804,24 @@ describe("rich-preview formatting shortcuts (Mod-b, Mod-i, Mod-u)", () => {
     const code = editor("Run `example` here.", "Run `ex".length, true);
     press(code, "Mod-b");
     expect(code.state.doc.toString()).toBe("Run `example` here.");
+
+    // Pending formatting typed right before hidden `>` (or after `<`) in an
+    // autolink converts to an explicit Markdown link preserving the destination.
+    const autoEnd = editor("See <https://example.com>.", "See <https://example.com".length, true);
+    press(autoEnd, "Mod-b");
+    typeText(autoEnd, "x");
+    expect(autoEnd.state.doc.toString()).toBe("See [https://example.com**x**](https://example.com).");
+    expect(resolveLinkAtPos(autoEnd.state, autoEnd.state.selection.main.head)?.href).toBe(
+      "https://example.com/",
+    );
+
+    const autoStart = editor("See <https://example.com>.", "See <".length, true);
+    press(autoStart, "Mod-b");
+    typeText(autoStart, "x");
+    expect(autoStart.state.doc.toString()).toBe("See [**x**https://example.com](https://example.com).");
+    expect(resolveLinkAtPos(autoStart.state, autoStart.state.selection.main.head)?.href).toBe(
+      "https://example.com/",
+    );
   });
 
   test("inline edits inside shortcut and collapsed reference links expand to explicit [text][label] to preserve the reference", () => {
