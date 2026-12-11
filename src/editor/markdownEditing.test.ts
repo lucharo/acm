@@ -10,6 +10,7 @@ import { CriticMarkup } from "./criticMarkupParser";
 import { acmFormattingKeymap, activeInlineFormats } from "./formatting";
 import { editableImageAtPos, editableLinkAtPos, editableMathAtPos } from "./inlineEditModels";
 import { hiddenMarkdownInlineSpans } from "./markdownEditing";
+import { resolveLinkAtPos } from "./markdownLinks";
 import { documentPreviewExtension } from "./previewMode";
 import { taskListKeymap } from "./taskList";
 
@@ -683,5 +684,97 @@ describe("rich-preview formatting shortcuts (Mod-b, Mod-i, Mod-u)", () => {
     expect(editableMathAtPos(rawView.state, doc.indexOf("x^2"))?.latex).toBe("x^2");
     expect(editableImageAtPos(rawView.state, doc.indexOf("fig"))?.url).toBe("a.png");
     expect(hiddenMarkdownInlineSpans(rawView.state, 0, doc.length).length).toBeGreaterThan(0);
+  });
+
+  test("formatting inside bare URLs and autolinks converts to explicit Markdown links without mutating destinations", () => {
+    const bare = editor("Visit https://example.com.", "Visit https://ex".length, true);
+    press(bare, "Mod-b");
+    expect(bare.state.doc.toString()).toBe("Visit [https://**example**.com](https://example.com).");
+    expect(resolveLinkAtPos(bare.state, bare.state.selection.main.head)?.href).toBe(
+      "https://example.com/",
+    );
+
+    const auto = editor("Visit <https://example.com>.", "Visit <https://ex".length, true);
+    press(auto, "Mod-b");
+    expect(auto.state.doc.toString()).toBe("Visit [https://**example**.com](https://example.com).");
+    expect(resolveLinkAtPos(auto.state, auto.state.selection.main.head)?.href).toBe(
+      "https://example.com/",
+    );
+
+    const mail = editor("Email <user@example.com>.", "Email <user@ex".length, true);
+    press(mail, "Mod-i");
+    expect(mail.state.doc.toString()).toBe("Email [user@*example*.com](mailto:user@example.com).");
+    expect(resolveLinkAtPos(mail.state, mail.state.selection.main.head)?.href).toBe(
+      "mailto:user@example.com",
+    );
+
+    const www = editor("Go www.example.com now.", "Go www.ex".length, true);
+    press(www, "Mod-u");
+    expect(www.state.doc.toString()).toBe("Go [www.<u>example</u>.com](https://www.example.com) now.");
+    expect(resolveLinkAtPos(www.state, www.state.selection.main.head)?.href).toBe(
+      "https://www.example.com/",
+    );
+
+    const sel = editor(
+      "Visit https://example.com",
+      { anchor: "Visit https://".length, head: "Visit https://example".length },
+      true,
+    );
+    press(sel, "Mod-b");
+    expect(sel.state.doc.toString()).toBe("Visit [https://**example**.com](https://example.com)");
+
+    const code = editor("Run `example` here.", "Run `ex".length, true);
+    press(code, "Mod-b");
+    expect(code.state.doc.toString()).toBe("Run `example` here.");
+  });
+
+  test("inline edits inside shortcut and collapsed reference links expand to explicit [text][label] to preserve the reference", () => {
+    const shortcutDoc = "Read [guide].\n\n[guide]: https://example.com";
+    const shortcut = editor(shortcutDoc, shortcutDoc.indexOf("guide") + "guide".length, true);
+    typeText(shortcut, "s");
+    expect(shortcut.state.doc.toString()).toBe("Read [guides][guide].\n\n[guide]: https://example.com");
+    const liveShortcut = editableLinkAtPos(shortcut.state, shortcut.state.selection.main.head);
+    expect(liveShortcut?.kind).toBe("reference");
+    expect(liveShortcut?.text).toBe("guides");
+    expect(liveShortcut?.url).toBe("https://example.com");
+
+    const collapsedDoc = "Read [guide][].\n\n[guide]: https://example.com";
+    const collapsed = editor(collapsedDoc, collapsedDoc.indexOf("guide") + "guide".length, true);
+    typeText(collapsed, "s");
+    expect(collapsed.state.doc.toString()).toBe("Read [guides][guide].\n\n[guide]: https://example.com");
+    const liveCollapsed = editableLinkAtPos(collapsed.state, collapsed.state.selection.main.head);
+    expect(liveCollapsed?.kind).toBe("reference");
+    expect(liveCollapsed?.text).toBe("guides");
+    expect(liveCollapsed?.url).toBe("https://example.com");
+
+    const del = editor(shortcutDoc, shortcutDoc.indexOf("guide") + "guide".length, true);
+    press(del, "Backspace");
+    expect(del.state.doc.toString()).toBe("Read [guid][guide].\n\n[guide]: https://example.com");
+    expect(editableLinkAtPos(del.state, del.state.selection.main.head)?.url).toBe(
+      "https://example.com",
+    );
+
+    const boldRef = editor(shortcutDoc, shortcutDoc.indexOf("gu") + 2, true);
+    press(boldRef, "Mod-b");
+    expect(boldRef.state.doc.toString()).toBe(
+      "Read [**guide**][guide].\n\n[guide]: https://example.com",
+    );
+    expect(resolveLinkAtPos(boldRef.state, boldRef.state.selection.main.head)?.href).toBe(
+      "https://example.com/",
+    );
+
+    // Deleting the entire shortcut reference link still deletes it cleanly.
+    const wholeDel = editor(
+      shortcutDoc,
+      { anchor: shortcutDoc.indexOf("[guide]"), head: shortcutDoc.indexOf("[guide]") + "[guide]".length },
+      true,
+    );
+    press(wholeDel, "Backspace");
+    expect(wholeDel.state.doc.toString()).toBe("Read .\n\n[guide]: https://example.com");
+
+    // Raw mode keeps literal typing with no automatic reference expansion.
+    const raw = editor(shortcutDoc, shortcutDoc.indexOf("guide") + "guide".length, false);
+    typeText(raw, "s");
+    expect(raw.state.doc.toString()).toBe("Read [guides].\n\n[guide]: https://example.com");
   });
 });

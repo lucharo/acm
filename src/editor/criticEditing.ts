@@ -44,6 +44,7 @@ import {
   hiddenMarkdownConstructs,
   hiddenMarkdownInlineSpans,
   mergeAdjacentSpans,
+  preserveReferenceLinkFilter,
 } from "./markdownEditing";
 import type { HiddenConstruct, HiddenSpan } from "./markdownEditing";
 
@@ -453,5 +454,5 @@ const criticClipboardFilter = EditorView.clipboardOutputFilter.of((text, state) 
 
 /** Keymap, guard and clipboard filter; rich view only, so source mode edits raw text. */
 export function criticEditing(): Extension {
-  return [criticDeleteKeymap, criticEditGuard, criticClipboardFilter];
+  return [criticDeleteKeymap, criticEditGuard, preserveReferenceLinkFilter, criticClipboardFilter];
 }

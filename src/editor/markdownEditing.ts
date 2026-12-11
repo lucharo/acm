@@ -15,14 +15,22 @@
 //     `• |Item`, or `> |Quote`.
 
 import { syntaxTree } from "@codemirror/language";
-import { EditorSelection, Prec, RangeSetBuilder } from "@codemirror/state";
-import type { ChangeSpec, EditorState, Extension, RangeSet } from "@codemirror/state";
+import {
+  ChangeSet,
+  EditorSelection,
+  EditorState,
+  Prec,
+  RangeSetBuilder,
+  Transaction,
+} from "@codemirror/state";
+import type { ChangeSpec, Extension, RangeSet, TransactionSpec } from "@codemirror/state";
 import { Decoration, EditorView, keymap } from "@codemirror/view";
 import type { Command } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 
 import {
   collectLinkDefinitions,
+  normalizeLinkLabel,
   resolveAutolinkNode,
   resolveLinkNode,
 } from "./markdownLinks";
@@ -439,4 +447,121 @@ export const markdownBlockPrefixKeymap: Extension = Prec.highest(
     { key: "Backspace", run: deleteBlockPrefixBackward },
     { mac: "Ctrl-h", run: deleteBlockPrefixBackward },
   ]),
+);
+
+const REFERENCE_LINK_EDIT_EVENTS = ["input", "delete", "move"] as const;
+
+/** Preserve shortcut (`[guide]`) and collapsed (`[guide][]`) reference link
+ *  bindings during inline always-visual edits: when a user edits the visible
+ *  label text so it would no longer match its `[guide]: url` definition, expand
+ *  the link to `[edited text][guide]` in the same transaction so the link stays
+ *  resolved, brackets stay hidden, and any open link popover stays synced. */
+export function preserveReferenceLinkOnEdit(tr: Transaction): TransactionSpec | null {
+  if (!tr.docChanged) return null;
+  if (!REFERENCE_LINK_EDIT_EVENTS.some((event) => tr.isUserEvent(event))) return null;
+  if (tr.isUserEvent("input.popover")) return null;
+
+  const start = tr.startState;
+  const changedRanges: Array<{ from: number; to: number }> = [];
+  tr.changes.iterChangedRanges((fromA, toA) => {
+    changedRanges.push({ from: fromA, to: toA });
+  });
+  if (changedRanges.length === 0) return null;
+
+  const standaloneInsertions = start.field(standaloneInsertionTokensField, false) ?? [];
+  const tree = syntaxTree(start);
+  let linkDefs: ReadonlyMap<string, string> | null = null;
+  const seen = new Set<string>();
+  const expansions: Array<{ from: number; to: number; insert: string }> = [];
+
+  const overlapsDeleted = (from: number, to: number) =>
+    changedRanges.some((r) => r.from < to && r.to > from);
+  const touchesInside = (from: number, to: number) =>
+    changedRanges.some((r) =>
+      r.from === r.to
+        ? r.from >= from && r.from <= to
+        : r.from < to && r.to > from,
+    );
+
+  for (const range of changedRanges) {
+    tree.iterate({
+      from: Math.max(0, range.from - 1),
+      to: Math.min(start.doc.length, range.to + 1),
+      enter: (ref) => {
+        if (SKIPPED_BLOCKS.has(ref.name)) return false;
+        if (insideStandalone(standaloneInsertions, ref.from, ref.to)) return false;
+        if (ref.name !== "Link") return;
+
+        const key = `${ref.from}:${ref.to}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+
+        const marks = ref.node.getChildren("LinkMark");
+        if (marks.length < 2) return;
+        // Skip inline `[text](url)` links.
+        if (marks.length >= 3 && start.doc.sliceString(marks[2]!.from, marks[2]!.to) === "(") {
+          return;
+        }
+        // Only shortcut `[guide]` (no LinkLabel) or collapsed `[guide][]` (empty `[]`).
+        const labelNode = ref.node.getChild("LinkLabel");
+        if (labelNode && labelNode.to - labelNode.from > 2) return;
+
+        const openMark = marks[0]!;
+        const closeMark = marks[1]!;
+        if (!touchesInside(openMark.to, closeMark.from)) return;
+        if (overlapsDeleted(openMark.from, openMark.to)) return;
+        if (overlapsDeleted(closeMark.from, closeMark.to)) return;
+        if (
+          labelNode &&
+          (overlapsDeleted(labelNode.from, labelNode.to) ||
+            changedRanges.some(
+              (r) => r.from === r.to && r.from > labelNode.from && r.from < labelNode.to,
+            ))
+        ) {
+          return;
+        }
+
+        linkDefs ??= collectLinkDefinitions(start);
+        if (!resolveLinkNode(start, ref.node, linkDefs)) return;
+
+        const origLabel = start.doc.sliceString(openMark.to, closeMark.from);
+        const newInnerFrom = tr.changes.mapPos(openMark.to, -1);
+        const newInnerTo = tr.changes.mapPos(closeMark.from, 1);
+        if (newInnerTo <= newInnerFrom) return;
+        const newInner = tr.newDoc.sliceString(newInnerFrom, newInnerTo);
+        if (newInner.trim() === "") return;
+        if (normalizeLinkLabel(newInner) === normalizeLinkLabel(origLabel)) return;
+
+        const refLabel = origLabel.replace(/\s+/g, " ").trim();
+        if (!refLabel) return;
+
+        if (labelNode) {
+          const repFrom = tr.changes.mapPos(labelNode.from, -1);
+          const repTo = tr.changes.mapPos(labelNode.to, 1);
+          expansions.push({ from: repFrom, to: repTo, insert: `[${refLabel}]` });
+        } else {
+          const insertAt = tr.changes.mapPos(closeMark.to, -1);
+          expansions.push({ from: insertAt, to: insertAt, insert: `[${refLabel}]` });
+        }
+      },
+    });
+  }
+
+  if (expansions.length === 0) return null;
+
+  const expansionChanges = ChangeSet.of(expansions, tr.newDoc.length);
+  const finalChanges = tr.changes.compose(expansionChanges);
+  return {
+    changes: finalChanges,
+    selection: tr.newSelection.map(expansionChanges, -1),
+    effects: tr.effects,
+    userEvent: tr.annotation(Transaction.userEvent),
+    scrollIntoView: tr.scrollIntoView,
+  };
+}
+
+// Run after `criticEditGuard` and `pendingFormatInputFilter` (CodeMirror runs
+// transactionFilters in reverse precedence order, so Prec.high runs last).
+export const preserveReferenceLinkFilter: Extension = Prec.high(
+  EditorState.transactionFilter.of((tr) => preserveReferenceLinkOnEdit(tr) ?? tr),
 );

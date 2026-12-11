@@ -21,8 +21,14 @@ import { EditorSelection, EditorState, StateEffect, StateField } from "@codemirr
 import type { Extension } from "@codemirror/state";
 import type { Command, KeyBinding } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
+import { escapeLinkLabel, formatMarkdownDestination, validateLinkUrl } from "./inlineEditModels";
 import { underlineSpansInRanges } from "./markdownHiddenRanges";
-import { collectLinkDefinitions, resolveAutolinkNode, resolveLinkNode } from "./markdownLinks";
+import {
+  collectLinkDefinitions,
+  resolveAutolinkNode,
+  resolveLinkNode,
+  resolveUrlNode,
+} from "./markdownLinks";
 
 export type InlineFormatKind = "bold" | "italic" | "underline";
 
@@ -148,8 +154,102 @@ export function activeInlineFormats(state: EditorState): {
 }
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
+const NON_PROSE_WORD_ANCESTORS = new Set([
+  "InlineCode",
+  "FencedCode",
+  "CodeBlock",
+  "LinkReference",
+  "CMComment",
+]);
+
+interface BareOrAutolinkSpan {
+  kind: "bare" | "autolink";
+  from: number;
+  to: number;
+  textFrom: number;
+  textTo: number;
+  dest: string;
+}
+
+/** Resolve a bare GFM URL (`https://example.com`) or angle-bracket autolink
+ *  (`<https://example.com>`) covering `[from, to]` so formatting inside its
+ *  visible text converts it to an explicit `[label](dest)` link instead of
+ *  mutating the destination URL. */
+function bareOrAutolinkCovering(
+  state: EditorState,
+  from: number,
+  to: number,
+): BareOrAutolinkSpan | null {
+  const tree = syntaxTree(state);
+  const defs = collectLinkDefinitions(state);
+  const checkFrom = (start: SyntaxNode | null): BareOrAutolinkSpan | null => {
+    for (let cur = start; cur; cur = cur.parent) {
+      if (
+        cur.name === "Link" ||
+        cur.name === "Image" ||
+        cur.name === "LinkReference" ||
+        NON_PROSE_WORD_ANCESTORS.has(cur.name)
+      ) {
+        return null;
+      }
+      if (cur.name === "Autolink") {
+        const resolved = resolveAutolinkNode(state, cur, defs);
+        if (!resolved) return null;
+        const marks = cur.getChildren("LinkMark");
+        if (marks.length < 2) return null;
+        const textFrom = marks[0]!.to;
+        const textTo = marks[marks.length - 1]!.from;
+        if (from < textFrom || to > textTo) return null;
+        const validated = validateLinkUrl(resolved.displayUrl);
+        if (!validated.ok) return null;
+        return {
+          kind: "autolink",
+          from: cur.from,
+          to: cur.to,
+          textFrom,
+          textTo,
+          dest: formatMarkdownDestination(validated.url),
+        };
+      }
+      if (cur.name === "URL") {
+        // An Autolink's child URL belongs to the enclosing Autolink node.
+        if (cur.parent?.name === "Autolink") continue;
+        const resolved = resolveUrlNode(state, cur, defs);
+        if (!resolved) return null;
+        if (from < resolved.from || to > resolved.to) return null;
+        const validated = validateLinkUrl(resolved.displayUrl);
+        if (!validated.ok) return null;
+        return {
+          kind: "bare",
+          from: resolved.from,
+          to: resolved.to,
+          textFrom: resolved.from,
+          textTo: resolved.to,
+          dest: formatMarkdownDestination(validated.url),
+        };
+      }
+    }
+    return null;
+  };
+  return (
+    checkFrom(tree.resolveInner(from, 1)) ??
+    (from > 0 ? checkFrom(tree.resolveInner(from, -1)) : null)
+  );
+}
+
+function insideNonProseWordAncestor(state: EditorState, pos: number): boolean {
+  const tree = syntaxTree(state);
+  const check = (start: SyntaxNode | null): boolean => {
+    for (let cur = start; cur; cur = cur.parent) {
+      if (NON_PROSE_WORD_ANCESTORS.has(cur.name)) return true;
+    }
+    return false;
+  };
+  return check(tree.resolveInner(pos, -1)) || check(tree.resolveInner(pos, 1));
+}
 
 function enclosingPlainWord(state: EditorState, pos: number): { from: number; to: number } | null {
+  if (insideNonProseWordAncestor(state, pos)) return null;
   const line = state.doc.lineAt(pos);
   const offset = pos - line.from;
   if (offset <= 0 || offset >= line.text.length) return null;
@@ -689,6 +789,31 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
       };
     }
 
+    // Typing formatted text strictly inside a bare URL or autolink converts it
+    // into `[label](dest)` so the original destination is never corrupted.
+    const bareLink = bareOrAutolinkCovering(start, pos, pos);
+    if (bareLink && bareLink.textFrom < pos && pos < bareLink.textTo) {
+      const prefix = escapeLinkLabel(start.doc.sliceString(bareLink.textFrom, pos));
+      const suffix = escapeLinkLabel(start.doc.sliceString(pos, bareLink.textTo));
+      const inserted = `${lead}${open}${escapeLinkLabel(core)}${close}${trail}`;
+      const replacement = `[${prefix}${inserted}${suffix}](${bareLink.dest})`;
+      const caret =
+        bareLink.from +
+        1 +
+        prefix.length +
+        lead.length +
+        open.length +
+        escapeLinkLabel(core).length +
+        (trail.length > 0 ? close.length + trail.length : 0);
+      return {
+        changes: { from: bareLink.from, to: bareLink.to, insert: replacement },
+        selection: EditorSelection.cursor(caret),
+        effects: [...tr.effects, setPendingFormats.of(null)],
+        userEvent: "input.type",
+        scrollIntoView: tr.scrollIntoView,
+      };
+    }
+
     const emphOnly = [...activePending.formats].every((k) => k === "bold" || k === "italic");
     const wrapped = lead + open + core + close + trail;
     const newCloseFrom = pos + lead.length + open.length + core.length;
@@ -1061,6 +1186,24 @@ function toggleCommand(marker: ToggleMarker): Command {
       const word = enclosingPlainWord(state, pos);
       if (word) {
         const pair = markerPair(marker);
+        const bareLink = bareOrAutolinkCovering(state, word.from, word.to);
+        if (bareLink) {
+          const prefix = escapeLinkLabel(state.doc.sliceString(bareLink.textFrom, word.from));
+          const target = escapeLinkLabel(state.doc.sliceString(word.from, word.to));
+          const suffix = escapeLinkLabel(state.doc.sliceString(word.to, bareLink.textTo));
+          const replacement = `[${prefix}${pair.open}${target}${pair.close}${suffix}](${bareLink.dest})`;
+          const caretOffset = escapeLinkLabel(state.doc.sliceString(word.from, pos)).length;
+          view.dispatch({
+            changes: { from: bareLink.from, to: bareLink.to, insert: replacement },
+            selection: EditorSelection.cursor(
+              bareLink.from + 1 + prefix.length + pair.open.length + caretOffset,
+            ),
+            effects: setPendingFormats.of(null),
+            scrollIntoView: true,
+            userEvent: "input.format",
+          });
+          return true;
+        }
         view.dispatch({
           changes: [
             { from: word.from, to: word.from, insert: pair.open },
@@ -1087,6 +1230,39 @@ function toggleCommand(marker: ToggleMarker): Command {
         ),
       });
       return true;
+    }
+
+    // In rich preview, formatting a sub-range of a bare URL or any inner range
+    // of an autolink converts it to an explicit `[label](dest)` Markdown link
+    // so formatting never mutates the destination URL.
+    if (
+      pending !== undefined &&
+      state.selection.ranges.length === 1 &&
+      !state.selection.main.empty
+    ) {
+      const sel = state.selection.main;
+      const bareLink = bareOrAutolinkCovering(state, sel.from, sel.to);
+      if (
+        bareLink &&
+        (bareLink.kind === "autolink" ||
+          sel.from > bareLink.textFrom ||
+          sel.to < bareLink.textTo)
+      ) {
+        const pair = markerPair(marker);
+        const prefix = escapeLinkLabel(state.doc.sliceString(bareLink.textFrom, sel.from));
+        const selected = escapeLinkLabel(state.doc.sliceString(sel.from, sel.to));
+        const suffix = escapeLinkLabel(state.doc.sliceString(sel.to, bareLink.textTo));
+        const replacement = `[${prefix}${pair.open}${selected}${pair.close}${suffix}](${bareLink.dest})`;
+        const selStart = bareLink.from + 1 + prefix.length + pair.open.length;
+        view.dispatch({
+          changes: { from: bareLink.from, to: bareLink.to, insert: replacement },
+          selection: EditorSelection.range(selStart, selStart + selected.length),
+          effects: setPendingFormats.of(null),
+          scrollIntoView: true,
+          userEvent: "input.format",
+        });
+        return true;
+      }
     }
 
     const { edits, sel } = planMultiToggle(state.doc.toString(), state.selection.ranges, marker, editorTagCheck(state));
