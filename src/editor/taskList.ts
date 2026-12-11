@@ -94,12 +94,16 @@ export function taskInfoForMarker(doc: Text, markerNode: SyntaxNode): TaskItemIn
   return taskInfoForListItem(doc, taskNode.parent);
 }
 
-/** Find the GFM task item whose marker sits on the line containing `pos`. */
-export function taskInfoAtLine(state: EditorState, pos: number): TaskItemInfo | null {
+/** Find the GFM task item (and its owning ListItem node) on the line at `pos`. */
+function taskNodeAtLine(
+  state: EditorState,
+  pos: number,
+  parseTo?: number,
+): { info: TaskItemInfo; listItem: SyntaxNode } | null {
   const clamped = Math.max(0, Math.min(pos, state.doc.length));
   const line = state.doc.lineAt(clamped);
-  const tree = ensureSyntaxTree(state, line.to, PARSE_BUDGET_MS) ?? syntaxTree(state);
-  let found: TaskItemInfo | null = null;
+  const tree = ensureSyntaxTree(state, parseTo ?? line.to, PARSE_BUDGET_MS) ?? syntaxTree(state);
+  let found: { info: TaskItemInfo; listItem: SyntaxNode } | null = null;
   tree.iterate({
     from: line.from,
     to: line.to,
@@ -108,13 +112,20 @@ export function taskInfoAtLine(state: EditorState, pos: number): TaskItemInfo | 
         return false;
       }
       if (node.name === "TaskMarker" && node.from >= line.from && node.to <= line.to) {
-        found = taskInfoForMarker(state.doc, node.node);
+        const info = taskInfoForMarker(state.doc, node.node);
+        const listItem = node.node.parent?.parent ?? null;
+        if (info && listItem?.name === "ListItem") found = { info, listItem };
         return false;
       }
       return undefined;
     },
   });
   return found;
+}
+
+/** Find the GFM task item whose marker sits on the line containing `pos`. */
+export function taskInfoAtLine(state: EditorState, pos: number): TaskItemInfo | null {
+  return taskNodeAtLine(state, pos)?.info ?? null;
 }
 
 /** Toggle `[ ]` ↔ `[x]` (`[X]` also unchecks to `[ ]`) on the line at `pos` as
@@ -282,12 +293,42 @@ function emptyTaskClearFrom(
   return afterSpace;
 }
 
+/** Renumber consecutive following siblings in an OrderedList after inserting a
+ *  new item, using the syntax tree directly so quoted lists (`> 1. [ ]`) also
+ *  stay sequential even where line-based listRenumber does not match. */
+function renumberFollowingOrderedSiblings(
+  state: EditorState,
+  listItem: SyntaxNode,
+  changes: ChangeSpec[],
+) {
+  if (listItem.parent?.name !== "OrderedList") return;
+  let prev = -1;
+  for (let node: SyntaxNode | null = listItem; node; node = node.nextSibling) {
+    if (node.name !== "ListItem") continue;
+    const mark = node.getChild("ListMark");
+    if (!mark) break;
+    const match = ORDERED_MARK.exec(state.doc.sliceString(mark.from, mark.to));
+    if (!match) break;
+    const num = Number(match[1]);
+    if (prev >= 0) {
+      if (num !== prev + 1) break;
+      changes.push({
+        from: mark.from,
+        to: mark.from + match[1].length,
+        insert: String(num + 1),
+      });
+    }
+    prev = num;
+  }
+}
+
 /** Enter on a task line:
  *  - On an empty task line (`- [ ] `, `  - [ ] `, `1. [ ] `): exits the task list
  *    cleanly (keeping any same-line enclosing blockquote/list marker).
  *  - On a non-empty task line: inserts a new UNCHECKED task item at the exact
  *    same indent and marker style (replacing same-line ancestor list markers
- *    with spaces, and incrementing ordered list numbers). */
+ *    with spaces, incrementing ordered list numbers, and renumbering following
+ *    ordered siblings in the same transaction). */
 export const continueOrExitTask: Command = (view) => {
   const { state } = view;
   if (state.readOnly) return false;
@@ -298,11 +339,12 @@ export const continueOrExitTask: Command = (view) => {
       return { range };
     }
     const pos = range.head;
-    const info = taskInfoAtLine(state, pos);
-    if (!info || pos < info.replaceTo) {
+    const found = taskNodeAtLine(state, pos);
+    if (!found || pos < found.info.replaceTo) {
       dont = true;
       return { range };
     }
+    const { info } = found;
 
     const line = state.doc.lineAt(pos);
     const restOfLine = line.text.slice(info.replaceTo - line.from);
@@ -342,9 +384,23 @@ export const continueOrExitTask: Command = (view) => {
     }
 
     const insert = `${state.lineBreak}${nextPrefix}`;
-    const change: ChangeSpec = { from: insertFrom, to: pos, insert };
+    const changes: ChangeSpec[] = [{ from: insertFrom, to: pos, insert }];
+    if (ord) {
+      // Ensure the ordered list's following siblings are parsed before renumbering.
+      const full = taskNodeAtLine(state, pos, state.doc.length);
+      const listItem = full?.listItem ?? found.listItem;
+      const list = listItem.parent;
+      const hasLaterCursorInList =
+        list !== null &&
+        state.selection.ranges.some(
+          (other) => other.head > listItem.to && other.head <= list.to,
+        );
+      if (!hasLaterCursorInList) {
+        renumberFollowingOrderedSiblings(state, listItem, changes);
+      }
+    }
     return {
-      changes: change,
+      changes,
       range: EditorSelection.cursor(insertFrom + insert.length),
     };
   });

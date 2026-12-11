@@ -101,6 +101,17 @@ describe("GFM task list keyboard ergonomics", () => {
     expect(press(view, "Enter")).toBe(true);
     expect(view.state.doc.toString()).toBe("1. [x] first\n2. [ ] \n3. [ ] second");
     expect(view.state.selection.main.head).toBe(20);
+
+    // Quoted ordered tasks also renumber consecutive following siblings in the same transaction.
+    const quoted = "> 1. [x] first\n> 2. [ ] second\n> 3. [ ] third";
+    const quotedView = keyEditor(quoted, quoted.indexOf("\n"));
+    expect(press(quotedView, "Enter")).toBe(true);
+    expect(quotedView.state.doc.toString()).toBe(
+      "> 1. [x] first\n> 2. [ ] \n> 3. [ ] second\n> 4. [ ] third",
+    );
+    expect(quotedView.state.selection.main.head).toBe(24);
+    expect(undo(quotedView as unknown as EditorView)).toBe(true);
+    expect(quotedView.state.doc.toString()).toBe(quoted);
   });
 
   test("Enter mid-line splits the task cleanly without leaving trailing spaces", () => {
