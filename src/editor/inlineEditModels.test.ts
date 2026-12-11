@@ -235,6 +235,42 @@ describe("editableLinkAtPos and link edit plans", () => {
       expect(editable?.url).toBe(url);
     }
   });
+
+  test("serializes www. and bare email shorthand with explicit https:// and mailto: schemes while keeping relative paths", () => {
+    const web = planLinkCreate(0, 0, "Example", "www.example.com");
+    expect("error" in web).toBe(false);
+    if (!("error" in web)) {
+      const doc = applyChanges(stateOf(""), web.changes);
+      expect(doc).toBe("[Example](https://www.example.com)");
+      expect(resolveLinkAtPos(stateOf(doc), 2)?.href).toBe("https://www.example.com/");
+    }
+
+    const email = planLinkCreate(0, 0, "Support", "person@example.com");
+    expect("error" in email).toBe(false);
+    if (!("error" in email)) {
+      const doc = applyChanges(stateOf(""), email.changes);
+      expect(doc).toBe("[Support](mailto:person@example.com)");
+      expect(resolveLinkAtPos(stateOf(doc), 2)?.href).toBe("mailto:person@example.com");
+    }
+
+    const rel = planLinkCreate(0, 0, "Guide", "./guide.md");
+    expect("error" in rel).toBe(false);
+    if (!("error" in rel)) {
+      expect(applyChanges(stateOf(""), rel.changes)).toBe("[Guide](./guide.md)");
+    }
+  });
+
+  test("escapes odd trailing backslashes in link labels so the closing bracket stays valid", () => {
+    const created = planLinkCreate(0, 0, "C:\\", "https://example.com");
+    expect("error" in created).toBe(false);
+    if (!("error" in created)) {
+      const doc = applyChanges(stateOf(""), created.changes);
+      expect(doc).toBe("[C:\\\\](https://example.com)");
+      const state = stateOf(doc);
+      expect(resolveLinkAtPos(state, 2)?.href).toBe("https://example.com/");
+      expect(editableLinkAtPos(state, 2)?.kind).toBe("inline");
+    }
+  });
 });
 
 describe("editableMathAtPos and math edit plans", () => {
@@ -259,6 +295,25 @@ describe("editableMathAtPos and math edit plans", () => {
 
     expect("error" in planMathEdit(math!, "   ")).toBe(true);
     expect("error" in planMathEdit(math!, "a $ b")).toBe(true);
+  });
+
+  test("resolves the clicked equation for adjacent math spans ($x$$y$)", () => {
+    const doc = "$x$$y$";
+    const state = stateOf(doc);
+    expect(editableMathAtPos(state, 0)).toEqual({
+      from: 0,
+      to: 3,
+      latex: "x",
+      display: false,
+      multiline: false,
+    });
+    expect(editableMathAtPos(state, 3)).toEqual({
+      from: 3,
+      to: 6,
+      latex: "y",
+      display: false,
+      multiline: false,
+    });
   });
 
   test("edits single-line and multiline display math while preserving block formatting", () => {
@@ -320,6 +375,14 @@ describe("editableImageAtPos and image edit plans", () => {
       expect(nextDoc).toBe('Figure ![My plot](<assets/my plot.png> "Fig 1") below.');
       const roundTrip = editableImageAtPos(stateOf(nextDoc), nextDoc.indexOf("My plot"));
       expect(roundTrip?.url).toBe("assets/my plot.png");
+    }
+
+    const trailingSlash = planImageEdit(img!, "C:\\", "diagram.png");
+    expect("error" in trailingSlash).toBe(false);
+    if (!("error" in trailingSlash)) {
+      const nextDoc = applyChanges(state, trailingSlash.changes);
+      expect(nextDoc).toBe('Figure ![C:\\\\](diagram.png "Fig 1") below.');
+      expect(editableImageAtPos(stateOf(nextDoc), nextDoc.indexOf("C:"))?.url).toBe("diagram.png");
     }
   });
 });

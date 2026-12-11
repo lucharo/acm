@@ -451,6 +451,38 @@ describe("rich-preview formatting shortcuts (Mod-b, Mod-i, Mod-u)", () => {
     expect(batch.state.doc.toString()).toBe("Hello **world next**");
   });
 
+  test("pressing Enter at a closing inline boundary closes the span before the newline and keeps list/quote continuation", () => {
+    const plain = editor("Hello ", 6, true);
+    press(plain, "Mod-b");
+    for (const ch of "world") typeText(plain, ch);
+    expect(plain.state.doc.toString()).toBe("Hello **world**");
+    press(plain, "Enter");
+    expect(plain.state.doc.toString()).toBe("Hello **world**\n");
+    expect(plain.state.selection.main.head).toBe("Hello **world**\n".length);
+
+    const bullet = editor("- **item**", "- **item".length, true);
+    press(bullet, "Enter");
+    expect(bullet.state.doc.toString()).toBe("- **item**\n- ");
+    expect(bullet.state.selection.main.head).toBe("- **item**\n- ".length);
+
+    const quote = editor("> **quote**", "> **quote".length, true);
+    press(quote, "Enter");
+    expect(quote.state.doc.toString()).toBe("> **quote**\n> ");
+    expect(quote.state.selection.main.head).toBe("> **quote**\n> ".length);
+
+    const nested = editor("Hello <u>**both**</u>", "Hello <u>**both".length, true);
+    press(nested, "Enter");
+    expect(nested.state.doc.toString()).toBe("Hello <u>**both**</u>\n");
+
+    const link = editor("See [docs](https://example.com)", "See [docs".length, true);
+    press(link, "Enter");
+    expect(link.state.doc.toString()).toBe("See [docs](https://example.com)\n");
+
+    const orderedTask = editor("1. [ ] **first**\n2. [ ] second", "1. [ ] **first".length, true);
+    press(orderedTask, "Enter");
+    expect(orderedTask.state.doc.toString()).toBe("1. [ ] **first**\n2. [ ] \n3. [ ] second");
+  });
+
   test("raw mode (without standaloneInsertionTokensField) never throws from toolbar/popover queries", () => {
     const doc = "**bold** <u>under</u> [docs](https://example.com) $x^2$ ![fig](a.png)";
     const rawView = editor(doc, doc.indexOf("bold") + 2, false);

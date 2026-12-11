@@ -22,6 +22,7 @@ import type { Extension } from "@codemirror/state";
 import type { Command, KeyBinding } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { underlineSpansInRanges } from "./markdownHiddenRanges";
+import { collectLinkDefinitions, resolveLinkNode } from "./markdownLinks";
 
 export type InlineFormatKind = "bold" | "italic" | "underline";
 
@@ -236,8 +237,91 @@ function splitHorizontalWhitespace(text: string): { lead: string; core: string; 
   return { lead, core, trail };
 }
 
+/** Find the end offset of any contiguous chain of closing hidden inline
+ *  formatting markers starting right at `pos` (`**`, `*`, `~~`, `` ` ``, `</u>`,
+ *  resolved link `](url)` / `][ref]`), so pressing Enter at `**word|**` inserts
+ *  the newline after the closing markers instead of splitting `**word\n**`. */
+function closingInlineBoundaryAt(state: EditorState, pos: number): number | null {
+  const closings: Array<{ from: number; to: number }> = [];
+  const seen = new Set<string>();
+  const add = (from: number, to: number) => {
+    if (to <= from) return;
+    const key = `${from}:${to}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      closings.push({ from, to });
+    }
+  };
+
+  const tree = syntaxTree(state);
+  let linkDefs: ReadonlyMap<string, string> | null = null;
+  const collectFrom = (start: SyntaxNode | null) => {
+    for (let cur = start; cur; cur = cur.parent) {
+      if (cur.name === "StrongEmphasis" || cur.name === "Emphasis") {
+        const marks = cur.getChildren("EmphasisMark");
+        if (marks.length >= 2) {
+          const open = marks[0]!;
+          const close = marks[marks.length - 1]!;
+          if (open.to <= pos && pos <= close.from) add(close.from, close.to);
+        }
+      } else if (cur.name === "Strikethrough") {
+        const marks = cur.getChildren("StrikethroughMark");
+        if (marks.length >= 2) {
+          const open = marks[0]!;
+          const close = marks[marks.length - 1]!;
+          if (open.to <= pos && pos <= close.from) add(close.from, close.to);
+        }
+      } else if (cur.name === "InlineCode") {
+        const marks = cur.getChildren("CodeMark");
+        if (marks.length >= 2) {
+          const open = marks[0]!;
+          const close = marks[marks.length - 1]!;
+          if (open.to <= pos && pos <= close.from) add(close.from, close.to);
+        }
+      } else if (cur.name === "Link") {
+        const marks = cur.getChildren("LinkMark");
+        if (marks.length >= 2 && marks[0]!.to <= pos && pos <= marks[1]!.from) {
+          linkDefs ??= collectLinkDefinitions(state);
+          if (resolveLinkNode(state, cur, linkDefs)) {
+            add(marks[1]!.from, cur.to);
+          }
+        }
+      }
+    }
+  };
+  collectFrom(tree.resolveInner(pos, -1));
+  collectFrom(tree.resolveInner(pos, 1));
+
+  for (const span of underlineSpansInRanges(state, [{ from: pos, to: pos }])) {
+    if (span.open.to <= pos && pos <= span.close.from) {
+      add(span.close.from, span.close.to);
+    }
+  }
+
+  if (closings.length === 0) return null;
+  closings.sort((a, b) => a.from - b.from || a.to - b.to);
+
+  let cursor = pos;
+  let advanced = true;
+  while (advanced) {
+    advanced = false;
+    for (const span of closings) {
+      if (span.from === cursor && span.to > cursor) {
+        cursor = span.to;
+        advanced = true;
+      }
+    }
+  }
+  return cursor > pos ? cursor : null;
+}
+
 const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
-  if (!tr.docChanged || !tr.isUserEvent("input.type") || tr.isUserEvent("input.format")) {
+  if (
+    !tr.docChanged ||
+    !tr.isUserEvent("input") ||
+    tr.isUserEvent("input.format") ||
+    tr.isUserEvent("input.popover")
+  ) {
     return tr;
   }
   const start = tr.startState;
@@ -248,10 +332,43 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
   tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
     edits.push({ from: fromA, to: toA, insert: inserted.toString() });
   });
+  if (edits.length === 0) return tr;
+  const firstEdit = edits[0]!;
+
+  // Enter at a closing inline boundary (`Hello **world|**`, `- **item|**`,
+  // `> **quote|**`, `1. [ ] **task|**`, `See [docs|](url)`) closes the inline
+  // span BEFORE the newline instead of inserting `\n` ahead of the hidden
+  // closing marker, while preserving list/blockquote continuation and any
+  // following-sibling renumbering edits in the same transaction.
+  if (
+    firstEdit.from === pos &&
+    firstEdit.to === pos &&
+    firstEdit.insert.startsWith("\n")
+  ) {
+    const boundaryEnd = closingInlineBoundaryAt(start, pos);
+    if (
+      boundaryEnd !== null &&
+      edits.slice(1).every((other) => other.from >= boundaryEnd)
+    ) {
+      return {
+        changes: [
+          { from: boundaryEnd, to: boundaryEnd, insert: firstEdit.insert },
+          ...edits.slice(1),
+        ],
+        selection: EditorSelection.cursor(boundaryEnd + firstEdit.insert.length),
+        effects: [...tr.effects, setPendingFormats.of(null)],
+        userEvent: "input",
+        scrollIntoView: tr.scrollIntoView,
+      };
+    }
+    return tr;
+  }
+
   if (edits.length !== 1) return tr;
-  const edit = edits[0]!;
+  const edit = firstEdit;
   if (edit.from !== pos || edit.to !== pos || !edit.insert) return tr;
-  if (edit.insert.includes("\n")) return tr;
+
+  if (!tr.isUserEvent("input.type") || edit.insert.includes("\n")) return tr;
 
   const pending = start.field(pendingFormatField, false);
   const activePending =

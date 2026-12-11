@@ -262,6 +262,9 @@ export function escapeLinkLabel(text: string): string {
     }
     slashes = 0;
   }
+  // An odd number of trailing backslashes would escape the closing `]` of
+  // `[label](url)` / `![alt](url)`, invalidating the Markdown syntax.
+  if (slashes % 2 === 1) out += "\\";
   return out;
 }
 
@@ -328,15 +331,17 @@ export function validateLinkUrl(
 
   if (/^www\./i.test(trimmed)) {
     try {
-      const parsed = new URL(`https://${trimmed}`);
-      return { ok: true, url: trimmed, href: parsed.href };
+      const normalized = `https://${trimmed}`;
+      const parsed = new URL(normalized);
+      return { ok: true, url: normalized, href: parsed.href };
     } catch {
       return { ok: false, reason: "Enter a valid URL." };
     }
   }
 
   if (EMAIL_ADDRESS.test(trimmed)) {
-    return { ok: true, url: trimmed, href: `mailto:${trimmed}` };
+    const normalized = `mailto:${trimmed}`;
+    return { ok: true, url: normalized, href: normalized };
   }
 
   try {
@@ -475,13 +480,18 @@ export function planLinkEdit(target: EditableLink, nextText: string, nextUrl: st
   }
 
   if (target.kind === "autolink") {
-    const keepAuto =
+    const rawTrimmed = nextUrl.trim();
+    const keepHttpAuto =
       cleanText === validated.url &&
       !/\s/.test(validated.url) &&
-      (/^https?:\/\//i.test(validated.url) || AUTOLINK_EMAIL.test(validated.url));
-    const insert = keepAuto
+      /^https?:\/\//i.test(validated.url);
+    const keepEmailAuto =
+      cleanText === rawTrimmed && !/\s/.test(rawTrimmed) && AUTOLINK_EMAIL.test(rawTrimmed);
+    const insert = keepHttpAuto
       ? `<${validated.url}>`
-      : `[${escapeLinkLabel(cleanText)}](${formatMarkdownDestination(validated.url)})`;
+      : keepEmailAuto
+        ? `<${rawTrimmed}>`
+        : `[${escapeLinkLabel(cleanText)}](${formatMarkdownDestination(validated.url)})`;
     return {
       changes: [{ from: target.from, to: target.to, insert }],
       anchor: target.from + insert.length,
@@ -489,9 +499,14 @@ export function planLinkEdit(target: EditableLink, nextText: string, nextUrl: st
   }
 
   if (target.kind === "bare") {
-    const keepBare = cleanText === validated.url && !/\s/.test(validated.url);
+    const rawTrimmed = nextUrl.trim();
+    const keepBare =
+      !/\s/.test(rawTrimmed) &&
+      (cleanText === validated.url ||
+        (cleanText === rawTrimmed &&
+          (/^www\./i.test(rawTrimmed) || EMAIL_ADDRESS.test(rawTrimmed))));
     const insert = keepBare
-      ? validated.url
+      ? rawTrimmed
       : `[${escapeLinkLabel(cleanText)}](${formatMarkdownDestination(validated.url)})`;
     return {
       changes: [{ from: target.from, to: target.to, insert }],
@@ -530,7 +545,7 @@ export function planLinkCreate(
 ): EditPlan {
   const validated = validateLinkUrl(url);
   if (!validated.ok) return { error: validated.reason };
-  const label = escapeLinkLabel(text.trim() || validated.url);
+  const label = escapeLinkLabel(text.trim() || url.trim());
   const insert = `[${label}](${formatMarkdownDestination(validated.url)})`;
   return {
     changes: [{ from, to, insert }],
@@ -562,13 +577,16 @@ export function editableMathAtPos(state: EditorState, pos: number): EditableMath
   });
   const standaloneInsertions = state.field(standaloneInsertionTokensField, false) ?? [];
   const source = state.doc.toString();
-  const match = findMathRanges(source).find(
+  const eligible = findMathRanges(source).filter(
     (math) =>
-      math.from <= pos &&
-      pos <= math.to &&
       !tableRanges.some((r) => r.from <= math.from && math.to <= r.to) &&
       !standaloneInsertions.some((ins) => ins.from <= math.from && math.to <= ins.to),
   );
+  // Prefer `[from, to)` so adjacent equations (`$x$$y$`) resolve to the clicked
+  // second equation when `pos === first.to === second.from`.
+  const match =
+    eligible.find((math) => math.from <= pos && pos < math.to) ??
+    eligible.find((math) => math.to === pos);
   if (!match) return null;
   return {
     from: match.from,
