@@ -1,0 +1,424 @@
+// ── Editing around hidden Markdown syntax (rich preview only) ─────────────────
+// Mirrors criticEditing.ts and taskList.ts for Markdown constructs that stay
+// visually rendered on the active line:
+//   • hiddenMarkdownInlineSpans  — hidden inline delimiters (**, *, `, ~~, <u>,
+//     </u>, closing ATX hashes, resolved Link brackets/destinations, Autolink
+//     angle brackets), merged when adjacent so the caret never lands between
+//     hidden characters.
+//   • hiddenMarkdownBlockPrefixes — hidden block prefixes (# , - , * , + , > ),
+//     excluding GFM task markers (owned by taskList.ts).
+//   • hiddenMarkdownWidgetSpans  — replaced inline images (`![alt](url)`), so
+//     arrow keys and Backspace treat them atomically without exposing raw `![]`.
+//   • hiddenMarkdownConstructs   — inline Markdown constructs for the shared
+//     partial-edit guard and clipboard filter in criticEditing.ts.
+//   • deleteBlockPrefixBackward  — clean prefix unwrap on Backspace at `# |H`,
+//     `• |Item`, or `> |Quote`.
+
+import { syntaxTree } from "@codemirror/language";
+import { EditorSelection, Prec, RangeSetBuilder } from "@codemirror/state";
+import type { EditorState, Extension, RangeSet } from "@codemirror/state";
+import { Decoration, EditorView, keymap } from "@codemirror/view";
+import type { Command } from "@codemirror/view";
+import type { SyntaxNode } from "@lezer/common";
+
+import {
+  collectLinkDefinitions,
+  resolveAutolinkNode,
+  resolveLinkNode,
+} from "./markdownLinks";
+import {
+  atxHeaderMarkHideRange,
+  bulletListMarkHideRange,
+  quoteMarkHideRange,
+  underlineSpansInRanges,
+} from "./markdownPreview";
+import { standaloneInsertionTokens } from "./standaloneInsertion";
+
+export interface HiddenSpan {
+  from: number;
+  to: number;
+}
+
+export interface HiddenConstruct {
+  node: HiddenSpan;
+  unit: HiddenSpan;
+  delims: HiddenSpan[];
+  comments: HiddenSpan[];
+  inner: HiddenSpan[];
+}
+
+const SKIPPED_BLOCKS = new Set([
+  "Table",
+  "FencedCode",
+  "CodeBlock",
+  "CMComment",
+  "LinkReference",
+]);
+
+const INLINE_CONSTRUCT_DELIM: Readonly<Record<string, string>> = {
+  StrongEmphasis: "EmphasisMark",
+  Emphasis: "EmphasisMark",
+  InlineCode: "CodeMark",
+  Strikethrough: "StrikethroughMark",
+};
+
+/** Merge overlapping or touching spans into sorted disjoint runs. */
+export function mergeAdjacentSpans(spans: readonly HiddenSpan[]): HiddenSpan[] {
+  if (spans.length <= 1) return spans.filter((s) => s.to > s.from).map((s) => ({ ...s }));
+  const sorted = spans
+    .filter((s) => s.to > s.from)
+    .sort((a, b) => a.from - b.from || a.to - b.to);
+  const merged: HiddenSpan[] = [];
+  for (const span of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && span.from <= last.to) last.to = Math.max(last.to, span.to);
+    else merged.push({ from: span.from, to: span.to });
+  }
+  return merged;
+}
+
+function insideStandalone(
+  standaloneInsertions: readonly { from: number; to: number }[],
+  from: number,
+  to: number,
+): boolean {
+  return standaloneInsertions.some((ins) => ins.from <= from && to <= ins.to);
+}
+
+function childrenOf(node: SyntaxNode): SyntaxNode[] {
+  const out: SyntaxNode[] = [];
+  for (let child = node.firstChild; child; child = child.nextSibling) out.push(child);
+  return out;
+}
+
+/** Hidden Markdown inline delimiters intersecting `[from, to)` (sorted, merged).
+ *  Matches buildHide() in markdownPreview.ts 1:1. */
+export function hiddenMarkdownInlineSpans(
+  state: EditorState,
+  from: number,
+  to: number,
+): HiddenSpan[] {
+  const spans: HiddenSpan[] = [];
+  const standaloneInsertions = standaloneInsertionTokens(state);
+  const linkDefs = collectLinkDefinitions(state);
+  const seenLinks = new Set<number>();
+
+  syntaxTree(state).iterate({
+    from,
+    to,
+    enter: (node) => {
+      const name = node.name;
+      if (SKIPPED_BLOCKS.has(name)) return false;
+      if (insideStandalone(standaloneInsertions, node.from, node.to)) return false;
+      if (name === "Image") return false; // opaque widget, not inline delimiters
+
+      if (name === "Link") {
+        if (!seenLinks.has(node.from)) {
+          seenLinks.add(node.from);
+          if (resolveLinkNode(state, node.node, linkDefs)) {
+            const marks = node.node.getChildren("LinkMark");
+            if (marks.length >= 2) {
+              if (marks[0].to > marks[0].from) {
+                spans.push({ from: marks[0].from, to: marks[0].to });
+              }
+              if (node.to > marks[1].from) {
+                spans.push({ from: marks[1].from, to: node.to });
+              }
+            }
+          }
+        }
+        return; // descend so formatting inside the link text is also collected
+      }
+
+      if (name === "Autolink") {
+        if (!seenLinks.has(node.from)) {
+          seenLinks.add(node.from);
+          if (resolveAutolinkNode(state, node.node, linkDefs)) {
+            for (const mark of node.node.getChildren("LinkMark")) {
+              if (mark.to > mark.from) spans.push({ from: mark.from, to: mark.to });
+            }
+          }
+        }
+        return false;
+      }
+
+      if (
+        name === "EmphasisMark" ||
+        name === "CodeMark" ||
+        name === "StrikethroughMark"
+      ) {
+        if (node.to > node.from) spans.push({ from: node.from, to: node.to });
+        return false;
+      }
+
+      if (name === "HeaderMark") {
+        const range = atxHeaderMarkHideRange(state.doc, node.node.parent, node.node);
+        if (range && !range.isPrefix) {
+          spans.push({ from: range.from, to: range.to });
+        }
+        return false;
+      }
+
+      return;
+    },
+  });
+
+  for (const span of underlineSpansInRanges(state, [{ from, to }])) {
+    if (span.open.to >= from && span.open.from <= to) spans.push(span.open);
+    if (span.close.to >= from && span.close.from <= to) spans.push(span.close);
+  }
+
+  return mergeAdjacentSpans(spans);
+}
+
+/** Hidden Markdown block prefixes (`# `, `- `, `* `, `+ `, `> `) in `[from, to)`,
+ *  kept separate (unmerged) so nested prefixes like `> - item` unwrap one layer
+ *  at a time on Backspace. Excludes GFM task prefixes (owned by taskList.ts). */
+export function hiddenMarkdownBlockPrefixes(
+  state: EditorState,
+  from: number,
+  to: number,
+): HiddenSpan[] {
+  const spans: HiddenSpan[] = [];
+  const standaloneInsertions = standaloneInsertionTokens(state);
+
+  syntaxTree(state).iterate({
+    from,
+    to,
+    enter: (node) => {
+      const name = node.name;
+      if (SKIPPED_BLOCKS.has(name)) return false;
+      if (insideStandalone(standaloneInsertions, node.from, node.to)) return false;
+
+      if (name === "HeaderMark") {
+        const range = atxHeaderMarkHideRange(state.doc, node.node.parent, node.node);
+        if (range?.isPrefix) spans.push({ from: range.from, to: range.to });
+        return false;
+      }
+      if (name === "ListMark") {
+        const range = bulletListMarkHideRange(state.doc, node.node);
+        if (range) spans.push(range);
+        return false;
+      }
+      if (name === "QuoteMark") {
+        const range = quoteMarkHideRange(state.doc, node.node);
+        if (range) spans.push(range);
+        return false;
+      }
+      return;
+    },
+  });
+
+  spans.sort((a, b) => a.from - b.from || a.to - b.to);
+  return spans;
+}
+
+/** Inline replaced Markdown widgets (`![alt](url)`) in `[from, to)` that need
+ *  atomic range protection from the ViewPlugin layer. */
+export function hiddenMarkdownWidgetSpans(
+  state: EditorState,
+  from: number,
+  to: number,
+): HiddenSpan[] {
+  const spans: HiddenSpan[] = [];
+  const standaloneInsertions = standaloneInsertionTokens(state);
+
+  syntaxTree(state).iterate({
+    from,
+    to,
+    enter: (node) => {
+      const name = node.name;
+      if (SKIPPED_BLOCKS.has(name)) return false;
+      if (insideStandalone(standaloneInsertions, node.from, node.to)) return false;
+      if (name === "Image") {
+        if (node.node.getChild("URL")) {
+          spans.push({ from: node.from, to: node.to });
+        }
+        return false;
+      }
+      return;
+    },
+  });
+
+  spans.sort((a, b) => a.from - b.from || a.to - b.to);
+  return spans;
+}
+
+/** Hidden inline Markdown constructs intersecting `[from, to)` for partial-edit
+ *  protection and clipboard filtering. */
+export function hiddenMarkdownConstructs(
+  state: EditorState,
+  from: number,
+  to: number,
+): HiddenConstruct[] {
+  const constructs = new Map<string, HiddenConstruct>();
+  const standaloneInsertions = standaloneInsertionTokens(state);
+  const linkDefs = collectLinkDefinitions(state);
+
+  const add = (construct: HiddenConstruct) => {
+    constructs.set(`${construct.node.from}:${construct.node.to}`, construct);
+  };
+
+  syntaxTree(state).iterate({
+    from,
+    to,
+    enter: (ref) => {
+      const name = ref.name;
+      if (SKIPPED_BLOCKS.has(name)) return false;
+      if (insideStandalone(standaloneInsertions, ref.from, ref.to)) return false;
+      if (name === "Image") return false;
+
+      const delimName = INLINE_CONSTRUCT_DELIM[name];
+      if (delimName) {
+        const delims = childrenOf(ref.node)
+          .filter((child) => child.name === delimName)
+          .map((child) => ({ from: child.from, to: child.to }));
+        if (delims.length >= 2) {
+          const open = delims[0]!;
+          const close = delims[delims.length - 1]!;
+          const self = { from: ref.from, to: ref.to };
+          add({
+            node: self,
+            unit: self,
+            delims: [open, close],
+            comments: [],
+            inner: [{ from: open.to, to: close.from }],
+          });
+        }
+        return; // descend into nested formatting
+      }
+
+      if (name === "Link" && resolveLinkNode(state, ref.node, linkDefs)) {
+        const marks = ref.node.getChildren("LinkMark");
+        if (marks.length >= 2) {
+          const open = { from: marks[0].from, to: marks[0].to };
+          const close = { from: marks[1].from, to: ref.to };
+          const self = { from: ref.from, to: ref.to };
+          add({
+            node: self,
+            unit: self,
+            delims: [open, close],
+            comments: [],
+            inner: [{ from: open.to, to: close.from }],
+          });
+        }
+        return; // descend into formatting inside link text
+      }
+
+      if (name === "Autolink" && resolveAutolinkNode(state, ref.node, linkDefs)) {
+        const marks = ref.node.getChildren("LinkMark");
+        if (marks.length >= 2) {
+          const open = { from: marks[0].from, to: marks[0].to };
+          const close = { from: marks[marks.length - 1].from, to: marks[marks.length - 1].to };
+          const self = { from: ref.from, to: ref.to };
+          add({
+            node: self,
+            unit: self,
+            delims: [open, close],
+            comments: [],
+            inner: [{ from: open.to, to: close.from }],
+          });
+        }
+        return false;
+      }
+
+      return;
+    },
+  });
+
+  for (const span of underlineSpansInRanges(state, [{ from, to }])) {
+    if (span.open.from < to && from < span.close.to) {
+      const self = { from: span.open.from, to: span.close.to };
+      add({
+        node: self,
+        unit: self,
+        delims: [span.open, span.close],
+        comments: [],
+        inner: [{ from: span.open.to, to: span.close.from }],
+      });
+    }
+  }
+
+  return [...constructs.values()];
+}
+
+/** Backspace immediately after a hidden block prefix (`# `, `• `, `> `) unwraps
+ *  that prefix cleanly (`## |Heading` → `Heading`, `- |Item` → `Item`,
+ *  `> - |Item` → `> Item`). */
+export const deleteBlockPrefixBackward: Command = (view) => {
+  const { state } = view;
+  if (state.readOnly) return false;
+  let dont = false;
+  const result = state.changeByRange((range) => {
+    if (!range.empty) {
+      dont = true;
+      return { range };
+    }
+    const line = state.doc.lineAt(range.head);
+    const prefixes = hiddenMarkdownBlockPrefixes(state, line.from, line.to);
+    const match = prefixes.find((prefix) => prefix.to === range.head);
+    if (!match) {
+      dont = true;
+      return { range };
+    }
+    return {
+      changes: { from: match.from, to: match.to, insert: "" },
+      range: EditorSelection.cursor(match.from),
+    };
+  });
+  if (dont) return false;
+  view.dispatch(state.update(result, { scrollIntoView: true, userEvent: "delete.backward" }));
+  return true;
+};
+
+/** Atomic ranges over hidden block prefixes (`# `, `- `, `> `) so the caret
+ *  never traps inside `#` or between `•` and its trailing space. */
+export const markdownBlockPrefixAtomicRanges: Extension = EditorView.atomicRanges.of(
+  (view): RangeSet<Decoration> => {
+    const filler = Decoration.replace({});
+    const spans: HiddenSpan[] = [];
+    for (const { from, to } of view.visibleRanges) {
+      spans.push(...hiddenMarkdownBlockPrefixes(view.state, from, to));
+    }
+    spans.sort((a, b) => a.from - b.from || a.to - b.to);
+    const builder = new RangeSetBuilder<Decoration>();
+    let lastTo = -1;
+    for (const span of spans) {
+      if (span.from < lastTo || span.to <= span.from) continue;
+      builder.add(span.from, span.to, filler);
+      lastTo = span.to;
+    }
+    return builder.finish();
+  },
+);
+
+/** Atomic ranges over inline replaced images (`![alt](url)`). */
+export const markdownWidgetAtomicRanges: Extension = EditorView.atomicRanges.of(
+  (view): RangeSet<Decoration> => {
+    const filler = Decoration.replace({});
+    const spans: HiddenSpan[] = [];
+    for (const { from, to } of view.visibleRanges) {
+      spans.push(...hiddenMarkdownWidgetSpans(view.state, from, to));
+    }
+    spans.sort((a, b) => a.from - b.from || a.to - b.to);
+    const builder = new RangeSetBuilder<Decoration>();
+    let lastTo = -1;
+    for (const span of spans) {
+      if (span.from < lastTo || span.to <= span.from) continue;
+      builder.add(span.from, span.to, filler);
+      lastTo = span.to;
+    }
+    return builder.finish();
+  },
+);
+
+/** Backspace binding for hidden block prefixes (installed at Prec.highest so it
+ *  runs ahead of `@codemirror/lang-markdown`'s `Prec.high` deleteMarkupBackward,
+ *  which would turn later list items into indented continuations instead of
+ *  unwrapping the bullet cleanly). */
+export const markdownBlockPrefixKeymap: Extension = Prec.highest(
+  keymap.of([
+    { key: "Backspace", run: deleteBlockPrefixBackward },
+    { mac: "Ctrl-h", run: deleteBlockPrefixBackward },
+  ]),
+);

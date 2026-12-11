@@ -63,6 +63,12 @@ import {
   taskPrefixAtomicRanges,
   toggleTaskAt,
 } from "./taskList";
+import {
+  markdownBlockPrefixAtomicRanges,
+  markdownBlockPrefixKeymap,
+  markdownWidgetAtomicRanges,
+} from "./markdownEditing";
+import { pendingFormatExtension } from "./formatting";
 
 export const TABLE_CELL_COMMENT_EVENT = "acm:table-cell-comment";
 
@@ -1304,6 +1310,10 @@ export const markdownPreview: Extension = [
   styleViewPlugin,
   hideViewPlugin,
   taskPrefixAtomicRanges,
+  markdownBlockPrefixAtomicRanges,
+  markdownWidgetAtomicRanges,
+  markdownBlockPrefixKeymap,
+  pendingFormatExtension,
   proseLinkHandler(),
   modKeyHoverPlugin,
   mathPreviewField,

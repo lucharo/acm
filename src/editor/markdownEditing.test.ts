@@ -1,0 +1,400 @@
+import { describe, expect, test } from "bun:test";
+import { defaultKeymap } from "@codemirror/commands";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { EditorSelection, EditorState, Transaction } from "@codemirror/state";
+import type { TransactionSpec } from "@codemirror/state";
+import { EditorView, keymap } from "@codemirror/view";
+
+import { CriticMarkup } from "./criticMarkupParser";
+import { acmFormattingKeymap, activeInlineFormats } from "./formatting";
+import { documentPreviewExtension } from "./previewMode";
+import { taskListKeymap } from "./taskList";
+
+interface FakeView {
+  state: EditorState;
+  visibleRanges: Array<{ from: number; to: number }>;
+}
+
+function editor(
+  doc: string,
+  cursor: number | { anchor: number; head: number },
+  rich = true,
+): FakeView {
+  const selection =
+    typeof cursor === "number"
+      ? EditorSelection.cursor(cursor)
+      : EditorSelection.range(cursor.anchor, cursor.head);
+  const state = EditorState.create({
+    doc,
+    selection,
+    extensions: [
+      keymap.of([...acmFormattingKeymap, ...defaultKeymap]),
+      taskListKeymap,
+      markdown({ base: markdownLanguage, extensions: [CriticMarkup] }),
+      documentPreviewExtension(rich),
+    ],
+  });
+  const view = Object.create(EditorView.prototype) as FakeView;
+  Object.defineProperty(view, "state", { value: state, writable: true });
+  Object.defineProperty(view, "visibleRanges", {
+    get: () => [{ from: 0, to: view.state.doc.length }],
+  });
+  Object.defineProperty(view, "dispatch", {
+    value: (spec: Transaction | TransactionSpec) => {
+      view.state = spec instanceof Transaction ? spec.state : view.state.update(spec).state;
+    },
+  });
+  return view;
+}
+
+function press(view: FakeView, key: string): boolean {
+  for (const bindings of view.state.facet(keymap)) {
+    for (const binding of bindings) {
+      const name = binding.mac ?? binding.key;
+      if (name === key && binding.run?.(view as unknown as EditorView)) return true;
+    }
+  }
+  return false;
+}
+
+function typeText(view: FakeView, text: string): void {
+  for (const ch of text) {
+    const { from, to } = view.state.selection.main;
+    view.state = view.state.update({
+      changes: { from, to, insert: ch },
+      selection: EditorSelection.cursor(from + ch.length),
+      userEvent: "input.type",
+    }).state;
+  }
+}
+
+function copied(view: FakeView): string {
+  const { from, to, empty } = view.state.selection.main;
+  const raw = empty ? view.state.doc.lineAt(from).text : view.state.sliceDoc(from, to);
+  return view.state
+    .facet(EditorView.clipboardOutputFilter)
+    .reduce((text, filter) => filter(text, view.state), raw);
+}
+
+function atomicSpansOf(view: FakeView): Array<{ from: number; to: number; text: string }> {
+  const spans: Array<{ from: number; to: number; text: string }> = [];
+  const doc = view.state.doc.toString();
+  for (const provider of view.state.facet(EditorView.atomicRanges)) {
+    provider(view as unknown as EditorView).between(0, doc.length, (from, to) => {
+      spans.push({ from, to, text: doc.slice(from, to) });
+    });
+  }
+  spans.sort((a, b) => a.from - b.from || a.to - b.to);
+  return spans;
+}
+
+function after(doc: string, needle: string): number {
+  const at = doc.indexOf(needle);
+  if (at < 0) throw new Error(`fixture lacks ${needle}`);
+  return at + needle.length;
+}
+
+function before(doc: string, needle: string): number {
+  const at = doc.indexOf(needle);
+  if (at < 0) throw new Error(`fixture lacks ${needle}`);
+  return at;
+}
+
+describe("atomic ranges over hidden Markdown syntax", () => {
+  test("covers inline delimiters, block prefixes, links, autolinks, images, and math in rich preview", () => {
+    const doc = [
+      "# Title",
+      "",
+      "**bold** *em* `code` ~~del~~ <u>u</u> [link](https://example.com) <https://a.example> ![alt](a.png) $x^2$",
+      "",
+      "- bullet",
+      "> quote",
+    ].join("\n");
+    const view = editor(doc, 0, true);
+    const texts = atomicSpansOf(view).map((s) => s.text);
+
+    expect(texts).toContain("# ");
+    expect(texts).toContain("**");
+    expect(texts).toContain("*");
+    expect(texts).toContain("`");
+    expect(texts).toContain("~~");
+    expect(texts).toContain("<u>");
+    expect(texts).toContain("</u>");
+    expect(texts).toContain("[");
+    expect(texts).toContain("](https://example.com)");
+    expect(texts).toContain("<");
+    expect(texts).toContain(">");
+    expect(texts).toContain("![alt](a.png)");
+    expect(texts).toContain("$x^2$");
+    expect(texts).toContain("- ");
+    expect(texts).toContain("> ");
+  });
+
+  test("merges adjacent hidden Markdown and CriticMarkup delimiters so the caret cannot land between them", () => {
+    const doc = "A ***both*** and {==`code`==}{>>@a: note<<} end";
+    const view = editor(doc, 0, true);
+    const texts = atomicSpansOf(view).map((s) => s.text);
+
+    expect(texts).toContain("***");
+    expect(texts).toContain("{==`");
+    expect(texts).toContain("`==}{>>@a: note<<}");
+  });
+
+  test("raw mode exposes no atomic ranges for Markdown syntax", () => {
+    const doc = "# Title\n\n**bold** [link](https://example.com) ![alt](a.png) $x^2$";
+    expect(atomicSpansOf(editor(doc, 0, false))).toEqual([]);
+  });
+});
+
+describe("Backspace unwrapping hidden block prefixes", () => {
+  test("Backspace right after # , • , and > cleanly unwraps the prefix", () => {
+    const h = editor("## Heading", 3);
+    press(h, "Backspace");
+    expect(h.state.doc.toString()).toBe("Heading");
+    expect(h.state.selection.main.head).toBe(0);
+
+    const b1 = editor("- first\n- second", after("- first\n- second", "\n- "));
+    press(b1, "Backspace");
+    expect(b1.state.doc.toString()).toBe("- first\nsecond");
+    expect(b1.state.selection.main.head).toBe(8);
+
+    const indented = editor("- parent\n  - child", after("- parent\n  - child", "  - "));
+    press(indented, "Backspace");
+    expect(indented.state.doc.toString()).toBe("- parent\n  child");
+    expect(indented.state.selection.main.head).toBe(11);
+
+    const q = editor("> Quote", 2);
+    press(q, "Backspace");
+    expect(q.state.doc.toString()).toBe("Quote");
+    expect(q.state.selection.main.head).toBe(0);
+  });
+
+  test("nested block prefixes unwrap one layer per Backspace", () => {
+    const doc = "> - Nested item";
+    const view = editor(doc, 4);
+
+    press(view, "Backspace");
+    expect(view.state.doc.toString()).toBe("> Nested item");
+    expect(view.state.selection.main.head).toBe(2);
+
+    press(view, "Backspace");
+    expect(view.state.doc.toString()).toBe("Nested item");
+    expect(view.state.selection.main.head).toBe(0);
+  });
+
+  test("Backspace at the start of a heading or bullet whose text opens with bold unwraps the prefix", () => {
+    const h = editor("# **Bold**", 4);
+    press(h, "Backspace");
+    expect(h.state.doc.toString()).toBe("**Bold**");
+
+    const b = editor("- **Bold**", 4);
+    press(b, "Backspace");
+    expect(b.state.doc.toString()).toBe("**Bold**");
+  });
+
+  test("Ctrl-h unwraps block prefixes like Backspace on macOS", () => {
+    const view = editor("# Heading", 2);
+    press(view, "Ctrl-h");
+    expect(view.state.doc.toString()).toBe("Heading");
+  });
+
+  test("raw mode keeps character-by-character Backspace on block prefixes", () => {
+    const view = editor("## Heading", 3, false);
+    press(view, "Backspace");
+    expect(view.state.doc.toString()).toBe("##Heading");
+  });
+});
+
+describe("Backspace and Delete around hidden inline Markdown delimiters", () => {
+  test("Backspace immediately after closing inline markers hops over them and deletes the last visible character", () => {
+    const cases: Array<[string, string, string]> = [
+      ["See **bold** here", "**bold**", "See **bol** here"],
+      ["See *em* here", "*em*", "See *e* here"],
+      ["See `code` here", "`code`", "See `cod` here"],
+      ["See ~~del~~ here", "~~del~~", "See ~~de~~ here"],
+      ["See <u>text</u> here", "</u>", "See <u>tex</u> here"],
+      ["See [link](https://example.com) here", "(https://example.com)", "See [lin](https://example.com) here"],
+      ["See <https://example.com> here", ">", "See <https://example.co> here"],
+      ["See {==`code`==}{>>@a: ok<<} here", "<<}", "See {==`cod`==}{>>@a: ok<<} here"],
+    ];
+
+    for (const [doc, marker, expected] of cases) {
+      const view = editor(doc, after(doc, marker));
+      press(view, "Backspace");
+      expect(view.state.doc.toString()).toBe(expected);
+    }
+  });
+
+  test("deleting the last visible character of an inline formatted span removes the empty wrapper cleanly", () => {
+    const cases: Array<[string, number, string]> = [
+      ["A **x** b", after("A **x** b", "**x**"), "A  b"],
+      ["A **x** b", after("A **x** b", "**x"), "A  b"],
+      ["A *x* b", after("A *x* b", "*x*"), "A  b"],
+      ["A `x` b", after("A `x` b", "`x`"), "A  b"],
+      ["A ~~x~~ b", after("A ~~x~~ b", "~~x~~"), "A  b"],
+      ["A <u>x</u> b", after("A <u>x</u> b", "</u>"), "A  b"],
+      ["A [x](https://example.com) b", after("A [x](https://example.com) b", ")"), "A  b"],
+      ["A ***x*** b", after("A ***x*** b", "***x***"), "A  b"],
+      ["A {==**x**==}{>>@a: note<<} b", after("A {==**x**==}{>>@a: note<<} b", "<<}"), "A {>>@a: note<<} b"],
+    ];
+
+    for (const [doc, pos, expected] of cases) {
+      const view = editor(doc, pos);
+      press(view, "Backspace");
+      expect(view.state.doc.toString()).toBe(expected);
+    }
+  });
+
+  test("Delete immediately before an opening inline marker hops over it and deletes the first visible character", () => {
+    const cases: Array<[string, string, string]> = [
+      ["See **bold** here", "**bold**", "See **old** here"],
+      ["See *em* here", "*em*", "See *m* here"],
+      ["See `code` here", "`code`", "See `ode` here"],
+      ["See <u>text</u> here", "<u>", "See <u>ext</u> here"],
+      ["See [link](https://example.com) here", "[link]", "See [ink](https://example.com) here"],
+      ["A **x** b", "**x**", "A  b"],
+    ];
+
+    for (const [doc, marker, expected] of cases) {
+      const view = editor(doc, before(doc, marker));
+      press(view, "Delete");
+      expect(view.state.doc.toString()).toBe(expected);
+    }
+  });
+
+  test("Backspace immediately after an inline image or math widget deletes the whole widget cleanly", () => {
+    const imgDoc = "Before ![alt](pic.png) after";
+    const imgView = editor(imgDoc, after(imgDoc, "(pic.png)"));
+    press(imgView, "Backspace");
+    expect(imgView.state.doc.toString()).toBe("Before  after");
+
+    const mathDoc = "Before $x^2$ after";
+    const mathView = editor(mathDoc, after(mathDoc, "$x^2$"));
+    press(mathView, "Backspace");
+    expect(mathView.state.doc.toString()).toBe("Before  after");
+  });
+
+  test("raw mode keeps raw Backspace on inline syntax", () => {
+    const doc = "See **bold** here";
+    const view = editor(doc, after(doc, "**bold**"), false);
+    press(view, "Backspace");
+    expect(view.state.doc.toString()).toBe("See **bold* here");
+  });
+});
+
+describe("partial selections and clipboard around hidden inline Markdown", () => {
+  test("deleting a partial selection across a formatted span keeps balanced delimiters", () => {
+    const doc = "See **word** here";
+    const view = editor(doc, { anchor: after(doc, "**wo"), head: after(doc, "word** he") });
+
+    press(view, "Backspace");
+    expect(view.state.doc.toString()).toBe("See **wo**re");
+  });
+
+  test("typing over a partial selection starting before a formatted span keeps the opening delimiter", () => {
+    const doc = "See <u>word</u> here";
+    const view = editor(doc, { anchor: after(doc, "Se"), head: after(doc, "<u>wo") });
+
+    typeText(view, "X");
+    expect(view.state.doc.toString()).toBe("SeX<u>rd</u> here");
+  });
+
+  test("selecting the entire visible text inside bold and typing replaces it while keeping bold", () => {
+    const doc = "See **word** here";
+    const view = editor(doc, { anchor: after(doc, "**"), head: before(doc, "** here") });
+
+    typeText(view, "next");
+    expect(view.state.doc.toString()).toBe("See **next** here");
+  });
+
+  test("deleting a selection covering the whole formatted span removes it cleanly", () => {
+    const doc = "See **word** here";
+    const view = editor(doc, { anchor: before(doc, "**word**"), head: after(doc, "**word**") });
+
+    press(view, "Backspace");
+    expect(view.state.doc.toString()).toBe("See  here");
+  });
+
+  test("copying a partial inline span never leaks half-delimiters; copying a whole span preserves formatting", () => {
+    const doc = "See **word** and [docs](https://example.com) here";
+
+    const partial = editor(doc, { anchor: after(doc, "**wo"), head: after(doc, "word** an") });
+    expect(copied(partial)).toBe("rd an");
+
+    const partialLink = editor(doc, { anchor: after(doc, "[do"), head: after(doc, ") he") });
+    expect(copied(partialLink)).toBe("cs he");
+
+    const wholeBold = editor(doc, { anchor: before(doc, "**word**"), head: after(doc, "**word**") });
+    expect(copied(wholeBold)).toBe("**word**");
+  });
+});
+
+describe("rich-preview formatting shortcuts (Mod-b, Mod-i, Mod-u)", () => {
+  test("empty selection after space activates pending format without dumping **** or <u></u>, then wraps typed text", () => {
+    const view = editor("Hello ", 6, true);
+
+    press(view, "Mod-b");
+    expect(view.state.doc.toString()).toBe("Hello ");
+    expect(activeInlineFormats(view.state)).toEqual({ bold: true, italic: false, underline: false });
+
+    typeText(view, "world");
+    expect(view.state.doc.toString()).toBe("Hello **world**");
+    expect(activeInlineFormats(view.state)).toEqual({ bold: true, italic: false, underline: false });
+
+    // Mod-b at the end of **world|** exits bold cleanly so subsequent typing is plain.
+    press(view, "Mod-b");
+    expect(activeInlineFormats(view.state)).toEqual({ bold: false, italic: false, underline: false });
+
+    typeText(view, " again");
+    expect(view.state.doc.toString()).toBe("Hello **world** again");
+  });
+
+  test("empty selection Mod-u works the same way and never leaves invisible <u></u>", () => {
+    const view = editor("Note: ", 6, true);
+
+    press(view, "Mod-u");
+    expect(view.state.doc.toString()).toBe("Note: ");
+    expect(activeInlineFormats(view.state).underline).toBe(true);
+
+    typeText(view, "key");
+    expect(view.state.doc.toString()).toBe("Note: <u>key</u>");
+    expect(activeInlineFormats(view.state).underline).toBe(true);
+
+    press(view, "Mod-u");
+    typeText(view, ".");
+    expect(view.state.doc.toString()).toBe("Note: <u>key</u>.");
+  });
+
+  test("toggling Mod-b twice with empty selection leaves the buffer untouched", () => {
+    const view = editor("Hello ", 6, true);
+    press(view, "Mod-b");
+    expect(activeInlineFormats(view.state).bold).toBe(true);
+    press(view, "Mod-b");
+    expect(activeInlineFormats(view.state).bold).toBe(false);
+    expect(view.state.doc.toString()).toBe("Hello ");
+  });
+
+  test("Mod-b inside a plain word wraps that word, and Mod-b inside bold unwraps it (never blocked by edit guard)", () => {
+    const view = editor("Hello world", 8, true); // inside "wo|rld"
+    press(view, "Mod-b");
+    expect(view.state.doc.toString()).toBe("Hello **world**");
+
+    press(view, "Mod-b");
+    expect(view.state.doc.toString()).toBe("Hello world");
+  });
+
+  test("Mod-b / Mod-i / Mod-u on a non-empty selection wrap and unwrap cleanly in rich preview", () => {
+    const view = editor("Hello world", { anchor: 6, head: 11 }, true);
+    press(view, "Mod-b");
+    expect(view.state.doc.toString()).toBe("Hello **world**");
+
+    press(view, "Mod-b");
+    expect(view.state.doc.toString()).toBe("Hello world");
+
+    press(view, "Mod-u");
+    expect(view.state.doc.toString()).toBe("Hello <u>world</u>");
+
+    press(view, "Mod-u");
+    expect(view.state.doc.toString()).toBe("Hello world");
+  });
+});

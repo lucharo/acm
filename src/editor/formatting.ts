@@ -17,9 +17,207 @@
 // span reads as bold/italic/underlined the moment the cursor leaves its line.
 
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import { EditorSelection } from "@codemirror/state";
-import type { EditorState } from "@codemirror/state";
+import { EditorSelection, EditorState, StateEffect, StateField } from "@codemirror/state";
+import type { Extension } from "@codemirror/state";
 import type { Command, KeyBinding } from "@codemirror/view";
+import type { SyntaxNode } from "@lezer/common";
+import { underlineSpansInRanges } from "./markdownPreview";
+
+export type InlineFormatKind = "bold" | "italic" | "underline";
+
+export interface PendingFormatState {
+  pos: number;
+  formats: ReadonlySet<InlineFormatKind>;
+}
+
+export const setPendingFormats = StateEffect.define<PendingFormatState | null>();
+
+/** Tracks active inline formats toggled with an empty selection in rich preview,
+ *  so `⌘B`/`⌘I`/`⌘U` never dump invisible `<u></u>` or stray `****` into the doc. */
+export const pendingFormatField = StateField.define<PendingFormatState | null>({
+  create: () => null,
+  update(value, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setPendingFormats)) return effect.value;
+    }
+    if (!value) return null;
+    if (tr.docChanged) return null;
+    if (tr.selection) {
+      if (
+        tr.selection.ranges.length !== 1 ||
+        !tr.selection.main.empty ||
+        tr.selection.main.head !== value.pos
+      ) {
+        return null;
+      }
+    }
+    return value;
+  },
+});
+
+const PENDING_ORDER: readonly InlineFormatKind[] = ["underline", "bold", "italic"];
+
+function delimitersForKind(kind: InlineFormatKind): { open: string; close: string } {
+  if (kind === "bold") return { open: "**", close: "**" };
+  if (kind === "italic") return { open: "*", close: "*" };
+  return UNDERLINE;
+}
+
+function formatKindOf(marker: ToggleMarker): InlineFormatKind | null {
+  if (marker === "**") return "bold";
+  if (marker === "*") return "italic";
+  if (typeof marker !== "string" && marker.open === "<u>" && marker.close === "</u>") {
+    return "underline";
+  }
+  return null;
+}
+
+interface EnclosingFormatSpan {
+  openFrom: number;
+  openTo: number;
+  closeFrom: number;
+  closeTo: number;
+}
+
+function enclosingFormatSpan(
+  state: EditorState,
+  pos: number,
+  kind: InlineFormatKind,
+): EnclosingFormatSpan | null {
+  if (kind === "underline") {
+    const span = underlineSpansInRanges(state, [{ from: pos, to: pos }]).find(
+      (s) => s.open.to <= pos && pos <= s.close.from,
+    );
+    return span
+      ? {
+          openFrom: span.open.from,
+          openTo: span.open.to,
+          closeFrom: span.close.from,
+          closeTo: span.close.to,
+        }
+      : null;
+  }
+
+  const targetNode = kind === "bold" ? "StrongEmphasis" : "Emphasis";
+  const tree = syntaxTree(state);
+  const checkFrom = (start: SyntaxNode | null): EnclosingFormatSpan | null => {
+    for (let cur = start; cur; cur = cur.parent) {
+      if (cur.name !== targetNode) continue;
+      const marks = cur.getChildren("EmphasisMark");
+      if (marks.length < 2) continue;
+      const open = marks[0]!;
+      const close = marks[marks.length - 1]!;
+      if (open.to <= pos && pos <= close.from) {
+        return { openFrom: open.from, openTo: open.to, closeFrom: close.from, closeTo: close.to };
+      }
+    }
+    return null;
+  };
+  return checkFrom(tree.resolveInner(pos, -1)) ?? checkFrom(tree.resolveInner(pos, 1));
+}
+
+/** Which inline formats are currently active at the main cursor (either inside a
+ *  formatted span or armed via pending empty-selection toggle). */
+export function activeInlineFormats(state: EditorState): {
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+} {
+  const main = state.selection.main;
+  const pos = main.head;
+  const pending = state.field(pendingFormatField, false);
+  const hasPending = (kind: InlineFormatKind) =>
+    Boolean(main.empty && pending && pending.pos === pos && pending.formats.has(kind));
+  return {
+    bold: hasPending("bold") || enclosingFormatSpan(state, pos, "bold") !== null,
+    italic: hasPending("italic") || enclosingFormatSpan(state, pos, "italic") !== null,
+    underline: hasPending("underline") || enclosingFormatSpan(state, pos, "underline") !== null,
+  };
+}
+
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+
+function enclosingPlainWord(state: EditorState, pos: number): { from: number; to: number } | null {
+  const line = state.doc.lineAt(pos);
+  const offset = pos - line.from;
+  if (offset <= 0 || offset >= line.text.length) return null;
+  // Strictly inside a word (word char on BOTH sides) so `word|` still starts a
+  // pending format cleanly rather than retroactively formatting the previous word.
+  if (!WORD_CHAR.test(line.text[offset - 1]!) || !WORD_CHAR.test(line.text[offset]!)) {
+    return null;
+  }
+  let start = offset - 1;
+  while (start > 0 && WORD_CHAR.test(line.text[start - 1]!)) start -= 1;
+  let end = offset + 1;
+  while (end < line.text.length && WORD_CHAR.test(line.text[end]!)) end += 1;
+  return { from: line.from + start, to: line.from + end };
+}
+
+const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged || !tr.isUserEvent("input.type") || tr.isUserEvent("input.format")) {
+    return tr;
+  }
+  const start = tr.startState;
+  const pending = start.field(pendingFormatField, false);
+  if (!pending || pending.formats.size === 0) return tr;
+  if (
+    start.selection.ranges.length !== 1 ||
+    !start.selection.main.empty ||
+    start.selection.main.head !== pending.pos
+  ) {
+    return tr;
+  }
+
+  const edits: Array<{ from: number; to: number; insert: string }> = [];
+  tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+    edits.push({ from: fromA, to: toA, insert: inserted.toString() });
+  });
+  if (edits.length !== 1) return tr;
+  const edit = edits[0]!;
+  if (edit.from !== pending.pos || edit.to !== pending.pos || !edit.insert) return tr;
+  if (edit.insert.includes("\n")) return tr;
+
+  // Leading horizontal whitespace cannot sit inside Markdown emphasis (`** **`
+  // does not parse): let the space pass through and carry pending formats forward.
+  if (edit.insert.trim() === "") {
+    return {
+      changes: tr.changes,
+      selection: EditorSelection.cursor(pending.pos + edit.insert.length),
+      effects: [
+        ...tr.effects,
+        setPendingFormats.of({
+          pos: pending.pos + edit.insert.length,
+          formats: pending.formats,
+        }),
+      ],
+      userEvent: "input.type",
+      scrollIntoView: tr.scrollIntoView,
+    };
+  }
+
+  let open = "";
+  let close = "";
+  for (const kind of PENDING_ORDER) {
+    if (!pending.formats.has(kind)) continue;
+    const pair = delimitersForKind(kind);
+    open += pair.open;
+    close = pair.close + close;
+  }
+
+  const wrapped = open + edit.insert + close;
+  const caret = pending.pos + open.length + edit.insert.length;
+  return {
+    changes: { from: pending.pos, to: pending.pos, insert: wrapped },
+    selection: EditorSelection.cursor(caret),
+    effects: [...tr.effects, setPendingFormats.of(null)],
+    userEvent: "input.type",
+    scrollIntoView: tr.scrollIntoView,
+  };
+});
+
+/** Installed in rich preview so empty-selection `⌘B`/`⌘I`/`⌘U` arms pending
+ *  formatting instead of inserting invisible or stray empty delimiters. */
+export const pendingFormatExtension: Extension = [pendingFormatField, pendingFormatInputFilter];
 
 /** A single ranged text edit (string-space, so the core stays unit-testable
  *  without an EditorState). */
@@ -206,6 +404,68 @@ export function planMultiToggle(
 function toggleCommand(marker: ToggleMarker): Command {
   return (view) => {
     const { state } = view;
+    const kind = formatKindOf(marker);
+    const pending = state.field(pendingFormatField, false);
+    if (
+      kind !== null &&
+      pending !== undefined &&
+      state.selection.ranges.length === 1 &&
+      state.selection.main.empty
+    ) {
+      const pos = state.selection.main.head;
+      const enclosing = enclosingFormatSpan(state, pos, kind);
+      if (enclosing) {
+        if (pos === enclosing.closeFrom) {
+          // Caret at the closing boundary (`**word|**`): step outside cleanly.
+          view.dispatch({
+            selection: EditorSelection.cursor(enclosing.closeTo),
+            effects: setPendingFormats.of(null),
+            scrollIntoView: true,
+          });
+          return true;
+        }
+        // Caret inside the formatted span (`**wo|rd**`): unwrap it.
+        const openLen = enclosing.openTo - enclosing.openFrom;
+        view.dispatch({
+          changes: [
+            { from: enclosing.openFrom, to: enclosing.openTo, insert: "" },
+            { from: enclosing.closeFrom, to: enclosing.closeTo, insert: "" },
+          ],
+          selection: EditorSelection.cursor(pos - openLen),
+          effects: setPendingFormats.of(null),
+          scrollIntoView: true,
+          userEvent: "input.format",
+        });
+        return true;
+      }
+
+      const word = enclosingPlainWord(state, pos);
+      if (word) {
+        const pair = markerPair(marker);
+        view.dispatch({
+          changes: [
+            { from: word.from, to: word.from, insert: pair.open },
+            { from: word.to, to: word.to, insert: pair.close },
+          ],
+          selection: EditorSelection.cursor(pos + pair.open.length),
+          effects: setPendingFormats.of(null),
+          scrollIntoView: true,
+          userEvent: "input.format",
+        });
+        return true;
+      }
+
+      const next = new Set<InlineFormatKind>(
+        pending && pending.pos === pos ? pending.formats : [],
+      );
+      if (next.has(kind)) next.delete(kind);
+      else next.add(kind);
+      view.dispatch({
+        effects: setPendingFormats.of(next.size > 0 ? { pos, formats: next } : null),
+      });
+      return true;
+    }
+
     const { edits, sel } = planMultiToggle(state.doc.toString(), state.selection.ranges, marker, editorTagCheck(state));
     view.dispatch({
       changes: edits,
@@ -213,6 +473,7 @@ function toggleCommand(marker: ToggleMarker): Command {
         sel.map((s) => EditorSelection.range(s.anchor, s.head)),
         state.selection.mainIndex,
       ),
+      effects: pending !== undefined ? setPendingFormats.of(null) : undefined,
       scrollIntoView: true,
       userEvent: "input.format",
     });

@@ -39,11 +39,16 @@ import type { Command } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { standaloneInsertionTokens } from "./standaloneInsertion";
 import { deleteTaskPrefixBackward } from "./taskList";
+import {
+  deleteBlockPrefixBackward,
+  hiddenMarkdownConstructs,
+  hiddenMarkdownInlineSpans,
+  mergeAdjacentSpans,
+} from "./markdownEditing";
+import type { HiddenConstruct, HiddenSpan } from "./markdownEditing";
 
-interface Span {
-  from: number;
-  to: number;
-}
+type Span = HiddenSpan;
+type Construct = HiddenConstruct;
 
 const HIDDEN_DELIM_NODES = new Set<string>([
   "CMInsertOpen",
@@ -84,12 +89,24 @@ export function hiddenCriticSpans(state: EditorState, from: number, to: number):
   return spans;
 }
 
-/** The far edge of the hidden run touching `pos` on the deleting side, or `pos`. */
+/**
+ * All hidden inline spans (CriticMarkup delimiters/comments AND hidden Markdown
+ * inline delimiters) between `from` and `to`, merged when adjacent so the caret
+ * never lands between e.g. `{==` and `` ` `` or `*` and `**`.
+ */
+export function hiddenInlineSpans(state: EditorState, from: number, to: number): Span[] {
+  return mergeAdjacentSpans([
+    ...hiddenCriticSpans(state, from, to),
+    ...hiddenMarkdownInlineSpans(state, from, to),
+  ]);
+}
+
+/** The far edge of the hidden inline run touching `pos` on the deleting side, or `pos`. */
 function hopHidden(state: EditorState, pos: number, forward: boolean): number {
   // A lookup around `pos` sees only the pieces near it, so a long run (a
-  // comment, then the `==}` merged in front of it) takes more than one step.
+  // comment, then `==}`, then `**` merged in front of it) takes more than one step.
   for (;;) {
-    const span = hiddenCriticSpans(state, Math.max(0, pos - 1), Math.min(state.doc.length, pos + 1)).find(
+    const span = hiddenInlineSpans(state, Math.max(0, pos - 1), Math.min(state.doc.length, pos + 1)).find(
       (s) => (forward ? s.from <= pos && pos < s.to : s.from < pos && pos <= s.to),
     );
     if (!span) return pos;
@@ -140,10 +157,13 @@ function overHidden(command: Command, kind: DeleteKind): Command {
   };
 }
 
-// At the start of a list item or quote whose text opens with hidden markup,
-// Backspace removes the task, list, or quote marker cleanly.
+// At the start of a heading, list item, task, or quote whose text opens with hidden
+// markup, Backspace removes the block prefix cleanly.
 const backspace: Command = (view) =>
-  deleteTaskPrefixBackward(view) || deleteMarkupBackward(view) || deleteCharBackward(view);
+  deleteTaskPrefixBackward(view) ||
+  deleteBlockPrefixBackward(view) ||
+  deleteMarkupBackward(view) ||
+  deleteCharBackward(view);
 
 const DELETES = new Map<Command, [Command, DeleteKind]>([
   [deleteCharBackward, [backspace, { hopForward: false, keepCaret: false }]],
@@ -178,19 +198,6 @@ const criticDeleteKeymap = Prec.highest(
 const CONSTRUCT_NODES = new Set(["CMInsert", "CMDelete", "CMSubstitute", "CMHighlight", "CMComment"]);
 // "input" covers typing, paste, drop and Enter over a selection.
 const GUARDED_EVENTS = ["delete", "input", "move.drop"];
-
-interface Construct {
-  /** The construct itself: `{==word==}`, `{++text++}`, `{>>note<<}`… */
-  node: Span;
-  /** Everything that goes with it: a highlight's trailing comments included. */
-  unit: Span;
-  /** Delimiters (a comment counts as one piece: it is all markup). */
-  delims: Span[];
-  /** A highlight's comments, kept with it when its word is partly edited. */
-  comments: Span[];
-  /** The visible text between the delimiters (two parts for a substitution). */
-  inner: Span[];
-}
 
 function children(node: SyntaxNode): SyntaxNode[] {
   const out: SyntaxNode[] = [];
@@ -252,9 +259,14 @@ function planEdit(state: EditorState, deletions: Span[], inserts: number[]): { r
       enter: (ref) => {
         if (!CONSTRUCT_NODES.has(ref.name) || !overlaps(ref, del)) return;
         const construct = constructOf(ref.node);
-        if (construct) constructs.set(`${construct.node.from}:${construct.node.to}`, construct);
+        if (construct) constructs.set(`cm:${construct.node.from}:${construct.node.to}`, construct);
       },
     });
+    for (const construct of hiddenMarkdownConstructs(state, del.from, del.to)) {
+      if (overlaps(construct.node, del)) {
+        constructs.set(`md:${construct.node.from}:${construct.node.to}`, construct);
+      }
+    }
   }
 
   // A construct is cut when an edit reaches into it without taking all of it
@@ -264,10 +276,10 @@ function planEdit(state: EditorState, deletions: Span[], inserts: number[]): { r
   const cut = [...constructs.values()].filter((c) =>
     deletions.some((d) => overlaps(d, c.node)) && !deletions.some((d) => contains(d, c.unit)),
   );
-  // Visible text only: a nested highlight's markers are not its parent's text.
+  // Visible text only: nested hidden delimiters are not the parent's visible text.
   const touchesText = (c: Construct) =>
     c.inner.some((part) =>
-      subtract(part, hiddenCriticSpans(state, part.from, part.to)).some((text) => deletions.some((d) => overlaps(d, text))),
+      subtract(part, hiddenInlineSpans(state, part.from, part.to)).some((text) => deletions.some((d) => overlaps(d, text))),
     );
   const keep = cut.flatMap((c) => (touchesText(c) ? [...c.delims, ...c.comments] : c.delims));
   const removed = deletions.flatMap((d) => subtract(d, keep));
@@ -305,6 +317,9 @@ function planEdit(state: EditorState, deletions: Span[], inserts: number[]): { r
  */
 export function guardCriticEdit(tr: Transaction): TransactionSpec | null {
   if (!tr.docChanged || !GUARDED_EVENTS.some((event) => tr.isUserEvent(event))) return null;
+  // Explicit formatting toggles (`⌘B`/`⌘I`/`⌘U`, toolbar) and popovers intentionally
+  // add/remove Markdown syntax delimiters and must not be rewritten by the guard.
+  if (tr.isUserEvent("input.format") || tr.isUserEvent("input.popover")) return null;
   const start = tr.startState;
   if (start.selection.ranges.length !== 1) return null;
 
