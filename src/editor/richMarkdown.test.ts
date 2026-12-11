@@ -243,12 +243,14 @@ describe("safe rich Markdown rendering", () => {
   });
 
   test("renders inline formatting inside task items whose text begins with block-like syntax", () => {
-    const rendered = renderBlocks("- [ ] # Fix **bug** and `code`\n- [x] - Check <em>HTML</em>");
+    const rendered = renderBlocks(
+      "- [ ] # Fix **bug** and `code`\n- [x] # Fix **bug** and <em>HTML</em>",
+    );
 
     expect(rendered).toBe(
       '<addition><ul>' +
         '<li class="cm-rich-task-item"><p class="cm-rich-task"><input type="checkbox" disabled="" class="cm-rich-task-checkbox"/><span class="cm-rich-task-text"># Fix <strong>bug</strong> and <code>code</code></span></p></li>' +
-        '<li class="cm-rich-task-item"><p class="cm-rich-task cm-rich-task--done"><input type="checkbox" disabled="" class="cm-rich-task-checkbox" checked=""/><span class="cm-rich-task-text cm-rich-task-text--done">- Check <em>HTML</em></span></p></li>' +
+        '<li class="cm-rich-task-item"><p class="cm-rich-task cm-rich-task--done"><input type="checkbox" disabled="" class="cm-rich-task-checkbox" checked=""/><span class="cm-rich-task-text cm-rich-task-text--done"># Fix <strong>bug</strong> and <em>HTML</em></span></p></li>' +
       '</ul></addition>',
     );
   });

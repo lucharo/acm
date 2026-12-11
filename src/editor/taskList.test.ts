@@ -112,6 +112,15 @@ describe("GFM task list keyboard ergonomics", () => {
     expect(quotedView.state.selection.main.head).toBe(24);
     expect(undo(quotedView as unknown as EditorView)).toBe(true);
     expect(quotedView.state.doc.toString()).toBe(quoted);
+
+    // Width-changing renumbering is skipped when items hold nested children so
+    // child indentation (`   - child`) never falls outside its parent item.
+    const nestedWidth = "8. [ ] first\n9. [ ] second\n   - child";
+    const nestedView = keyEditor(nestedWidth, nestedWidth.indexOf("\n"));
+    expect(press(nestedView, "Enter")).toBe(true);
+    expect(nestedView.state.doc.toString()).toBe(
+      "8. [ ] first\n9. [ ] \n9. [ ] second\n   - child",
+    );
   });
 
   test("Enter mid-line splits the task cleanly without leaving trailing spaces", () => {
@@ -152,6 +161,16 @@ describe("GFM task list keyboard ergonomics", () => {
     expect(press(sameLineEmpty, "Enter")).toBe(true);
     expect(sameLineEmpty.state.doc.toString()).toBe("- ");
     expect(sameLineEmpty.state.selection.main.head).toBe(2);
+
+    // Exiting an empty quoted ordered task renumbers following siblings downward in one undo step.
+    const quotedOrderedEmpty = "> 1. [ ] first\n> 2. [ ] \n> 3. [ ] third";
+    const quotedOrderedView = keyEditor(quotedOrderedEmpty, quotedOrderedEmpty.indexOf("\n> 3."));
+    expect(press(quotedOrderedView, "Enter")).toBe(true);
+    expect(quotedOrderedView.state.doc.toString()).toBe(
+      "> 1. [ ] first\n> \n> 2. [ ] third",
+    );
+    expect(undo(quotedOrderedView as unknown as EditorView)).toBe(true);
+    expect(quotedOrderedView.state.doc.toString()).toBe(quotedOrderedEmpty);
   });
 
   test("Enter before the checkbox does not hijack normal newline insertion", () => {

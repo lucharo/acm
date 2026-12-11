@@ -11,6 +11,23 @@ import { extractMarkdownTable } from "./markdownTable";
 import { appendMath, findMathRanges } from "./math";
 
 const markdownParser = baseMarkdownParser.configure(GFM);
+const inlineMarkdownParser = baseMarkdownParser.configure([
+  GFM,
+  {
+    remove: [
+      "IndentedCode",
+      "FencedCode",
+      "Blockquote",
+      "HorizontalRule",
+      "BulletList",
+      "OrderedList",
+      "ATXHeading",
+      "HTMLBlock",
+      "LinkReference",
+      "SetextHeading",
+    ],
+  },
+]);
 
 const SAFE_HTML_TAGS = new Set([
   "a",
@@ -123,12 +140,17 @@ function appendSanitizedHtmlNode(
   node: XmlNode,
   markdownText: boolean,
   preserveUnsafe: boolean,
+  inlineOnly = false,
 ): boolean {
   if (node.nodeType === 3) {
     const value = node.nodeValue ?? "";
     if (!markdownText && !value.trim()) return false;
-    if (markdownText) appendRichInline(parent, value, { html: true });
-    else appendText(parent, value);
+    if (markdownText) {
+      if (inlineOnly) appendInlineOnly(parent, value);
+      else appendRichInline(parent, value, { html: true });
+    } else {
+      appendText(parent, value);
+    }
     return value.length > 0;
   }
   if (node.nodeType !== 1) return false;
@@ -149,7 +171,7 @@ function appendSanitizedHtmlNode(
     let appended = false;
     for (let child = source.firstChild; child; child = child.nextSibling) {
       appended =
-        appendSanitizedHtmlNode(parent, child, markdownText, preserveUnsafe) || appended;
+        appendSanitizedHtmlNode(parent, child, markdownText, preserveUnsafe, inlineOnly) || appended;
     }
     return appended;
   }
@@ -165,7 +187,7 @@ function appendSanitizedHtmlNode(
       if (title) link.setAttribute("title", title);
     }
     for (let child = source.firstChild; child; child = child.nextSibling) {
-      appendSanitizedHtmlNode(link, child, markdownText, preserveUnsafe);
+      appendSanitizedHtmlNode(link, child, markdownText, preserveUnsafe, inlineOnly);
     }
     parent.appendChild(link);
     return true;
@@ -201,7 +223,7 @@ function appendSanitizedHtmlNode(
   }
   if (tag === "ol") copyNumericAttribute(source, element, "start");
   for (let child = source.firstChild; child; child = child.nextSibling) {
-    appendSanitizedHtmlNode(element, child, markdownText, preserveUnsafe);
+    appendSanitizedHtmlNode(element, child, markdownText, preserveUnsafe, inlineOnly);
   }
   parent.appendChild(element);
   return true;
@@ -211,6 +233,7 @@ function appendSafeHtmlFragment(
   parent: HTMLElement,
   source: string,
   markdownText: boolean,
+  inlineOnly = false,
 ): boolean {
   const errors: string[] = [];
   let parsed: XmlDocument;
@@ -234,7 +257,8 @@ function appendSafeHtmlFragment(
 
   let appended = false;
   for (let child = root.firstChild; child; child = child.nextSibling) {
-    appended = appendSanitizedHtmlNode(parent, child, markdownText, markdownText) || appended;
+    appended =
+      appendSanitizedHtmlNode(parent, child, markdownText, markdownText, inlineOnly) || appended;
   }
   return appended;
 }
@@ -441,6 +465,22 @@ export function appendRichInline(
   appendInlineRange(parent, source, blocks[0], 0, source.length);
 }
 
+function appendInlineOnly(parent: HTMLElement, source: string) {
+  const documentNode = inlineMarkdownParser.parse(source).topNode;
+  const blocks = directChildren(documentNode);
+  if (blocks.length === 0 || blocks.some((block) => block.name !== "Paragraph")) {
+    appendText(parent, source);
+    return;
+  }
+  let cursor = 0;
+  for (const block of blocks) {
+    if (block.from > cursor) appendText(parent, source.slice(cursor, block.from));
+    appendInlineRange(parent, source, block, block.from, block.to);
+    cursor = block.to;
+  }
+  if (cursor < source.length) appendText(parent, source.slice(cursor));
+}
+
 function appendParagraph(parent: HTMLElement, source: string, node: SyntaxNode) {
   const paragraph = parent.ownerDocument.createElement("p") as unknown as HTMLElement;
   appendRichInline(paragraph, source.slice(node.from, node.to), { html: true });
@@ -501,7 +541,7 @@ function appendTask(parent: HTMLElement, source: string, node: SyntaxNode) {
       return !UNDERLINE_OPEN.test(tagText) && !UNDERLINE_CLOSE.test(tagText);
     });
     if (otherHtml) {
-      if (!appendSafeHtmlFragment(span, source.slice(textStart, node.to), true)) {
+      if (!appendSafeHtmlFragment(span, source.slice(textStart, node.to), true, true)) {
         appendInlineRange(span, source, node, textStart, node.to);
       }
     } else {

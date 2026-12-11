@@ -293,15 +293,32 @@ function emptyTaskClearFrom(
   return afterSpace;
 }
 
-/** Renumber consecutive following siblings in an OrderedList after inserting a
- *  new item, using the syntax tree directly so quoted lists (`> 1. [ ]`) also
- *  stay sequential even where line-based listRenumber does not match. */
+/** Renumber consecutive following siblings in an OrderedList after inserting
+ *  (`delta = 1`) or removing (`delta = -1`) an item, using the syntax tree
+ *  directly so quoted lists (`> 1. [ ]`) also stay sequential. Matches
+ *  `listRenumber.ts`'s width-change safety policy: if any sibling's digit count
+ *  would change and the list contains multi-line/nested items, skip renumbering
+ *  so child indentation is never silently broken. */
 function renumberFollowingOrderedSiblings(
   state: EditorState,
   listItem: SyntaxNode,
+  delta: 1 | -1,
   changes: ChangeSpec[],
 ) {
-  if (listItem.parent?.name !== "OrderedList") return;
+  const list = listItem.parent;
+  if (!list || list.name !== "OrderedList") return;
+
+  const hasNestedOrContinuation = (node: SyntaxNode) =>
+    state.doc.lineAt(node.to).number > state.doc.lineAt(node.from).number;
+  let listHasNested = false;
+  for (let child = list.firstChild; child; child = child.nextSibling) {
+    if (child.name === "ListItem" && hasNestedOrContinuation(child)) {
+      listHasNested = true;
+      break;
+    }
+  }
+
+  const pending: { from: number; to: number; insert: string; widthChanged: boolean }[] = [];
   let prev = -1;
   for (let node: SyntaxNode | null = listItem; node; node = node.nextSibling) {
     if (node.name !== "ListItem") continue;
@@ -312,23 +329,33 @@ function renumberFollowingOrderedSiblings(
     const num = Number(match[1]);
     if (prev >= 0) {
       if (num !== prev + 1) break;
-      changes.push({
+      const nextNum = num + delta;
+      if (nextNum < 0) break;
+      const nextLabel = String(nextNum);
+      pending.push({
         from: mark.from,
         to: mark.from + match[1].length,
-        insert: String(num + 1),
+        insert: nextLabel,
+        widthChanged: nextLabel.length !== match[1].length,
       });
     }
     prev = num;
+  }
+
+  if (listHasNested && pending.some((edit) => edit.widthChanged)) return;
+  for (const edit of pending) {
+    changes.push({ from: edit.from, to: edit.to, insert: edit.insert });
   }
 }
 
 /** Enter on a task line:
  *  - On an empty task line (`- [ ] `, `  - [ ] `, `1. [ ] `): exits the task list
- *    cleanly (keeping any same-line enclosing blockquote/list marker).
+ *    cleanly (keeping any same-line enclosing blockquote/list marker) and
+ *    renumbers following ordered siblings downward when safe.
  *  - On a non-empty task line: inserts a new UNCHECKED task item at the exact
  *    same indent and marker style (replacing same-line ancestor list markers
  *    with spaces, incrementing ordered list numbers, and renumbering following
- *    ordered siblings in the same transaction). */
+ *    ordered siblings in the same transaction when safe). */
 export const continueOrExitTask: Command = (view) => {
   const { state } = view;
   if (state.readOnly) return false;
@@ -348,11 +375,31 @@ export const continueOrExitTask: Command = (view) => {
 
     const line = state.doc.lineAt(pos);
     const restOfLine = line.text.slice(info.replaceTo - line.from);
+    const listMarkText = state.doc.sliceString(info.listMarkFrom, info.listMarkTo);
+    const ord = ORDERED_MARK.exec(listMarkText);
+
+    const maybeRenumber = (delta: 1 | -1, changes: ChangeSpec[]) => {
+      if (!ord) return;
+      // Ensure the ordered list's following siblings are parsed before renumbering.
+      const full = taskNodeAtLine(state, pos, state.doc.length);
+      const listItem = full?.listItem ?? found.listItem;
+      const list = listItem.parent;
+      const hasLaterCursorInList =
+        list !== null &&
+        state.selection.ranges.some(
+          (other) => other.head > listItem.to && other.head <= list.to,
+        );
+      if (!hasLaterCursorInList) {
+        renumberFollowingOrderedSiblings(state, listItem, delta, changes);
+      }
+    };
 
     if (restOfLine.trim() === "") {
       const clearFrom = emptyTaskClearFrom(state, line.from, line.text, info.listMarkFrom);
+      const changes: ChangeSpec[] = [{ from: clearFrom, to: line.to, insert: "" }];
+      maybeRenumber(-1, changes);
       return {
-        changes: { from: clearFrom, to: line.to, insert: "" },
+        changes,
         range: EditorSelection.cursor(clearFrom),
       };
     }
@@ -363,14 +410,10 @@ export const continueOrExitTask: Command = (view) => {
       line.text,
       info.listMarkFrom,
     );
-    const listMarkText = state.doc.sliceString(info.listMarkFrom, info.listMarkTo);
     const betweenMarkAndTask = state.doc.sliceString(info.listMarkTo, info.markerFrom);
     const afterMarker = state.doc.sliceString(info.markerTo, info.replaceTo) || " ";
 
-    let nextMark = listMarkText;
-    const ord = ORDERED_MARK.exec(listMarkText);
-    if (ord) nextMark = `${Number(ord[1]) + 1}${ord[2]}`;
-
+    const nextMark = ord ? `${Number(ord[1]) + 1}${ord[2]}` : listMarkText;
     const nextPrefix = `${prefixBeforeMark}${nextMark}${betweenMarkAndTask}[ ]${afterMarker}`;
     // Trim horizontal spaces immediately before the caret (down to replaceTo) so
     // splitting mid-line (`- [x] hello |world`) leaves no trailing space on line 1.
@@ -385,20 +428,7 @@ export const continueOrExitTask: Command = (view) => {
 
     const insert = `${state.lineBreak}${nextPrefix}`;
     const changes: ChangeSpec[] = [{ from: insertFrom, to: pos, insert }];
-    if (ord) {
-      // Ensure the ordered list's following siblings are parsed before renumbering.
-      const full = taskNodeAtLine(state, pos, state.doc.length);
-      const listItem = full?.listItem ?? found.listItem;
-      const list = listItem.parent;
-      const hasLaterCursorInList =
-        list !== null &&
-        state.selection.ranges.some(
-          (other) => other.head > listItem.to && other.head <= list.to,
-        );
-      if (!hasLaterCursorInList) {
-        renumberFollowingOrderedSiblings(state, listItem, changes);
-      }
-    }
+    maybeRenumber(1, changes);
     return {
       changes,
       range: EditorSelection.cursor(insertFrom + insert.length),
