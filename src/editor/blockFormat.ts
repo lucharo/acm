@@ -15,8 +15,14 @@ const HEADING = /^(#{1,6})[ \t]+/;
 const CLOSING_HASHES = /[ \t]+#+[ \t]*$/;
 const LIST = /^([ \t]*)(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/;
 const TASK_LINE = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[[ xX]\][ \t]+/;
-const BULLET_LINE = /^[ \t]*[-*+][ \t]+(?!\[[ xX]\][ \t]+)/;
-const NUMBER_LINE = /^[ \t]*\d{1,9}[.)][ \t]+(?!\[[ xX]\][ \t]+)/;
+const BULLET_LINE = /^[ \t]*[-*+][ \t]+/;
+const NUMBER_LINE = /^[ \t]*\d{1,9}[.)][ \t]+/;
+
+function isListKind(text: string, kind: ListKind): boolean {
+  if (kind === "todo") return TASK_LINE.test(text);
+  if (TASK_LINE.test(text)) return false;
+  return kind === "bullet" ? BULLET_LINE.test(text) : NUMBER_LINE.test(text);
+}
 
 interface TouchedLine {
   from: number;
@@ -196,9 +202,7 @@ export function blockStyleChanges(state: EditorState, style: BlockStyle): Change
 
 export function listChanges(state: EditorState, kind: ListKind): ChangeSpec[] {
   const lines = touchedLines(state).filter(formattable);
-  const marker =
-    kind === "todo" ? TASK_LINE : kind === "bullet" ? BULLET_LINE : NUMBER_LINE;
-  const allAlready = lines.length > 0 && lines.every(({ text }) => marker.test(text));
+  const allAlready = lines.length > 0 && lines.every(({ text }) => isListKind(text, kind));
   return lines.flatMap(({ from, text }, index): ChangeSpec[] => {
     const existing = LIST.exec(text);
     const indent = existing?.[1] ?? /^[ \t]*/.exec(text)![0];

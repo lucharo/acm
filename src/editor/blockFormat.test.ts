@@ -77,8 +77,10 @@ describe("toolbar block formatting (#79)", () => {
     expect(listed(select("one\n- [x] two", "one", "two"), "todo")).toBe("- [ ] one\n- [x] two");
     expect(listed(select("- parent\n  child", "child"), "todo")).toBe("- parent\n  - [ ] child");
     expect(listed(select("- [ ] item", "item"), "bullet")).toBe("- item");
+    expect(listed(select("-  [x] item", "item"), "bullet")).toBe("- item");
     expect(listed(select("- [x] item", "item"), "number")).toBe("1. item");
     expect(listed(select("1. [ ] item", "item"), "number")).toBe("1. item");
+    expect(listed(select("1.  [x] item", "item"), "number")).toBe("1. item");
 
     const empty = EditorState.create({ doc: "One\n\nTwo", selection: EditorSelection.cursor(4), extensions: [editorLanguage] });
     expect(listed(empty, "todo")).toBe("One\n- [ ] \nTwo");

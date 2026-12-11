@@ -79,6 +79,20 @@ describe("GFM task list keyboard ergonomics", () => {
     const quoted = keyEditor("> - [x] quoted task", 19);
     expect(press(quoted, "Enter")).toBe(true);
     expect(quoted.state.doc.toString()).toBe("> - [x] quoted task\n> - [ ] ");
+
+    // Same-line nested list items (`- - [ ] child`, `> - - [ ] child`, `1. - [ ] child`)
+    // replace ancestor list markers with spaces rather than duplicating parent items.
+    const sameLineNested = keyEditor("- - [ ] child", 13);
+    expect(press(sameLineNested, "Enter")).toBe(true);
+    expect(sameLineNested.state.doc.toString()).toBe("- - [ ] child\n  - [ ] ");
+
+    const quotedNested = keyEditor("> - - [x] child", 15);
+    expect(press(quotedNested, "Enter")).toBe(true);
+    expect(quotedNested.state.doc.toString()).toBe("> - - [x] child\n>   - [ ] ");
+
+    const orderedNested = keyEditor("1. - [ ] child", 14);
+    expect(press(orderedNested, "Enter")).toBe(true);
+    expect(orderedNested.state.doc.toString()).toBe("1. - [ ] child\n   - [ ] ");
   });
 
   test("Enter on an ordered task continues unchecked with the next number and renumbers following items", () => {
@@ -122,6 +136,11 @@ describe("GFM task list keyboard ergonomics", () => {
     expect(press(quoted, "Enter")).toBe(true);
     expect(quoted.state.doc.toString()).toBe("> ");
     expect(quoted.state.selection.main.head).toBe(2);
+
+    const sameLineEmpty = keyEditor("- - [ ] ", 8);
+    expect(press(sameLineEmpty, "Enter")).toBe(true);
+    expect(sameLineEmpty.state.doc.toString()).toBe("- ");
+    expect(sameLineEmpty.state.selection.main.head).toBe(2);
   });
 
   test("Enter before the checkbox does not hijack normal newline insertion", () => {

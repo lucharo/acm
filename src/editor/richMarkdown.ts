@@ -489,14 +489,24 @@ function appendTask(parent: HTMLElement, source: string, node: SyntaxNode) {
     marker.to < node.to && (source[marker.to] === " " || source[marker.to] === "\t")
       ? marker.to + 1
       : marker.to;
-  const text = source.slice(textStart, node.to);
-  if (text) {
+  if (textStart < node.to) {
     const span = parent.ownerDocument.createElement("span") as unknown as HTMLElement;
     span.setAttribute(
       "class",
       checked ? "cm-rich-task-text cm-rich-task-text--done" : "cm-rich-task-text",
     );
-    appendRichInline(span, text, { html: true });
+    const otherHtml = node.getChildren("HTMLTag").some((tag) => {
+      if (tag.from < textStart) return false;
+      const tagText = source.slice(tag.from, tag.to);
+      return !UNDERLINE_OPEN.test(tagText) && !UNDERLINE_CLOSE.test(tagText);
+    });
+    if (otherHtml) {
+      if (!appendSafeHtmlFragment(span, source.slice(textStart, node.to), true)) {
+        appendInlineRange(span, source, node, textStart, node.to);
+      }
+    } else {
+      appendInlineRange(span, source, node, textStart, node.to);
+    }
     paragraph.appendChild(span);
   }
   parent.appendChild(paragraph);

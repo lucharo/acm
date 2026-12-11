@@ -211,18 +211,83 @@ export const deleteTaskPrefixBackward: Command = (view) => {
   return true;
 };
 
-/** Leading blockquote markers on `lineText` before `limit` (e.g. `"> "` or `"> > "`),
- *  or 0 if the line is not inside a blockquote. */
-function blockquotePrefixLength(lineText: string, limit: number): number {
-  const match = /^(?:[ \t]*>[ \t]?)+/.exec(lineText.slice(0, limit));
-  return match ? match[0].length : 0;
+/** Ancestor ListMark and QuoteMark spans on the same line ahead of the task's
+ *  own ListMark (e.g. `- - [ ] child`, `> - - [ ] child`, `1. - [ ] child`). */
+function sameLineAncestorMarks(
+  state: EditorState,
+  lineFrom: number,
+  taskListMarkFrom: number,
+): { listMarks: { from: number; to: number }[]; lastMarkEnd: number | null } {
+  const tree = ensureSyntaxTree(state, taskListMarkFrom, PARSE_BUDGET_MS) ?? syntaxTree(state);
+  const listMarks: { from: number; to: number }[] = [];
+  let lastMarkEnd: number | null = null;
+  if (taskListMarkFrom > lineFrom) {
+    tree.iterate({
+      from: lineFrom,
+      to: taskListMarkFrom,
+      enter: (node) => {
+        if (node.from < lineFrom || node.to > taskListMarkFrom) return undefined;
+        if (node.name === "ListMark") {
+          listMarks.push({ from: node.from, to: node.to });
+          lastMarkEnd = Math.max(lastMarkEnd ?? node.to, node.to);
+          return false;
+        }
+        if (node.name === "QuoteMark") {
+          lastMarkEnd = Math.max(lastMarkEnd ?? node.to, node.to);
+          return false;
+        }
+        return undefined;
+      },
+    });
+  }
+  return { listMarks, lastMarkEnd };
+}
+
+/** Continuation prefix before the task's own ListMark: keeps blockquote markers
+ *  and indentation, but replaces same-line ancestor list markers with spaces so
+ *  `- - [ ] child` continues as `  - [ ] ` (sibling child) rather than `- - [ ] `. */
+function continuationPrefixBeforeMark(
+  state: EditorState,
+  lineFrom: number,
+  lineText: string,
+  taskListMarkFrom: number,
+): string {
+  const raw = lineText.slice(0, taskListMarkFrom - lineFrom);
+  const { listMarks } = sameLineAncestorMarks(state, lineFrom, taskListMarkFrom);
+  if (listMarks.length === 0) return raw;
+  const chars = raw.split("");
+  for (const mark of listMarks) {
+    const start = mark.from - lineFrom;
+    const end = mark.to - lineFrom;
+    for (let i = start; i < end && i < chars.length; i += 1) chars[i] = " ";
+  }
+  return chars.join("");
+}
+
+/** Offset to clear from when exiting an empty task line: keeps any same-line
+ *  enclosing blockquote/list marker (plus one space) and clears the task item. */
+function emptyTaskClearFrom(
+  state: EditorState,
+  lineFrom: number,
+  lineText: string,
+  taskListMarkFrom: number,
+): number {
+  const { lastMarkEnd } = sameLineAncestorMarks(state, lineFrom, taskListMarkFrom);
+  if (lastMarkEnd === null) return lineFrom;
+  const nextChar = lineText[lastMarkEnd - lineFrom];
+  const afterSpace =
+    lastMarkEnd < taskListMarkFrom && (nextChar === " " || nextChar === "\t")
+      ? lastMarkEnd + 1
+      : lastMarkEnd;
+  return afterSpace;
 }
 
 /** Enter on a task line:
  *  - On an empty task line (`- [ ] `, `  - [ ] `, `1. [ ] `): exits the task list
- *    cleanly (keeping any enclosing blockquote prefix).
+ *    cleanly (keeping any same-line enclosing blockquote/list marker).
  *  - On a non-empty task line: inserts a new UNCHECKED task item at the exact
- *    same indent and marker style (incrementing ordered list numbers). */
+ *    same indent and marker style (replacing same-line ancestor list markers
+ *    with spaces, and incrementing ordered list numbers). */
 export const continueOrExitTask: Command = (view) => {
   const { state } = view;
   if (state.readOnly) return false;
@@ -243,15 +308,19 @@ export const continueOrExitTask: Command = (view) => {
     const restOfLine = line.text.slice(info.replaceTo - line.from);
 
     if (restOfLine.trim() === "") {
-      const keepLen = blockquotePrefixLength(line.text, info.listMarkFrom - line.from);
-      const clearFrom = line.from + keepLen;
+      const clearFrom = emptyTaskClearFrom(state, line.from, line.text, info.listMarkFrom);
       return {
         changes: { from: clearFrom, to: line.to, insert: "" },
         range: EditorSelection.cursor(clearFrom),
       };
     }
 
-    const prefixBeforeMark = line.text.slice(0, info.listMarkFrom - line.from);
+    const prefixBeforeMark = continuationPrefixBeforeMark(
+      state,
+      line.from,
+      line.text,
+      info.listMarkFrom,
+    );
     const listMarkText = state.doc.sliceString(info.listMarkFrom, info.listMarkTo);
     const betweenMarkAndTask = state.doc.sliceString(info.listMarkTo, info.markerFrom);
     const afterMarker = state.doc.sliceString(info.markerTo, info.replaceTo) || " ";
