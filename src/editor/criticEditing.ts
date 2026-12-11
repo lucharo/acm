@@ -38,6 +38,7 @@ import { EditorView, keymap } from "@codemirror/view";
 import type { Command } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { standaloneInsertionTokens } from "./standaloneInsertion";
+import { deleteTaskPrefixBackward } from "./taskList";
 
 interface Span {
   from: number;
@@ -140,8 +141,9 @@ function overHidden(command: Command, kind: DeleteKind): Command {
 }
 
 // At the start of a list item or quote whose text opens with hidden markup,
-// Backspace removes the list or quote marker, as markdown() does elsewhere.
-const backspace: Command = (view) => deleteMarkupBackward(view) || deleteCharBackward(view);
+// Backspace removes the task, list, or quote marker cleanly.
+const backspace: Command = (view) =>
+  deleteTaskPrefixBackward(view) || deleteMarkupBackward(view) || deleteCharBackward(view);
 
 const DELETES = new Map<Command, [Command, DeleteKind]>([
   [deleteCharBackward, [backspace, { hopForward: false, keepCaret: false }]],

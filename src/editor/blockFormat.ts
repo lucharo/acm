@@ -9,11 +9,14 @@ import type { SyntaxNode, Tree } from "@lezer/common";
 import { scanTokens } from "../lib/criticmarkup";
 
 export type BlockStyle = 0 | 1 | 2 | 3; // 0 = normal text
-export type ListKind = "bullet" | "number";
+export type ListKind = "bullet" | "number" | "todo";
 
 const HEADING = /^(#{1,6})[ \t]+/;
 const CLOSING_HASHES = /[ \t]+#+[ \t]*$/;
-const LIST = /^([ \t]*)(?:[-*+]|\d{1,9}[.)])[ \t]+/;
+const LIST = /^([ \t]*)(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/;
+const TASK_LINE = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[[ xX]\][ \t]+/;
+const BULLET_LINE = /^[ \t]*[-*+][ \t]+(?!\[[ xX]\][ \t]+)/;
+const NUMBER_LINE = /^[ \t]*\d{1,9}[.)][ \t]+(?!\[[ xX]\][ \t]+)/;
 
 interface TouchedLine {
   from: number;
@@ -193,14 +196,19 @@ export function blockStyleChanges(state: EditorState, style: BlockStyle): Change
 
 export function listChanges(state: EditorState, kind: ListKind): ChangeSpec[] {
   const lines = touchedLines(state).filter(formattable);
-  const marker = kind === "bullet" ? /^[ \t]*[-*+][ \t]+/ : /^[ \t]*\d{1,9}[.)][ \t]+/;
+  const marker =
+    kind === "todo" ? TASK_LINE : kind === "bullet" ? BULLET_LINE : NUMBER_LINE;
   const allAlready = lines.length > 0 && lines.every(({ text }) => marker.test(text));
-  return lines.map(({ from, text }, index) => {
+  return lines.flatMap(({ from, text }, index): ChangeSpec[] => {
     const existing = LIST.exec(text);
     const indent = existing?.[1] ?? /^[ \t]*/.exec(text)![0];
     const to = from + (existing?.[0].length ?? indent.length);
-    if (allAlready) return { from: from + indent.length, to, insert: "" };
-    return { from: from + indent.length, to, insert: kind === "bullet" ? "- " : `${index + 1}. ` };
+    if (allAlready) return [{ from: from + indent.length, to, insert: "" }];
+    // In a mixed selection, keep already-checked/unchecked tasks intact when adding todos.
+    if (kind === "todo" && TASK_LINE.test(text)) return [];
+    const insert =
+      kind === "todo" ? "- [ ] " : kind === "bullet" ? "- " : `${index + 1}. `;
+    return [{ from: from + indent.length, to, insert }];
   });
 }
 
@@ -210,7 +218,16 @@ export function setBlockStyle(view: EditorView, style: BlockStyle) {
 }
 
 export function toggleList(view: EditorView, kind: ListKind) {
-  view.dispatch({ changes: listChanges(view.state, kind), userEvent: "input.format" });
+  const changes = view.state.changes(listChanges(view.state, kind));
+  const selection = EditorSelection.create(
+    view.state.selection.ranges.map((range) =>
+      range.empty
+        ? EditorSelection.cursor(changes.mapPos(range.head, 1))
+        : EditorSelection.range(changes.mapPos(range.anchor, 1), changes.mapPos(range.head, 1)),
+    ),
+    view.state.selection.mainIndex,
+  );
+  view.dispatch({ changes, selection, userEvent: "input.format" });
   view.focus();
 }
 

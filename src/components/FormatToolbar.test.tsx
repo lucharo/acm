@@ -21,4 +21,19 @@ describe("FormatToolbar", () => {
       ["Insert link", "Insert link"],
     ]);
   });
+
+  test("offers Bulleted list, Numbered list, and Checklist in order", () => {
+    const html = renderToStaticMarkup(
+      <FormatToolbar view={null} selectionTick={0} hasSelection={false} onAddComment={noop} onMakeSuggestion={noop} />,
+    );
+
+    const labels = [...html.matchAll(/title="([^"]+)" aria-label="(Bulleted list|Numbered list|Checklist)"/g)].map(
+      (m) => [m[2], m[1]],
+    );
+    expect(labels).toEqual([
+      ["Bulleted list", "Bulleted list"],
+      ["Numbered list", "Numbered list"],
+      ["Checklist", "Checklist"],
+    ]);
+  });
 });

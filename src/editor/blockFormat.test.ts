@@ -5,7 +5,7 @@ import { EditorSelection, EditorState } from "@codemirror/state";
 import type { TransactionSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 
-import { blockStyleChanges, currentBlockStyle, linkInsert, listChanges, setBlockStyle } from "./blockFormat";
+import { blockStyleChanges, currentBlockStyle, linkInsert, listChanges, setBlockStyle, toggleList } from "./blockFormat";
 import type { BlockStyle, ListKind } from "./blockFormat";
 import { CriticMarkup } from "./criticMarkupParser";
 
@@ -67,6 +67,33 @@ describe("toolbar block formatting (#79)", () => {
     expect(listed(select("one\ntwo\n\nlater", "one", "two"), "number")).toBe("1. one\n2. two\n\nlater");
     expect(listed(select("- one\n- two", "one", "two"), "bullet")).toBe("one\ntwo");
     expect(listed(select("1. one\n2. two", "one", "two"), "bullet")).toBe("- one\n- two");
+  });
+
+  test("todo lists toggle checkboxes on plain, bullet, numbered, indented, empty, and checked lines", () => {
+    expect(listed(select("one\ntwo\n\nlater", "one", "two"), "todo")).toBe("- [ ] one\n- [ ] two\n\nlater");
+    expect(listed(select("- one\n* two", "one", "two"), "todo")).toBe("- [ ] one\n- [ ] two");
+    expect(listed(select("1. one\n2. two", "one", "two"), "todo")).toBe("- [ ] one\n- [ ] two");
+    expect(listed(select("- [ ] one\n- [x] two\n- [X] three", "one", "three"), "todo")).toBe("one\ntwo\nthree");
+    expect(listed(select("one\n- [x] two", "one", "two"), "todo")).toBe("- [ ] one\n- [x] two");
+    expect(listed(select("- parent\n  child", "child"), "todo")).toBe("- parent\n  - [ ] child");
+    expect(listed(select("- [ ] item", "item"), "bullet")).toBe("- item");
+    expect(listed(select("- [x] item", "item"), "number")).toBe("1. item");
+    expect(listed(select("1. [ ] item", "item"), "number")).toBe("1. item");
+
+    const empty = EditorState.create({ doc: "One\n\nTwo", selection: EditorSelection.cursor(4), extensions: [editorLanguage] });
+    expect(listed(empty, "todo")).toBe("One\n- [ ] \nTwo");
+
+    // toggleList advances an empty caret past the newly inserted prefix so typing lands inside the task.
+    const view = {
+      state: empty,
+      dispatch(spec: TransactionSpec) {
+        view.state = view.state.update(spec).state;
+      },
+      focus() {},
+    };
+    toggleList(view as unknown as EditorView, "todo");
+    expect(view.state.doc.toString()).toBe("One\n- [ ] \nTwo");
+    expect(view.state.selection.main.head).toBe(10);
   });
 });
 

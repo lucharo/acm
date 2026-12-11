@@ -464,9 +464,51 @@ function appendHeading(parent: HTMLElement, source: string, node: SyntaxNode) {
   parent.appendChild(heading);
 }
 
+function appendTask(parent: HTMLElement, source: string, node: SyntaxNode) {
+  const marker = node.getChild("TaskMarker");
+  if (!marker) {
+    appendParagraph(parent, source, node);
+    return;
+  }
+  const rawMarker = source.slice(marker.from, marker.to);
+  const checked = /^\[[xX]\]$/.test(rawMarker);
+  const paragraph = parent.ownerDocument.createElement("p") as unknown as HTMLElement;
+  paragraph.setAttribute(
+    "class",
+    checked ? "cm-rich-task cm-rich-task--done" : "cm-rich-task",
+  );
+
+  const checkbox = parent.ownerDocument.createElement("input") as unknown as HTMLElement;
+  checkbox.setAttribute("type", "checkbox");
+  checkbox.setAttribute("disabled", "");
+  checkbox.setAttribute("class", "cm-rich-task-checkbox");
+  if (checked) checkbox.setAttribute("checked", "");
+  paragraph.appendChild(checkbox);
+
+  const textStart =
+    marker.to < node.to && (source[marker.to] === " " || source[marker.to] === "\t")
+      ? marker.to + 1
+      : marker.to;
+  const text = source.slice(textStart, node.to);
+  if (text) {
+    const span = parent.ownerDocument.createElement("span") as unknown as HTMLElement;
+    span.setAttribute(
+      "class",
+      checked ? "cm-rich-task-text cm-rich-task-text--done" : "cm-rich-task-text",
+    );
+    appendRichInline(span, text, { html: true });
+    paragraph.appendChild(span);
+  }
+  parent.appendChild(paragraph);
+}
+
 function appendListItem(parent: HTMLElement, source: string, node: SyntaxNode) {
   const item = parent.ownerDocument.createElement("li") as unknown as HTMLElement;
-  for (const child of directChildren(node)) {
+  const children = directChildren(node);
+  if (children.some((child) => child.name === "Task")) {
+    item.setAttribute("class", "cm-rich-task-item");
+  }
+  for (const child of children) {
     if (child.name === "ListMark") continue;
     appendBlockNode(item, source, child);
   }
@@ -552,6 +594,10 @@ function appendMarkdownTable(parent: HTMLElement, source: string, node: SyntaxNo
 function appendBlockNode(parent: HTMLElement, source: string, node: SyntaxNode) {
   if (node.name === "Paragraph") {
     appendParagraph(parent, source, node);
+    return;
+  }
+  if (node.name === "Task") {
+    appendTask(parent, source, node);
     return;
   }
   if (/^(?:ATX|Setext)Heading[1-6]$/.test(node.name)) {

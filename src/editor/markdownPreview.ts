@@ -51,6 +51,13 @@ import {
 } from "./markdownLinks";
 import { acceptedMarkdown, scanTokens } from "../lib/criticmarkup";
 import { isComment } from "../lib/types";
+import {
+  taskInfoForListItem,
+  taskInfoForMarker,
+  taskInfoForTask,
+  taskPrefixAtomicRanges,
+  toggleTaskAt,
+} from "./taskList";
 
 export const TABLE_CELL_COMMENT_EVENT = "acm:table-cell-comment";
 
@@ -117,6 +124,68 @@ class BulletWidget extends WidgetType {
   }
 }
 const bulletDeco = Decoration.replace({ widget: new BulletWidget() });
+
+/** Renders a clickable GFM task checkbox in place of `- [ ] ` (or `[ ] ` for
+ *  ordered tasks). Resolves its live offset via `view.posAtDOM` on click so
+ *  edits above never stale its toggle position, and updates in-place via
+ *  `updateDOM` so keyboard focus survives toggling. */
+class TaskCheckboxWidget extends WidgetType {
+  constructor(
+    readonly checked: boolean,
+    readonly ordered: boolean,
+  ) {
+    super();
+  }
+  eq(other: TaskCheckboxWidget) {
+    return other.checked === this.checked && other.ordered === this.ordered;
+  }
+  private syncDOM(wrap: HTMLElement, input: HTMLInputElement) {
+    wrap.className = this.ordered
+      ? "cm-md-task-box cm-md-task-box--ordered"
+      : "cm-md-task-box";
+    input.checked = this.checked;
+    input.defaultChecked = this.checked;
+    input.setAttribute(
+      "aria-label",
+      this.checked ? "Mark task incomplete" : "Mark task complete",
+    );
+  }
+  toDOM(view: EditorView) {
+    const wrap = document.createElement("span");
+    wrap.setAttribute("contenteditable", "false");
+
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.className = "cm-md-task-checkbox";
+    this.syncDOM(wrap, input);
+
+    input.addEventListener("mousedown", (event) => {
+      // Keep the editor caret and scroll position where they are when toggling.
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    input.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const pos = view.posAtDOM(wrap);
+      if (!toggleTaskAt(view, pos)) {
+        // Read-only or non-task: cancel the browser's pre-click toggle.
+        event.preventDefault();
+      }
+    });
+
+    wrap.appendChild(input);
+    return wrap;
+  }
+  updateDOM(dom: HTMLElement) {
+    const input = dom.querySelector<HTMLInputElement>("input.cm-md-task-checkbox");
+    if (!input) return false;
+    this.syncDOM(dom, input);
+    return true;
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
 
 /** Renders an inline `![alt](url)` as the actual image when the line isn't
  *  active (issue #3); the cursor on the line reveals the raw syntax, same as
@@ -685,6 +754,7 @@ export function previewStyleNeedsRebuild(change: {
 }
 
 const underlineMark = Decoration.mark({ class: "cm-md-underline" });
+const taskDoneMark = Decoration.mark({ class: "cm-md-task-done" });
 
 // ── STYLE plugin ──────────────────────────────────────────────────────────────
 export function buildStyle(view: EditorView): DecorationSet {
@@ -694,6 +764,7 @@ export function buildStyle(view: EditorView): DecorationSet {
   const standaloneInsertions = standaloneInsertionTokens(view.state);
   const linkDefs = collectLinkDefinitions(view.state);
   const seenLinks = new Set<number>();
+  const seenTasks = new Set<number>();
   const quoteLineClass = Decoration.line({ class: "cm-md-quote-line" });
 
   for (const { from: vFrom, to: vTo } of view.visibleRanges) {
@@ -758,6 +829,14 @@ export function buildStyle(view: EditorView): DecorationSet {
         if (iClass && node.to > node.from) {
           ranges.push(Decoration.mark({ class: iClass }).range(node.from, node.to));
         }
+        if (name === "Task" && !seenTasks.has(node.from)) {
+          seenTasks.add(node.from);
+          const info = taskInfoForTask(view.state.doc, node.node);
+          if (info && info.checked && node.to > info.replaceTo) {
+            ranges.push(taskDoneMark.range(info.replaceTo, node.to));
+          }
+          return;
+        }
         if (name === "Blockquote") {
           // Apply a left-rule line decoration to each line the quote spans.
           let pos = node.from;
@@ -815,6 +894,7 @@ export function buildHide(view: EditorView): DecorationSet {
   const standaloneInsertions = standaloneInsertionTokens(view.state);
   const linkDefs = collectLinkDefinitions(view.state);
   const seenLinks = new Set<number>();
+  const seenTasks = new Set<number>();
 
   for (const { from: vFrom, to: vTo } of view.visibleRanges) {
     syntaxTree(view.state).iterate({
@@ -911,12 +991,29 @@ export function buildHide(view: EditorView): DecorationSet {
 
         // List markers: render a bullet for unordered (-, *, +); leave ordered (1.)
         // visible. Revealed raw on the active line for editing. (Not in HIDDEN_MARK_NODES.)
+        // Skip task items — TaskMarker replaces the unordered marker + checkbox together.
         if (name === "ListMark") {
           if (node.from === node.to) return;
+          if (taskInfoForListItem(view.state.doc, node.node.parent)) return;
           if (selectionOnRange(view, node.from, node.to)) return;
           const mark = view.state.doc.sliceString(node.from, node.to);
           if (/^[-*+]$/.test(mark)) ranges.push(bulletDeco.range(node.from, node.to));
           return;
+        }
+
+        // GFM task checkboxes stay rendered and clickable even on the active line
+        // (consistent with CriticMarkup and tables; raw syntax stays in Raw mode).
+        if (name === "TaskMarker") {
+          const info = taskInfoForMarker(view.state.doc, node.node);
+          if (info && info.replaceTo > info.replaceFrom && !seenTasks.has(info.replaceFrom)) {
+            seenTasks.add(info.replaceFrom);
+            ranges.push(
+              Decoration.replace({
+                widget: new TaskCheckboxWidget(info.checked, info.ordered),
+              }).range(info.replaceFrom, info.replaceTo),
+            );
+          }
+          return false;
         }
 
         if (!HIDDEN_MARK_NODES.has(name)) return;
@@ -1141,6 +1238,7 @@ const blockPreviewField = StateField.define<DecorationSet>({
 export const markdownPreview: Extension = [
   styleViewPlugin,
   hideViewPlugin,
+  taskPrefixAtomicRanges,
   proseLinkHandler(),
   modKeyHoverPlugin,
   mathFocusExtension,

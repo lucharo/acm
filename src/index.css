@@ -266,6 +266,54 @@ body {
   .acm-print-reference-body ol { list-style-type: decimal; }
   .acm-print-main li,
   .acm-print-reference-body li { display: list-item; margin: 0.18em 0; }
+  .acm-print-main ul > li.cm-rich-task-item,
+  .acm-print-reference-body ul > li.cm-rich-task-item {
+    list-style-type: none;
+  }
+  .acm-print-main .cm-rich-task,
+  .acm-print-reference-body .cm-rich-task {
+    display: flex;
+    align-items: baseline;
+    gap: 0.45em;
+    margin: 0.12em 0;
+  }
+  .acm-print-main .cm-rich-task-checkbox,
+  .acm-print-reference-body .cm-rich-task-checkbox {
+    appearance: none;
+    -webkit-appearance: none;
+    box-sizing: border-box;
+    position: relative;
+    flex: 0 0 auto;
+    width: 0.92em;
+    height: 0.92em;
+    margin: 0;
+    transform: translateY(0.14em);
+    border: 1.2pt solid var(--print-muted);
+    border-radius: 2pt;
+    background: transparent;
+  }
+  .acm-print-main .cm-rich-task-checkbox:checked,
+  .acm-print-reference-body .cm-rich-task-checkbox:checked {
+    background: var(--print-ink);
+    border-color: var(--print-ink);
+  }
+  .acm-print-main .cm-rich-task-checkbox:checked::after,
+  .acm-print-reference-body .cm-rich-task-checkbox:checked::after {
+    content: "";
+    position: absolute;
+    left: 0.24em;
+    top: 0.06em;
+    width: 0.24em;
+    height: 0.48em;
+    border-right: 1.5pt solid var(--print-paper);
+    border-bottom: 1.5pt solid var(--print-paper);
+    transform: rotate(42deg);
+  }
+  .acm-print-main .cm-rich-task-text--done,
+  .acm-print-reference-body .cm-rich-task-text--done {
+    color: var(--print-muted);
+    text-decoration: line-through;
+  }
   .acm-print-main blockquote {
     break-inside: avoid;
     margin: 1.2em 1.8em;

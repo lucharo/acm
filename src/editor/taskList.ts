@@ -1,0 +1,296 @@
+// ── GFM task lists (checkboxes, toggle, atomic prefixes, Enter & Backspace) ──
+// Shared task-item inspection and editing commands for GFM task list items
+// (`- [ ]`, `- [x]`, `- [X]`, `* [ ]`, `+ [ ]`, `1. [ ]`, nested & quoted).
+//
+// In rich preview, markdownPreview.ts replaces the unordered prefix `- [ ] `
+// (or just `[ ] ` for ordered items) with a clickable checkbox widget, and
+// taskPrefixAtomicRanges keeps the cursor from getting trapped inside the
+// hidden brackets. Enter and Backspace commands give consistent list ergonomics
+// on both tight and loose lists, ordered and unordered tasks.
+
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
+import { EditorSelection, Prec, RangeSetBuilder } from "@codemirror/state";
+import type { ChangeSpec, EditorState, Extension, RangeSet, Text } from "@codemirror/state";
+import { Decoration, EditorView, keymap } from "@codemirror/view";
+import type { Command } from "@codemirror/view";
+import type { SyntaxNode } from "@lezer/common";
+import { standaloneInsertionTokensField } from "./standaloneInsertion";
+
+export interface TaskItemInfo {
+  listItemFrom: number;
+  listMarkFrom: number;
+  listMarkTo: number;
+  taskFrom: number;
+  taskTo: number;
+  markerFrom: number;
+  markerTo: number;
+  /** Range replaced by the checkbox widget in rich preview (`- [ ] ` or `[ ] `). */
+  replaceFrom: number;
+  replaceTo: number;
+  checked: boolean;
+  ordered: boolean;
+}
+
+const UNORDERED_MARK = /^[-*+]$/;
+const ORDERED_MARK = /^(\d{1,9})([.)])$/;
+const TASK_MARKER = /^\[([ xX])\]$/;
+const PARSE_BUDGET_MS = 200;
+
+/** Inspect a Lezer `ListItem` node and return its task metadata if it opens with
+ *  a valid GFM `Task` + `TaskMarker` on the same line as its `ListMark`. */
+export function taskInfoForListItem(doc: Text, listItem: SyntaxNode | null): TaskItemInfo | null {
+  if (!listItem || listItem.name !== "ListItem") return null;
+  const task = listItem.getChild("Task");
+  if (!task) return null;
+  const marker = task.getChild("TaskMarker");
+  const listMark = listItem.getChild("ListMark");
+  if (!marker || !listMark) return null;
+
+  // Defensive single-line check: ViewPlugin replace decorations and task prefix
+  // logic must never cross a line break.
+  const line = doc.lineAt(marker.from);
+  if (doc.lineAt(listMark.from).number !== line.number || marker.to > line.to) return null;
+
+  const markerText = doc.sliceString(marker.from, marker.to);
+  const markerMatch = TASK_MARKER.exec(markerText);
+  if (!markerMatch) return null;
+
+  const listMarkText = doc.sliceString(listMark.from, listMark.to);
+  const isUnordered = UNORDERED_MARK.test(listMarkText);
+  const isOrdered = !isUnordered && ORDERED_MARK.test(listMarkText);
+  if (!isUnordered && !isOrdered) return null;
+
+  // Include the single horizontal space/tab immediately following `[ ]` so the
+  // cursor cannot land between `]` and the space (which would break GFM task
+  // syntax on typing) and Backspace right after the checkbox cleanly unwraps it.
+  const nextChar = marker.to < line.to ? doc.sliceString(marker.to, marker.to + 1) : "";
+  const replaceFrom = isUnordered ? listMark.from : marker.from;
+  const replaceTo = nextChar === " " || nextChar === "\t" ? marker.to + 1 : marker.to;
+
+  return {
+    listItemFrom: listItem.from,
+    listMarkFrom: listMark.from,
+    listMarkTo: listMark.to,
+    taskFrom: task.from,
+    taskTo: task.to,
+    markerFrom: marker.from,
+    markerTo: marker.to,
+    replaceFrom,
+    replaceTo,
+    checked: markerMatch[1] === "x" || markerMatch[1] === "X",
+    ordered: isOrdered,
+  };
+}
+
+export function taskInfoForTask(doc: Text, taskNode: SyntaxNode): TaskItemInfo | null {
+  if (taskNode.name !== "Task") return null;
+  return taskInfoForListItem(doc, taskNode.parent);
+}
+
+export function taskInfoForMarker(doc: Text, markerNode: SyntaxNode): TaskItemInfo | null {
+  if (markerNode.name !== "TaskMarker") return null;
+  const taskNode = markerNode.parent;
+  if (!taskNode || taskNode.name !== "Task") return null;
+  return taskInfoForListItem(doc, taskNode.parent);
+}
+
+/** Find the GFM task item whose marker sits on the line containing `pos`. */
+export function taskInfoAtLine(state: EditorState, pos: number): TaskItemInfo | null {
+  const clamped = Math.max(0, Math.min(pos, state.doc.length));
+  const line = state.doc.lineAt(clamped);
+  const tree = ensureSyntaxTree(state, line.to, PARSE_BUDGET_MS) ?? syntaxTree(state);
+  let found: TaskItemInfo | null = null;
+  tree.iterate({
+    from: line.from,
+    to: line.to,
+    enter: (node) => {
+      if (node.name === "FencedCode" || node.name === "CodeBlock" || node.name === "Table" || node.name === "CMComment") {
+        return false;
+      }
+      if (node.name === "TaskMarker" && node.from >= line.from && node.to <= line.to) {
+        found = taskInfoForMarker(state.doc, node.node);
+        return false;
+      }
+      return undefined;
+    },
+  });
+  return found;
+}
+
+/** Toggle `[ ]` ↔ `[x]` (`[X]` also unchecks to `[ ]`) on the line at `pos` as
+ *  one undoable CodeMirror transaction, keeping selection and scroll untouched. */
+export function toggleTaskAt(view: EditorView, pos: number): boolean {
+  if (view.state.readOnly) return false;
+  const info = taskInfoAtLine(view.state, pos);
+  if (!info) return false;
+  const raw = view.state.doc.sliceString(info.markerFrom, info.markerTo);
+  if (!TASK_MARKER.test(raw)) return false;
+
+  view.dispatch({
+    changes: {
+      from: info.markerFrom + 1,
+      to: info.markerFrom + 2,
+      insert: info.checked ? " " : "x",
+    },
+    userEvent: "input",
+  });
+  return true;
+}
+
+/** Atomic ranges covering rendered task prefixes (`- [ ] ` / `[ ] `) so arrow
+ *  keys and cursor placement never land inside the hidden brackets. */
+export const taskPrefixAtomicRanges: Extension = EditorView.atomicRanges.of(
+  (view): RangeSet<Decoration> => {
+    const filler = Decoration.replace({});
+    const spans: { from: number; to: number }[] = [];
+    const seen = new Set<number>();
+    const standaloneInsertions = view.state.field(standaloneInsertionTokensField, false) ?? [];
+
+    for (const { from, to } of view.visibleRanges) {
+      syntaxTree(view.state).iterate({
+        from,
+        to,
+        enter: (node) => {
+          if (
+            standaloneInsertions.some(
+              (insertion) => insertion.from <= node.from && node.to <= insertion.to,
+            )
+          ) {
+            return false;
+          }
+          if (
+            node.name === "Table" ||
+            node.name === "FencedCode" ||
+            node.name === "CodeBlock" ||
+            node.name === "CMComment"
+          ) {
+            return false;
+          }
+          if (node.name !== "TaskMarker") return undefined;
+          const info = taskInfoForMarker(view.state.doc, node.node);
+          if (info && info.replaceTo > info.replaceFrom && !seen.has(info.replaceFrom)) {
+            seen.add(info.replaceFrom);
+            spans.push({ from: info.replaceFrom, to: info.replaceTo });
+          }
+          return false;
+        },
+      });
+    }
+
+    spans.sort((a, b) => a.from - b.from);
+    const builder = new RangeSetBuilder<Decoration>();
+    for (const span of spans) builder.add(span.from, span.to, filler);
+    return builder.finish();
+  },
+);
+
+/** Backspace immediately after a task checkbox unwraps the task prefix cleanly
+ *  (`- [ ] text` → `text`, `  - [ ] text` → `  text`, `1. [ ] text` → `1. text`)
+ *  instead of replacing `- [ ] ` with indentation spaces on later list items. */
+export const deleteTaskPrefixBackward: Command = (view) => {
+  const { state } = view;
+  if (state.readOnly) return false;
+  let dont = false;
+  const result = state.changeByRange((range) => {
+    if (!range.empty) {
+      dont = true;
+      return { range };
+    }
+    const info = taskInfoAtLine(state, range.head);
+    if (!info || range.head !== info.replaceTo) {
+      dont = true;
+      return { range };
+    }
+    return {
+      changes: { from: info.replaceFrom, to: info.replaceTo, insert: "" },
+      range: EditorSelection.cursor(info.replaceFrom),
+    };
+  });
+  if (dont) return false;
+  view.dispatch(state.update(result, { scrollIntoView: true, userEvent: "delete.backward" }));
+  return true;
+};
+
+/** Leading blockquote markers on `lineText` before `limit` (e.g. `"> "` or `"> > "`),
+ *  or 0 if the line is not inside a blockquote. */
+function blockquotePrefixLength(lineText: string, limit: number): number {
+  const match = /^(?:[ \t]*>[ \t]?)+/.exec(lineText.slice(0, limit));
+  return match ? match[0].length : 0;
+}
+
+/** Enter on a task line:
+ *  - On an empty task line (`- [ ] `, `  - [ ] `, `1. [ ] `): exits the task list
+ *    cleanly (keeping any enclosing blockquote prefix).
+ *  - On a non-empty task line: inserts a new UNCHECKED task item at the exact
+ *    same indent and marker style (incrementing ordered list numbers). */
+export const continueOrExitTask: Command = (view) => {
+  const { state } = view;
+  if (state.readOnly) return false;
+  let dont = false;
+  const result = state.changeByRange((range) => {
+    if (!range.empty) {
+      dont = true;
+      return { range };
+    }
+    const pos = range.head;
+    const info = taskInfoAtLine(state, pos);
+    if (!info || pos < info.replaceTo) {
+      dont = true;
+      return { range };
+    }
+
+    const line = state.doc.lineAt(pos);
+    const restOfLine = line.text.slice(info.replaceTo - line.from);
+
+    if (restOfLine.trim() === "") {
+      const keepLen = blockquotePrefixLength(line.text, info.listMarkFrom - line.from);
+      const clearFrom = line.from + keepLen;
+      return {
+        changes: { from: clearFrom, to: line.to, insert: "" },
+        range: EditorSelection.cursor(clearFrom),
+      };
+    }
+
+    const prefixBeforeMark = line.text.slice(0, info.listMarkFrom - line.from);
+    const listMarkText = state.doc.sliceString(info.listMarkFrom, info.listMarkTo);
+    const betweenMarkAndTask = state.doc.sliceString(info.listMarkTo, info.markerFrom);
+    const afterMarker = state.doc.sliceString(info.markerTo, info.replaceTo) || " ";
+
+    let nextMark = listMarkText;
+    const ord = ORDERED_MARK.exec(listMarkText);
+    if (ord) nextMark = `${Number(ord[1]) + 1}${ord[2]}`;
+
+    const nextPrefix = `${prefixBeforeMark}${nextMark}${betweenMarkAndTask}[ ]${afterMarker}`;
+    // Trim horizontal spaces immediately before the caret (down to replaceTo) so
+    // splitting mid-line (`- [x] hello |world`) leaves no trailing space on line 1.
+    let insertFrom = pos;
+    while (
+      insertFrom > info.replaceTo &&
+      (line.text[insertFrom - line.from - 1] === " " ||
+        line.text[insertFrom - line.from - 1] === "\t")
+    ) {
+      insertFrom -= 1;
+    }
+
+    const insert = `${state.lineBreak}${nextPrefix}`;
+    const change: ChangeSpec = { from: insertFrom, to: pos, insert };
+    return {
+      changes: change,
+      range: EditorSelection.cursor(insertFrom + insert.length),
+    };
+  });
+
+  if (dont) return false;
+  view.dispatch(state.update(result, { scrollIntoView: true, userEvent: "input" }));
+  return true;
+};
+
+/** Installed ahead of `markdown()` so task Enter/Backspace take precedence over
+ *  `@codemirror/lang-markdown`'s `Prec.high` bindings on task items only. */
+export const taskListKeymap: Extension = Prec.high(
+  keymap.of([
+    { key: "Enter", run: continueOrExitTask },
+    { key: "Backspace", run: deleteTaskPrefixBackward },
+    { mac: "Ctrl-h", run: deleteTaskPrefixBackward },
+  ]),
+);
