@@ -254,4 +254,17 @@ describe("safe rich Markdown rendering", () => {
       '</ul></addition>',
     );
   });
+
+  test("strips continuation quote markers inside multiline quoted tasks while keeping literal >", () => {
+    const rendered = renderBlocks(
+      "> - [ ] first > literal\n>   **second**\n> - [x] top\n>   <em>html</em> and `a\n>   b`",
+    );
+
+    expect(rendered).toBe(
+      '<addition><blockquote><ul>' +
+        '<li class="cm-rich-task-item"><p class="cm-rich-task"><input type="checkbox" disabled="" class="cm-rich-task-checkbox"/><span class="cm-rich-task-text">first &gt; literal\n  <strong>second</strong></span></p></li>' +
+        '<li class="cm-rich-task-item"><p class="cm-rich-task cm-rich-task--done"><input type="checkbox" disabled="" class="cm-rich-task-checkbox" checked=""/><span class="cm-rich-task-text cm-rich-task-text--done">top\n  <em>html</em> and <code>a\n  b</code></span></p></li>' +
+      '</ul></blockquote></addition>',
+    );
+  });
 });

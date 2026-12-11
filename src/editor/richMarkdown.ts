@@ -1,5 +1,5 @@
 import type { SyntaxNode } from "@lezer/common";
-import { GFM, parser as baseMarkdownParser } from "@lezer/markdown";
+import { Autolink, GFM, Strikethrough, parser as baseMarkdownParser } from "@lezer/markdown";
 import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
 import type {
   Document as XmlDocument,
@@ -12,7 +12,8 @@ import { appendMath, findMathRanges } from "./math";
 
 const markdownParser = baseMarkdownParser.configure(GFM);
 const inlineMarkdownParser = baseMarkdownParser.configure([
-  GFM,
+  Strikethrough,
+  Autolink,
   {
     remove: [
       "IndentedCode",
@@ -504,6 +505,43 @@ function appendHeading(parent: HTMLElement, source: string, node: SyntaxNode) {
   parent.appendChild(heading);
 }
 
+/** Excise parser-identified continuation QuoteMark spans inside `container`
+ *  (e.g. `> - [ ] first\n>   second`) while leaving literal `>` text intact. */
+function stripQuoteMarks(
+  source: string,
+  container: SyntaxNode,
+  from: number,
+  to: number,
+): string {
+  const marks: { from: number; to: number }[] = [];
+  const cursor = container.cursor();
+  if (cursor.firstChild()) {
+    const visit = () => {
+      do {
+        if (cursor.to <= from || cursor.from >= to) continue;
+        if (cursor.name === "QuoteMark") {
+          const end = Math.min(to, cursor.to + (source[cursor.to] === " " ? 1 : 0));
+          marks.push({ from: Math.max(from, cursor.from), to: end });
+        } else if (cursor.firstChild()) {
+          visit();
+          cursor.parent();
+        }
+      } while (cursor.nextSibling());
+    };
+    visit();
+  }
+  if (marks.length === 0) return source.slice(from, to);
+  marks.sort((a, b) => a.from - b.from);
+  let out = "";
+  let pos = from;
+  for (const mark of marks) {
+    if (mark.from > pos) out += source.slice(pos, mark.from);
+    pos = Math.max(pos, mark.to);
+  }
+  if (pos < to) out += source.slice(pos, to);
+  return out;
+}
+
 function appendTask(parent: HTMLElement, source: string, node: SyntaxNode) {
   const marker = node.getChild("TaskMarker");
   if (!marker) {
@@ -535,17 +573,18 @@ function appendTask(parent: HTMLElement, source: string, node: SyntaxNode) {
       "class",
       checked ? "cm-rich-task-text cm-rich-task-text--done" : "cm-rich-task-text",
     );
+    const cleanText = stripQuoteMarks(source, node, textStart, node.to);
     const otherHtml = node.getChildren("HTMLTag").some((tag) => {
       if (tag.from < textStart) return false;
       const tagText = source.slice(tag.from, tag.to);
       return !UNDERLINE_OPEN.test(tagText) && !UNDERLINE_CLOSE.test(tagText);
     });
     if (otherHtml) {
-      if (!appendSafeHtmlFragment(span, source.slice(textStart, node.to), true, true)) {
-        appendInlineRange(span, source, node, textStart, node.to);
+      if (!appendSafeHtmlFragment(span, cleanText, true, true)) {
+        appendInlineOnly(span, cleanText);
       }
     } else {
-      appendInlineRange(span, source, node, textStart, node.to);
+      appendInlineOnly(span, cleanText);
     }
     paragraph.appendChild(span);
   }
