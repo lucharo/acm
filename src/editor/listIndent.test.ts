@@ -141,4 +141,20 @@ describe("list indentation", () => {
     expect(undo(target)).toBe(true);
     expect(current.doc.toString()).toBe("- parent\n- child");
   });
+
+  test("Tab and Shift-Tab nest and unnest GFM task lists and sub-tasks", () => {
+    const doc = "- [ ] parent\n- [x] child\n    - [ ] grand";
+    const indented = applyPlan(state(doc, doc.indexOf("child")), "indent");
+
+    expect(indented.plan.handled).toBe(true);
+    expect(indented.state.doc.toString()).toBe("- [ ] parent\n    - [x] child\n        - [ ] grand");
+    expect(syntaxTree(indented.state).toString()).toContain("Task(TaskMarker)");
+
+    const outdented = applyPlan(
+      state(indented.state.doc.toString(), indented.state.doc.toString().indexOf("child")),
+      "outdent",
+    );
+    expect(outdented.plan.handled).toBe(true);
+    expect(outdented.state.doc.toString()).toBe(doc);
+  });
 });

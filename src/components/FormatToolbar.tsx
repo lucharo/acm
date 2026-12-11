@@ -10,6 +10,7 @@ import {
   Link,
   List,
   ListOrdered,
+  ListTodo,
   MessageSquarePlus,
   PencilLine,
   Redo2,
@@ -94,6 +95,9 @@ export default function FormatToolbar(props: FormatToolbarProps) {
       </button>
       <button type="button" className={button} onMouseDown={keep} onClick={run((v) => toggleList(v, "number"))} title="Numbered list" aria-label="Numbered list">
         <ListOrdered size={17} strokeWidth={1.8} />
+      </button>
+      <button type="button" className={button} onMouseDown={keep} onClick={run((v) => toggleList(v, "todo"))} title="Checklist" aria-label="Checklist">
+        <ListTodo size={17} strokeWidth={1.8} />
       </button>
       {divider}
       <button

@@ -1,5 +1,5 @@
 import type { SyntaxNode } from "@lezer/common";
-import { GFM, parser as baseMarkdownParser } from "@lezer/markdown";
+import { Autolink, GFM, Strikethrough, parser as baseMarkdownParser } from "@lezer/markdown";
 import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
 import type {
   Document as XmlDocument,
@@ -11,6 +11,24 @@ import { extractMarkdownTable } from "./markdownTable";
 import { appendMath, findMathRanges } from "./math";
 
 const markdownParser = baseMarkdownParser.configure(GFM);
+const inlineMarkdownParser = baseMarkdownParser.configure([
+  Strikethrough,
+  Autolink,
+  {
+    remove: [
+      "IndentedCode",
+      "FencedCode",
+      "Blockquote",
+      "HorizontalRule",
+      "BulletList",
+      "OrderedList",
+      "ATXHeading",
+      "HTMLBlock",
+      "LinkReference",
+      "SetextHeading",
+    ],
+  },
+]);
 
 const SAFE_HTML_TAGS = new Set([
   "a",
@@ -123,12 +141,17 @@ function appendSanitizedHtmlNode(
   node: XmlNode,
   markdownText: boolean,
   preserveUnsafe: boolean,
+  inlineOnly = false,
 ): boolean {
   if (node.nodeType === 3) {
     const value = node.nodeValue ?? "";
     if (!markdownText && !value.trim()) return false;
-    if (markdownText) appendRichInline(parent, value, { html: true });
-    else appendText(parent, value);
+    if (markdownText) {
+      if (inlineOnly) appendInlineOnly(parent, value);
+      else appendRichInline(parent, value, { html: true });
+    } else {
+      appendText(parent, value);
+    }
     return value.length > 0;
   }
   if (node.nodeType !== 1) return false;
@@ -149,7 +172,7 @@ function appendSanitizedHtmlNode(
     let appended = false;
     for (let child = source.firstChild; child; child = child.nextSibling) {
       appended =
-        appendSanitizedHtmlNode(parent, child, markdownText, preserveUnsafe) || appended;
+        appendSanitizedHtmlNode(parent, child, markdownText, preserveUnsafe, inlineOnly) || appended;
     }
     return appended;
   }
@@ -165,7 +188,7 @@ function appendSanitizedHtmlNode(
       if (title) link.setAttribute("title", title);
     }
     for (let child = source.firstChild; child; child = child.nextSibling) {
-      appendSanitizedHtmlNode(link, child, markdownText, preserveUnsafe);
+      appendSanitizedHtmlNode(link, child, markdownText, preserveUnsafe, inlineOnly);
     }
     parent.appendChild(link);
     return true;
@@ -201,7 +224,7 @@ function appendSanitizedHtmlNode(
   }
   if (tag === "ol") copyNumericAttribute(source, element, "start");
   for (let child = source.firstChild; child; child = child.nextSibling) {
-    appendSanitizedHtmlNode(element, child, markdownText, preserveUnsafe);
+    appendSanitizedHtmlNode(element, child, markdownText, preserveUnsafe, inlineOnly);
   }
   parent.appendChild(element);
   return true;
@@ -211,6 +234,7 @@ function appendSafeHtmlFragment(
   parent: HTMLElement,
   source: string,
   markdownText: boolean,
+  inlineOnly = false,
 ): boolean {
   const errors: string[] = [];
   let parsed: XmlDocument;
@@ -234,7 +258,8 @@ function appendSafeHtmlFragment(
 
   let appended = false;
   for (let child = root.firstChild; child; child = child.nextSibling) {
-    appended = appendSanitizedHtmlNode(parent, child, markdownText, markdownText) || appended;
+    appended =
+      appendSanitizedHtmlNode(parent, child, markdownText, markdownText, inlineOnly) || appended;
   }
   return appended;
 }
@@ -441,6 +466,22 @@ export function appendRichInline(
   appendInlineRange(parent, source, blocks[0], 0, source.length);
 }
 
+function appendInlineOnly(parent: HTMLElement, source: string) {
+  const documentNode = inlineMarkdownParser.parse(source).topNode;
+  const blocks = directChildren(documentNode);
+  if (blocks.length === 0 || blocks.some((block) => block.name !== "Paragraph")) {
+    appendText(parent, source);
+    return;
+  }
+  let cursor = 0;
+  for (const block of blocks) {
+    if (block.from > cursor) appendText(parent, source.slice(cursor, block.from));
+    appendInlineRange(parent, source, block, block.from, block.to);
+    cursor = block.to;
+  }
+  if (cursor < source.length) appendText(parent, source.slice(cursor));
+}
+
 function appendParagraph(parent: HTMLElement, source: string, node: SyntaxNode) {
   const paragraph = parent.ownerDocument.createElement("p") as unknown as HTMLElement;
   appendRichInline(paragraph, source.slice(node.from, node.to), { html: true });
@@ -464,9 +505,99 @@ function appendHeading(parent: HTMLElement, source: string, node: SyntaxNode) {
   parent.appendChild(heading);
 }
 
+/** Excise parser-identified continuation QuoteMark spans inside `container`
+ *  (e.g. `> - [ ] first\n>   second`) while leaving literal `>` text intact. */
+function stripQuoteMarks(
+  source: string,
+  container: SyntaxNode,
+  from: number,
+  to: number,
+): string {
+  const marks: { from: number; to: number }[] = [];
+  const cursor = container.cursor();
+  if (cursor.firstChild()) {
+    const visit = () => {
+      do {
+        if (cursor.to <= from || cursor.from >= to) continue;
+        if (cursor.name === "QuoteMark") {
+          const end = Math.min(to, cursor.to + (source[cursor.to] === " " ? 1 : 0));
+          marks.push({ from: Math.max(from, cursor.from), to: end });
+        } else if (cursor.firstChild()) {
+          visit();
+          cursor.parent();
+        }
+      } while (cursor.nextSibling());
+    };
+    visit();
+  }
+  if (marks.length === 0) return source.slice(from, to);
+  marks.sort((a, b) => a.from - b.from);
+  let out = "";
+  let pos = from;
+  for (const mark of marks) {
+    if (mark.from > pos) out += source.slice(pos, mark.from);
+    pos = Math.max(pos, mark.to);
+  }
+  if (pos < to) out += source.slice(pos, to);
+  return out;
+}
+
+function appendTask(parent: HTMLElement, source: string, node: SyntaxNode) {
+  const marker = node.getChild("TaskMarker");
+  if (!marker) {
+    appendParagraph(parent, source, node);
+    return;
+  }
+  const rawMarker = source.slice(marker.from, marker.to);
+  const checked = /^\[[xX]\]$/.test(rawMarker);
+  const paragraph = parent.ownerDocument.createElement("p") as unknown as HTMLElement;
+  paragraph.setAttribute(
+    "class",
+    checked ? "cm-rich-task cm-rich-task--done" : "cm-rich-task",
+  );
+
+  const checkbox = parent.ownerDocument.createElement("input") as unknown as HTMLElement;
+  checkbox.setAttribute("type", "checkbox");
+  checkbox.setAttribute("disabled", "");
+  checkbox.setAttribute("class", "cm-rich-task-checkbox");
+  if (checked) checkbox.setAttribute("checked", "");
+  paragraph.appendChild(checkbox);
+
+  const textStart =
+    marker.to < node.to && (source[marker.to] === " " || source[marker.to] === "\t")
+      ? marker.to + 1
+      : marker.to;
+  if (textStart < node.to) {
+    const span = parent.ownerDocument.createElement("span") as unknown as HTMLElement;
+    span.setAttribute(
+      "class",
+      checked ? "cm-rich-task-text cm-rich-task-text--done" : "cm-rich-task-text",
+    );
+    const cleanText = stripQuoteMarks(source, node, textStart, node.to);
+    const otherHtml = node.getChildren("HTMLTag").some((tag) => {
+      if (tag.from < textStart) return false;
+      const tagText = source.slice(tag.from, tag.to);
+      return !UNDERLINE_OPEN.test(tagText) && !UNDERLINE_CLOSE.test(tagText);
+    });
+    if (otherHtml) {
+      if (!appendSafeHtmlFragment(span, cleanText, true, true)) {
+        appendInlineOnly(span, cleanText);
+      }
+    } else {
+      appendInlineOnly(span, cleanText);
+    }
+    paragraph.appendChild(span);
+  }
+  parent.appendChild(paragraph);
+}
+
 function appendListItem(parent: HTMLElement, source: string, node: SyntaxNode) {
   const item = parent.ownerDocument.createElement("li") as unknown as HTMLElement;
-  for (const child of directChildren(node)) {
+  const children = directChildren(node);
+  if (children.some((child) => child.name === "Task")) {
+    item.setAttribute("class", "cm-rich-task-item");
+  }
+  for (const child of children) {
     if (child.name === "ListMark") continue;
     appendBlockNode(item, source, child);
   }
@@ -552,6 +683,10 @@ function appendMarkdownTable(parent: HTMLElement, source: string, node: SyntaxNo
 function appendBlockNode(parent: HTMLElement, source: string, node: SyntaxNode) {
   if (node.name === "Paragraph") {
     appendParagraph(parent, source, node);
+    return;
+  }
+  if (node.name === "Task") {
+    appendTask(parent, source, node);
     return;
   }
   if (/^(?:ATX|Setext)Heading[1-6]$/.test(node.name)) {

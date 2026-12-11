@@ -85,4 +85,15 @@ describe("rich block preview cursor boundaries", () => {
     expect(atomicSpans(editorState(doc))).toContainEqual({ from, to });
     expect(atomicSpans(editorState(doc, false))).not.toContainEqual({ from, to });
   });
+
+  test("GFM task prefixes are atomic in rich preview and plain text in global raw mode", () => {
+    const doc = "- [ ] open\n  - [x] nested\n1. [ ] ordered";
+    const rich = atomicSpans(editorState(doc, true));
+    const raw = atomicSpans(editorState(doc, false));
+
+    expect(rich).toContainEqual({ from: 0, to: 6 }); // "- [ ] "
+    expect(rich).toContainEqual({ from: 13, to: 19 }); // "- [x] "
+    expect(rich).toContainEqual({ from: 29, to: 33 }); // "[ ] "
+    expect(raw).toEqual([]);
+  });
 });

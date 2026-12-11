@@ -122,6 +122,62 @@ export const acmTheme: Extension = EditorView.theme(
       color: "var(--muted)",
       paddingRight: "0.4em",
     },
+    // GFM task list checkbox widget (replaces `- [ ] ` or `[ ] `). High-contrast
+    // monochrome box + crisp checkmark + line-through text — colourblind-safe in
+    // both light and dark themes without relying on hue.
+    ".cm-md-task-box": {
+      display: "inline-flex",
+      alignItems: "center",
+      verticalAlign: "-0.16em",
+      marginRight: "0.45em",
+      userSelect: "none",
+    },
+    ".cm-md-task-box--ordered": {
+      marginLeft: "0.1em",
+    },
+    ".cm-md-task-checkbox": {
+      appearance: "none",
+      WebkitAppearance: "none",
+      boxSizing: "border-box",
+      position: "relative",
+      width: "1.02em",
+      height: "1.02em",
+      margin: "0",
+      border: "1.5px solid var(--muted)",
+      borderRadius: "3.5px",
+      backgroundColor: "transparent",
+      cursor: "pointer",
+      transition: "background-color 100ms ease, border-color 100ms ease",
+    },
+    ".cm-md-task-checkbox:hover": {
+      borderColor: "var(--ink)",
+      backgroundColor: "color-mix(in srgb, var(--ink) 6%, transparent)",
+    },
+    ".cm-md-task-checkbox:focus-visible": {
+      outline: "2px solid var(--accent)",
+      outlineOffset: "2px",
+    },
+    ".cm-md-task-checkbox:checked": {
+      backgroundColor: "var(--ink)",
+      borderColor: "var(--ink)",
+    },
+    ".cm-md-task-checkbox:checked::after": {
+      content: '""',
+      position: "absolute",
+      left: "0.28em",
+      top: "0.08em",
+      width: "0.28em",
+      height: "0.55em",
+      borderRight: "2px solid var(--panel)",
+      borderBottom: "2px solid var(--panel)",
+      transform: "rotate(42deg)",
+    },
+    ".cm-md-task-done": {
+      color: "var(--muted)",
+      textDecoration: "line-through",
+      textDecorationColor: "color-mix(in srgb, var(--muted) 75%, transparent)",
+      textDecorationThickness: "1px",
+    },
     ".cm-md-link": {
       color: "var(--author-0)",
       textDecoration: "underline",
@@ -465,6 +521,48 @@ export const acmTheme: Extension = EditorView.theme(
     },
     ".cm-crit-block-content li > p": {
       margin: "0.12em 0",
+    },
+    ".cm-crit-block-content ul > li.cm-rich-task-item, .cm-md-html-block ul > li.cm-rich-task-item": {
+      listStyleType: "none",
+    },
+    ".cm-rich-task": {
+      display: "flex",
+      alignItems: "baseline",
+      gap: "0.45em",
+    },
+    ".cm-rich-task-checkbox": {
+      appearance: "none",
+      WebkitAppearance: "none",
+      boxSizing: "border-box",
+      position: "relative",
+      flex: "0 0 auto",
+      width: "0.95em",
+      height: "0.95em",
+      margin: "0",
+      transform: "translateY(0.14em)",
+      border: "1.5px solid var(--muted)",
+      borderRadius: "3px",
+      backgroundColor: "transparent",
+    },
+    ".cm-rich-task-checkbox:checked": {
+      backgroundColor: "var(--ink)",
+      borderColor: "var(--ink)",
+    },
+    ".cm-rich-task-checkbox:checked::after": {
+      content: '""',
+      position: "absolute",
+      left: "0.24em",
+      top: "0.06em",
+      width: "0.26em",
+      height: "0.5em",
+      borderRight: "2px solid var(--panel)",
+      borderBottom: "2px solid var(--panel)",
+      transform: "rotate(42deg)",
+    },
+    ".cm-rich-task-text--done": {
+      color: "var(--muted)",
+      textDecoration: "line-through",
+      textDecorationColor: "color-mix(in srgb, var(--muted) 75%, transparent)",
     },
     ".cm-crit-block-content a": {
       color: "var(--accent)",

@@ -22,6 +22,7 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 
 import { acmFormattingKeymap } from "./formatting";
 import { listIndentKeymap } from "./listIndent";
+import { taskListKeymap } from "./taskList";
 import { decisionRelabel, listRenumber } from "./listRenumber";
 import { CriticMarkup } from "./criticMarkupParser";
 import { critCallbacksFacet, setCritHighlights } from "./criticMarkupView";
@@ -245,6 +246,10 @@ export function useCodeMirror(opts: UseCodeMirrorOptions): UseCodeMirrorResult {
         // happened ("can't highlight at all"). Native browser selection composites
         // ON TOP of text + its background, so it's visible everywhere (styled via the
         // ::selection rule in theme.ts). We don't need multi-range/rectangular select.
+        // Task-list Enter/Backspace (Prec.high) sits ahead of markdown()'s own
+        // Prec.high markdownKeymap so empty task lines exit cleanly and Backspace
+        // right after a checkbox unwraps the prefix without inserting spaces.
+        taskListKeymap,
         markdown({ base: markdownLanguage, extensions: [CriticMarkup] }),
         previewCompartment.current.of(
           documentPreviewExtension(optsRef.current.richPreview ?? true),

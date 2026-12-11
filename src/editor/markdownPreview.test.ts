@@ -407,3 +407,133 @@ describe("link preview styling and syntax hiding", () => {
     ]);
   });
 });
+
+describe("GFM task list preview", () => {
+  function viewOf(doc: string, focus?: number, visible?: { from: number; to: number }[]) {
+    const state = EditorState.create({
+      doc,
+      selection: focus === undefined ? undefined : { anchor: focus },
+      extensions: [
+        markdown({ base: markdownLanguage, extensions: [CriticMarkup] }),
+        standaloneInsertionTokensField,
+      ],
+    });
+    return {
+      state,
+      visibleRanges: visible ?? [{ from: 0, to: doc.length }],
+      hasFocus: focus !== undefined,
+    } as unknown as EditorView;
+  }
+
+  function replacements(doc: string, focus?: number) {
+    const out: { from: number; to: number; text: string; widgetName: string | null }[] = [];
+    buildHide(viewOf(doc, focus)).between(0, doc.length, (from, to, deco) => {
+      out.push({
+        from,
+        to,
+        text: doc.slice(from, to),
+        widgetName: deco.spec.widget ? deco.spec.widget.constructor.name : null,
+      });
+    });
+    return out;
+  }
+
+  function styled(doc: string, className: string, focus?: number): string[] {
+    const out: string[] = [];
+    buildStyle(viewOf(doc, focus)).between(0, doc.length, (from, to, deco) => {
+      if (deco.spec.class === className) out.push(doc.slice(from, to));
+    });
+    return out;
+  }
+
+  test("unordered tasks replace the list mark and checkbox marker with one checkbox widget and no bullet", () => {
+    const doc = "- [ ] open\n- [x] done\n- [X] upper\n* [ ] star\n+ [ ] plus";
+    const repls = replacements(doc);
+
+    expect(repls.map((r) => r.text)).toEqual([
+      "- [ ] ",
+      "- [x] ",
+      "- [X] ",
+      "* [ ] ",
+      "+ [ ] ",
+    ]);
+    expect(repls.every((r) => r.widgetName === "TaskCheckboxWidget")).toBe(true);
+    expect(repls.some((r) => r.widgetName === "BulletWidget")).toBe(false);
+  });
+
+  test("ordered tasks keep their number marker and replace only the task marker", () => {
+    const doc = "1. [ ] first\n2. [x] second";
+    const repls = replacements(doc);
+
+    expect(repls.map((r) => r.text)).toEqual(["[ ] ", "[x] "]);
+    expect(repls.every((r) => r.widgetName === "TaskCheckboxWidget")).toBe(true);
+  });
+
+  test("task checkboxes stay rendered even when the cursor is focused on the task line", () => {
+    const doc = "- [ ] active task\n- [x] inactive task";
+    const repls = replacements(doc, doc.indexOf("active"));
+
+    expect(repls.map((r) => r.text)).toEqual(["- [ ] ", "- [x] "]);
+    expect(repls.every((r) => r.widgetName === "TaskCheckboxWidget")).toBe(true);
+  });
+
+  test("checked styling applies only to checked task text and never strikes nested unchecked children", () => {
+    const doc = [
+      "- [x] finished parent",
+      "  - [ ] open child",
+      "  - [X] finished child",
+      "- [ ] open parent",
+      "  - [x] finished nested",
+    ].join("\n");
+
+    expect(styled(doc, "cm-md-task-done")).toEqual([
+      "finished parent",
+      "finished child",
+      "finished nested",
+    ]);
+  });
+
+  test("tasks preserve inline Markdown and CriticMarkup inside their text", () => {
+    const doc = "- [x] Check **bold** `code` [docs](https://example.com) <u>key</u> {==note==}{>>@Maya: ok<<}";
+
+    expect(styled(doc, "cm-md-task-done")).toEqual([
+      "Check **bold** `code` [docs](https://example.com) <u>key</u> {==note==}{>>@Maya: ok<<}",
+    ]);
+    expect(styled(doc, "cm-md-strong")).toEqual(["**bold**"]);
+    expect(styled(doc, "cm-md-code")).toEqual(["`code`"]);
+    expect(styled(doc, "cm-md-underline")).toEqual(["key"]);
+  });
+
+  test("regular bullets beside or nested with tasks keep their bullet widget", () => {
+    const doc = "- plain bullet\n  - [ ] nested task\n- [x] parent task\n  - nested bullet";
+    const repls = replacements(doc);
+
+    expect(repls.map((r) => [r.text, r.widgetName])).toEqual([
+      ["-", "BulletWidget"],
+      ["- [ ] ", "TaskCheckboxWidget"],
+      ["- [x] ", "TaskCheckboxWidget"],
+      ["-", "BulletWidget"],
+    ]);
+  });
+
+  test("tasks inside fenced code blocks, standalone insertions, tables, and comment bodies are untouched", () => {
+    const doc = [
+      "```md",
+      "- [ ] inside code",
+      "```",
+      "",
+      "{++",
+      "- [x] inside standalone insertion",
+      "++}",
+      "",
+      "| Col |",
+      "| --- |",
+      "| - [ ] in table |",
+      "",
+      "Prose{>>@Maya: - [ ] in comment<<}.",
+    ].join("\n");
+
+    expect(replacements(doc).filter((r) => r.widgetName === "TaskCheckboxWidget")).toEqual([]);
+    expect(styled(doc, "cm-md-task-done")).toEqual([]);
+  });
+});

@@ -207,4 +207,64 @@ describe("safe rich Markdown rendering", () => {
       "<addition><p>ok</p>trailing text</addition>",
     );
   });
+
+  test("renders GFM task lists as disabled checkboxes with rich inline content and no unsupported fallback", () => {
+    const rendered = renderBlocks([
+      "- [ ] Open **task** with `code` and [link](https://example.com)",
+      "- [x] Done parent",
+      "  - [ ] Open child",
+      "  - [X] Done child with <u>underline</u>",
+      "",
+      "1. [x] Ordered checked",
+      "2. [ ] Ordered open",
+    ].join("\n"));
+
+    expect(rendered).not.toContain("cm-rich-unsupported");
+    expect(rendered).toBe(
+      '<addition>' +
+        '<ul>' +
+          '<li class="cm-rich-task-item">' +
+            '<p class="cm-rich-task"><input type="checkbox" disabled="" class="cm-rich-task-checkbox"/><span class="cm-rich-task-text">Open <strong>task</strong> with <code>code</code> and <a href="https://example.com" target="_blank" rel="noopener noreferrer">link</a></span></p>' +
+          '</li>' +
+          '<li class="cm-rich-task-item">' +
+            '<p class="cm-rich-task cm-rich-task--done"><input type="checkbox" disabled="" class="cm-rich-task-checkbox" checked=""/><span class="cm-rich-task-text cm-rich-task-text--done">Done parent</span></p>' +
+            '<ul>' +
+              '<li class="cm-rich-task-item"><p class="cm-rich-task"><input type="checkbox" disabled="" class="cm-rich-task-checkbox"/><span class="cm-rich-task-text">Open child</span></p></li>' +
+              '<li class="cm-rich-task-item"><p class="cm-rich-task cm-rich-task--done"><input type="checkbox" disabled="" class="cm-rich-task-checkbox" checked=""/><span class="cm-rich-task-text cm-rich-task-text--done">Done child with <u>underline</u></span></p></li>' +
+            '</ul>' +
+          '</li>' +
+        '</ul>' +
+        '<ol>' +
+          '<li class="cm-rich-task-item"><p class="cm-rich-task cm-rich-task--done"><input type="checkbox" disabled="" class="cm-rich-task-checkbox" checked=""/><span class="cm-rich-task-text cm-rich-task-text--done">Ordered checked</span></p></li>' +
+          '<li class="cm-rich-task-item"><p class="cm-rich-task"><input type="checkbox" disabled="" class="cm-rich-task-checkbox"/><span class="cm-rich-task-text">Ordered open</span></p></li>' +
+        '</ol>' +
+      '</addition>',
+    );
+  });
+
+  test("renders inline formatting inside task items whose text begins with block-like syntax", () => {
+    const rendered = renderBlocks(
+      "- [ ] # Fix **bug** and `code`\n- [x] # Fix **bug** and <em>HTML</em>",
+    );
+
+    expect(rendered).toBe(
+      '<addition><ul>' +
+        '<li class="cm-rich-task-item"><p class="cm-rich-task"><input type="checkbox" disabled="" class="cm-rich-task-checkbox"/><span class="cm-rich-task-text"># Fix <strong>bug</strong> and <code>code</code></span></p></li>' +
+        '<li class="cm-rich-task-item"><p class="cm-rich-task cm-rich-task--done"><input type="checkbox" disabled="" class="cm-rich-task-checkbox" checked=""/><span class="cm-rich-task-text cm-rich-task-text--done"># Fix <strong>bug</strong> and <em>HTML</em></span></p></li>' +
+      '</ul></addition>',
+    );
+  });
+
+  test("strips continuation quote markers inside multiline quoted tasks while keeping literal >", () => {
+    const rendered = renderBlocks(
+      "> - [ ] first > literal\n>   **second**\n> - [x] top\n>   <em>html</em> and `a\n>   b`",
+    );
+
+    expect(rendered).toBe(
+      '<addition><blockquote><ul>' +
+        '<li class="cm-rich-task-item"><p class="cm-rich-task"><input type="checkbox" disabled="" class="cm-rich-task-checkbox"/><span class="cm-rich-task-text">first &gt; literal\n  <strong>second</strong></span></p></li>' +
+        '<li class="cm-rich-task-item"><p class="cm-rich-task cm-rich-task--done"><input type="checkbox" disabled="" class="cm-rich-task-checkbox" checked=""/><span class="cm-rich-task-text cm-rich-task-text--done">top\n  <em>html</em> and <code>a\n  b</code></span></p></li>' +
+      '</ul></blockquote></addition>',
+    );
+  });
 });

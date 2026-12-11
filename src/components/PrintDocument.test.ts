@@ -279,4 +279,23 @@ describe("print document DOM", () => {
     expect(rendered).toContain("Fix 1 markup issue before exporting this document.");
     expect(rendered).not.toContain("{++ never closes");
   });
+
+  test("print output renders GFM task lists with checkboxes and footnotes instead of unsupported blocks", () => {
+    const root = rootElement();
+    const model = preparePrintDocument(
+      "- [x] Ship **release**[^one]\n- [ ] Verify install\n\n[^one]: Tagged on main.",
+      "simple",
+      true,
+    );
+
+    renderPrintDocument(root, { ok: true, model });
+    const rendered = new XMLSerializer().serializeToString(root as never);
+
+    expect(rendered).not.toContain("cm-rich-unsupported");
+    expect(rendered).toContain('class="cm-rich-task-item"');
+    expect(rendered).toContain('type="checkbox"');
+    expect(rendered).toContain('checked=""');
+    expect(rendered).toContain('Ship <strong>release</strong><sup class="acm-print-footnote-ref">1</sup>');
+    expect(rendered).toContain("Verify install");
+  });
 });
