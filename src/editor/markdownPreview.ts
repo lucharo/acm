@@ -47,6 +47,7 @@ import { standaloneInsertionTokens } from "./standaloneInsertion";
 import { assetStatus, imageFailureText } from "./imageFailure";
 import {
   collectLinkDefinitions,
+  decodeMarkdownDestination,
   linkMarkDecoration,
   modKeyHoverPlugin,
   proseLinkHandler,
@@ -1066,10 +1067,15 @@ export function buildHide(view: EditorView): DecorationSet {
         if (name === "Image") {
           const urlNode = node.node.getChild("URL");
           if (!urlNode) return false;
-          const url = view.state.doc.sliceString(urlNode.from, urlNode.to);
-          const alt = /^!\[([^\]]*)\]/.exec(
-            view.state.doc.sliceString(node.from, node.to),
-          )?.[1] ?? "";
+          const rawUrl = view.state.doc.sliceString(urlNode.from, urlNode.to).trim();
+          const unwrapped =
+            rawUrl.startsWith("<") && rawUrl.endsWith(">") ? rawUrl.slice(1, -1) : rawUrl;
+          const url = decodeMarkdownDestination(unwrapped);
+          const marks = node.node.getChildren("LinkMark");
+          const alt =
+            marks.length >= 2
+              ? view.state.doc.sliceString(marks[0].to, marks[1].from)
+              : /^!\[([^\]]*)\]/.exec(view.state.doc.sliceString(node.from, node.to))?.[1] ?? "";
           ranges.push(
             Decoration.replace({ widget: new ImageWidget(url, alt) }).range(node.from, node.to),
           );

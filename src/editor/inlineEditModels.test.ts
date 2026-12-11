@@ -4,6 +4,7 @@ import { EditorState } from "@codemirror/state";
 import type { ChangeSpec } from "@codemirror/state";
 
 import { CriticMarkup } from "./criticMarkupParser";
+import { resolveLinkAtPos } from "./markdownLinks";
 import { standaloneInsertionTokensField } from "./standaloneInsertion";
 import {
   editableImageAtPos,
@@ -187,6 +188,53 @@ describe("editableLinkAtPos and link edit plans", () => {
       expect(applyChanges(state, edited.changes)).toBe("Jump to [experimental setup](#setup) now.");
     }
   });
+
+  test("preserves nested image syntax in link labels on URL change or edited caption", () => {
+    const doc = "Click [![alt](img.png)](https://example.com/old) here.";
+    const state = stateOf(doc);
+    const link = editableLinkAtPos(state, doc.indexOf("alt"));
+    expect(link?.kind).toBe("inline");
+    expect(link?.text).toBe("![alt](img.png)");
+
+    const urlOnly = planLinkEdit(link!, "![alt](img.png)", "https://example.com/new");
+    expect("error" in urlOnly).toBe(false);
+    if (!("error" in urlOnly)) {
+      expect(applyChanges(state, urlOnly.changes)).toBe(
+        "Click [![alt](img.png)](https://example.com/new) here.",
+      );
+    }
+
+    const withCaption = planLinkEdit(link!, "![alt](img.png) caption", "https://example.com/new");
+    expect("error" in withCaption).toBe(false);
+    if (!("error" in withCaption)) {
+      expect(applyChanges(state, withCaption.changes)).toBe(
+        "Click [![alt](img.png) caption](https://example.com/new) here.",
+      );
+    }
+  });
+
+  test("escapes HTML-entity-shaped substrings and backslashes in destinations so round-trip URLs stay exact", () => {
+    const cases = [
+      "https://example.com/?q=&copy;",
+      "https://example.com/?a=1&amp;b=2",
+      "https://example.com/?x=&#38;&y=&#x26;",
+      "https://example.com/a\\b",
+      "https://example.com/a\\&copy;",
+      "https://example.com/path)paren",
+      "https://example.com/my file.pdf",
+    ];
+    for (const url of cases) {
+      const created = planLinkCreate(0, 0, "Link", url);
+      expect("error" in created).toBe(false);
+      if ("error" in created) continue;
+      const doc = applyChanges(stateOf(""), created.changes);
+      const nextState = stateOf(doc);
+      const resolved = resolveLinkAtPos(nextState, 2);
+      const editable = editableLinkAtPos(nextState, 2);
+      expect(resolved?.displayUrl).toBe(url);
+      expect(editable?.url).toBe(url);
+    }
+  });
 });
 
 describe("editableMathAtPos and math edit plans", () => {
@@ -264,5 +312,14 @@ describe("editableImageAtPos and image edit plans", () => {
 
     expect("error" in planImageEdit(img!, "alt", "")).toBe(true);
     expect("error" in planImageEdit(img!, "alt", "javascript:alert(1)")).toBe(true);
+
+    const spaced = planImageEdit(img!, "My plot", "assets/my plot.png");
+    expect("error" in spaced).toBe(false);
+    if (!("error" in spaced)) {
+      const nextDoc = applyChanges(state, spaced.changes);
+      expect(nextDoc).toBe('Figure ![My plot](<assets/my plot.png> "Fig 1") below.');
+      const roundTrip = editableImageAtPos(stateOf(nextDoc), nextDoc.indexOf("My plot"));
+      expect(roundTrip?.url).toBe("assets/my plot.png");
+    }
   });
 });

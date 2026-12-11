@@ -16,7 +16,7 @@
 
 import { syntaxTree } from "@codemirror/language";
 import { EditorSelection, Prec, RangeSetBuilder } from "@codemirror/state";
-import type { EditorState, Extension, RangeSet } from "@codemirror/state";
+import type { ChangeSpec, EditorState, Extension, RangeSet } from "@codemirror/state";
 import { Decoration, EditorView, keymap } from "@codemirror/view";
 import type { Command } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
@@ -361,8 +361,21 @@ export const deleteBlockPrefixBackward: Command = (view) => {
       dont = true;
       return { range };
     }
+    const changes: ChangeSpec[] = [{ from: match.from, to: match.to, insert: "" }];
+    // When unwrapping an ATX heading, also remove its parsed closing ` #` marker
+    // so hidden heading syntax does not reappear as literal trailing text.
+    const headingNode = syntaxTree(state).resolveInner(match.from, 1).parent;
+    if (headingNode && /^ATXHeading[1-6]$/.test(headingNode.name)) {
+      for (const mark of headingNode.getChildren("HeaderMark")) {
+        if (mark.from === match.from) continue;
+        const closing = atxHeaderMarkHideRange(state.doc, headingNode, mark);
+        if (closing && !closing.isPrefix) {
+          changes.push({ from: closing.from, to: closing.to, insert: "" });
+        }
+      }
+    }
     return {
-      changes: { from: match.from, to: match.to, insert: "" },
+      changes,
       range: EditorSelection.cursor(match.from),
     };
   });

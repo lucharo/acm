@@ -25,9 +25,20 @@ import { underlineSpansInRanges } from "./markdownHiddenRanges";
 
 export type InlineFormatKind = "bold" | "italic" | "underline";
 
+export interface PendingFormatBridge {
+  closeFrom: number;
+  closeTo: number;
+  formats: ReadonlySet<InlineFormatKind>;
+}
+
 export interface PendingFormatState {
   pos: number;
   formats: ReadonlySet<InlineFormatKind>;
+  /** When the user typed trailing whitespace at an emphasis closing boundary
+   *  (`**word** |`), remembers that closing delimiter so typing the next word
+   *  seamlessly extends the span (`**word next**`) rather than breaking emphasis
+   *  with `**word **` or starting a fragmented `**word** **next**`. */
+  bridge?: PendingFormatBridge;
 }
 
 export const setPendingFormats = StateEffect.define<PendingFormatState | null>();
@@ -153,20 +164,85 @@ function enclosingPlainWord(state: EditorState, pos: number): { from: number; to
   return { from: line.from + start, to: line.from + end };
 }
 
+function sameFormatSet(
+  a: ReadonlySet<InlineFormatKind>,
+  b: ReadonlySet<InlineFormatKind>,
+): boolean {
+  if (a.size !== b.size) return false;
+  for (const item of a) {
+    if (!b.has(item)) return false;
+  }
+  return true;
+}
+
+/** Find a contiguous chain of closing `StrongEmphasis` / `Emphasis` markers
+ *  starting right at `pos` (e.g. `**word|**` or `***word|***`). */
+function closingEmphasisChainAt(
+  state: EditorState,
+  pos: number,
+): PendingFormatBridge | null {
+  const found: Array<{ kind: "bold" | "italic"; closeFrom: number; closeTo: number }> = [];
+  const seen = new Set<string>();
+  const tree = syntaxTree(state);
+
+  const collectFrom = (start: SyntaxNode | null) => {
+    for (let cur = start; cur; cur = cur.parent) {
+      if (cur.name !== "StrongEmphasis" && cur.name !== "Emphasis") continue;
+      const marks = cur.getChildren("EmphasisMark");
+      if (marks.length < 2) continue;
+      const open = marks[0]!;
+      const close = marks[marks.length - 1]!;
+      if (open.to <= pos && pos <= close.from) {
+        const key = `${close.from}:${close.to}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          found.push({
+            kind: cur.name === "StrongEmphasis" ? "bold" : "italic",
+            closeFrom: close.from,
+            closeTo: close.to,
+          });
+        }
+      }
+    }
+  };
+  collectFrom(tree.resolveInner(pos, -1));
+  collectFrom(tree.resolveInner(pos, 1));
+
+  if (found.length === 0) return null;
+  found.sort((a, b) => a.closeFrom - b.closeFrom || a.closeTo - b.closeTo);
+
+  let cursor = pos;
+  const formats = new Set<InlineFormatKind>();
+  for (const item of found) {
+    if (item.closeFrom === cursor && item.closeTo > item.closeFrom) {
+      formats.add(item.kind);
+      cursor = item.closeTo;
+    }
+  }
+  if (formats.size === 0) return null;
+  return { closeFrom: pos, closeTo: cursor, formats };
+}
+
+const HORIZONTAL_WS_ONLY = /^[ \t]+$/;
+const EMPHASIS_MARK_ONLY = /^[*_]+$/;
+
+function splitHorizontalWhitespace(text: string): { lead: string; core: string; trail: string } {
+  const leadMatch = /^[ \t]*/.exec(text);
+  const lead = leadMatch ? leadMatch[0] : "";
+  const rest = text.slice(lead.length);
+  const trailMatch = /[ \t]*$/.exec(rest);
+  const trail = trailMatch ? trailMatch[0] : "";
+  const core = rest.slice(0, rest.length - trail.length);
+  return { lead, core, trail };
+}
+
 const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
   if (!tr.docChanged || !tr.isUserEvent("input.type") || tr.isUserEvent("input.format")) {
     return tr;
   }
   const start = tr.startState;
-  const pending = start.field(pendingFormatField, false);
-  if (!pending || pending.formats.size === 0) return tr;
-  if (
-    start.selection.ranges.length !== 1 ||
-    !start.selection.main.empty ||
-    start.selection.main.head !== pending.pos
-  ) {
-    return tr;
-  }
+  if (start.selection.ranges.length !== 1 || !start.selection.main.empty) return tr;
+  const pos = start.selection.main.head;
 
   const edits: Array<{ from: number; to: number; insert: string }> = [];
   tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
@@ -174,20 +250,145 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
   });
   if (edits.length !== 1) return tr;
   const edit = edits[0]!;
-  if (edit.from !== pending.pos || edit.to !== pending.pos || !edit.insert) return tr;
+  if (edit.from !== pos || edit.to !== pos || !edit.insert) return tr;
   if (edit.insert.includes("\n")) return tr;
 
-  // Leading horizontal whitespace cannot sit inside Markdown emphasis (`** **`
-  // does not parse): let the space pass through and carry pending formats forward.
-  if (edit.insert.trim() === "") {
+  const pending = start.field(pendingFormatField, false);
+  const activePending =
+    pending && pending.formats.size > 0 && pending.pos === pos ? pending : null;
+
+  // Case 1: Active pending formatting at caret (either from empty-selection
+  // ⌘B/⌘I/⌘U or carried across a space after an emphasis span).
+  if (activePending) {
+    // Leading horizontal whitespace cannot sit inside Markdown emphasis (`** **`
+    // does not parse): let the space pass through and carry pending formats forward.
+    if (edit.insert.trim() === "") {
+      return {
+        changes: tr.changes,
+        selection: EditorSelection.cursor(pos + edit.insert.length),
+        effects: [
+          ...tr.effects,
+          setPendingFormats.of({
+            pos: pos + edit.insert.length,
+            formats: activePending.formats,
+            bridge: activePending.bridge,
+          }),
+        ],
+        userEvent: "input.type",
+        scrollIntoView: tr.scrollIntoView,
+      };
+    }
+
+    const { lead, core, trail } = splitHorizontalWhitespace(edit.insert);
+    const bridge = activePending.bridge;
+    const canExtendBridge =
+      bridge !== undefined &&
+      sameFormatSet(activePending.formats, bridge.formats) &&
+      bridge.closeFrom < bridge.closeTo &&
+      bridge.closeTo <= pos &&
+      EMPHASIS_MARK_ONLY.test(start.doc.sliceString(bridge.closeFrom, bridge.closeTo)) &&
+      (bridge.closeTo === pos ||
+        HORIZONTAL_WS_ONLY.test(start.doc.sliceString(bridge.closeTo, pos)));
+
+    if (canExtendBridge && bridge) {
+      const closeText = start.doc.sliceString(bridge.closeFrom, bridge.closeTo);
+      const betweenWs = start.doc.sliceString(bridge.closeTo, pos);
+      const replacement = betweenWs + lead + core + closeText + trail;
+      const newCloseFrom = bridge.closeFrom + betweenWs.length + lead.length + core.length;
+      const newCloseTo = newCloseFrom + closeText.length;
+      if (trail.length > 0) {
+        const endPos = newCloseTo + trail.length;
+        return {
+          changes: { from: bridge.closeFrom, to: pos, insert: replacement },
+          selection: EditorSelection.cursor(endPos),
+          effects: [
+            ...tr.effects,
+            setPendingFormats.of({
+              pos: endPos,
+              formats: activePending.formats,
+              bridge: {
+                closeFrom: newCloseFrom,
+                closeTo: newCloseTo,
+                formats: activePending.formats,
+              },
+            }),
+          ],
+          userEvent: "input.type",
+          scrollIntoView: tr.scrollIntoView,
+        };
+      }
+      return {
+        changes: { from: bridge.closeFrom, to: pos, insert: replacement },
+        selection: EditorSelection.cursor(newCloseFrom),
+        effects: [...tr.effects, setPendingFormats.of(null)],
+        userEvent: "input.type",
+        scrollIntoView: tr.scrollIntoView,
+      };
+    }
+
+    let open = "";
+    let close = "";
+    for (const kind of PENDING_ORDER) {
+      if (!activePending.formats.has(kind)) continue;
+      const pair = delimitersForKind(kind);
+      open += pair.open;
+      close = pair.close + close;
+    }
+
+    const emphOnly = [...activePending.formats].every((k) => k === "bold" || k === "italic");
+    const wrapped = lead + open + core + close + trail;
+    const newCloseFrom = pos + lead.length + open.length + core.length;
+    const newCloseTo = newCloseFrom + close.length;
+    if (trail.length > 0 && (activePending.formats.has("bold") || activePending.formats.has("italic"))) {
+      const endPos = pos + wrapped.length;
+      return {
+        changes: { from: pos, to: pos, insert: wrapped },
+        selection: EditorSelection.cursor(endPos),
+        effects: [
+          ...tr.effects,
+          setPendingFormats.of({
+            pos: endPos,
+            formats: activePending.formats,
+            bridge: emphOnly
+              ? { closeFrom: newCloseFrom, closeTo: newCloseTo, formats: activePending.formats }
+              : undefined,
+          }),
+        ],
+        userEvent: "input.type",
+        scrollIntoView: tr.scrollIntoView,
+      };
+    }
+
+    const caret = pos + lead.length + open.length + core.length + (trail.length > 0 ? trail.length : 0);
+    const nonEmphWrapped = lead + open + core + trail + close;
     return {
-      changes: tr.changes,
-      selection: EditorSelection.cursor(pending.pos + edit.insert.length),
+      changes: { from: pos, to: pos, insert: trail.length > 0 ? nonEmphWrapped : wrapped },
+      selection: EditorSelection.cursor(caret),
+      effects: [...tr.effects, setPendingFormats.of(null)],
+      userEvent: "input.type",
+      scrollIntoView: tr.scrollIntoView,
+    };
+  }
+
+  // Case 2: Typing trailing horizontal whitespace at the closing boundary of
+  // `**word|**` / `*word|*`. CommonMark forbids whitespace before closing
+  // emphasis marks, so place the whitespace OUTSIDE the closing mark and arm a
+  // bridged pending format so continued typing seamlessly produces `**word foo**`
+  // while toggling ⌘B/⌘I cleanly exits formatting.
+  const chain = closingEmphasisChainAt(start, pos);
+  if (!chain) return tr;
+
+  if (edit.insert.trim() === "") {
+    const endPos = chain.closeTo + edit.insert.length;
+    return {
+      changes: { from: chain.closeTo, to: chain.closeTo, insert: edit.insert },
+      selection: EditorSelection.cursor(endPos),
       effects: [
         ...tr.effects,
         setPendingFormats.of({
-          pos: pending.pos + edit.insert.length,
-          formats: pending.formats,
+          pos: endPos,
+          formats: chain.formats,
+          bridge: chain,
         }),
       ],
       userEvent: "input.type",
@@ -195,24 +396,30 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
     };
   }
 
-  let open = "";
-  let close = "";
-  for (const kind of PENDING_ORDER) {
-    if (!pending.formats.has(kind)) continue;
-    const pair = delimitersForKind(kind);
-    open += pair.open;
-    close = pair.close + close;
+  const { lead, core, trail } = splitHorizontalWhitespace(edit.insert);
+  if (trail.length > 0 && core.length > 0) {
+    const closeText = start.doc.sliceString(chain.closeFrom, chain.closeTo);
+    const replacement = lead + core + closeText + trail;
+    const newCloseFrom = pos + lead.length + core.length;
+    const newCloseTo = newCloseFrom + closeText.length;
+    const endPos = newCloseTo + trail.length;
+    return {
+      changes: { from: pos, to: chain.closeTo, insert: replacement },
+      selection: EditorSelection.cursor(endPos),
+      effects: [
+        ...tr.effects,
+        setPendingFormats.of({
+          pos: endPos,
+          formats: chain.formats,
+          bridge: { closeFrom: newCloseFrom, closeTo: newCloseTo, formats: chain.formats },
+        }),
+      ],
+      userEvent: "input.type",
+      scrollIntoView: tr.scrollIntoView,
+    };
   }
 
-  const wrapped = open + edit.insert + close;
-  const caret = pending.pos + open.length + edit.insert.length;
-  return {
-    changes: { from: pending.pos, to: pending.pos, insert: wrapped },
-    selection: EditorSelection.cursor(caret),
-    effects: [...tr.effects, setPendingFormats.of(null)],
-    userEvent: "input.type",
-    scrollIntoView: tr.scrollIntoView,
-  };
+  return tr;
 });
 
 /** Installed in rich preview so empty-selection `⌘B`/`⌘I`/`⌘U` arms pending
@@ -461,7 +668,11 @@ function toggleCommand(marker: ToggleMarker): Command {
       if (next.has(kind)) next.delete(kind);
       else next.add(kind);
       view.dispatch({
-        effects: setPendingFormats.of(next.size > 0 ? { pos, formats: next } : null),
+        effects: setPendingFormats.of(
+          next.size > 0
+            ? { pos, formats: next, bridge: pending && pending.pos === pos ? pending.bridge : undefined }
+            : null,
+        ),
       });
       return true;
     }

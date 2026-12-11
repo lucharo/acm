@@ -171,6 +171,22 @@ describe("Backspace unwrapping hidden block prefixes", () => {
     expect(q.state.selection.main.head).toBe(0);
   });
 
+  test("unwrapping an ATX heading also removes its hidden closing hashes while keeping literal #", () => {
+    const closed = editor("# Title #", 2);
+    press(closed, "Backspace");
+    expect(closed.state.doc.toString()).toBe("Title");
+    expect(closed.state.selection.main.head).toBe(0);
+
+    const quotedClosed = editor("> ## Sub ##", 5);
+    press(quotedClosed, "Backspace");
+    expect(quotedClosed.state.doc.toString()).toBe("> Sub");
+    expect(quotedClosed.state.selection.main.head).toBe(2);
+
+    const literal = editor("# C#", 2);
+    press(literal, "Backspace");
+    expect(literal.state.doc.toString()).toBe("C#");
+  });
+
   test("nested block prefixes unwrap one layer per Backspace", () => {
     const doc = "> - Nested item";
     const view = editor(doc, 4);
@@ -398,6 +414,41 @@ describe("rich-preview formatting shortcuts (Mod-b, Mod-i, Mod-u)", () => {
 
     press(view, "Mod-u");
     expect(view.state.doc.toString()).toBe("Hello world");
+  });
+
+  test("typing whitespace at an emphasis closing boundary keeps valid CommonMark and bridges multi-word bold or clean exit", () => {
+    // Branch A: multi-word typing after Mod-b ("Hello " -> ⌘B -> "world" -> " " -> "wide")
+    const multi = editor("Hello ", 6, true);
+    press(multi, "Mod-b");
+    for (const ch of "world") typeText(multi, ch);
+    expect(multi.state.doc.toString()).toBe("Hello **world**");
+
+    typeText(multi, " ");
+    // Must NEVER produce broken `Hello **world **` — space stays outside `**` while bold stays active.
+    expect(multi.state.doc.toString()).toBe("Hello **world** ");
+    expect(activeInlineFormats(multi.state).bold).toBe(true);
+
+    for (const ch of "wide") typeText(multi, ch);
+    expect(multi.state.doc.toString()).toBe("Hello **world wide**");
+    expect(activeInlineFormats(multi.state).bold).toBe(true);
+
+    // Branch B: toggling Mod-b after trailing space exits bold cleanly
+    typeText(multi, " ");
+    expect(multi.state.doc.toString()).toBe("Hello **world wide** ");
+    expect(activeInlineFormats(multi.state).bold).toBe(true);
+    press(multi, "Mod-b");
+    expect(activeInlineFormats(multi.state).bold).toBe(false);
+    typeText(multi, "plain");
+    expect(multi.state.doc.toString()).toBe("Hello **world wide** plain");
+
+    // Branch C: multi-character insertion with trailing space while pending bold is armed
+    const batch = editor("Hello ", 6, true);
+    press(batch, "Mod-b");
+    typeText(batch, "world ");
+    expect(batch.state.doc.toString()).toBe("Hello **world** ");
+    expect(activeInlineFormats(batch.state).bold).toBe(true);
+    typeText(batch, "next");
+    expect(batch.state.doc.toString()).toBe("Hello **world next**");
   });
 
   test("raw mode (without standaloneInsertionTokensField) never throws from toolbar/popover queries", () => {

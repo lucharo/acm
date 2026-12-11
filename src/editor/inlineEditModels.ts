@@ -179,8 +179,63 @@ function hasUnbalancedParens(text: string): boolean {
   return depth !== 0;
 }
 
+/** Match a complete inline image (`![alt](dest)`) starting at `start` so
+ *  `escapeLinkLabel` can preserve nested image links like `[![alt](img.png)](url)`. */
+function matchInlineImageSpan(text: string, start: number): number {
+  if (text[start] !== "!" || text[start + 1] !== "[") return -1;
+  let i = start + 2;
+  let slashes = 0;
+  let depth = 0;
+  let closeBracket = -1;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch === "\n") return -1;
+    if (ch === "\\") {
+      slashes += 1;
+      i += 1;
+      continue;
+    }
+    if (slashes % 2 === 0) {
+      if (ch === "[") depth += 1;
+      else if (ch === "]") {
+        if (depth === 0) {
+          closeBracket = i;
+          break;
+        }
+        depth -= 1;
+      }
+    }
+    slashes = 0;
+    i += 1;
+  }
+  if (closeBracket < 0 || text[closeBracket + 1] !== "(") return -1;
+  let j = closeBracket + 2;
+  slashes = 0;
+  let parenDepth = 0;
+  while (j < text.length) {
+    const ch = text[j]!;
+    if (ch === "\n") return -1;
+    if (ch === "\\") {
+      slashes += 1;
+      j += 1;
+      continue;
+    }
+    if (slashes % 2 === 0) {
+      if (ch === "(") parenDepth += 1;
+      else if (ch === ")") {
+        if (parenDepth === 0) return j + 1;
+        parenDepth -= 1;
+      }
+    }
+    slashes = 0;
+    j += 1;
+  }
+  return -1;
+}
+
 /** Escape unescaped `[` and `]` in a Markdown link/image label so brackets never
- *  break link syntax while preserving existing escapes and inline formatting. */
+ *  break link syntax while preserving existing escapes, inline formatting, and
+ *  nested inline images (`![alt](src)`). */
 export function escapeLinkLabel(text: string): string {
   let out = "";
   let slashes = 0;
@@ -190,6 +245,15 @@ export function escapeLinkLabel(text: string): string {
       slashes += 1;
       out += ch;
       continue;
+    }
+    if (ch === "!" && slashes % 2 === 0) {
+      const imgEnd = matchInlineImageSpan(text, i);
+      if (imgEnd > i) {
+        out += text.slice(i, imgEnd);
+        i = imgEnd - 1;
+        slashes = 0;
+        continue;
+      }
     }
     if ((ch === "[" || ch === "]") && slashes % 2 === 0) {
       out += `\\${ch}`;
@@ -201,14 +265,39 @@ export function escapeLinkLabel(text: string): string {
   return out;
 }
 
-/** Format a destination for `[text](dest)` or `[ref]: dest`, wrapping in `<…>`
- *  when whitespace or unbalanced parentheses would break CommonMark parsing. */
+const ASCII_PUNCT = /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/;
+const HTML_ENTITY_IN_DEST = /&(?:#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]+);/g;
+
+function escapeMarkdownDestination(url: string): string {
+  // Escape any backslash preceding ASCII punctuation or the end of the
+  // destination so CommonMark decoding restores literal backslashes and a
+  // trailing `\` never escapes the closing `)` or `>`.
+  let out = "";
+  for (let i = 0; i < url.length; i += 1) {
+    const ch = url[i]!;
+    if (ch === "\\") {
+      const next = url[i + 1];
+      if (next === undefined || ASCII_PUNCT.test(next)) {
+        out += "\\\\";
+        continue;
+      }
+    }
+    out += ch;
+  }
+  // Escape `&` starting any HTML character reference (`&copy;`, `&#38;`, ...)
+  // as `\&` so CommonMark decodes it back to literal `&` rather than the entity.
+  return out.replace(HTML_ENTITY_IN_DEST, (match) => `\\${match}`);
+}
+
+/** Format a destination for `[text](dest)` or `[ref]: dest`, preserving literal
+ *  backslashes and HTML-entity-shaped substrings, and wrapping in `<…>` when
+ *  whitespace or unbalanced parentheses would break CommonMark parsing. */
 export function formatMarkdownDestination(url: string): string {
   if (/[\s<>]/.test(url) || hasUnbalancedParens(url)) {
     const safe = url.replace(/[<>]/g, (ch) => (ch === "<" ? "%3C" : "%3E"));
-    return `<${safe}>`;
+    return `<${escapeMarkdownDestination(safe)}>`;
   }
-  return url;
+  return escapeMarkdownDestination(url);
 }
 
 export function validateLinkUrl(
@@ -377,7 +466,8 @@ export function planLinkEdit(target: EditableLink, nextText: string, nextUrl: st
   if (target.kind === "inline") {
     const dest = formatMarkdownDestination(validated.url);
     const titlePart = target.title ? ` ${target.title}` : "";
-    const insert = `[${escapeLinkLabel(cleanText)}](${dest}${titlePart})`;
+    const label = nextText === target.text ? target.text : escapeLinkLabel(cleanText);
+    const insert = `[${label}](${dest}${titlePart})`;
     return {
       changes: [{ from: target.from, to: target.to, insert }],
       anchor: target.from + insert.length,
@@ -414,7 +504,7 @@ export function planLinkEdit(target: EditableLink, nextText: string, nextUrl: st
   let deltaBeforeAnchor = 0;
   let usageEnd = target.to;
 
-  if (cleanText !== target.text) {
+  if (nextText !== target.text && cleanText !== target.text) {
     const usageInsert = `[${escapeLinkLabel(cleanText)}][${target.label}]`;
     changes.push({ from: target.from, to: target.to, insert: usageInsert });
     usageEnd = target.from + usageInsert.length;
