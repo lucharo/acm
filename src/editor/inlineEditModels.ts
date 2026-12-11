@@ -3,8 +3,10 @@
 // completely decoupled from DOM/React UI so every edge case is unit-tested
 // directly against Lezer's syntax tree and CodeMirror transactions.
 
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import type { ChangeSpec, EditorState, Text } from "@codemirror/state";
+import { EditorState } from "@codemirror/state";
+import type { ChangeSpec, Text } from "@codemirror/state";
 import type { SyntaxNode, Tree } from "@lezer/common";
 
 import {
@@ -164,12 +166,11 @@ function collectLinkDefinitionRanges(state: EditorState): Map<string, LinkDefini
 }
 
 function hasUnbalancedParens(text: string): boolean {
+  // Evaluate parentheses directly on the decoded URL: escapeMarkdownDestination
+  // escapes literal backslashes (`\` before `(` becomes `\\(`), so a backslash
+  // in decoded text does NOT escape the following parenthesis in Markdown.
   let depth = 0;
   for (let i = 0; i < text.length; i += 1) {
-    if (text[i] === "\\") {
-      i += 1;
-      continue;
-    }
     if (text[i] === "(") depth += 1;
     else if (text[i] === ")") {
       depth -= 1;
@@ -553,9 +554,40 @@ export function planLinkCreate(
   };
 }
 
-/** Plan replacing a link with its plain visible text (null for bare URLs). */
+/** True when plain `text` would immediately re-parse as a GFM bare URL or
+ *  autolink, meaning replacing a link with `text` cannot unlink it visibly. */
+function parsesAsGfmLink(text: string): boolean {
+  const probe = EditorState.create({
+    doc: text,
+    extensions: [markdown({ base: markdownLanguage })],
+  });
+  const emptyDefs = new Map<string, string>();
+  let found = false;
+  syntaxTree(probe).iterate({
+    enter(node) {
+      if (found) return false;
+      if (node.name === "InlineCode" || node.name === "FencedCode" || node.name === "CodeBlock") {
+        return false;
+      }
+      if (node.name === "URL" && resolveUrlNode(probe, node.node, emptyDefs)) {
+        found = true;
+        return false;
+      }
+      if (node.name === "Autolink" && resolveAutolinkNode(probe, node.node, emptyDefs)) {
+        found = true;
+        return false;
+      }
+      return;
+    },
+  });
+  return found;
+}
+
+/** Plan replacing a link with its plain visible text, or null when the visible
+ *  label would immediately re-parse as a GFM bare URL / autolink. */
 export function planLinkUnlink(target: EditableLink): { changes: ChangeSpec[]; anchor: number } | null {
   if (target.kind === "bare") return null;
+  if (parsesAsGfmLink(target.text)) return null;
   return {
     changes: [{ from: target.from, to: target.to, insert: target.text }],
     anchor: target.from + target.text.length,

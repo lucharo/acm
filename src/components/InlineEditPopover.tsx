@@ -308,7 +308,7 @@ function LinkPopoverBody({
 
   const validated = validateLinkUrl(url);
   const openableHref = validated.ok ? validated.href : null;
-  const canUnlink = popover.mode === "edit" && popover.target.kind !== "bare";
+  const canUnlink = popover.mode === "edit" && planLinkUnlink(popover.target) !== null;
 
   const apply = (event?: FormEvent) => {
     event?.preventDefault();

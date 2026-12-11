@@ -83,8 +83,13 @@ describe("editableLinkAtPos and link edit plans", () => {
       );
     }
 
-    const unlinked = planLinkUnlink(link!);
-    expect(applyChanges(state, unlinked!.changes)).toBe("Visit https://example.com/a now.");
+    // Unlinking `<https://example.com/a>` would leave a GFM bare URL that immediately
+    // re-links; planLinkUnlink suppresses unlink rather than producing a no-op.
+    expect(planLinkUnlink(link!)).toBeNull();
+
+    const urlLabelState = stateOf("See [https://example.com/a](https://example.com/b) here.");
+    const urlLabel = editableLinkAtPos(urlLabelState, 8)!;
+    expect(planLinkUnlink(urlLabel)).toBeNull();
   });
 
   test("resolves defined reference links and updates definition URL + label in one transaction", () => {
@@ -220,6 +225,8 @@ describe("editableLinkAtPos and link edit plans", () => {
       "https://example.com/?x=&#38;&y=&#x26;",
       "https://example.com/a\\b",
       "https://example.com/a\\&copy;",
+      "https://example.com/a\\(",
+      "https://example.com/a\\)",
       "https://example.com/path)paren",
       "https://example.com/my file.pdf",
     ];

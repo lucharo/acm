@@ -361,4 +361,39 @@ describe("InlineEditPopover DOM interactions", () => {
       url: "https://example.com",
     });
   });
+
+  test("Cmd/Ctrl-clicking an image or math widget inside a link opens the enclosing link", () => {
+    const doc = "See [![alt](pic.png)](https://example.com/img) and [$x^2$](https://example.com/math).";
+    const { view, host } = createEditor(doc);
+    mounted.push({
+      root: { unmount() {} } as unknown as Root,
+      host,
+      view,
+    });
+
+    const opened: string[] = [];
+    const originalOpen = window.open;
+    window.open = ((url?: string | URL) => {
+      if (url) opened.push(String(url));
+      return null;
+    }) as typeof window.open;
+
+    try {
+      const mathEvents: unknown[] = [];
+      view.dom.addEventListener(EDIT_MATH_EVENT, (e) => mathEvents.push(e));
+
+      const mediaEl = view.dom.querySelector<HTMLElement>(".cm-md-image-media")!;
+      expect(mediaEl).not.toBeNull();
+      mediaEl.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true }));
+      expect(opened).toEqual(["https://example.com/img"]);
+
+      const mathEl = view.dom.querySelector<HTMLElement>(".cm-math-widget")!;
+      expect(mathEl).not.toBeNull();
+      mathEl.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }));
+      expect(opened).toEqual(["https://example.com/img", "https://example.com/math"]);
+      expect(mathEvents).toHaveLength(0);
+    } finally {
+      window.open = originalOpen;
+    }
+  });
 });

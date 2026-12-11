@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { defaultKeymap } from "@codemirror/commands";
+import { syntaxTree } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { EditorSelection, EditorState, Transaction } from "@codemirror/state";
 import type { TransactionSpec } from "@codemirror/state";
@@ -344,6 +345,50 @@ describe("partial selections and clipboard around hidden inline Markdown", () =>
 
     const wholeBold = editor(doc, { anchor: before(doc, "**word**"), head: after(doc, "**word**") });
     expect(copied(wholeBold)).toBe("**word**");
+  });
+
+  test("deleting words at emphasis boundaries moves surviving whitespace outside delimiters so formatting stays parsed", () => {
+    const nodeNames = (state: EditorState) => {
+      const names: string[] = [];
+      syntaxTree(state).iterate({ enter(n) { names.push(n.name); } });
+      return names;
+    };
+
+    const tail = editor("**one two**", { anchor: "**one ".length, head: "**one two".length }, true);
+    press(tail, "Backspace");
+    expect(tail.state.doc.toString()).toBe("**one** ");
+    expect(nodeNames(tail.state)).toContain("StrongEmphasis");
+
+    const wordDel = editor("**one two**", "**one two**".length, true);
+    press(wordDel, "Alt-Backspace");
+    expect(wordDel.state.doc.toString()).toBe("**one** ");
+    expect(nodeNames(wordDel.state)).toContain("StrongEmphasis");
+
+    const headBold = editor("**one two**", { anchor: "**".length, head: "**one".length }, true);
+    press(headBold, "Backspace");
+    expect(headBold.state.doc.toString()).toBe(" **two**");
+    expect(nodeNames(headBold.state)).toContain("StrongEmphasis");
+
+    const headItalic = editor("*one two*", { anchor: "*".length, head: "*one".length }, true);
+    press(headItalic, "Backspace");
+    expect(headItalic.state.doc.toString()).toBe(" *two*");
+    expect(nodeNames(headItalic.state)).toContain("Emphasis");
+    expect(nodeNames(headItalic.state)).not.toContain("BulletList");
+
+    const nested = editor("***one two***", { anchor: "***one ".length, head: "***one two".length }, true);
+    press(nested, "Backspace");
+    expect(nested.state.doc.toString()).toBe("***one*** ");
+    expect(nodeNames(nested.state)).toContain("StrongEmphasis");
+    expect(nodeNames(nested.state)).toContain("Emphasis");
+
+    const onlySpace = editor("**one two**", { anchor: "**".length, head: "**one".length }, true);
+    press(onlySpace, "Backspace");
+    const twoStart = onlySpace.state.doc.toString().indexOf("two");
+    onlySpace.state = onlySpace.state.update({
+      selection: EditorSelection.range(twoStart, twoStart + 3),
+    }).state;
+    press(onlySpace, "Backspace");
+    expect(onlySpace.state.doc.toString()).toBe(" ");
   });
 });
 

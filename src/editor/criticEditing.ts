@@ -20,7 +20,7 @@
 // Edits without a user event (accept/reject, remote writes) pass through.
 
 import { syntaxTree } from "@codemirror/language";
-import { EditorSelection, EditorState, Prec, Transaction } from "@codemirror/state";
+import { ChangeSet, EditorSelection, EditorState, Prec, Transaction } from "@codemirror/state";
 import type { ChangeSpec, Extension, TransactionSpec } from "@codemirror/state";
 import {
   deleteCharBackward,
@@ -249,7 +249,11 @@ function subtract(range: Span, holes: Span[]): Span[] {
  * construct may lose part of its markup: `removed` is the visible text taken,
  * `cleanup` the delimiters of constructs left empty.
  */
-function planEdit(state: EditorState, deletions: Span[], inserts: number[]): { removed: Span[]; cleanup: Span[] } {
+function planEdit(
+  state: EditorState,
+  deletions: Span[],
+  inserts: number[],
+): { removed: Span[]; cleanup: Span[]; survivingFlanking: Construct[] } {
   const constructs = new Map<string, Construct>();
   const tree = syntaxTree(state);
   for (const del of deletions) {
@@ -300,15 +304,21 @@ function planEdit(state: EditorState, deletions: Span[], inserts: number[]): { r
   };
   const gone = [...removed];
   const cleanup: Span[] = [];
-  for (const c of [...cut].sort((a, b) => a.node.to - a.node.from - (b.node.to - b.node.from))) {
+  const cleaned = new Set<Construct>();
+  const cutInnerFirst = [...cut].sort((a, b) => a.node.to - a.node.from - (b.node.to - b.node.from));
+  for (const c of cutInnerFirst) {
     if (!c.inner.length) continue;
     if (inserts.some((pos) => c.inner.some((part) => part.from <= pos && pos <= part.to))) continue;
     if (c.inner.every((part) => subtract(part, [...gone, ...commentsIn(part)]).length === 0)) {
       gone.push(...c.delims);
       cleanup.push(...c.delims);
+      cleaned.add(c);
     }
   }
-  return { removed, cleanup };
+  const survivingFlanking = cutInnerFirst.filter(
+    (c) => c.flankingTrim && !cleaned.has(c) && c.delims.length === 2,
+  );
+  return { removed, cleanup, survivingFlanking };
 }
 
 /**
@@ -330,28 +340,93 @@ export function guardCriticEdit(tr: Transaction): TransactionSpec | null {
   const deletions = edits.map((e) => e.del).filter((d) => d.to > d.from);
   if (!deletions.length) return null;
   const inserted = edits.filter((e) => e.insert).map((e) => ({ from: e.del.from, insert: e.insert }));
-  const { removed, cleanup } = planEdit(start, deletions, inserted.map((e) => e.from));
+  const { removed, cleanup, survivingFlanking } = planEdit(
+    start,
+    deletions,
+    inserted.map((e) => e.from),
+  );
 
   const changedShape = removed.length !== deletions.length ||
     removed.some((r, i) => r.from !== deletions[i]!.from || r.to !== deletions[i]!.to);
-  if (!changedShape && !cleanup.length) return null;
 
   const changes: ChangeSpec[] = [...[...removed, ...cleanup].map((r) => ({ from: r.from, to: r.to })), ...inserted];
-  const changeSet = start.changes(changes);
+  const baseChanges = start.changes(changes);
+
+  const rawCaret = Math.min(start.selection.main.from, ...edits.map((e) => e.del.from));
+  const typedLen = edits.find((e) => e.insert && e.del.from === rawCaret)?.insert.length ?? 0;
+  let curCaret = typedLen ? baseChanges.mapPos(rawCaret, -1) + typedLen : baseChanges.mapPos(rawCaret, 1);
+
+  let totalChanges = baseChanges;
+  let curDoc = baseChanges.apply(start.doc);
+  let trimmedBoundary = false;
+
+  // CommonMark / GFM emphasis and strikethrough cannot open or close across
+  // whitespace (`**one **`, `* two*`, `~~a ~~`). Move any boundary whitespace
+  // left behind by a deletion outside the delimiters (or unwrap if only
+  // whitespace remains), innermost first so nested spans stay valid.
+  for (const c of survivingFlanking) {
+    const openFrom = totalChanges.mapPos(c.delims[0]!.from, 1);
+    const openTo = totalChanges.mapPos(c.delims[0]!.to, -1);
+    const closeFrom = totalChanges.mapPos(c.delims[1]!.from, 1);
+    const closeTo = totalChanges.mapPos(c.delims[1]!.to, -1);
+    if (openTo >= closeFrom || openFrom >= openTo || closeFrom >= closeTo) continue;
+
+    const inner = curDoc.sliceString(openTo, closeFrom);
+    if (inner.trim() === "") {
+      const step = ChangeSet.of(
+        [
+          { from: openFrom, to: openTo },
+          { from: closeFrom, to: closeTo },
+        ],
+        curDoc.length,
+      );
+      curCaret = step.mapPos(curCaret, 1);
+      curDoc = step.apply(curDoc);
+      totalChanges = totalChanges.compose(step);
+      trimmedBoundary = true;
+      continue;
+    }
+
+    const leadMatch = /^[ \t]+/.exec(inner);
+    const trailMatch = /[ \t]+$/.exec(inner);
+    if (!leadMatch && !trailMatch) continue;
+
+    const stepSpecs: ChangeSpec[] = [];
+    let nextCaret: number | null = null;
+    if (leadMatch) {
+      const lead = leadMatch[0];
+      stepSpecs.push({ from: openFrom, to: openFrom, insert: lead });
+      stepSpecs.push({ from: openTo, to: openTo + lead.length });
+    }
+    if (trailMatch) {
+      const trail = trailMatch[0];
+      const trailFrom = closeFrom - trail.length;
+      stepSpecs.push({ from: trailFrom, to: closeFrom });
+      stepSpecs.push({ from: closeTo, to: closeTo, insert: trail });
+      if (curCaret >= trailFrom && curCaret <= closeFrom) {
+        nextCaret = closeTo;
+      }
+    }
+    const step = ChangeSet.of(stepSpecs, curDoc.length);
+    curCaret = nextCaret !== null ? nextCaret : step.mapPos(curCaret, 1);
+    curDoc = step.apply(curDoc);
+    totalChanges = totalChanges.compose(step);
+    trimmedBoundary = true;
+  }
+
+  if (!changedShape && !cleanup.length && !trimmedBoundary) return null;
+
   let selection: EditorSelection;
   const drop = tr.isUserEvent("move.drop") ? inserted[0] : undefined;
   if (drop) {
     // The dropped text ends up selected, as CodeMirror leaves it.
-    const at = changeSet.mapPos(drop.from, -1);
+    const at = totalChanges.mapPos(drop.from, -1);
     selection = EditorSelection.single(at, at + drop.insert.length);
   } else {
-    // The caret ends where the edit began, after anything typed there.
-    const caret = Math.min(start.selection.main.from, ...edits.map((e) => e.del.from));
-    const typed = edits.find((e) => e.insert && e.del.from === caret)?.insert.length ?? 0;
-    selection = EditorSelection.single(typed ? changeSet.mapPos(caret, -1) + typed : changeSet.mapPos(caret, 1));
+    selection = EditorSelection.single(curCaret);
   }
   return {
-    changes: changeSet,
+    changes: totalChanges,
     selection,
     effects: tr.effects,
     userEvent: tr.annotation(Transaction.userEvent),

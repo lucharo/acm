@@ -45,6 +45,9 @@ export interface HiddenConstruct {
   delims: HiddenSpan[];
   comments: HiddenSpan[];
   inner: HiddenSpan[];
+  /** True for emphasis / strikethrough constructs where CommonMark/GFM forbids
+   *  leading or trailing whitespace inside delimiters (`**one **`, `* two*`, `~~a ~~`). */
+  flankingTrim?: boolean;
 }
 
 const SKIPPED_BLOCKS = new Set([
@@ -283,6 +286,7 @@ export function hiddenMarkdownConstructs(
             delims: [open, close],
             comments: [],
             inner: [{ from: open.to, to: close.from }],
+            flankingTrim: name !== "InlineCode",
           });
         }
         return; // descend into nested formatting

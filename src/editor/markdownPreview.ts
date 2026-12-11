@@ -50,8 +50,10 @@ import {
   decodeMarkdownDestination,
   linkMarkDecoration,
   modKeyHoverPlugin,
+  openExternalLink,
   proseLinkHandler,
   resolveAutolinkNode,
+  resolveLinkAtPos,
   resolveLinkNode,
   resolveUrlNode,
 } from "./markdownLinks";
@@ -232,6 +234,25 @@ class TaskCheckboxWidget extends WidgetType {
   }
 }
 
+/** Route Cmd/Ctrl-click on widgets inside links (`[![alt](img)](url)`, `[$x$](url)`)
+ *  through the shared prose link resolver since widgets set `ignoreEvent() = true`. */
+function handleModifiedWidgetLinkClick(
+  event: MouseEvent,
+  view: EditorView,
+  widgetEl: HTMLElement,
+): boolean {
+  if (event.button !== 0 || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) {
+    return false;
+  }
+  const pos = view.posAtDOM(widgetEl);
+  const resolved = resolveLinkAtPos(view.state, pos);
+  if (!resolved?.href) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.type === "click") openExternalLink(resolved.href);
+  return true;
+}
+
 /** Renders an inline `![alt](url)` as the actual image ALWAYS in rich preview;
  *  hovering or clicking reveals a subtle `✎` edit chip (matching rendered tables)
  *  that opens a floating popover for alt text and path/URL with zero reflow.
@@ -314,7 +335,12 @@ class ImageWidget extends WidgetType {
       openPopover();
     });
 
+    media.addEventListener("mousedown", (event) => {
+      handleModifiedWidgetLinkClick(event, view, wrap);
+    });
     media.addEventListener("click", (event) => {
+      if (handleModifiedWidgetLinkClick(event, view, wrap)) return;
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       event.preventDefault();
       event.stopPropagation();
       for (const prev of view.dom.querySelectorAll(".cm-md-image--selected")) {
@@ -374,11 +400,13 @@ class MathWidget extends WidgetType {
     };
 
     wrap.addEventListener("mousedown", (event) => {
+      if (handleModifiedWidgetLinkClick(event, view, wrap)) return;
       if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
         event.preventDefault();
       }
     });
     wrap.addEventListener("click", (event) => {
+      if (handleModifiedWidgetLinkClick(event, view, wrap)) return;
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       event.preventDefault();
       event.stopPropagation();
