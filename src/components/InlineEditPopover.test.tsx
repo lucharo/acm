@@ -396,4 +396,41 @@ describe("InlineEditPopover DOM interactions", () => {
       window.open = originalOpen;
     }
   });
+
+  test("keeps popover input fields >=16px on touch devices regardless of viewport width", () => {
+    const linkDoc = "Read [docs](https://example.com) now.";
+    const { view: linkView } = createEditor(linkDoc);
+    const linkTarget = editableLinkAtPos(linkView.state, linkDoc.indexOf("docs") + 1)!;
+    const linkHost = mountPopover(
+      linkView,
+      { kind: "link", mode: "edit", target: linkTarget, anchor: ANCHOR, autoFocus: false },
+      () => {},
+    );
+    for (const input of linkHost.querySelectorAll("input")) {
+      expect(input.className).toContain("text-base");
+      expect(input.className).not.toMatch(/\bsm:text-/);
+    }
+
+    const mathDoc = "Inline $x^2$ and\n\n$$\ny = x^2\n$$";
+    const { view: mathView } = createEditor(mathDoc);
+    const inlineTarget = editableMathAtPos(mathView.state, mathDoc.indexOf("x^2"))!;
+    const inlineHost = mountPopover(
+      mathView,
+      { kind: "math", target: inlineTarget, anchor: ANCHOR },
+      () => {},
+    );
+    const inlineInput = inlineHost.querySelector("input")!;
+    expect(inlineInput.className).toContain("text-base");
+    expect(inlineInput.className).not.toMatch(/\bsm:text-/);
+
+    const displayTarget = editableMathAtPos(mathView.state, mathDoc.indexOf("y = x^2"))!;
+    const displayHost = mountPopover(
+      mathView,
+      { kind: "math", target: displayTarget, anchor: ANCHOR },
+      () => {},
+    );
+    const textarea = displayHost.querySelector("textarea")!;
+    expect(textarea.className).toContain("text-base");
+    expect(textarea.className).not.toMatch(/\bsm:text-/);
+  });
 });

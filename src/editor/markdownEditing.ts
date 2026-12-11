@@ -16,6 +16,7 @@
 
 import { syntaxTree } from "@codemirror/language";
 import {
+  Annotation,
   ChangeSet,
   EditorSelection,
   EditorState,
@@ -30,6 +31,7 @@ import type { SyntaxNode } from "@lezer/common";
 
 import {
   collectLinkDefinitions,
+  extractLabelText,
   normalizeLinkLabel,
   resolveAutolinkNode,
   resolveLinkNode,
@@ -451,6 +453,16 @@ export const markdownBlockPrefixKeymap: Extension = Prec.highest(
 
 const REFERENCE_LINK_EDIT_EVENTS = ["input", "delete", "move"] as const;
 
+/** Marks a transaction replayed by `overHidden` in `criticEditing.ts` whose
+ *  changes already ran through the editor's transaction filters once. */
+export const overHiddenFiltered = Annotation.define<boolean>();
+
+const referenceLinkExpanded = Annotation.define<boolean>();
+
+function stripQuoteContinuationPrefixes(text: string): string {
+  return text.replace(/\n[ \t]*>[ \t]?/g, "\n");
+}
+
 /** Preserve shortcut (`[guide]`) and collapsed (`[guide][]`) reference link
  *  bindings during inline always-visual edits: when a user edits the visible
  *  label text so it would no longer match its `[guide]: url` definition, expand
@@ -458,6 +470,7 @@ const REFERENCE_LINK_EDIT_EVENTS = ["input", "delete", "move"] as const;
  *  resolved, brackets stay hidden, and any open link popover stays synced. */
 export function preserveReferenceLinkOnEdit(tr: Transaction): TransactionSpec | null {
   if (!tr.docChanged) return null;
+  if (tr.annotation(overHiddenFiltered) || tr.annotation(referenceLinkExpanded)) return null;
   if (!REFERENCE_LINK_EDIT_EVENTS.some((event) => tr.isUserEvent(event))) return null;
   if (tr.isUserEvent("input.popover")) return null;
 
@@ -521,16 +534,32 @@ export function preserveReferenceLinkOnEdit(tr: Transaction): TransactionSpec | 
           return;
         }
 
+        // Idempotency guard: if this transaction already inserted an explicit
+        // `[ref]` label immediately after `]`, do not expand a second time.
+        if (!labelNode) {
+          const afterCloseBefore = tr.changes.mapPos(closeMark.to, -1);
+          const afterCloseAfter = tr.changes.mapPos(closeMark.to, 1);
+          if (
+            afterCloseAfter > afterCloseBefore &&
+            tr.newDoc.sliceString(afterCloseBefore, afterCloseBefore + 1) === "["
+          ) {
+            return;
+          }
+        }
+
         linkDefs ??= collectLinkDefinitions(start);
         if (!resolveLinkNode(start, ref.node, linkDefs)) return;
 
-        const origLabel = start.doc.sliceString(openMark.to, closeMark.from);
+        const origRaw = start.doc.sliceString(openMark.to, closeMark.from);
+        const origLabel = extractLabelText(start.doc, tree, openMark.to, closeMark.from);
         const newInnerFrom = tr.changes.mapPos(openMark.to, -1);
         const newInnerTo = tr.changes.mapPos(closeMark.from, 1);
         if (newInnerTo <= newInnerFrom) return;
         const newInner = tr.newDoc.sliceString(newInnerFrom, newInnerTo);
         if (newInner.trim() === "") return;
-        if (normalizeLinkLabel(newInner) === normalizeLinkLabel(origLabel)) return;
+        const normalizedNew =
+          origLabel !== origRaw ? stripQuoteContinuationPrefixes(newInner) : newInner;
+        if (normalizeLinkLabel(normalizedNew) === normalizeLinkLabel(origLabel)) return;
 
         const refLabel = origLabel.replace(/\s+/g, " ").trim();
         if (!refLabel) return;
@@ -555,6 +584,7 @@ export function preserveReferenceLinkOnEdit(tr: Transaction): TransactionSpec | 
     changes: finalChanges,
     selection: tr.newSelection.map(expansionChanges, -1),
     effects: tr.effects,
+    annotations: referenceLinkExpanded.of(true),
     userEvent: tr.annotation(Transaction.userEvent),
     scrollIntoView: tr.scrollIntoView,
   };

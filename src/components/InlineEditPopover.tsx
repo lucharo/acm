@@ -248,10 +248,10 @@ export default function InlineEditPopover({
 }
 
 const inputClass =
-  "w-full rounded-md border border-[var(--line-strong)] bg-[var(--bg)] px-2.5 py-1.5 text-base text-[var(--ink)] outline-none placeholder:text-[var(--faint)] focus:border-[var(--accent)] sm:text-[13px]";
+  "w-full rounded-md border border-[var(--line-strong)] bg-[var(--bg)] px-2.5 py-1.5 text-base text-[var(--ink)] outline-none placeholder:text-[var(--faint)] focus:border-[var(--accent)] pointer-fine:text-[13px]";
 
 const monoInputClass =
-  "w-full rounded-md border border-[var(--line-strong)] bg-[var(--bg)] px-2.5 py-1.5 font-mono text-base text-[var(--ink)] outline-none placeholder:text-[var(--faint)] focus:border-[var(--accent)] sm:text-[12px]";
+  "w-full rounded-md border border-[var(--line-strong)] bg-[var(--bg)] px-2.5 py-1.5 font-mono text-base text-[var(--ink)] outline-none placeholder:text-[var(--faint)] focus:border-[var(--accent)] pointer-fine:text-[12px]";
 
 const secondaryBtnClass =
   "inline-flex items-center gap-1 rounded-md border border-[var(--line-strong)] bg-[var(--panel)] px-2.5 py-1 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--line)] disabled:opacity-45 disabled:hover:bg-[var(--panel)]";

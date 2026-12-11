@@ -409,6 +409,16 @@ function splitHorizontalWhitespace(text: string): { lead: string; core: string; 
   return { lead, core, trail };
 }
 
+function splitBoundaryWhitespace(text: string): { lead: string; core: string; trail: string } {
+  const leadMatch = /^\s*/.exec(text);
+  const lead = leadMatch ? leadMatch[0] : "";
+  const rest = text.slice(lead.length);
+  const trailMatch = /\s*$/.exec(rest);
+  const trail = trailMatch ? trailMatch[0] : "";
+  const core = rest.slice(0, rest.length - trail.length);
+  return { lead, core, trail };
+}
+
 /** Find the start offset of any contiguous chain of opening hidden inline
  *  formatting markers ending right at `pos` (`**`, `*`, `~~`, `` ` ``, `<u>`,
  *  resolved link `[`, autolink `<`), so pressing Enter at `Hello **|word**`
@@ -653,7 +663,10 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
   const edit = firstEdit;
   if (edit.from !== pos || edit.to !== pos || !edit.insert) return tr;
 
-  if (!tr.isUserEvent("input.type") || edit.insert.includes("\n")) return tr;
+  const isType = tr.isUserEvent("input.type");
+  const isPaste = tr.isUserEvent("input.paste");
+  if (!isType && !isPaste) return tr;
+  const eventName = isPaste ? "input.paste" : "input.type";
 
   const pending = start.field(pendingFormatField, false);
   const activePending =
@@ -661,7 +674,7 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
 
   // Case 1: Active pending formatting at caret (either from empty-selection
   // ⌘B/⌘I/⌘U or carried across a space after an emphasis span).
-  if (activePending) {
+  if (activePending && isType && !edit.insert.includes("\n")) {
     // Leading horizontal whitespace cannot sit inside Markdown emphasis (`** **`
     // does not parse): let the space pass through (outside any enclosing opening
     // or closing emphasis mark) and carry pending formats forward.
@@ -849,13 +862,16 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
     };
   }
 
-  // Case 2: Typing horizontal whitespace at the closing boundary of
+  // Case 2: Typing or pasting whitespace at the closing boundary of
   // `**word|**` / `*word|*` / `~~word|~~`. CommonMark/GFM forbid whitespace
-  // before closing marks, so place it OUTSIDE the closing mark and (for
-  // bold/italic) arm a bridged pending format so continued typing seamlessly
-  // produces `**word foo**` while toggling ⌘B/⌘I cleanly exits formatting.
+  // before closing marks, so place it OUTSIDE the closing mark and (when
+  // typing bold/italic) arm a bridged pending format so continued typing
+  // seamlessly produces `**word foo**` while toggling ⌘B/⌘I cleanly exits.
+  if (isType && edit.insert.includes("\n")) return tr;
+
   const chain = closingEmphasisChainAt(start, pos);
   if (chain) {
+    const canBridge = isType && chain.bridgeable && !edit.insert.includes("\n");
     if (edit.insert.trim() === "") {
       const endPos = chain.closeTo + edit.insert.length;
       return {
@@ -864,7 +880,7 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
         effects: [
           ...tr.effects,
           setPendingFormats.of(
-            chain.bridgeable
+            canBridge
               ? {
                   pos: endPos,
                   formats: chain.formats,
@@ -873,13 +889,15 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
               : null,
           ),
         ],
-        userEvent: "input.type",
+        userEvent: eventName,
         scrollIntoView: tr.scrollIntoView,
       };
     }
 
-    const { lead, core, trail } = splitHorizontalWhitespace(edit.insert);
-    if (trail.length > 0 && core.length > 0) {
+    const { lead, core, trail } = isPaste
+      ? splitBoundaryWhitespace(edit.insert)
+      : splitHorizontalWhitespace(edit.insert);
+    if (trail.length > 0 && core.length > 0 && !core.includes("\n\n")) {
       const closeText = start.doc.sliceString(chain.closeFrom, chain.closeTo);
       const replacement = lead + core + closeText + trail;
       const newCloseFrom = pos + lead.length + core.length;
@@ -891,7 +909,7 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
         effects: [
           ...tr.effects,
           setPendingFormats.of(
-            chain.bridgeable
+            canBridge
               ? {
                   pos: endPos,
                   formats: chain.formats,
@@ -900,7 +918,7 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
               : null,
           ),
         ],
-        userEvent: "input.type",
+        userEvent: eventName,
         scrollIntoView: tr.scrollIntoView,
       };
     }
@@ -908,7 +926,7 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
     return tr;
   }
 
-  // Case 3: Typing horizontal whitespace at the opening boundary of
+  // Case 3: Typing or pasting whitespace at the opening boundary of
   // `**|word**` / `*|word*` / `~~|word~~`. CommonMark/GFM forbid whitespace
   // right after opening marks (`** word**` breaks emphasis), so place leading
   // whitespace BEFORE the hidden opening markers.
@@ -921,13 +939,15 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
       changes: { from: openChain.openFrom, to: openChain.openFrom, insert: edit.insert },
       selection: EditorSelection.cursor(nextPos),
       effects: [...tr.effects, setPendingFormats.of(null)],
-      userEvent: "input.type",
+      userEvent: eventName,
       scrollIntoView: tr.scrollIntoView,
     };
   }
 
-  const { lead, core, trail } = splitHorizontalWhitespace(edit.insert);
-  if (lead.length > 0 && core.length > 0) {
+  const { lead, core, trail } = isPaste
+    ? splitBoundaryWhitespace(edit.insert)
+    : splitHorizontalWhitespace(edit.insert);
+  if (lead.length > 0 && core.length > 0 && !core.includes("\n\n")) {
     const innerInsert = core + trail;
     return {
       changes: [
@@ -936,7 +956,7 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
       ],
       selection: EditorSelection.cursor(pos + lead.length + innerInsert.length),
       effects: [...tr.effects, setPendingFormats.of(null)],
-      userEvent: "input.type",
+      userEvent: eventName,
       scrollIntoView: tr.scrollIntoView,
     };
   }

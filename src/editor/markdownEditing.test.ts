@@ -636,6 +636,35 @@ describe("rich-preview formatting shortcuts (Mod-b, Mod-i, Mod-u)", () => {
     }).state;
     expect(composedOpen.state.doc.toString()).toBe(" **preword**");
     expect(nodeNames(composedOpen.state)).toContain("StrongEmphasis");
+
+    // Pasting whitespace (input.paste) at closing or opening boundaries must
+    // also keep bold, italic, and strikethrough intact.
+    const pasteCloseBold = editor("**word**", "**word".length, true);
+    pasteCloseBold.state = pasteCloseBold.state.update({
+      changes: { from: "**word".length, to: "**word".length, insert: " " },
+      selection: { anchor: "**word".length + 1 },
+      userEvent: "input.paste",
+    }).state;
+    expect(pasteCloseBold.state.doc.toString()).toBe("**word** ");
+    expect(nodeNames(pasteCloseBold.state)).toContain("StrongEmphasis");
+
+    const pasteCloseStrike = editor("~~word~~", "~~word".length, true);
+    pasteCloseStrike.state = pasteCloseStrike.state.update({
+      changes: { from: "~~word".length, to: "~~word".length, insert: " foo " },
+      selection: { anchor: "~~word".length + 5 },
+      userEvent: "input.paste",
+    }).state;
+    expect(pasteCloseStrike.state.doc.toString()).toBe("~~word foo~~ ");
+    expect(nodeNames(pasteCloseStrike.state)).toContain("Strikethrough");
+
+    const pasteOpenItalic = editor("*word*", "*".length, true);
+    pasteOpenItalic.state = pasteOpenItalic.state.update({
+      changes: { from: "*".length, to: "*".length, insert: " " },
+      selection: { anchor: "*".length + 1 },
+      userEvent: "input.paste",
+    }).state;
+    expect(pasteOpenItalic.state.doc.toString()).toBe(" *word*");
+    expect(nodeNames(pasteOpenItalic.state)).toContain("Emphasis");
   });
 
   test("toggling one format at a nested closing boundary (***word|***) preserves the word and disables only that format for subsequent text", () => {
@@ -776,5 +805,45 @@ describe("rich-preview formatting shortcuts (Mod-b, Mod-i, Mod-u)", () => {
     const raw = editor(shortcutDoc, shortcutDoc.indexOf("guide") + "guide".length, false);
     typeText(raw, "s");
     expect(raw.state.doc.toString()).toBe("Read [guides].\n\n[guide]: https://example.com");
+
+    // Backspace immediately AFTER the hidden closing `]` / `][]` (via overHidden)
+    // must delete one character and expand ONCE — never double-append `[guide]`.
+    const afterCloseShortcut = editor(
+      shortcutDoc,
+      shortcutDoc.indexOf("[guide]") + "[guide]".length,
+      true,
+    );
+    press(afterCloseShortcut, "Backspace");
+    expect(afterCloseShortcut.state.doc.toString()).toBe(
+      "Read [guid][guide].\n\n[guide]: https://example.com",
+    );
+
+    const afterCloseCollapsed = editor(
+      collapsedDoc,
+      collapsedDoc.indexOf("[guide][]") + "[guide][]".length,
+      true,
+    );
+    press(afterCloseCollapsed, "Backspace");
+    expect(afterCloseCollapsed.state.doc.toString()).toBe(
+      "Read [guid][guide].\n\n[guide]: https://example.com",
+    );
+
+    const beforeOpenShortcut = editor(shortcutDoc, shortcutDoc.indexOf("[guide]"), true);
+    press(beforeOpenShortcut, "Delete");
+    expect(beforeOpenShortcut.state.doc.toString()).toBe(
+      "Read [uide][guide].\n\n[guide]: https://example.com",
+    );
+
+    // Multiline shortcut reference inside a blockquote strips `> ` continuation
+    // markers from the appended reference label so `[multi line]` stays resolved.
+    const quotedDoc = "> [multi\n> line]\n\n[multi line]: https://example.com";
+    const quoted = editor(quotedDoc, quotedDoc.indexOf("line") + "line".length, true);
+    typeText(quoted, "s");
+    expect(quoted.state.doc.toString()).toBe(
+      "> [multi\n> lines][multi line]\n\n[multi line]: https://example.com",
+    );
+    expect(resolveLinkAtPos(quoted.state, quoted.state.selection.main.head)?.href).toBe(
+      "https://example.com/",
+    );
   });
 });

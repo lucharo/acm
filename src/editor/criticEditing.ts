@@ -44,6 +44,7 @@ import {
   hiddenMarkdownConstructs,
   hiddenMarkdownInlineSpans,
   mergeAdjacentSpans,
+  overHiddenFiltered,
   preserveReferenceLinkFilter,
 } from "./markdownEditing";
 import type { HiddenConstruct, HiddenSpan } from "./markdownEditing";
@@ -151,6 +152,7 @@ function overHidden(command: Command, kind: DeleteKind): Command {
     view.dispatch({
       changes: tr.changes,
       selection: kind.keepCaret ? EditorSelection.cursor(tr.changes.mapPos(main.head, -1)) : tr.selection,
+      annotations: overHiddenFiltered.of(true),
       userEvent: tr.annotation(Transaction.userEvent),
       scrollIntoView: true,
     });
@@ -328,6 +330,7 @@ function planEdit(
  */
 export function guardCriticEdit(tr: Transaction): TransactionSpec | null {
   if (!tr.docChanged || !GUARDED_EVENTS.some((event) => tr.isUserEvent(event))) return null;
+  if (tr.annotation(overHiddenFiltered)) return null;
   // Explicit formatting toggles (`⌘B`/`⌘I`/`⌘U`, toolbar) and popovers intentionally
   // add/remove Markdown syntax delimiters and must not be rewritten by the guard.
   if (tr.isUserEvent("input.format") || tr.isUserEvent("input.popover")) return null;
