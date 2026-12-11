@@ -136,20 +136,35 @@ export default function InlineEditPopover({
     ),
   );
 
-  // Measure the real rendered popover box so flipping/clamping is exact.
+  // Measure the real rendered popover box and re-clamp whenever content grows
+  // (e.g. tall KaTeX preview, validation errors, textarea resize) or the
+  // viewport resizes so Apply/Cancel stay reachable on screen.
   useLayoutEffect(() => {
     const el = panelRef.current;
     if (!el || typeof window === "undefined") return;
-    const rect = el.getBoundingClientRect();
-    const width = rect.width > 0 ? rect.width : defaultWidth;
-    const height = rect.height > 0 ? rect.height : defaultHeight;
-    setPos(
-      popoverPosition(
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      const width = rect.width > 0 ? rect.width : defaultWidth;
+      const height = rect.height > 0 ? rect.height : defaultHeight;
+      const next = popoverPosition(
         popover.anchor,
         { width, height },
         { width: window.innerWidth, height: window.innerHeight },
-      ),
-    );
+      );
+      setPos((prev) =>
+        prev.left === next.left && prev.top === next.top && prev.placement === next.placement
+          ? prev
+          : next,
+      );
+    };
+    update();
+    window.addEventListener("resize", update);
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    observer?.observe(el);
+    return () => {
+      window.removeEventListener("resize", update);
+      observer?.disconnect();
+    };
   }, [popover, defaultWidth, defaultHeight]);
 
   // Close on Escape (anywhere) or pointerdown outside the popover (unless the
@@ -213,11 +228,12 @@ export default function InlineEditPopover({
             : "Edit image"
       }
       data-acm-inline-popover={popover.kind}
-      className="fixed z-50 rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-3 text-[var(--ink)] shadow-[0_10px_28px_rgba(0,0,0,0.18)]"
+      className="fixed z-50 overflow-y-auto rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-3 text-[var(--ink)] shadow-[0_10px_28px_rgba(0,0,0,0.18)]"
       style={{
         left: pos.left,
         top: pos.top,
         width: `min(${defaultWidth}px, calc(100vw - 24px))`,
+        maxHeight: "calc(100vh - 24px)",
       }}
     >
       {popover.kind === "link" ? (

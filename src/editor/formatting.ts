@@ -673,8 +673,9 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
     pending && pending.formats.size > 0 && pending.pos === pos ? pending : null;
 
   // Case 1: Active pending formatting at caret (either from empty-selection
-  // ⌘B/⌘I/⌘U or carried across a space after an emphasis span).
-  if (activePending && isType && !edit.insert.includes("\n")) {
+  // ⌘B/⌘I/⌘U or carried across a space after an emphasis span). Applies to both
+  // typed and pasted single-line text so arming Bold then pasting wraps cleanly.
+  if (activePending && !edit.insert.includes("\n")) {
     // Leading horizontal whitespace cannot sit inside Markdown emphasis (`** **`
     // does not parse): let the space pass through (outside any enclosing opening
     // or closing emphasis mark) and carry pending formats forward.
@@ -689,7 +690,7 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
             ...tr.effects,
             setPendingFormats.of({ pos: nextPos, formats: activePending.formats }),
           ],
-          userEvent: "input.type",
+          userEvent: eventName,
           scrollIntoView: tr.scrollIntoView,
         };
       }
@@ -703,7 +704,7 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
             ...tr.effects,
             setPendingFormats.of({ pos: nextPos, formats: activePending.formats }),
           ],
-          userEvent: "input.type",
+          userEvent: eventName,
           scrollIntoView: tr.scrollIntoView,
         };
       }
@@ -715,10 +716,10 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
           setPendingFormats.of({
             pos: pos + edit.insert.length,
             formats: activePending.formats,
-            bridge: activePending.bridge,
+            bridge: isType ? activePending.bridge : undefined,
           }),
         ],
-        userEvent: "input.type",
+        userEvent: eventName,
         scrollIntoView: tr.scrollIntoView,
       };
     }
@@ -747,17 +748,21 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
           selection: EditorSelection.cursor(endPos),
           effects: [
             ...tr.effects,
-            setPendingFormats.of({
-              pos: endPos,
-              formats: activePending.formats,
-              bridge: {
-                closeFrom: newCloseFrom,
-                closeTo: newCloseTo,
-                formats: activePending.formats,
-              },
-            }),
+            setPendingFormats.of(
+              isType
+                ? {
+                    pos: endPos,
+                    formats: activePending.formats,
+                    bridge: {
+                      closeFrom: newCloseFrom,
+                      closeTo: newCloseTo,
+                      formats: activePending.formats,
+                    },
+                  }
+                : null,
+            ),
           ],
-          userEvent: "input.type",
+          userEvent: eventName,
           scrollIntoView: tr.scrollIntoView,
         };
       }
@@ -765,14 +770,23 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
         changes: { from: bridge.closeFrom, to: pos, insert: replacement },
         selection: EditorSelection.cursor(newCloseFrom),
         effects: [...tr.effects, setPendingFormats.of(null)],
-        userEvent: "input.type",
+        userEvent: eventName,
         scrollIntoView: tr.scrollIntoView,
       };
     }
 
-    const openChain = lead.length > 0 ? openingEmphasisChainAt(start, pos) : null;
+    const atOpeningChain = openingEmphasisChainAt(start, pos);
+    const openChain = lead.length > 0 ? atOpeningChain : null;
     const prevChar = (lead === "" || openChain !== null) && pos > 0 ? start.doc.sliceString(pos - 1, pos) : "";
-    const altEmphasis = prevChar === "*";
+    const nextChar = pos < start.doc.length ? start.doc.sliceString(pos, pos + 1) : "";
+    // Only fall back to `_` / `__` immediately after a CLOSING `*` run (e.g.
+    // `***word***|`) when not abutting a following word character. Inside an
+    // opening mark (`**|word**`, `*|word*`), `*` nests cleanly (`***x*word**`)
+    // whereas CommonMark forbids intraword `_` (`**_x_word**`).
+    const altEmphasis =
+      prevChar === "*" &&
+      atOpeningChain === null &&
+      (trail.length > 0 || !WORD_CHAR.test(nextChar));
     let open = "";
     let close = "";
     for (const kind of PENDING_ORDER) {
@@ -783,6 +797,8 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
           : altEmphasis && kind === "italic"
             ? { open: "_", close: "_" }
             : delimitersForKind(kind);
+      // Avoid double-wrapping pasted Markdown that already carries this exact wrapper.
+      if (isPaste && isWrappedExactly(core, pair.open, pair.close)) continue;
       open += pair.open;
       close = pair.close + close;
     }
@@ -797,13 +813,13 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
         ],
         selection: EditorSelection.cursor(caret),
         effects: [...tr.effects, setPendingFormats.of(null)],
-        userEvent: "input.type",
+        userEvent: eventName,
         scrollIntoView: tr.scrollIntoView,
       };
     }
 
-    // Typing formatted text strictly inside a bare URL or autolink converts it
-    // into `[label](dest)` so the original destination is never corrupted.
+    // Typing/pasting formatted text strictly inside a bare URL or autolink
+    // converts it into `[label](dest)` so the original destination is never corrupted.
     const bareLink = bareOrAutolinkCovering(start, pos, pos);
     if (bareLink && bareLink.textFrom < pos && pos < bareLink.textTo) {
       const prefix = escapeLinkLabel(start.doc.sliceString(bareLink.textFrom, pos));
@@ -822,7 +838,7 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
         changes: { from: bareLink.from, to: bareLink.to, insert: replacement },
         selection: EditorSelection.cursor(caret),
         effects: [...tr.effects, setPendingFormats.of(null)],
-        userEvent: "input.type",
+        userEvent: eventName,
         scrollIntoView: tr.scrollIntoView,
       };
     }
@@ -838,15 +854,19 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
         selection: EditorSelection.cursor(endPos),
         effects: [
           ...tr.effects,
-          setPendingFormats.of({
-            pos: endPos,
-            formats: activePending.formats,
-            bridge: emphOnly
-              ? { closeFrom: newCloseFrom, closeTo: newCloseTo, formats: activePending.formats }
-              : undefined,
-          }),
+          setPendingFormats.of(
+            isType
+              ? {
+                  pos: endPos,
+                  formats: activePending.formats,
+                  bridge: emphOnly
+                    ? { closeFrom: newCloseFrom, closeTo: newCloseTo, formats: activePending.formats }
+                    : undefined,
+                }
+              : null,
+          ),
         ],
-        userEvent: "input.type",
+        userEvent: eventName,
         scrollIntoView: tr.scrollIntoView,
       };
     }
@@ -857,7 +877,7 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
       changes: { from: pos, to: pos, insert: trail.length > 0 ? nonEmphWrapped : wrapped },
       selection: EditorSelection.cursor(caret),
       effects: [...tr.effects, setPendingFormats.of(null)],
-      userEvent: "input.type",
+      userEvent: eventName,
       scrollIntoView: tr.scrollIntoView,
     };
   }

@@ -433,4 +433,48 @@ describe("InlineEditPopover DOM interactions", () => {
     expect(textarea.className).toContain("text-base");
     expect(textarea.className).not.toMatch(/\bsm:text-/);
   });
+
+  test("re-measures popover placement when content grows and constrains height with internal scroll", () => {
+    const originalRO = globalThis.ResizeObserver;
+    let roCallback: (() => void) | null = null;
+    class FakeResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        roCallback = () => cb([], this as unknown as ResizeObserver);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
+
+    try {
+      const mathDoc = "Eq $x^2$ end.";
+      const { view } = createEditor(mathDoc);
+      const target = editableMathAtPos(view.state, mathDoc.indexOf("x^2"))!;
+      const nearBottom = { left: 200, right: 240, top: 520, bottom: 540 };
+      const host = mountPopover(
+        view,
+        { kind: "math", target, anchor: nearBottom },
+        () => {},
+      );
+      const dialog = host.querySelector<HTMLElement>('[role="dialog"]')!;
+      expect(dialog.className).toContain("overflow-y-auto");
+      expect(dialog.style.maxHeight).toBe("calc(100vh - 24px)");
+
+      // Simulate the math popover growing taller (e.g. a multiline matrix preview)
+      // near the bottom of an 800px viewport so it must flip above the anchor.
+      Object.defineProperty(window, "innerHeight", { value: 800, configurable: true });
+      dialog.getBoundingClientRect = () =>
+        ({ left: 0, top: 0, right: 384, bottom: 420, width: 384, height: 420 } as DOMRect);
+      act(() => {
+        roCallback?.();
+      });
+
+      const topPx = parseFloat(dialog.style.top);
+      expect(topPx).toBeLessThan(nearBottom.top);
+      expect(topPx + 420).toBeLessThanOrEqual(800 - 12);
+    } finally {
+      globalThis.ResizeObserver = originalRO;
+    }
+  });
 });

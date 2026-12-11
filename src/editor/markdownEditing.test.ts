@@ -665,6 +665,42 @@ describe("rich-preview formatting shortcuts (Mod-b, Mod-i, Mod-u)", () => {
     }).state;
     expect(pasteOpenItalic.state.doc.toString()).toBe(" *word*");
     expect(nodeNames(pasteOpenItalic.state)).toContain("Emphasis");
+
+    // Arming pending formatting and pasting single-line text wraps it cleanly
+    // without double-wrapping already-bold pasted Markdown.
+    const pastePending = editor("Hello ", 6, true);
+    press(pastePending, "Mod-b");
+    pastePending.state = pastePending.state.update({
+      changes: { from: 6, to: 6, insert: "world" },
+      selection: { anchor: 11 },
+      userEvent: "input.paste",
+    }).state;
+    expect(pastePending.state.doc.toString()).toBe("Hello **world**");
+
+    const pasteAlreadyBold = editor("Hello ", 6, true);
+    press(pasteAlreadyBold, "Mod-b");
+    pasteAlreadyBold.state = pasteAlreadyBold.state.update({
+      changes: { from: 6, to: 6, insert: "**world**" },
+      selection: { anchor: 15 },
+      userEvent: "input.paste",
+    }).state;
+    expect(pasteAlreadyBold.state.doc.toString()).toBe("Hello **world**");
+
+    // Adding italic at the opening boundary of `**|word**` (or bold at `*|word*`)
+    // uses `*` / `**` rather than intraword `_` / `__` so CommonMark parses it.
+    const italicAtBoldOpen = editor("**word**", "**".length, true);
+    press(italicAtBoldOpen, "Mod-i");
+    typeText(italicAtBoldOpen, "x");
+    expect(italicAtBoldOpen.state.doc.toString()).toBe("***x*word**");
+    expect(nodeNames(italicAtBoldOpen.state)).toContain("StrongEmphasis");
+    expect(nodeNames(italicAtBoldOpen.state)).toContain("Emphasis");
+
+    const boldAtItalicOpen = editor("*word*", "*".length, true);
+    press(boldAtItalicOpen, "Mod-b");
+    typeText(boldAtItalicOpen, "x");
+    expect(boldAtItalicOpen.state.doc.toString()).toBe("***x**word*");
+    expect(nodeNames(boldAtItalicOpen.state)).toContain("Emphasis");
+    expect(nodeNames(boldAtItalicOpen.state)).toContain("StrongEmphasis");
   });
 
   test("toggling one format at a nested closing boundary (***word|***) preserves the word and disables only that format for subsequent text", () => {
