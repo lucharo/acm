@@ -22,7 +22,7 @@ import type { Extension } from "@codemirror/state";
 import type { Command, KeyBinding } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { underlineSpansInRanges } from "./markdownHiddenRanges";
-import { collectLinkDefinitions, resolveLinkNode } from "./markdownLinks";
+import { collectLinkDefinitions, resolveAutolinkNode, resolveLinkNode } from "./markdownLinks";
 
 export type InlineFormatKind = "bold" | "italic" | "underline";
 
@@ -286,6 +286,15 @@ function closingInlineBoundaryAt(state: EditorState, pos: number): number | null
             add(marks[1]!.from, cur.to);
           }
         }
+      } else if (cur.name === "Autolink") {
+        const marks = cur.getChildren("LinkMark");
+        if (marks.length >= 2 && marks[0]!.to <= pos && pos <= marks[marks.length - 1]!.from) {
+          linkDefs ??= collectLinkDefinitions(state);
+          if (resolveAutolinkNode(state, cur, linkDefs)) {
+            const close = marks[marks.length - 1]!;
+            add(close.from, close.to);
+          }
+        }
       }
     }
   };
@@ -443,11 +452,18 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
       };
     }
 
+    const prevChar = lead === "" && pos > 0 ? start.doc.sliceString(pos - 1, pos) : "";
+    const altEmphasis = prevChar === "*";
     let open = "";
     let close = "";
     for (const kind of PENDING_ORDER) {
       if (!activePending.formats.has(kind)) continue;
-      const pair = delimitersForKind(kind);
+      const pair =
+        altEmphasis && kind === "bold"
+          ? { open: "__", close: "__" }
+          : altEmphasis && kind === "italic"
+            ? { open: "_", close: "_" }
+            : delimitersForKind(kind);
       open += pair.open;
       close = pair.close + close;
     }
@@ -739,11 +755,26 @@ function toggleCommand(marker: ToggleMarker): Command {
       const pos = state.selection.main.head;
       const enclosing = enclosingFormatSpan(state, pos, kind);
       if (enclosing) {
-        if (pos === enclosing.closeFrom) {
-          // Caret at the closing boundary (`**word|**`): step outside cleanly.
+        const boundaryEnd = closingInlineBoundaryAt(state, pos);
+        if (
+          pos === enclosing.closeFrom ||
+          (boundaryEnd !== null && enclosing.closeTo <= boundaryEnd)
+        ) {
+          // Caret is at the visible closing boundary (`**word|**`, `***word|***`,
+          // `<u>**word|**</u>`): keep the already-typed word's formatting intact,
+          // step past the hidden closing markers, and keep any OTHER active
+          // formats armed for subsequent typing.
+          const exitPos = boundaryEnd !== null ? Math.max(boundaryEnd, enclosing.closeTo) : enclosing.closeTo;
+          const active = activeInlineFormats(state);
+          const remaining = new Set<InlineFormatKind>();
+          if (active.bold && kind !== "bold") remaining.add("bold");
+          if (active.italic && kind !== "italic") remaining.add("italic");
+          if (active.underline && kind !== "underline") remaining.add("underline");
           view.dispatch({
-            selection: EditorSelection.cursor(enclosing.closeTo),
-            effects: setPendingFormats.of(null),
+            selection: EditorSelection.cursor(exitPos),
+            effects: setPendingFormats.of(
+              remaining.size > 0 ? { pos: exitPos, formats: remaining } : null,
+            ),
             scrollIntoView: true,
           });
           return true;

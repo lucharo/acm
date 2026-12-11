@@ -234,8 +234,28 @@ function matchInlineImageSpan(text: string, start: number): number {
   return -1;
 }
 
+/** Match a CommonMark inline code span starting at a backtick run (`start`),
+ *  returning the index immediately past its matching closing backtick run, or -1. */
+function matchInlineCodeSpan(text: string, start: number): number {
+  if (text[start] !== "`") return -1;
+  let ticks = 0;
+  while (start + ticks < text.length && text[start + ticks] === "`") ticks += 1;
+  let i = start + ticks;
+  while (i < text.length) {
+    if (text[i] === "`") {
+      let run = 0;
+      while (i + run < text.length && text[i + run] === "`") run += 1;
+      if (run === ticks) return i + run;
+      i += run;
+      continue;
+    }
+    i += 1;
+  }
+  return -1;
+}
+
 /** Escape unescaped `[` and `]` in a Markdown link/image label so brackets never
- *  break link syntax while preserving existing escapes, inline formatting, and
+ *  break link syntax while preserving existing escapes, inline code spans, and
  *  nested inline images (`![alt](src)`). */
 export function escapeLinkLabel(text: string): string {
   let out = "";
@@ -246,6 +266,15 @@ export function escapeLinkLabel(text: string): string {
       slashes += 1;
       out += ch;
       continue;
+    }
+    if (ch === "`" && slashes % 2 === 0) {
+      const codeEnd = matchInlineCodeSpan(text, i);
+      if (codeEnd > i) {
+        out += text.slice(i, codeEnd);
+        i = codeEnd - 1;
+        slashes = 0;
+        continue;
+      }
     }
     if (ch === "!" && slashes % 2 === 0) {
       const imgEnd = matchInlineImageSpan(text, i);
@@ -482,17 +511,18 @@ export function planLinkEdit(target: EditableLink, nextText: string, nextUrl: st
 
   if (target.kind === "autolink") {
     const rawTrimmed = nextUrl.trim();
-    const keepHttpAuto =
-      cleanText === validated.url &&
-      !/\s/.test(validated.url) &&
-      /^https?:\/\//i.test(validated.url);
-    const keepEmailAuto =
-      cleanText === rawTrimmed && !/\s/.test(rawTrimmed) && AUTOLINK_EMAIL.test(rawTrimmed);
-    const insert = keepHttpAuto
-      ? `<${validated.url}>`
-      : keepEmailAuto
-        ? `<${rawTrimmed}>`
-        : `[${escapeLinkLabel(cleanText)}](${formatMarkdownDestination(validated.url)})`;
+    const candidate =
+      cleanText === validated.url
+        ? `<${validated.url}>`
+        : cleanText === rawTrimmed
+          ? `<${rawTrimmed}>`
+          : null;
+    const keepAuto =
+      candidate !== null &&
+      parsesAsCompleteGfmLink(candidate, "Autolink", validated.url, validated.href);
+    const insert = keepAuto
+      ? candidate
+      : `[${escapeLinkLabel(cleanText)}](${formatMarkdownDestination(validated.url)})`;
     return {
       changes: [{ from: target.from, to: target.to, insert }],
       anchor: target.from + insert.length,
@@ -501,14 +531,13 @@ export function planLinkEdit(target: EditableLink, nextText: string, nextUrl: st
 
   if (target.kind === "bare") {
     const rawTrimmed = nextUrl.trim();
+    const bareLabel = nextText.trim() || rawTrimmed;
     const keepBare =
-      !/\s/.test(rawTrimmed) &&
-      (cleanText === validated.url ||
-        (cleanText === rawTrimmed &&
-          (/^www\./i.test(rawTrimmed) || EMAIL_ADDRESS.test(rawTrimmed))));
+      (bareLabel === rawTrimmed || bareLabel === validated.url) &&
+      parsesAsCompleteGfmLink(rawTrimmed, "URL", validated.url, validated.href);
     const insert = keepBare
       ? rawTrimmed
-      : `[${escapeLinkLabel(cleanText)}](${formatMarkdownDestination(validated.url)})`;
+      : `[${escapeLinkLabel(bareLabel)}](${formatMarkdownDestination(validated.url)})`;
     return {
       changes: [{ from: target.from, to: target.to, insert }],
       anchor: target.from + insert.length,
@@ -552,6 +581,44 @@ export function planLinkCreate(
     changes: [{ from, to, insert }],
     anchor: from + insert.length,
   };
+}
+
+/** True when `raw` parses as a single complete GFM `URL` or `Autolink` spanning
+ *  the whole string and resolving to the intended destination. */
+function parsesAsCompleteGfmLink(
+  raw: string,
+  expectedKind: "URL" | "Autolink",
+  expectedUrl: string,
+  expectedHref: string | null,
+): boolean {
+  if (!raw || /\s/.test(raw)) return false;
+  const probe = EditorState.create({
+    doc: raw,
+    extensions: [markdown({ base: markdownLanguage })],
+  });
+  const emptyDefs = new Map<string, string>();
+  let matched = false;
+  syntaxTree(probe).iterate({
+    enter(node) {
+      if (node.name !== expectedKind) return;
+      if (node.from !== 0 || node.to !== raw.length) return false;
+      const resolved =
+        expectedKind === "URL"
+          ? resolveUrlNode(probe, node.node, emptyDefs)
+          : resolveAutolinkNode(probe, node.node, emptyDefs);
+      if (
+        resolved &&
+        resolved.from === 0 &&
+        resolved.to === raw.length &&
+        (resolved.displayUrl === expectedUrl ||
+          (expectedHref !== null && resolved.href === expectedHref))
+      ) {
+        matched = true;
+      }
+      return false;
+    },
+  });
+  return matched;
 }
 
 /** True when plain `text` would immediately re-parse as a GFM bare URL or

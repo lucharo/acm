@@ -278,6 +278,58 @@ describe("editableLinkAtPos and link edit plans", () => {
       expect(editableLinkAtPos(state, 2)?.kind).toBe("inline");
     }
   });
+
+  test("preserves brackets inside inline code spans when editing link text", () => {
+    const doc = "See [`array[0]`](https://example.com) here.";
+    const state = stateOf(doc);
+    const link = editableLinkAtPos(state, doc.indexOf("array"))!;
+
+    const edited = planLinkEdit(link, "`array[1]`", "https://example.com");
+    expect("error" in edited).toBe(false);
+    if (!("error" in edited)) {
+      expect(applyChanges(state, edited.changes)).toBe("See [`array[1]`](https://example.com) here.");
+    }
+
+    const mixed = planLinkEdit(link, "``a `b` [1]`` [outside]", "https://example.com");
+    expect("error" in mixed).toBe(false);
+    if (!("error" in mixed)) {
+      expect(applyChanges(state, mixed.changes)).toBe(
+        "See [``a `b` [1]`` \\[outside\\]](https://example.com) here.",
+      );
+    }
+  });
+
+  test("upgrades bare links to inline Markdown links when the updated URL cannot stay a GFM bare URL", () => {
+    const doc = "Visit https://example.com now.";
+    const state = stateOf(doc);
+    const bare = editableLinkAtPos(state, doc.indexOf("example.com"))!;
+    expect(bare.kind).toBe("bare");
+
+    // Localhost URLs are not parsed as bare GFM URLs -> must serialize as inline link.
+    const localEdit = planLinkEdit(bare, "", "http://localhost:3000/help");
+    expect("error" in localEdit).toBe(false);
+    if (!("error" in localEdit)) {
+      const nextDoc = applyChanges(state, localEdit.changes);
+      expect(nextDoc).toBe("Visit [http://localhost:3000/help](http://localhost:3000/help) now.");
+      expect(resolveLinkAtPos(stateOf(nextDoc), nextDoc.indexOf("localhost"))?.href).toBe(
+        "http://localhost:3000/help",
+      );
+    }
+
+    // Relative paths also upgrade to inline Markdown links.
+    const relEdit = planLinkEdit(bare, "", "./guide.md");
+    expect("error" in relEdit).toBe(false);
+    if (!("error" in relEdit)) {
+      expect(applyChanges(state, relEdit.changes)).toBe("Visit [./guide.md](./guide.md) now.");
+    }
+
+    // Dotted-hostname HTTP(S) URLs stay bare when text matches URL.
+    const dottedEdit = planLinkEdit(bare, "", "https://example.org/docs");
+    expect("error" in dottedEdit).toBe(false);
+    if (!("error" in dottedEdit)) {
+      expect(applyChanges(state, dottedEdit.changes)).toBe("Visit https://example.org/docs now.");
+    }
+  });
 });
 
 describe("editableMathAtPos and math edit plans", () => {

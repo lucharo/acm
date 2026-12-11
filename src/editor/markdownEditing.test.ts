@@ -523,9 +523,51 @@ describe("rich-preview formatting shortcuts (Mod-b, Mod-i, Mod-u)", () => {
     press(link, "Enter");
     expect(link.state.doc.toString()).toBe("See [docs](https://example.com)\n");
 
+    const autolink = editor("See <https://example.com>", "See <https://example.com".length, true);
+    press(autolink, "Enter");
+    expect(autolink.state.doc.toString()).toBe("See <https://example.com>\n");
+
+    const bulletAutolink = editor("- <https://example.com>", "- <https://example.com".length, true);
+    press(bulletAutolink, "Enter");
+    expect(bulletAutolink.state.doc.toString()).toBe("- <https://example.com>\n- ");
+
     const orderedTask = editor("1. [ ] **first**\n2. [ ] second", "1. [ ] **first".length, true);
     press(orderedTask, "Enter");
     expect(orderedTask.state.doc.toString()).toBe("1. [ ] **first**\n2. [ ] \n3. [ ] second");
+  });
+
+  test("toggling one format at a nested closing boundary (***word|***) preserves the word and disables only that format for subsequent text", () => {
+    const view = editor("Hello ", 6, true);
+    press(view, "Mod-b");
+    press(view, "Mod-i");
+    for (const ch of "word") typeText(view, ch);
+    expect(view.state.doc.toString()).toBe("Hello ***word***");
+
+    // Disable italic only; bold must remain active and ***word*** must stay untouched.
+    press(view, "Mod-i");
+    expect(view.state.doc.toString()).toBe("Hello ***word***");
+    expect(activeInlineFormats(view.state)).toEqual({
+      bold: true,
+      italic: false,
+      underline: false,
+    });
+    for (const ch of " next") typeText(view, ch);
+    expect(view.state.doc.toString()).toBe("Hello ***word*** **next**");
+
+    // Disable bold only while keeping italic (even typing without a space must not collide stars).
+    const view2 = editor("Hello ", 6, true);
+    press(view2, "Mod-b");
+    press(view2, "Mod-i");
+    for (const ch of "word") typeText(view2, ch);
+    press(view2, "Mod-b");
+    expect(view2.state.doc.toString()).toBe("Hello ***word***");
+    expect(activeInlineFormats(view2.state)).toEqual({
+      bold: false,
+      italic: true,
+      underline: false,
+    });
+    for (const ch of "next") typeText(view2, ch);
+    expect(view2.state.doc.toString()).toBe("Hello ***word***_next_");
   });
 
   test("raw mode (without standaloneInsertionTokensField) never throws from toolbar/popover queries", () => {
