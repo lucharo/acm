@@ -83,6 +83,7 @@ export const acmTheme: Extension = EditorView.theme(
     ".cm-md-strong": { fontWeight: "700" },
     ".cm-md-em": { fontStyle: "italic" },
     ".cm-md-underline": { textDecoration: "underline" },
+    ".cm-md-strike": { textDecoration: "line-through" },
     // Quiet inline code: a faint tint, no box edge, so it reads as part of
     // the sentence rather than a grey block (#79).
     ".cm-md-code": {
@@ -94,7 +95,13 @@ export const acmTheme: Extension = EditorView.theme(
     },
     ".cm-math-widget": {
       color: "inherit",
-      cursor: "text",
+      cursor: "pointer",
+      borderRadius: "4px",
+      transition: "background-color 100ms ease, box-shadow 100ms ease",
+    },
+    ".cm-math-widget:focus-visible": {
+      outline: "2px solid var(--accent)",
+      outlineOffset: "2px",
     },
     // Block widgets carry their vertical spacing as PADDING, never margin:
     // CodeMirror measures a block's height with getBoundingClientRect, which
@@ -116,11 +123,10 @@ export const acmTheme: Extension = EditorView.theme(
       paddingLeft: "1rem",
       "--cm-ln-inset": "calc(1rem + 3px)", // keeps line numbers in their column
     },
-    // Rendered list bullet (replaces a `-`/`*`/`+` marker). A touch of right space so
-    // "• item" reads as a list, slightly muted so the prose stays the focus.
+    // Rendered list bullet (replaces a `- `/`* `/`+ ` marker + trailing space).
     ".cm-md-bullet": {
       color: "var(--muted)",
-      paddingRight: "0.4em",
+      paddingRight: "0.5em",
     },
     // GFM task list checkbox widget (replaces `- [ ] ` or `[ ] `). High-contrast
     // monochrome box + crisp checkmark + line-through text — colourblind-safe in
@@ -216,26 +222,75 @@ export const acmTheme: Extension = EditorView.theme(
       textDecorationSkipInk: "none",
       textUnderlineOffset: "2px",
     },
-    // Rendered inline image (replaces `![alt](url)` off the active line —
-    // markdownPreview.ts ImageWidget). Constrained to the prose column and a
-    // sane viewport share so a full-res screenshot doesn't swallow the page;
-    // click places the cursor → the raw syntax reveals.
+    // Rendered inline image (replaces `![alt](url)` always in rich preview —
+    // markdownPreview.ts ImageWidget). Hovering or clicking reveals the subtle
+    // `✎` edit chip matching rendered tables; zero reflow on edit.
+    ".cm-md-image": {
+      position: "relative",
+      display: "inline-block",
+      maxWidth: "100%",
+      verticalAlign: "text-bottom",
+    },
     ".cm-md-image img": {
       maxWidth: "100%",
       maxHeight: "60vh",
-      display: "inline-block",
-      verticalAlign: "text-bottom",
+      display: "block",
       borderRadius: "6px",
-      cursor: "text",
+      cursor: "pointer",
+      transition: "box-shadow 120ms ease",
+    },
+    ".cm-md-image--selected img": {
+      boxShadow: "0 0 0 2px var(--accent)",
+    },
+    ".cm-md-image-edit": {
+      appearance: "none",
+      position: "absolute",
+      top: "6px",
+      right: "6px",
+      display: "inline-flex",
+      alignItems: "center",
+      justifyContent: "center",
+      width: "1.65rem",
+      height: "1.65rem",
+      border: "0",
+      borderRadius: "999px",
+      backgroundColor: "var(--panel)",
+      color: "var(--ink)",
+      boxShadow: "0 1px 4px rgba(0, 0, 0, 0.2), 0 0 0 1px var(--line-strong)",
+      fontFamily: "ui-sans-serif, system-ui, sans-serif",
+      fontSize: "0.82em",
+      cursor: "pointer",
+      opacity: "0",
+      transition: "opacity 100ms ease, background-color 100ms ease",
+      zIndex: "2",
+    },
+    ".cm-md-image-edit:hover": {
+      backgroundColor: "var(--line)",
+    },
+    ".cm-md-image:hover .cm-md-image-edit, .cm-md-image:focus-within .cm-md-image-edit, .cm-md-image--selected .cm-md-image-edit": {
+      opacity: "1",
+    },
+    ".cm-md-image-edit:focus-visible": {
+      outline: "2px solid var(--accent)",
+      outlineOffset: "2px",
+      opacity: "1",
     },
     // A reference whose file didn't load — show the path, don't vanish.
     ".cm-md-image-missing": {
       color: "var(--muted)",
       backgroundColor: "var(--line)",
       borderRadius: "4px",
-      padding: "0.05em 0.4em",
+      padding: "0.05em 1.9em 0.05em 0.45em",
       fontSize: "0.85em",
       fontFamily: "ui-monospace, monospace",
+    },
+    ".cm-md-image-missing .cm-md-image-edit": {
+      top: "50%",
+      right: "3px",
+      transform: "translateY(-50%)",
+      width: "1.3rem",
+      height: "1.3rem",
+      fontSize: "0.78em",
     },
     // Parsed GFM table (markdownPreview.ts TableWidget). The fixed layout and
     // anywhere wrapping keep wide content inside the prose column.
@@ -268,6 +323,10 @@ export const acmTheme: Extension = EditorView.theme(
       position: "relative",
     },
     "@media (hover: hover)": {
+      ".cm-math-widget:hover": {
+        backgroundColor: "color-mix(in srgb, var(--ink) 5%, transparent)",
+        boxShadow: "0 0 0 1px var(--line-strong)",
+      },
       ".cm-md-table th:hover, .cm-md-table td:hover": {
         boxShadow: "inset 0 0 0 1px var(--accent)",
       },
@@ -817,7 +876,7 @@ export const acmTheme: Extension = EditorView.theme(
       },
     },
     "@media (hover: none)": {
-      ".cm-md-table-comment-add": {
+      ".cm-md-table-comment-add, .cm-md-image-edit": {
         opacity: "1",
       },
       ".cm-crit-controls": {

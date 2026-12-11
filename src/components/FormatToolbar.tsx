@@ -17,16 +17,18 @@ import {
   Underline,
   Undo2,
 } from "lucide-react";
-import { toggleEmphasis, toggleStrong, toggleUnderline } from "../editor/formatting";
+import { activeInlineFormats, toggleEmphasis, toggleStrong, toggleUnderline } from "../editor/formatting";
 import { MOD, ALT } from "../lib/platform";
 import { currentBlockStyle, insertLink, setBlockStyle, toggleList } from "../editor/blockFormat";
 import type { BlockStyle } from "../editor/blockFormat";
 
 interface FormatToolbarProps {
   view: EditorView | null;
-  /** Bumps whenever the selection moves, so the style menu re-reads the line. */
+  /** Bumps whenever the selection or pending format state moves, so indicators stay current. */
   selectionTick: unknown;
   hasSelection: boolean;
+  /** Custom Insert link handler (opens the floating link popover in rich preview). */
+  onInsertLink?: () => void;
   onAddComment: () => void;
   onMakeSuggestion: () => void;
 }
@@ -39,7 +41,7 @@ const STYLES: Array<{ value: BlockStyle; label: string }> = [
 ];
 
 export default function FormatToolbar(props: FormatToolbarProps) {
-  const { view, hasSelection, onAddComment, onMakeSuggestion } = props;
+  const { view, hasSelection, onInsertLink, onAddComment, onMakeSuggestion } = props;
   const keep = (event: ReactMouseEvent) => event.preventDefault(); // keep the editor selection
   const run = (fn: (v: EditorView) => unknown) => () => {
     if (!view) return;
@@ -47,8 +49,12 @@ export default function FormatToolbar(props: FormatToolbarProps) {
     view.focus();
   };
   const style = view ? currentBlockStyle(view.state) : 0;
+  const formats = view
+    ? activeInlineFormats(view.state)
+    : { bold: false, italic: false, underline: false };
   const button =
     "flex h-8 w-8 items-center justify-center rounded text-[var(--ink)] hover:bg-[var(--line)] disabled:opacity-40 disabled:hover:bg-transparent";
+  const activeClass = "bg-[var(--line)] ring-1 ring-inset ring-[var(--line-strong)]";
   const divider = <span className="mx-1 h-5 w-px bg-[var(--line-strong)]" aria-hidden="true" />;
 
   return (
@@ -77,16 +83,47 @@ export default function FormatToolbar(props: FormatToolbarProps) {
         ))}
       </select>
       {divider}
-      <button type="button" className={button} onMouseDown={keep} onClick={run(toggleStrong)} title={`Bold (${MOD}B)`} aria-label="Bold">
+      <button
+        type="button"
+        className={`${button} ${formats.bold ? activeClass : ""}`}
+        aria-pressed={formats.bold}
+        onMouseDown={keep}
+        onClick={run(toggleStrong)}
+        title={`Bold (${MOD}B)`}
+        aria-label="Bold"
+      >
         <Bold size={16} strokeWidth={2.2} />
       </button>
-      <button type="button" className={button} onMouseDown={keep} onClick={run(toggleEmphasis)} title={`Italic (${MOD}I)`} aria-label="Italic">
+      <button
+        type="button"
+        className={`${button} ${formats.italic ? activeClass : ""}`}
+        aria-pressed={formats.italic}
+        onMouseDown={keep}
+        onClick={run(toggleEmphasis)}
+        title={`Italic (${MOD}I)`}
+        aria-label="Italic"
+      >
         <Italic size={16} strokeWidth={1.8} />
       </button>
-      <button type="button" className={button} onMouseDown={keep} onClick={run(toggleUnderline)} title={`Underline (${MOD}U)`} aria-label="Underline">
+      <button
+        type="button"
+        className={`${button} ${formats.underline ? activeClass : ""}`}
+        aria-pressed={formats.underline}
+        onMouseDown={keep}
+        onClick={run(toggleUnderline)}
+        title={`Underline (${MOD}U)`}
+        aria-label="Underline"
+      >
         <Underline size={16} strokeWidth={1.8} />
       </button>
-      <button type="button" className={button} onMouseDown={keep} onClick={run(insertLink)} title="Insert link" aria-label="Insert link">
+      <button
+        type="button"
+        className={button}
+        onMouseDown={keep}
+        onClick={onInsertLink ?? run(insertLink)}
+        title="Insert link"
+        aria-label="Insert link"
+      >
         <Link size={16} strokeWidth={1.8} />
       </button>
       {divider}

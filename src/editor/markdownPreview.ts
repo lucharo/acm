@@ -5,9 +5,13 @@
 //
 //   1. STYLE plugin  — Decoration.mark to size headings, embolden strong, etc.,
 //      plus a line decoration giving blockquote lines a left rule.
-//   2. HIDE plugin    — Decoration.replace (empty) to hide the syntax markers
-//      (#, **, _, `, >, list bullets, link [] () ) UNLESS the cursor/selection is
-//      on that line, in which case the markers are revealed for editing.
+//   2. HIDE plugin    — Decoration.replace (empty or widget) to hide Markdown
+//      syntax markers (# , **, _, `, ~~, <u>, > , list bullets, resolved links,
+//      images) ALWAYS in rich preview, so clicking or editing never explodes
+//      markers or reflows paragraphs. Only a Setext underline (`===`/`---`)
+//      reveals when the cursor is on the underline line itself, so typing `---`
+//      under a paragraph never swallows it. Raw source mode (`</>`) removes all
+//      preview layers cleanly.
 //
 // Tables and safe HTML blocks use a third component: a StateField provides block
 // replacements (which ViewPlugins cannot). Tables expose focused cell inputs;
@@ -22,8 +26,9 @@
 import { syntaxTree } from "@codemirror/language";
 import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
 import type { DecorationSet, ViewUpdate } from "@codemirror/view";
-import { RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
+import { RangeSetBuilder, StateField } from "@codemirror/state";
 import type { EditorState, Extension, Range } from "@codemirror/state";
+import type { SyntaxNode } from "@lezer/common";
 
 import {
   nextMarkdownTableCell,
@@ -42,10 +47,13 @@ import { standaloneInsertionTokens } from "./standaloneInsertion";
 import { assetStatus, imageFailureText } from "./imageFailure";
 import {
   collectLinkDefinitions,
+  decodeMarkdownDestination,
   linkMarkDecoration,
   modKeyHoverPlugin,
+  openExternalLink,
   proseLinkHandler,
   resolveAutolinkNode,
+  resolveLinkAtPos,
   resolveLinkNode,
   resolveUrlNode,
 } from "./markdownLinks";
@@ -58,8 +66,48 @@ import {
   taskPrefixAtomicRanges,
   toggleTaskAt,
 } from "./taskList";
+import {
+  atxHeaderMarkHideRange,
+  bulletListMarkHideRange,
+  imageDestinationUrlNode,
+  quoteMarkHideRange,
+  underlineSpansInRanges,
+} from "./markdownHiddenRanges";
+import type { UnderlineSpan } from "./markdownHiddenRanges";
+import {
+  markdownBlockPrefixAtomicRanges,
+  markdownBlockPrefixKeymap,
+  markdownWidgetAtomicRanges,
+} from "./markdownEditing";
+import { pendingFormatExtension } from "./formatting";
+export {
+  atxHeaderMarkHideRange,
+  bulletListMarkHideRange,
+  quoteMarkHideRange,
+  underlineSpansInRanges,
+};
+export type { UnderlineSpan };
+
+import {
+  editableImageAtPos,
+  editableLinkAtPos,
+  editableMathAtPos,
+} from "./inlineEditModels";
+import type {
+  EditableImage,
+  EditableLink,
+  EditableMath,
+} from "./inlineEditModels";
 
 export const TABLE_CELL_COMMENT_EVENT = "acm:table-cell-comment";
+export const EDIT_LINK_EVENT = "acm:edit-link";
+export const EDIT_MATH_EVENT = "acm:edit-math";
+export const EDIT_IMAGE_EVENT = "acm:edit-image";
+
+export interface InlineEditEventDetail<T> {
+  target: T;
+  anchor: { left: number; right: number; top: number; bottom: number };
+}
 
 export function tableCellReviewState(value: string, cellFrom: number): {
   markdown: string;
@@ -187,12 +235,30 @@ class TaskCheckboxWidget extends WidgetType {
   }
 }
 
-/** Renders an inline `![alt](url)` as the actual image when the line isn't
- *  active (issue #3); the cursor on the line reveals the raw syntax, same as
- *  every other marker. Relative urls are served doc-relative via /api/asset;
- *  a failed load swaps to a compact "missing" chip so a bad path is visible.
- *  eq() by url+alt so selection-driven rebuilds reuse the DOM — otherwise the
- *  <img> would be recreated (and flicker/refetch) on every keystroke. */
+/** Route Cmd/Ctrl-click on widgets inside links (`[![alt](img)](url)`, `[$x$](url)`)
+ *  through the shared prose link resolver since widgets set `ignoreEvent() = true`. */
+function handleModifiedWidgetLinkClick(
+  event: MouseEvent,
+  view: EditorView,
+  widgetEl: HTMLElement,
+): boolean {
+  if (event.button !== 0 || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) {
+    return false;
+  }
+  const pos = view.posAtDOM(widgetEl);
+  const resolved = resolveLinkAtPos(view.state, pos);
+  if (!resolved?.href) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.type === "click") openExternalLink(resolved.href);
+  return true;
+}
+
+/** Renders an inline `![alt](url)` as the actual image ALWAYS in rich preview;
+ *  hovering or clicking reveals a subtle `✎` edit chip (matching rendered tables)
+ *  that opens a floating popover for alt text and path/URL with zero reflow.
+ *  Relative urls are served doc-relative via /api/asset; a failed load swaps to
+ *  a compact "missing" chip while keeping the `✎` edit button usable. */
 class ImageWidget extends WidgetType {
   constructor(
     readonly url: string,
@@ -203,9 +269,13 @@ class ImageWidget extends WidgetType {
   eq(other: ImageWidget) {
     return other.url === this.url && other.alt === this.alt;
   }
-  toDOM() {
+  toDOM(view: EditorView) {
     const wrap = document.createElement("span");
     wrap.className = "cm-md-image";
+    wrap.setAttribute("contenteditable", "false");
+
+    const media = document.createElement("span");
+    media.className = "cm-md-image-media";
     const img = document.createElement("img");
     const src = /^(https?:|data:)/i.test(this.url)
       ? this.url
@@ -216,20 +286,76 @@ class ImageWidget extends WidgetType {
     // re-drop would insert a broken duplicate ref (or navigate). Not a gesture.
     img.draggable = false;
     img.onerror = () => {
-      wrap.textContent = imageFailureText(this.url, null);
-      wrap.className = "cm-md-image cm-md-image-missing";
+      media.textContent = imageFailureText(this.url, null);
+      wrap.classList.add("cm-md-image-missing");
       // A refused path (403) is "blocked", not "missing" (#64).
       void assetStatus(src).then((answer) => {
-        if (answer?.status === 403) wrap.textContent = imageFailureText(this.url, 403, answer.body);
+        if (answer?.status === 403) {
+          media.textContent = imageFailureText(this.url, 403, answer.body);
+        }
       });
     };
-    wrap.appendChild(img);
+    media.appendChild(img);
+    wrap.appendChild(media);
+
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "cm-md-image-edit";
+    edit.setAttribute("aria-label", `Edit image${this.alt ? `: ${this.alt}` : ""}`);
+    edit.title = "Edit image alt text or path";
+    edit.textContent = "✎";
+
+    const openPopover = () => {
+      const pos = view.posAtDOM(wrap);
+      const target = editableImageAtPos(view.state, pos);
+      if (!target) return;
+      const rect = wrap.getBoundingClientRect();
+      wrap.dispatchEvent(
+        new CustomEvent<InlineEditEventDetail<EditableImage>>(EDIT_IMAGE_EVENT, {
+          bubbles: true,
+          detail: {
+            target,
+            anchor: {
+              left: rect.left,
+              right: rect.right,
+              top: rect.top,
+              bottom: rect.bottom,
+            },
+          },
+        }),
+      );
+    };
+
+    edit.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    edit.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      openPopover();
+    });
+
+    media.addEventListener("mousedown", (event) => {
+      handleModifiedWidgetLinkClick(event, view, wrap);
+    });
+    media.addEventListener("click", (event) => {
+      if (handleModifiedWidgetLinkClick(event, view, wrap)) return;
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      for (const prev of view.dom.querySelectorAll(".cm-md-image--selected")) {
+        if (prev !== wrap) prev.classList.remove("cm-md-image--selected");
+      }
+      wrap.classList.add("cm-md-image--selected");
+      edit.focus();
+    });
+
+    wrap.appendChild(edit);
     return wrap;
   }
-  // Let the editor handle clicks: they place the cursor at the image, which
-  // makes the line active → raw syntax reveals for editing.
   ignoreEvent() {
-    return false;
+    return true;
   }
 }
 
@@ -243,14 +369,61 @@ class MathWidget extends WidgetType {
   eq(other: MathWidget) {
     return other.latex === this.latex && other.display === this.display;
   }
-  toDOM() {
-    const wrap = document.createElement(this.display ? "div" : "span");
+  toDOM(view: EditorView) {
+    const wrap: HTMLElement = document.createElement(this.display ? "div" : "span");
     wrap.className = "cm-math-widget";
+    wrap.setAttribute("contenteditable", "false");
+    wrap.setAttribute("role", "button");
+    wrap.setAttribute("tabindex", "0");
+    wrap.setAttribute("aria-label", this.display ? "Edit display math" : "Edit inline math");
+    wrap.title = "Click to edit LaTeX";
     if (!appendMath(wrap, this.latex, this.display)) wrap.textContent = this.latex;
+
+    const openPopover = () => {
+      const pos = view.posAtDOM(wrap);
+      const target = editableMathAtPos(view.state, pos);
+      if (!target) return;
+      const rect = wrap.getBoundingClientRect();
+      wrap.dispatchEvent(
+        new CustomEvent<InlineEditEventDetail<EditableMath>>(EDIT_MATH_EVENT, {
+          bubbles: true,
+          detail: {
+            target,
+            anchor: {
+              left: rect.left,
+              right: rect.right,
+              top: rect.top,
+              bottom: rect.bottom,
+            },
+          },
+        }),
+      );
+    };
+
+    wrap.addEventListener("mousedown", (event) => {
+      if (handleModifiedWidgetLinkClick(event, view, wrap)) return;
+      if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+        event.preventDefault();
+      }
+    });
+    wrap.addEventListener("click", (event) => {
+      if (handleModifiedWidgetLinkClick(event, view, wrap)) return;
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      openPopover();
+    });
+    wrap.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        event.stopPropagation();
+        openPopover();
+      }
+    });
     return wrap;
   }
   ignoreEvent() {
-    return false;
+    return true;
   }
 }
 
@@ -557,6 +730,7 @@ const HIDDEN_MARK_NODES = new Set<string>([
   "HeaderMark",
   "EmphasisMark",
   "CodeMark",
+  "StrikethroughMark",
   "QuoteMark",
   // NB: fenced-code nodes (CodeInfo/CodeText/CodeMark fences) are intentionally
   // NOT hidden — hiding CodeText would make code blocks vanish. Inline code keeps
@@ -568,12 +742,11 @@ function isSetextHeading(name: string | null): boolean {
   return name === "SetextHeading1" || name === "SetextHeading2";
 }
 
-export function headingPreviewClass(name: string, active: boolean): string | null {
-  // A Setext heading spans two source lines. Keep both lines visibly raw while
-  // the cursor is anywhere inside them, so typing `---` as a separator cannot
-  // silently restyle the preceding prose. Moving away deliberately settles the
-  // valid Markdown back into rich heading preview.
-  if (active && isSetextHeading(name)) return null;
+export function headingPreviewClass(name: string, underlineActive: boolean): string | null {
+  // A Setext heading stays visually rendered while editing its title line (no
+  // reflow jump), but stays raw while the cursor is on its underline line so
+  // typing `---` directly below a paragraph never silently swallows that prose.
+  if (underlineActive && isSetextHeading(name)) return null;
   switch (name) {
     case "ATXHeading1":
     case "SetextHeading1":
@@ -595,15 +768,14 @@ export function headingPreviewClass(name: string, active: boolean): string | nul
 }
 
 /** Whether a heading marker should be hidden in rich preview. Kept separate from
- * the DOM decoration builder so active Setext editing has a direct regression
- * contract: the underline belongs to the whole two-line heading, not just its
- * own line. */
+ *  the DOM decoration builder so Setext underline safety has a direct regression
+ *  contract: ATX markers hide always, while a Setext underline (`===`/`---`)
+ *  reveals only while the cursor is on that underline line. */
 export function shouldHideHeadingMark(
   parentName: string | null,
-  headingActive: boolean,
-  markActive: boolean,
+  underlineActive: boolean,
 ): boolean {
-  return !markActive && !(headingActive && isSetextHeading(parentName));
+  return !(underlineActive && isSetextHeading(parentName));
 }
 
 function inlineMarkClass(name: string): string | null {
@@ -614,6 +786,8 @@ function inlineMarkClass(name: string): string | null {
       return "cm-md-em";
     case "InlineCode":
       return "cm-md-code";
+    case "Strikethrough":
+      return "cm-md-strike";
     case "Blockquote":
       return "cm-md-quote";
     // ListItem text stays normal colour — the bullet (rendered in buildHide) carries
@@ -623,95 +797,44 @@ function inlineMarkClass(name: string): string | null {
   }
 }
 
-// ── Underline (<u>…</u>, #38) ────────────────────────────────────────────────
-// Markdown has no underline, so ACM stores it as inline HTML. Lezer parses each
-// tag as its own HTMLTag node; pair an exact `<u>` with the next `</u>` inside
-// the same inline container (paragraph, emphasis, link), so an unclosed tag or
-// one crossing an emphasis boundary stays raw rather than underlining half a
-// document. A comment highlight is transparent: `acm comment` may anchor across
-// one tag (`<u>very {==important</u> point==}`), and the pair still holds.
-const UNDERLINE_OPEN = /^<u>$/;
-const UNDERLINE_CLOSE = /^<\/u>$/;
-
-interface UnderlineTag {
-  from: number;
-  to: number;
-  open: boolean;
-  scope: string;
-}
-
-export interface UnderlineSpan {
-  open: { from: number; to: number };
-  close: { from: number; to: number };
-}
-
-/** The document range from the start of the top-level block holding `from` to
- *  the end of the one holding `to`, so a pair is never split by the viewport. */
-function enclosingBlocks(state: EditorState, from: number, to: number): { from: number; to: number } {
-  const tree = syntaxTree(state);
-  const top = (pos: number, side: -1 | 1) => {
-    let node = tree.resolve(pos, side);
-    while (node.parent && node.parent.parent) node = node.parent;
-    return node.parent ? node : null;
-  };
-  return { from: top(from, 1)?.from ?? from, to: top(to, -1)?.to ?? to };
-}
-
-/** Matched `<u>`…`</u>` pairs in the blocks the viewport touches. Skips what the
- *  preview never styles: tables, code and standalone insertions (a comment body
- *  parses as one opaque node, so it holds no tags). */
+/** Matched non-empty `<u>`…`</u>` pairs in the blocks the viewport touches. */
 export function underlineSpans(view: EditorView): UnderlineSpan[] {
-  const { state } = view;
-  const standaloneInsertions = standaloneInsertionTokens(state);
-  const tags = new Map<number, UnderlineTag>();
-  for (const visible of view.visibleRanges) {
-    const range = enclosingBlocks(state, visible.from, visible.to);
-    syntaxTree(state).iterate({
-      from: range.from,
-      to: range.to,
-      enter: (node) => {
-        const name = node.name;
-        if (name === "Table" || name === "FencedCode" || name === "CodeBlock") return false;
-        if (standaloneInsertions.some((ins) => ins.from <= node.from && node.to <= ins.to)) return false;
-        if (name !== "HTMLTag") return;
-        const text = state.doc.sliceString(node.from, node.to);
-        const open = UNDERLINE_OPEN.test(text);
-        if (!open && !UNDERLINE_CLOSE.test(text)) return;
-        let scope = node.node.parent;
-        while (scope && scope.name === "CMHighlight") scope = scope.parent;
-        tags.set(node.from, {
-          from: node.from,
-          to: node.to,
-          open,
-          scope: scope ? `${scope.name}@${scope.from}` : "",
-        });
-      },
-    });
-  }
-  const spans: UnderlineSpan[] = [];
-  const openByScope = new Map<string, UnderlineTag[]>();
-  for (const tag of [...tags.values()].sort((a, b) => a.from - b.from)) {
-    const stack = openByScope.get(tag.scope) ?? [];
-    openByScope.set(tag.scope, stack);
-    if (tag.open) {
-      stack.push(tag);
-    } else {
-      const open = stack.pop();
-      if (open) spans.push({ open: { from: open.from, to: open.to }, close: { from: tag.from, to: tag.to } });
-    }
-  }
-  return spans;
+  return underlineSpansInRanges(view.state, view.visibleRanges);
 }
 
 /** True when the editor is focused AND a selection range touches the line
- *  containing [from,to). Gated on focus so an unfocused document renders fully
- *  (no stray markers revealed by the default cursor-at-0). */
+ *  containing [from,to). Used solely for Setext underline lines (`===`/`---`). */
 function selectionOnRange(view: EditorView, from: number, to: number): boolean {
   if (!view.hasFocus) return false;
   const startLine = view.state.doc.lineAt(from);
   const endLine = view.state.doc.lineAt(to);
   for (const r of view.state.selection.ranges) {
     if (r.to >= startLine.from && r.from <= endLine.to) return true;
+  }
+  return false;
+}
+
+function setextUnderlineActive(view: EditorView, headingNode: SyntaxNode): boolean {
+  const mark = headingNode.getChild("HeaderMark");
+  return mark ? selectionOnRange(view, mark.from, mark.to) : false;
+}
+
+function hasSetextInVisibleRanges(view: EditorView): boolean {
+  let found = false;
+  for (const { from, to } of view.visibleRanges) {
+    syntaxTree(view.state).iterate({
+      from,
+      to,
+      enter(node) {
+        if (found) return false;
+        if (isSetextHeading(node.name)) {
+          found = true;
+          return false;
+        }
+        return;
+      },
+    });
+    if (found) return true;
   }
   return false;
 }
@@ -743,14 +866,11 @@ export function previewStyleNeedsRebuild(change: {
   selectionSet: boolean;
   focusChanged: boolean;
   treeChanged: boolean;
+  hasVisibleSetext?: boolean;
 }): boolean {
-  return (
-    change.docChanged ||
-    change.viewportChanged ||
-    change.selectionSet ||
-    change.focusChanged ||
-    change.treeChanged
-  );
+  if (change.docChanged || change.viewportChanged || change.treeChanged) return true;
+  const hasSetext = change.hasVisibleSetext ?? true;
+  return hasSetext && (change.selectionSet || change.focusChanged);
 }
 
 const underlineMark = Decoration.mark({ class: "cm-md-underline" });
@@ -789,7 +909,7 @@ export function buildStyle(view: EditorView): DecorationSet {
 
         const hClass = headingPreviewClass(
           name,
-          selectionOnRange(view, node.from, node.to),
+          isSetextHeading(name) ? setextUnderlineActive(view, node.node) : false,
         );
         if (hClass) {
           ranges.push(Decoration.mark({ class: hClass }).range(node.from, node.to));
@@ -866,8 +986,10 @@ export function buildStyle(view: EditorView): DecorationSet {
 const styleViewPlugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
+    hasVisibleSetext: boolean;
     constructor(view: EditorView) {
       this.decorations = buildStyle(view);
+      this.hasVisibleSetext = hasSetextInVisibleRanges(view);
     }
     update(u: ViewUpdate) {
       // syntaxTree check: the parse is async on large docs — rebuild when the
@@ -879,9 +1001,11 @@ const styleViewPlugin = ViewPlugin.fromClass(
           selectionSet: u.selectionSet,
           focusChanged: u.focusChanged,
           treeChanged: syntaxTree(u.state) !== syntaxTree(u.startState),
+          hasVisibleSetext: this.hasVisibleSetext,
         })
       ) {
         this.decorations = buildStyle(u.view);
+        this.hasVisibleSetext = hasSetextInVisibleRanges(u.view);
       }
     }
   },
@@ -932,15 +1056,12 @@ export function buildHide(view: EditorView): DecorationSet {
         // Reference definitions (`[ref]: url`) stay visibly raw — never hide `:`.
         if (name === "LinkReference") return false;
 
-        // Real links hide their brackets and destination/label off the active
-        // line; unresolved bracketed text like `[run C]` keeps its brackets.
+        // Real links hide their brackets and destination/label ALWAYS in rich
+        // preview; unresolved bracketed text like `[run C]` keeps its brackets.
         if (name === "Link") {
           if (!seenLinks.has(node.from)) {
             seenLinks.add(node.from);
-            if (
-              !selectionOnRange(view, node.from, node.to) &&
-              resolveLinkNode(view.state, node.node, linkDefs)
-            ) {
+            if (resolveLinkNode(view.state, node.node, linkDefs)) {
               const marks = node.node.getChildren("LinkMark");
               if (marks.length >= 2) {
                 if (marks[0].from !== marks[0].to) {
@@ -955,14 +1076,11 @@ export function buildHide(view: EditorView): DecorationSet {
           return;
         }
 
-        // Valid autolinks (`<https://…>`) hide their `<` and `>` off the active line.
+        // Valid autolinks (`<https://…>`) hide their `<` and `>` ALWAYS.
         if (name === "Autolink") {
           if (!seenLinks.has(node.from)) {
             seenLinks.add(node.from);
-            if (
-              !selectionOnRange(view, node.from, node.to) &&
-              resolveAutolinkNode(view.state, node.node, linkDefs)
-            ) {
+            if (resolveAutolinkNode(view.state, node.node, linkDefs)) {
               for (const mark of node.node.getChildren("LinkMark")) {
                 if (mark.from !== mark.to) ranges.push(hiddenMark.range(mark.from, mark.to));
               }
@@ -971,33 +1089,34 @@ export function buildHide(view: EditorView): DecorationSet {
           return false;
         }
 
-        // Images: replace the whole `![alt](url)` with the rendered image (off
-        // the active line). `return false` throughout — the node's LinkMark/URL
-        // children must not ALSO emit hide ranges under (or instead of) the
-        // replacement. Reference-style images (no inline URL child) stay raw.
+        // Images: replace the whole `![alt](url)` with the rendered image ALWAYS.
+        // `return false` throughout — the node's LinkMark/URL children must not
+        // ALSO emit hide ranges under (or instead of) the replacement.
+        // Reference-style images (no inline URL child) stay raw.
         if (name === "Image") {
-          if (selectionOnRange(view, node.from, node.to)) return false; // reveal raw for editing
-          const urlNode = node.node.getChild("URL");
+          const urlNode = imageDestinationUrlNode(view.state.doc, node.node);
           if (!urlNode) return false;
-          const url = view.state.doc.sliceString(urlNode.from, urlNode.to);
-          const alt = /^!\[([^\]]*)\]/.exec(
-            view.state.doc.sliceString(node.from, node.to),
-          )?.[1] ?? "";
+          const rawUrl = view.state.doc.sliceString(urlNode.from, urlNode.to).trim();
+          const unwrapped =
+            rawUrl.startsWith("<") && rawUrl.endsWith(">") ? rawUrl.slice(1, -1) : rawUrl;
+          const url = decodeMarkdownDestination(unwrapped);
+          const marks = node.node.getChildren("LinkMark");
+          const alt =
+            marks.length >= 2
+              ? view.state.doc.sliceString(marks[0].to, marks[1].from)
+              : /^!\[([^\]]*)\]/.exec(view.state.doc.sliceString(node.from, node.to))?.[1] ?? "";
           ranges.push(
             Decoration.replace({ widget: new ImageWidget(url, alt) }).range(node.from, node.to),
           );
           return false;
         }
 
-        // List markers: render a bullet for unordered (-, *, +); leave ordered (1.)
-        // visible. Revealed raw on the active line for editing. (Not in HIDDEN_MARK_NODES.)
-        // Skip task items — TaskMarker replaces the unordered marker + checkbox together.
+        // List markers: render a bullet for unordered (- , * , + ); leave ordered (1.)
+        // visible. Always visual in rich preview. Skip task items — TaskMarker
+        // replaces the unordered marker + checkbox together.
         if (name === "ListMark") {
-          if (node.from === node.to) return;
-          if (taskInfoForListItem(view.state.doc, node.node.parent)) return;
-          if (selectionOnRange(view, node.from, node.to)) return;
-          const mark = view.state.doc.sliceString(node.from, node.to);
-          if (/^[-*+]$/.test(mark)) ranges.push(bulletDeco.range(node.from, node.to));
+          const range = bulletListMarkHideRange(view.state.doc, node.node);
+          if (range) ranges.push(bulletDeco.range(range.from, range.to));
           return;
         }
 
@@ -1018,28 +1137,22 @@ export function buildHide(view: EditorView): DecorationSet {
 
         if (!HIDDEN_MARK_NODES.has(name)) return;
         if (node.from === node.to) return;
-        // Reveal markers on the active line so they can be edited. Setext
-        // HeaderMark needs the parent heading's active state too because its
-        // title and underline occupy different lines.
-        const markActive = selectionOnRange(view, node.from, node.to);
-        if (name !== "HeaderMark" && markActive) return;
         if (name === "HeaderMark") {
           const parent = node.node.parent;
-          if (
-            !shouldHideHeadingMark(
-              parent?.name ?? null,
-              parent ? selectionOnRange(view, parent.from, parent.to) : markActive,
-              markActive,
-            )
-          ) {
+          if (isSetextHeading(parent?.name ?? null)) {
+            if (!shouldHideHeadingMark(parent?.name ?? null, selectionOnRange(view, node.from, node.to))) {
+              return;
+            }
+            ranges.push(hiddenMark.range(node.from, node.to));
             return;
           }
-          // Also hide the single space after `#`/`##` so the heading text renders
-          // flush — otherwise the hidden marker leaves a leading space (looks like
-          // the line isn't really a heading).
-          const to =
-            view.state.doc.sliceString(node.to, node.to + 1) === " " ? node.to + 1 : node.to;
-          ranges.push(hiddenMark.range(node.from, to));
+          const range = atxHeaderMarkHideRange(view.state.doc, parent, node.node);
+          if (range) ranges.push(hiddenMark.range(range.from, range.to));
+          return;
+        }
+        if (name === "QuoteMark") {
+          const range = quoteMarkHideRange(view.state.doc, node.node);
+          if (range) ranges.push(hiddenMark.range(range.from, range.to));
           return;
         }
         ranges.push(hiddenMark.range(node.from, node.to));
@@ -1047,10 +1160,8 @@ export function buildHide(view: EditorView): DecorationSet {
     });
   }
 
-  // Underline tags hide like `**`: off the active line only, so the raw tags
-  // come back for editing when the cursor is on their line.
+  // Underline tags stay hidden ALWAYS (non-empty pairs only).
   for (const span of underlineSpans(view)) {
-    if (selectionOnRange(view, span.open.from, span.close.to)) continue;
     ranges.push(hiddenMark.range(span.open.from, span.open.to));
     ranges.push(hiddenMark.range(span.close.from, span.close.to));
   }
@@ -1064,12 +1175,24 @@ export function buildHide(view: EditorView): DecorationSet {
 const hideViewPlugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
+    hasVisibleSetext: boolean;
     constructor(view: EditorView) {
       this.decorations = buildHide(view);
+      this.hasVisibleSetext = hasSetextInVisibleRanges(view);
     }
     update(u: ViewUpdate) {
-      if (u.docChanged || u.viewportChanged || u.selectionSet || u.focusChanged || syntaxTree(u.state) !== syntaxTree(u.startState)) {
+      if (
+        previewStyleNeedsRebuild({
+          docChanged: u.docChanged,
+          viewportChanged: u.viewportChanged,
+          selectionSet: u.selectionSet,
+          focusChanged: u.focusChanged,
+          treeChanged: syntaxTree(u.state) !== syntaxTree(u.startState),
+          hasVisibleSetext: this.hasVisibleSetext,
+        })
+      ) {
         this.decorations = buildHide(u.view);
+        this.hasVisibleSetext = hasSetextInVisibleRanges(u.view);
       }
     }
   },
@@ -1081,28 +1204,7 @@ const hideViewPlugin = ViewPlugin.fromClass(
   },
 );
 
-interface MathPreviewState {
-  focused: boolean;
-  decorations: DecorationSet;
-}
-
-const mathFocusChanged = StateEffect.define<boolean>();
-
-function stateSelectionOnRange(
-  state: EditorState,
-  focused: boolean,
-  from: number,
-  to: number,
-): boolean {
-  if (!focused) return false;
-  const startLine = state.doc.lineAt(from);
-  const endLine = state.doc.lineAt(to);
-  return state.selection.ranges.some(
-    (range) => range.to >= startLine.from && range.from <= endLine.to,
-  );
-}
-
-function buildMathPreview(state: EditorState, focused: boolean): DecorationSet {
+export function buildMathPreview(state: EditorState): DecorationSet {
   const source = state.doc.toString();
   const tableRanges: { from: number; to: number }[] = [];
   syntaxTree(state).iterate({
@@ -1121,8 +1223,7 @@ function buildMathPreview(state: EditorState, focused: boolean): DecorationSet {
         !tableRanges.some((range) => range.from <= math.from && math.to <= range.to) &&
         !standaloneInsertions.some(
           (insertion) => insertion.from <= math.from && math.to <= insertion.to,
-        ) &&
-        !stateSelectionOnRange(state, focused, math.from, math.to),
+        ),
     )
     .map((math) =>
       Decoration.replace({
@@ -1138,34 +1239,22 @@ function buildMathPreview(state: EditorState, focused: boolean): DecorationSet {
   return builder.finish();
 }
 
-const mathPreviewField = StateField.define<MathPreviewState>({
-  create(state) {
-    return { focused: false, decorations: buildMathPreview(state, false) };
-  },
+const mathPreviewField = StateField.define<DecorationSet>({
+  create: buildMathPreview,
   update(value, transaction) {
-    let focused = value.focused;
-    for (const effect of transaction.effects) {
-      if (effect.is(mathFocusChanged)) focused = effect.value;
-    }
     if (
       transaction.docChanged ||
-      transaction.selection !== undefined ||
-      focused !== value.focused ||
       syntaxTree(transaction.state) !== syntaxTree(transaction.startState)
     ) {
-      return { focused, decorations: buildMathPreview(transaction.state, focused) };
+      return buildMathPreview(transaction.state);
     }
     return value;
   },
   provide: (field) => [
-    EditorView.decorations.from(field, (value) => value.decorations),
-    EditorView.atomicRanges.from(field, (value) => () => value.decorations),
+    EditorView.decorations.from(field),
+    EditorView.atomicRanges.from(field, (decorations) => () => decorations),
   ],
 });
-
-const mathFocusExtension = EditorView.focusChangeEffect.of((_state, focusing) =>
-  mathFocusChanged.of(focusing)
-);
 
 function buildBlockPreviews(state: EditorState): DecorationSet {
   const ranges: Range<Decoration>[] = [];
@@ -1234,14 +1323,83 @@ const blockPreviewField = StateField.define<DecorationSet>({
   ],
 });
 
+const IGNORED_PROSE_LINK_HOST =
+  "a, .cm-md-table-wrap, .cm-md-html-block, .cm-md-code-block, .cm-crit-comment, .cm-crit-block";
+
+/** Plain click on a rendered prose link leaves cursor placement inside the link
+ *  text untouched AND emits EDIT_LINK_EVENT so the floating Link popover opens.
+ *  Cmd/Ctrl-click stays owned by proseLinkHandler (opens URL directly). */
+const proseLinkPopoverHandler: Extension = EditorView.domEventHandlers({
+  click(event, view) {
+    if (
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    ) {
+      return false;
+    }
+    const rawTarget = event.target as Node | null;
+    const el =
+      rawTarget instanceof Element ? rawTarget : rawTarget?.parentElement ?? null;
+    if (!el || el.closest(IGNORED_PROSE_LINK_HOST)) return false;
+    const linkEl = el.closest(".cm-md-link");
+    if (!linkEl) return false;
+    if (!view.state.selection.main.empty) return false;
+
+    const coordsPos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+    const target =
+      (coordsPos != null ? editableLinkAtPos(view.state, coordsPos) : null) ??
+      editableLinkAtPos(view.state, view.posAtDOM(linkEl));
+    if (!target) return false;
+
+    const rect = linkEl.getBoundingClientRect();
+    view.dom.dispatchEvent(
+      new CustomEvent<InlineEditEventDetail<EditableLink>>(EDIT_LINK_EVENT, {
+        bubbles: true,
+        detail: {
+          target,
+          anchor: {
+            left: rect.left,
+            right: rect.right,
+            top: rect.top,
+            bottom: rect.bottom,
+          },
+        },
+      }),
+    );
+    return false;
+  },
+});
+
+/** Clear selected image ring when clicking elsewhere in the editor. */
+const clearImageSelectionHandler: Extension = EditorView.domEventHandlers({
+  mousedown(event, view) {
+    const rawTarget = event.target as Node | null;
+    const el =
+      rawTarget instanceof Element ? rawTarget : rawTarget?.parentElement ?? null;
+    if (el?.closest(".cm-md-image")) return false;
+    for (const selected of view.dom.querySelectorAll(".cm-md-image--selected")) {
+      selected.classList.remove("cm-md-image--selected");
+    }
+    return false;
+  },
+});
+
 /** The live-preview extension: inline styling/hiding, prose link navigation, and block previews. */
 export const markdownPreview: Extension = [
   styleViewPlugin,
   hideViewPlugin,
   taskPrefixAtomicRanges,
+  markdownBlockPrefixAtomicRanges,
+  markdownWidgetAtomicRanges,
+  markdownBlockPrefixKeymap,
+  pendingFormatExtension,
   proseLinkHandler(),
+  proseLinkPopoverHandler,
+  clearImageSelectionHandler,
   modKeyHoverPlugin,
-  mathFocusExtension,
   mathPreviewField,
   blockPreviewField,
 ];

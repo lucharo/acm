@@ -79,7 +79,7 @@ export function normalizeLinkLabel(label: string): string {
 
 /** Slice `[from, to)` excluding embedded `QuoteMark` continuation markers inside
  *  blockquotes (`> [multi\n> line]: url` or `> [multi\n> line]`). */
-function extractLabelText(doc: Text, tree: Tree, from: number, to: number): string {
+export function extractLabelText(doc: Text, tree: Tree, from: number, to: number): string {
   const quoteMarks: { from: number; to: number }[] = [];
   tree.iterate({
     from,

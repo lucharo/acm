@@ -37,7 +37,8 @@ import type { CommentToken } from "../lib/types";
 import type { SuggestCard } from "../lib/criticmarkup";
 import { appendRichBlocks } from "./richMarkdown";
 import { standaloneInsertionTokens } from "./standaloneInsertion";
-import { criticEditing, hiddenCriticSpans } from "./criticEditing";
+import { criticEditing, hiddenInlineSpans } from "./criticEditing";
+import { mergeAdjacentSpans } from "./markdownEditing";
 
 // ── Active / seen highlight state (App → editor bridge) ───────────────────────
 // App tells the editor which comment-anchor highlights are ACTIVE (selected) or
@@ -779,10 +780,11 @@ const standaloneInsertionPreviewField = StateField.define<DecorationSet>({
 
 const criticAtomicRanges = EditorView.atomicRanges.of((view): RangeSet<Decoration> => {
   const filler = Decoration.replace({});
+  const spans = mergeAdjacentSpans(
+    view.visibleRanges.flatMap(({ from, to }) => hiddenInlineSpans(view.state, from, to)),
+  );
   const builder = new RangeSetBuilder<Decoration>();
-  for (const { from, to } of view.visibleRanges) {
-    for (const span of hiddenCriticSpans(view.state, from, to)) builder.add(span.from, span.to, filler);
-  }
+  for (const span of spans) builder.add(span.from, span.to, filler);
   return builder.finish();
 });
 

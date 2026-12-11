@@ -20,7 +20,7 @@
 // Edits without a user event (accept/reject, remote writes) pass through.
 
 import { syntaxTree } from "@codemirror/language";
-import { EditorSelection, EditorState, Prec, Transaction } from "@codemirror/state";
+import { ChangeSet, EditorSelection, EditorState, Prec, Transaction } from "@codemirror/state";
 import type { ChangeSpec, Extension, TransactionSpec } from "@codemirror/state";
 import {
   deleteCharBackward,
@@ -39,11 +39,18 @@ import type { Command } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { standaloneInsertionTokens } from "./standaloneInsertion";
 import { deleteTaskPrefixBackward } from "./taskList";
+import {
+  deleteBlockPrefixBackward,
+  hiddenMarkdownConstructs,
+  hiddenMarkdownInlineSpans,
+  mergeAdjacentSpans,
+  overHiddenFiltered,
+  preserveReferenceLinkFilter,
+} from "./markdownEditing";
+import type { HiddenConstruct, HiddenSpan } from "./markdownEditing";
 
-interface Span {
-  from: number;
-  to: number;
-}
+type Span = HiddenSpan;
+type Construct = HiddenConstruct;
 
 const HIDDEN_DELIM_NODES = new Set<string>([
   "CMInsertOpen",
@@ -84,12 +91,24 @@ export function hiddenCriticSpans(state: EditorState, from: number, to: number):
   return spans;
 }
 
-/** The far edge of the hidden run touching `pos` on the deleting side, or `pos`. */
+/**
+ * All hidden inline spans (CriticMarkup delimiters/comments AND hidden Markdown
+ * inline delimiters) between `from` and `to`, merged when adjacent so the caret
+ * never lands between e.g. `{==` and `` ` `` or `*` and `**`.
+ */
+export function hiddenInlineSpans(state: EditorState, from: number, to: number): Span[] {
+  return mergeAdjacentSpans([
+    ...hiddenCriticSpans(state, from, to),
+    ...hiddenMarkdownInlineSpans(state, from, to),
+  ]);
+}
+
+/** The far edge of the hidden inline run touching `pos` on the deleting side, or `pos`. */
 function hopHidden(state: EditorState, pos: number, forward: boolean): number {
   // A lookup around `pos` sees only the pieces near it, so a long run (a
-  // comment, then the `==}` merged in front of it) takes more than one step.
+  // comment, then `==}`, then `**` merged in front of it) takes more than one step.
   for (;;) {
-    const span = hiddenCriticSpans(state, Math.max(0, pos - 1), Math.min(state.doc.length, pos + 1)).find(
+    const span = hiddenInlineSpans(state, Math.max(0, pos - 1), Math.min(state.doc.length, pos + 1)).find(
       (s) => (forward ? s.from <= pos && pos < s.to : s.from < pos && pos <= s.to),
     );
     if (!span) return pos;
@@ -133,6 +152,7 @@ function overHidden(command: Command, kind: DeleteKind): Command {
     view.dispatch({
       changes: tr.changes,
       selection: kind.keepCaret ? EditorSelection.cursor(tr.changes.mapPos(main.head, -1)) : tr.selection,
+      annotations: overHiddenFiltered.of(true),
       userEvent: tr.annotation(Transaction.userEvent),
       scrollIntoView: true,
     });
@@ -140,10 +160,13 @@ function overHidden(command: Command, kind: DeleteKind): Command {
   };
 }
 
-// At the start of a list item or quote whose text opens with hidden markup,
-// Backspace removes the task, list, or quote marker cleanly.
+// At the start of a heading, list item, task, or quote whose text opens with hidden
+// markup, Backspace removes the block prefix cleanly.
 const backspace: Command = (view) =>
-  deleteTaskPrefixBackward(view) || deleteMarkupBackward(view) || deleteCharBackward(view);
+  deleteTaskPrefixBackward(view) ||
+  deleteBlockPrefixBackward(view) ||
+  deleteMarkupBackward(view) ||
+  deleteCharBackward(view);
 
 const DELETES = new Map<Command, [Command, DeleteKind]>([
   [deleteCharBackward, [backspace, { hopForward: false, keepCaret: false }]],
@@ -178,19 +201,6 @@ const criticDeleteKeymap = Prec.highest(
 const CONSTRUCT_NODES = new Set(["CMInsert", "CMDelete", "CMSubstitute", "CMHighlight", "CMComment"]);
 // "input" covers typing, paste, drop and Enter over a selection.
 const GUARDED_EVENTS = ["delete", "input", "move.drop"];
-
-interface Construct {
-  /** The construct itself: `{==word==}`, `{++text++}`, `{>>note<<}`… */
-  node: Span;
-  /** Everything that goes with it: a highlight's trailing comments included. */
-  unit: Span;
-  /** Delimiters (a comment counts as one piece: it is all markup). */
-  delims: Span[];
-  /** A highlight's comments, kept with it when its word is partly edited. */
-  comments: Span[];
-  /** The visible text between the delimiters (two parts for a substitution). */
-  inner: Span[];
-}
 
 function children(node: SyntaxNode): SyntaxNode[] {
   const out: SyntaxNode[] = [];
@@ -242,7 +252,11 @@ function subtract(range: Span, holes: Span[]): Span[] {
  * construct may lose part of its markup: `removed` is the visible text taken,
  * `cleanup` the delimiters of constructs left empty.
  */
-function planEdit(state: EditorState, deletions: Span[], inserts: number[]): { removed: Span[]; cleanup: Span[] } {
+function planEdit(
+  state: EditorState,
+  deletions: Span[],
+  inserts: number[],
+): { removed: Span[]; cleanup: Span[]; survivingFlanking: Construct[] } {
   const constructs = new Map<string, Construct>();
   const tree = syntaxTree(state);
   for (const del of deletions) {
@@ -252,9 +266,14 @@ function planEdit(state: EditorState, deletions: Span[], inserts: number[]): { r
       enter: (ref) => {
         if (!CONSTRUCT_NODES.has(ref.name) || !overlaps(ref, del)) return;
         const construct = constructOf(ref.node);
-        if (construct) constructs.set(`${construct.node.from}:${construct.node.to}`, construct);
+        if (construct) constructs.set(`cm:${construct.node.from}:${construct.node.to}`, construct);
       },
     });
+    for (const construct of hiddenMarkdownConstructs(state, del.from, del.to)) {
+      if (overlaps(construct.node, del)) {
+        constructs.set(`md:${construct.node.from}:${construct.node.to}`, construct);
+      }
+    }
   }
 
   // A construct is cut when an edit reaches into it without taking all of it
@@ -264,10 +283,10 @@ function planEdit(state: EditorState, deletions: Span[], inserts: number[]): { r
   const cut = [...constructs.values()].filter((c) =>
     deletions.some((d) => overlaps(d, c.node)) && !deletions.some((d) => contains(d, c.unit)),
   );
-  // Visible text only: a nested highlight's markers are not its parent's text.
+  // Visible text only: nested hidden delimiters are not the parent's visible text.
   const touchesText = (c: Construct) =>
     c.inner.some((part) =>
-      subtract(part, hiddenCriticSpans(state, part.from, part.to)).some((text) => deletions.some((d) => overlaps(d, text))),
+      subtract(part, hiddenInlineSpans(state, part.from, part.to)).some((text) => deletions.some((d) => overlaps(d, text))),
     );
   const keep = cut.flatMap((c) => (touchesText(c) ? [...c.delims, ...c.comments] : c.delims));
   const removed = deletions.flatMap((d) => subtract(d, keep));
@@ -288,15 +307,21 @@ function planEdit(state: EditorState, deletions: Span[], inserts: number[]): { r
   };
   const gone = [...removed];
   const cleanup: Span[] = [];
-  for (const c of [...cut].sort((a, b) => a.node.to - a.node.from - (b.node.to - b.node.from))) {
+  const cleaned = new Set<Construct>();
+  const cutInnerFirst = [...cut].sort((a, b) => a.node.to - a.node.from - (b.node.to - b.node.from));
+  for (const c of cutInnerFirst) {
     if (!c.inner.length) continue;
     if (inserts.some((pos) => c.inner.some((part) => part.from <= pos && pos <= part.to))) continue;
     if (c.inner.every((part) => subtract(part, [...gone, ...commentsIn(part)]).length === 0)) {
       gone.push(...c.delims);
       cleanup.push(...c.delims);
+      cleaned.add(c);
     }
   }
-  return { removed, cleanup };
+  const survivingFlanking = cutInnerFirst.filter(
+    (c) => c.flankingTrim && !cleaned.has(c) && c.delims.length === 2,
+  );
+  return { removed, cleanup, survivingFlanking };
 }
 
 /**
@@ -305,6 +330,10 @@ function planEdit(state: EditorState, deletions: Span[], inserts: number[]): { r
  */
 export function guardCriticEdit(tr: Transaction): TransactionSpec | null {
   if (!tr.docChanged || !GUARDED_EVENTS.some((event) => tr.isUserEvent(event))) return null;
+  if (tr.annotation(overHiddenFiltered)) return null;
+  // Explicit formatting toggles (`⌘B`/`⌘I`/`⌘U`, toolbar) and popovers intentionally
+  // add/remove Markdown syntax delimiters and must not be rewritten by the guard.
+  if (tr.isUserEvent("input.format") || tr.isUserEvent("input.popover")) return null;
   const start = tr.startState;
   if (start.selection.ranges.length !== 1) return null;
 
@@ -315,28 +344,96 @@ export function guardCriticEdit(tr: Transaction): TransactionSpec | null {
   const deletions = edits.map((e) => e.del).filter((d) => d.to > d.from);
   if (!deletions.length) return null;
   const inserted = edits.filter((e) => e.insert).map((e) => ({ from: e.del.from, insert: e.insert }));
-  const { removed, cleanup } = planEdit(start, deletions, inserted.map((e) => e.from));
+  const { removed, cleanup, survivingFlanking } = planEdit(
+    start,
+    deletions,
+    inserted.map((e) => e.from),
+  );
 
   const changedShape = removed.length !== deletions.length ||
     removed.some((r, i) => r.from !== deletions[i]!.from || r.to !== deletions[i]!.to);
-  if (!changedShape && !cleanup.length) return null;
 
   const changes: ChangeSpec[] = [...[...removed, ...cleanup].map((r) => ({ from: r.from, to: r.to })), ...inserted];
-  const changeSet = start.changes(changes);
+  const baseChanges = start.changes(changes);
+
+  const rawCaret = Math.min(start.selection.main.from, ...edits.map((e) => e.del.from));
+  const typedLen = edits.find((e) => e.insert && e.del.from === rawCaret)?.insert.length ?? 0;
+  let curCaret = typedLen ? baseChanges.mapPos(rawCaret, -1) + typedLen : baseChanges.mapPos(rawCaret, 1);
+
+  let totalChanges = baseChanges;
+  let curDoc = baseChanges.apply(start.doc);
+  let trimmedBoundary = false;
+
+  // CommonMark / GFM emphasis and strikethrough cannot open or close across
+  // whitespace (`**one **`, `* two*`, `~~a ~~`). Move any boundary whitespace
+  // left behind by a deletion outside the delimiters (or unwrap if only
+  // whitespace remains), innermost first so nested spans stay valid.
+  for (const c of survivingFlanking) {
+    const openFrom = totalChanges.mapPos(c.delims[0]!.from, 1);
+    const openTo = totalChanges.mapPos(c.delims[0]!.to, -1);
+    const closeFrom = totalChanges.mapPos(c.delims[1]!.from, 1);
+    const closeTo = totalChanges.mapPos(c.delims[1]!.to, -1);
+    if (openTo >= closeFrom || openFrom >= openTo || closeFrom >= closeTo) continue;
+
+    const inner = curDoc.sliceString(openTo, closeFrom);
+    if (inner.trim() === "") {
+      const step = ChangeSet.of(
+        [
+          { from: openFrom, to: openTo },
+          { from: closeFrom, to: closeTo },
+        ],
+        curDoc.length,
+      );
+      curCaret = step.mapPos(curCaret, 1);
+      curDoc = step.apply(curDoc);
+      totalChanges = totalChanges.compose(step);
+      trimmedBoundary = true;
+      continue;
+    }
+
+    const leadMatch = /^\s+/.exec(inner);
+    const trailMatch = /\s+$/.exec(inner);
+    if (!leadMatch && !trailMatch) continue;
+
+    const stepSpecs: ChangeSpec[] = [];
+    let nextCaret: number | null = null;
+    if (leadMatch) {
+      const lead = leadMatch[0];
+      stepSpecs.push({ from: openFrom, to: openFrom, insert: lead });
+      stepSpecs.push({ from: openTo, to: openTo + lead.length });
+      if (curCaret >= openTo && curCaret <= openTo + lead.length) {
+        nextCaret = openFrom + (curCaret - openTo);
+      }
+    }
+    if (trailMatch) {
+      const trail = trailMatch[0];
+      const trailFrom = closeFrom - trail.length;
+      stepSpecs.push({ from: trailFrom, to: closeFrom });
+      stepSpecs.push({ from: closeTo, to: closeTo, insert: trail });
+      if (curCaret >= trailFrom && curCaret <= closeFrom) {
+        nextCaret = closeTo - (closeFrom - curCaret);
+      }
+    }
+    const step = ChangeSet.of(stepSpecs, curDoc.length);
+    curCaret = nextCaret !== null ? nextCaret : step.mapPos(curCaret, 1);
+    curDoc = step.apply(curDoc);
+    totalChanges = totalChanges.compose(step);
+    trimmedBoundary = true;
+  }
+
+  if (!changedShape && !cleanup.length && !trimmedBoundary) return null;
+
   let selection: EditorSelection;
   const drop = tr.isUserEvent("move.drop") ? inserted[0] : undefined;
   if (drop) {
     // The dropped text ends up selected, as CodeMirror leaves it.
-    const at = changeSet.mapPos(drop.from, -1);
+    const at = totalChanges.mapPos(drop.from, -1);
     selection = EditorSelection.single(at, at + drop.insert.length);
   } else {
-    // The caret ends where the edit began, after anything typed there.
-    const caret = Math.min(start.selection.main.from, ...edits.map((e) => e.del.from));
-    const typed = edits.find((e) => e.insert && e.del.from === caret)?.insert.length ?? 0;
-    selection = EditorSelection.single(typed ? changeSet.mapPos(caret, -1) + typed : changeSet.mapPos(caret, 1));
+    selection = EditorSelection.single(curCaret);
   }
   return {
-    changes: changeSet,
+    changes: totalChanges,
     selection,
     effects: tr.effects,
     userEvent: tr.annotation(Transaction.userEvent),
@@ -360,5 +457,5 @@ const criticClipboardFilter = EditorView.clipboardOutputFilter.of((text, state) 
 
 /** Keymap, guard and clipboard filter; rich view only, so source mode edits raw text. */
 export function criticEditing(): Extension {
-  return [criticDeleteKeymap, criticEditGuard, criticClipboardFilter];
+  return [criticDeleteKeymap, criticEditGuard, preserveReferenceLinkFilter, criticClipboardFilter];
 }

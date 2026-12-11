@@ -1,13 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { EditorState } from "@codemirror/state";
-import type { EditorView } from "@codemirror/view";
+import { EditorView } from "@codemirror/view";
 
 import { CriticMarkup } from "./criticMarkupParser";
+import { documentPreviewExtension } from "./previewMode";
 import { standaloneInsertionTokensField } from "./standaloneInsertion";
 
 import {
   buildHide,
+  buildMathPreview,
   buildStyle,
   renderedTableCellSelector,
   tableCellReviewState,
@@ -129,8 +131,15 @@ describe("underline preview (<u>…</u>, #38)", () => {
     expect(hidden("The plan is <u>really important</u> today.")).toEqual(["<u>", "</u>"]);
   });
 
-  test("on the active line the tags are revealed for editing", () => {
-    expect(hidden("The plan is <u>really important</u> today.", 0)).toEqual([]);
+  test("on the active line the tags stay hidden (always visual)", () => {
+    expect(hidden("The plan is <u>really important</u> today.", 0)).toEqual(["<u>", "</u>"]);
+    expect(hidden("The plan is <u>really important</u> today.", 18)).toEqual(["<u>", "</u>"]);
+  });
+
+  test("an empty <u></u> pair is neither styled nor hidden so it never traps the caret invisibly", () => {
+    const doc = "Empty <u></u> here.";
+    expect(underlined(doc)).toEqual([]);
+    expect(hidden(doc)).toEqual([]);
   });
 
   test("an unclosed <u> is neither underlined nor hidden", () => {
@@ -251,7 +260,7 @@ describe("link preview styling and syntax hiding", () => {
     expect(hidden(doc, undefined, firstLineVisible)).toEqual([]);
   });
 
-  test("inline links keep link style, carry a hover hint, and hide their full destination including title off the active line", () => {
+  test("inline links keep link style, carry a hover hint, and hide their full destination including title even on the active line", () => {
     const doc = 'See [CommonMark](https://spec.commonmark.org/ "Spec") now.';
     const marks = linkMarks(doc);
     expect(marks).toHaveLength(1);
@@ -259,8 +268,9 @@ describe("link preview styling and syntax hiding", () => {
     expect(marks[0].className).toContain("cm-md-link-openable");
     expect(marks[0].title).toContain("https://spec.commonmark.org/");
     expect(hidden(doc)).toEqual(["[", '](https://spec.commonmark.org/ "Spec")']);
-    // On the active line, markers reveal while the link keeps its style and tooltip.
-    expect(hidden(doc, 0)).toEqual([]);
+    // Even with the caret on the line or inside the link text, syntax stays hidden.
+    expect(hidden(doc, 0)).toEqual(["[", '](https://spec.commonmark.org/ "Spec")']);
+    expect(hidden(doc, doc.indexOf("CommonMark") + 3)).toEqual(["[", '](https://spec.commonmark.org/ "Spec")']);
     expect(linkMarks(doc, 0)).toHaveLength(1);
   });
 
@@ -308,7 +318,7 @@ describe("link preview styling and syntax hiding", () => {
       expect(m.title).toBeTruthy();
     }
     expect(hidden(doc)).toEqual(["<", ">"]);
-    expect(hidden(doc, 0)).toEqual([]);
+    expect(hidden(doc, 0)).toEqual(["<", ">"]);
   });
 
   test("unsafe links stay raw and relative inline links keep style without a click-to-open hint", () => {
@@ -381,10 +391,14 @@ describe("link preview styling and syntax hiding", () => {
       "][multi",
       "line]",
     ]);
-    // Cursor on line 2 of the multiline link still reveals the entire link's syntax.
+    // Cursor on line 2 of the multiline link still keeps syntax hidden without crossing line breaks.
     const line2Pos = doc.indexOf('"title"');
     const inlineEnd = doc.indexOf(" here.");
-    expect(hidden(doc, line2Pos, [{ from: 0, to: inlineEnd }])).toEqual([]);
+    expect(hidden(doc, line2Pos, [{ from: 0, to: inlineEnd }])).toEqual([
+      "[",
+      "](https://example.com/",
+      ' "title")',
+    ]);
   });
 
   test("single-part email autolinks and Unicode case-folded blockquote references style cleanly", () => {
@@ -504,15 +518,15 @@ describe("GFM task list preview", () => {
     expect(styled(doc, "cm-md-underline")).toEqual(["key"]);
   });
 
-  test("regular bullets beside or nested with tasks keep their bullet widget", () => {
+  test("regular bullets beside or nested with tasks keep their bullet widget including the trailing space", () => {
     const doc = "- plain bullet\n  - [ ] nested task\n- [x] parent task\n  - nested bullet";
     const repls = replacements(doc);
 
     expect(repls.map((r) => [r.text, r.widgetName])).toEqual([
-      ["-", "BulletWidget"],
+      ["- ", "BulletWidget"],
       ["- [ ] ", "TaskCheckboxWidget"],
       ["- [x] ", "TaskCheckboxWidget"],
-      ["-", "BulletWidget"],
+      ["- ", "BulletWidget"],
     ]);
   });
 
@@ -535,5 +549,169 @@ describe("GFM task list preview", () => {
 
     expect(replacements(doc).filter((r) => r.widgetName === "TaskCheckboxWidget")).toEqual([]);
     expect(styled(doc, "cm-md-task-done")).toEqual([]);
+  });
+});
+
+describe("always-visual rich preview (no active-line syntax reveal)", () => {
+  function focusedView(doc: string, cursor: number): EditorView {
+    const state = EditorState.create({
+      doc,
+      selection: { anchor: cursor },
+      extensions: [
+        markdown({ base: markdownLanguage, extensions: [CriticMarkup] }),
+        standaloneInsertionTokensField,
+      ],
+    });
+    return {
+      state,
+      visibleRanges: [{ from: 0, to: doc.length }],
+      hasFocus: true,
+    } as unknown as EditorView;
+  }
+
+  function hiddenOnActive(doc: string, cursor: number) {
+    const out: { text: string; widgetName: string | null }[] = [];
+    buildHide(focusedView(doc, cursor)).between(0, doc.length, (from, to, deco) => {
+      out.push({
+        text: doc.slice(from, to),
+        widgetName: deco.spec.widget ? deco.spec.widget.constructor.name : null,
+      });
+    });
+    return out;
+  }
+
+  function classesOnActive(doc: string, cursor: number): Array<{ text: string; className: string }> {
+    const out: Array<{ text: string; className: string }> = [];
+    buildStyle(focusedView(doc, cursor)).between(0, doc.length, (from, to, deco) => {
+      if (typeof deco.spec.class === "string") {
+        out.push({ text: doc.slice(from, to), className: deco.spec.class });
+      }
+    });
+    return out;
+  }
+
+  test("bold, italic, code, strikethrough, and underline stay styled and hidden when the caret is inside them", () => {
+    const doc = "Mix **bold**, *italic*, `code`, ~~struck~~, and <u>under</u>.";
+    for (const word of ["bold", "italic", "code", "struck", "under"]) {
+      const cursor = doc.indexOf(word) + 1;
+      expect(hiddenOnActive(doc, cursor).map((h) => h.text)).toEqual([
+        "**",
+        "**",
+        "*",
+        "*",
+        "`",
+        "`",
+        "~~",
+        "~~",
+        "<u>",
+        "</u>",
+      ]);
+    }
+    const styled = classesOnActive(doc, doc.indexOf("struck") + 1);
+    expect(styled).toContainEqual({ text: "**bold**", className: "cm-md-strong" });
+    expect(styled).toContainEqual({ text: "*italic*", className: "cm-md-em" });
+    expect(styled).toContainEqual({ text: "`code`", className: "cm-md-code" });
+    expect(styled).toContainEqual({ text: "~~struck~~", className: "cm-md-strike" });
+    expect(styled).toContainEqual({ text: "under", className: "cm-md-underline" });
+  });
+
+  test("ATX headings (including closing hashes), bullets, and blockquotes stay rendered on the active line", () => {
+    const heading = "## Section title ##";
+    expect(hiddenOnActive(heading, heading.indexOf("Section") + 2).map((h) => h.text)).toEqual([
+      "## ",
+      " ##",
+    ]);
+
+    const bullets = "- alpha\n* beta\n+ gamma";
+    expect(hiddenOnActive(bullets, bullets.indexOf("beta") + 1)).toEqual([
+      { text: "- ", widgetName: "BulletWidget" },
+      { text: "* ", widgetName: "BulletWidget" },
+      { text: "+ ", widgetName: "BulletWidget" },
+    ]);
+
+    const quote = "> Quoted line\n> > Nested quote";
+    expect(hiddenOnActive(quote, quote.indexOf("Nested") + 2).map((h) => h.text)).toEqual([
+      "> ",
+      "> ",
+      "> ",
+    ]);
+  });
+
+  test("bare # or - without a trailing space stays visible while typing a prefix live", () => {
+    expect(hiddenOnActive("#", 1)).toEqual([]);
+    expect(hiddenOnActive("##", 2)).toEqual([]);
+    expect(hiddenOnActive("-", 1)).toEqual([]);
+    expect(hiddenOnActive("*", 1)).toEqual([]);
+    expect(hiddenOnActive("# ", 2).map((h) => h.text)).toEqual(["# "]);
+    expect(hiddenOnActive("- ", 2)).toEqual([{ text: "- ", widgetName: "BulletWidget" }]);
+  });
+
+  test("inline images stay rendered as ImageWidget even when the cursor is on their line", () => {
+    const doc = "Before ![Diagram](diagram.png) after.";
+    expect(hiddenOnActive(doc, doc.indexOf("Diagram"))).toEqual([
+      { text: "![Diagram](diagram.png)", widgetName: "ImageWidget" },
+    ]);
+  });
+
+  test("angle-bracket and encoded image destinations unwrap cleanly before reaching ImageWidget", () => {
+    const doc =
+      "A ![plot](<assets/my plot.png>) and ![remote](<https://example.com/a b.png>) and ![https://alt.example](pic.png) and ![https://ref.example][r]\n\n[r]: ref.png";
+    const state = EditorState.create({
+      doc,
+      selection: { anchor: 0 },
+      extensions: [
+        markdown({ base: markdownLanguage, extensions: [CriticMarkup] }),
+        standaloneInsertionTokensField,
+      ],
+    });
+    const fakeView = {
+      state,
+      hasFocus: true,
+      visibleRanges: [{ from: 0, to: doc.length }],
+    } as unknown as EditorView;
+    const urls: string[] = [];
+    buildHide(fakeView).between(0, doc.length, (_from, _to, deco) => {
+      const widget = deco.spec.widget as { url?: string } | undefined;
+      if (widget?.url) urls.push(widget.url);
+    });
+    expect(urls).toEqual(["assets/my plot.png", "https://example.com/a b.png", "pic.png"]);
+  });
+
+  test("inline and display math stay rendered as MathWidget even when the cursor is on their line", () => {
+    const doc = "Value $x^2 + 1$ inline.\n\n$$\\sum_{i=1}^n i$$";
+    const state = EditorState.create({
+      doc,
+      selection: { anchor: doc.indexOf("x^2") },
+      extensions: [
+        markdown({ base: markdownLanguage, extensions: [CriticMarkup] }),
+        standaloneInsertionTokensField,
+      ],
+    });
+    const rendered: Array<{ text: string; block: boolean; widgetName: string | null }> = [];
+    buildMathPreview(state).between(0, doc.length, (from, to, deco) => {
+      rendered.push({
+        text: doc.slice(from, to),
+        block: Boolean(deco.spec.block),
+        widgetName: deco.spec.widget ? deco.spec.widget.constructor.name : null,
+      });
+    });
+    expect(rendered).toEqual([
+      { text: "$x^2 + 1$", block: false, widgetName: "MathWidget" },
+      { text: "$$\\sum_{i=1}^n i$$", block: true, widgetName: "MathWidget" },
+    ]);
+  });
+
+  test("global raw mode (richPreview = false) removes every preview decoration and reveals every byte", () => {
+    const doc = "# Heading\n\n**bold** `code` [link](https://example.com) $x^2$ ![alt](a.png)";
+    const rawState = EditorState.create({
+      doc,
+      extensions: [
+        markdown({ base: markdownLanguage, extensions: [CriticMarkup] }),
+        documentPreviewExtension(false),
+      ],
+    });
+    expect(rawState.doc.toString()).toBe(doc);
+    expect(rawState.facet(EditorView.atomicRanges)).toEqual([]);
+    expect(rawState.facet(EditorView.decorations)).toEqual([]);
   });
 });
