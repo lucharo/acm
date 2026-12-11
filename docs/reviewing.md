@@ -68,11 +68,12 @@ The review keys work only when the focus is outside the text (click the card, or
 
 ## Edit the document
 
-- The page renders Markdown as you type: headings, lists, links, tables, footnotes, images, and maths written as `$…$` or `$$…$$`.
+- The page stays visual while you edit: headings, bold, italic, underline, strikethrough, inline code, lists, checklists, blockquotes, links, tables, footnotes, images, and maths (`$…$` or `$$…$$`) stay rendered without expanding raw syntax on the active line or shifting paragraphs.
+- **Links, maths and images**: click a rendered link to edit its text inline while a floating popover lets you change the text or URL, open it or unlink (`Cmd`-click / `Ctrl`-click still opens it directly). Click a rendered equation to edit its LaTeX with a live KaTeX preview. Hover or click an image and press `✎` to edit its alt text or path.
 - **Tables**: click a cell (or focus it and press `Enter`) to edit it in place; `Tab` moves between cells. Type `/table` on an empty line to insert one.
-- **Lists**: deleting, moving or inserting an item renumbers the list.
+- **Lists**: deleting, moving or inserting an item renumbers the list. Click a checklist box to toggle it; `Enter` continues a checklist and `Backspace` at the start of a heading, bullet, quote or checklist unwraps its prefix cleanly.
 - **Images**: drag an image onto the page or paste a screenshot. ACM saves it in an `assets/` folder beside the document and inserts the reference. Relative image paths may point anywhere in the document's git repository (or, outside a repository, its folder); `acm edit --asset-root <dir>` names another folder.
-- **Toolbar**: the title bar holds undo, redo, the paragraph style (Normal text, Heading 1 to 3), bold, italic, underline (⌘U, written to the file as `<u>…</u>`, since Markdown has no underline of its own), link, bulleted and numbered lists, and Add comment / Suggest replacement. Each edits the Markdown, the same as the keyboard.
+- **Toolbar**: the title bar holds undo, redo, the paragraph style (Normal text, Heading 1 to 3), bold, italic, underline (⌘U, written to the file as `<u>…</u>`, since Markdown has no underline of its own), link (opens the link popover in visual mode), bulleted, numbered and checklist lists, and Add comment / Suggest replacement. Each edits the Markdown, the same as the keyboard.
 - **Page view** (on by default in Settings) shows the page's edges on a light grey background, marks where A4 page breaks fall and shows a page count.
 - **Unsaved changes**: refreshing or closing the tab before an edit is saved asks first.
 - **Raw Markdown**: the `</>` button in the header switches to the exact source with every marker visible.

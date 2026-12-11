@@ -24,6 +24,8 @@ import CommentSidebar, { MOD } from "./components/CommentSidebar";
 import MobileCommentSheet, { mobileReviewEntryLabel } from "./components/MobileCommentSheet";
 import MobileCommentComposer from "./components/MobileCommentComposer";
 import SelectionActions from "./components/SelectionActions";
+import InlineEditPopover from "./components/InlineEditPopover";
+import type { ActiveInlinePopover } from "./components/InlineEditPopover";
 import HealReview from "./components/HealReview";
 import Toc from "./components/Toc";
 import FormatToolbar from "./components/FormatToolbar";
@@ -66,12 +68,21 @@ import ToastStack from "./components/Toast";
 import type { ToastItem } from "./components/Toast";
 import PrintDocument, { waitForPrintImages } from "./components/PrintDocument";
 import Launcher from "./components/Launcher";
-import { toggleStrong, toggleEmphasis } from "./editor/formatting";
+import { pendingFormatField, toggleStrong, toggleEmphasis } from "./editor/formatting";
+import { insertLink } from "./editor/blockFormat";
+import { editableLinkAtPos } from "./editor/inlineEditModels";
+import type { EditableImage, EditableLink, EditableMath } from "./editor/inlineEditModels";
 import { ALT } from "./lib/platform";
 import { selectionAuthoringShortcut } from "./lib/shortcuts";
 import type { ProvenanceSegment } from "./lib/provenance";
 import { formatMarkdownTableAt } from "./editor/markdownTable";
-import { TABLE_CELL_COMMENT_EVENT } from "./editor/markdownPreview";
+import {
+  EDIT_IMAGE_EVENT,
+  EDIT_LINK_EVENT,
+  EDIT_MATH_EVENT,
+  TABLE_CELL_COMMENT_EVENT,
+} from "./editor/markdownPreview";
+import type { InlineEditEventDetail } from "./editor/markdownPreview";
 import { flashRange } from "./editor/footnotes";
 import {
   scanTokens,
@@ -425,13 +436,32 @@ function Workspace({
     // dep — bumping here too would re-measure twice per keystroke. Scroll is handled
     // imperatively inside the sidebar, so we never bump on viewportChanged.
     if (u.geometryChanged && !u.docChanged) setRepositionKey((k) => k + 1);
-    if (u.selectionSet || u.docChanged) {
+    const pendingChanged =
+      u.startState.field(pendingFormatField, false) !== u.state.field(pendingFormatField, false);
+    if (u.selectionSet || u.docChanged || pendingChanged) {
       const sel = u.state.selection.main;
       setHasSelection(!sel.empty);
       setSelectionRange(sel.empty ? null : { from: sel.from, to: sel.to });
-      setCursorLine(u.state.doc.lineAt(sel.head).number);
+      setToolbarTick((n) => n + 1);
       // Tell the server where the caret is so agent writes avoid this span (#38).
-      reportSelection(sel.from, sel.to);
+      if (u.selectionSet || u.docChanged) reportSelection(sel.from, sel.to);
+    }
+    if (u.selectionSet || u.docChanged) {
+      // If the user moves the caret out of the currently-open prose link, or edits
+      // the link text inline in the editor, keep the popover synced or close it.
+      setActivePopover((current) => {
+        if (!current || current.kind !== "link" || current.mode !== "edit") return current;
+        const sel = u.state.selection.main;
+        if (!sel.empty) return null;
+        const live = editableLinkAtPos(u.state, sel.head);
+        if (!live) return null;
+        if (u.docChanged) {
+          return { ...current, target: live };
+        }
+        return live.from === current.target.from && live.to === current.target.to
+          ? current
+          : null;
+      });
     }
   }, [reportSelection]);
 
@@ -482,8 +512,12 @@ function Workspace({
 
   // Selection state powers the "Add comment" affordance.
   const [hasSelection, setHasSelection] = useState(false);
-  // The caret's line, so the toolbar's paragraph-style menu follows the cursor.
-  const [cursorLine, setCursorLine] = useState(1);
+  // Bumps whenever the selection, document, or pending inline format changes so
+  // the toolbar's paragraph style and B/I/U pressed states stay current.
+  const [toolbarTick, setToolbarTick] = useState(0);
+  // Active floating popover for inline link, math, or image editing (rich preview).
+  const [activePopover, setActivePopover] = useState<ActiveInlinePopover | null>(null);
+  const closePopover = useCallback(() => setActivePopover(null), []);
   const [selectionRange, setSelectionRange] = useState<{ from: number; to: number } | null>(null);
   const [selectionProvenance, setSelectionProvenance] = useState<ProvenanceSegment[] | null>(null);
   const [selectionProvenanceLoading, setSelectionProvenanceLoading] = useState(false);
@@ -612,6 +646,10 @@ function Workspace({
   }, [composing, cancelComposer, postComment]);
 
   useEffect(() => {
+    if (!settings.richPreview) setActivePopover(null);
+  }, [settings.richPreview]);
+
+  useEffect(() => {
     const current = view ?? editor.viewRef.current;
     if (!current) return;
     const onTableCellComment = (event: Event) => {
@@ -624,9 +662,96 @@ function Workspace({
       current.focus();
       openComposer();
     };
+    const onEditLink = (event: Event) => {
+      const detail = (event as CustomEvent<InlineEditEventDetail<EditableLink>>).detail;
+      if (!detail) return;
+      setActivePopover({
+        kind: "link",
+        mode: "edit",
+        target: detail.target,
+        anchor: detail.anchor,
+        autoFocus: false,
+      });
+    };
+    const onEditMath = (event: Event) => {
+      const detail = (event as CustomEvent<InlineEditEventDetail<EditableMath>>).detail;
+      if (!detail) return;
+      setActivePopover({
+        kind: "math",
+        target: detail.target,
+        anchor: detail.anchor,
+      });
+    };
+    const onEditImage = (event: Event) => {
+      const detail = (event as CustomEvent<InlineEditEventDetail<EditableImage>>).detail;
+      if (!detail) return;
+      setActivePopover({
+        kind: "image",
+        target: detail.target,
+        anchor: detail.anchor,
+      });
+    };
     current.dom.addEventListener(TABLE_CELL_COMMENT_EVENT, onTableCellComment);
-    return () => current.dom.removeEventListener(TABLE_CELL_COMMENT_EVENT, onTableCellComment);
+    current.dom.addEventListener(EDIT_LINK_EVENT, onEditLink);
+    current.dom.addEventListener(EDIT_MATH_EVENT, onEditMath);
+    current.dom.addEventListener(EDIT_IMAGE_EVENT, onEditImage);
+    return () => {
+      current.dom.removeEventListener(TABLE_CELL_COMMENT_EVENT, onTableCellComment);
+      current.dom.removeEventListener(EDIT_LINK_EVENT, onEditLink);
+      current.dom.removeEventListener(EDIT_MATH_EVENT, onEditMath);
+      current.dom.removeEventListener(EDIT_IMAGE_EVENT, onEditImage);
+    };
   }, [view, editor.viewRef, openComposer]);
+
+  const handleToolbarInsertLink = useCallback(() => {
+    const v = editor.viewRef.current;
+    if (!v) return;
+    if (!settings.richPreview) {
+      insertLink(v);
+      return;
+    }
+    const sel = v.state.selection.main;
+    const existing = editableLinkAtPos(v.state, sel.head);
+    const startCoords = v.coordsAtPos(sel.from, -1) ?? v.coordsAtPos(sel.from, 1);
+    const endCoords = v.coordsAtPos(sel.to, 1) ?? v.coordsAtPos(sel.to, -1);
+    const box = v.dom.getBoundingClientRect();
+    const anchor =
+      startCoords && endCoords
+        ? {
+            left: Math.min(startCoords.left, endCoords.left),
+            right: Math.max(startCoords.right, endCoords.right),
+            top: Math.min(startCoords.top, endCoords.top),
+            bottom: Math.max(startCoords.bottom, endCoords.bottom),
+          }
+        : {
+            left: box.left + 48,
+            right: box.left + 200,
+            top: box.top + 80,
+            bottom: box.top + 104,
+          };
+
+    if (existing && (sel.empty || (sel.from >= existing.from && sel.to <= existing.to))) {
+      setActivePopover({
+        kind: "link",
+        mode: "edit",
+        target: existing,
+        anchor,
+        autoFocus: "url",
+      });
+      return;
+    }
+
+    const initialText = sel.empty ? "" : v.state.sliceDoc(sel.from, sel.to);
+    setActivePopover({
+      kind: "link",
+      mode: "create",
+      from: sel.from,
+      to: sel.to,
+      initialText,
+      anchor,
+      autoFocus: initialText ? "url" : "text",
+    });
+  }, [editor.viewRef, settings.richPreview]);
 
   // A new composer belongs to the comment rail just like an existing thread. Keep
   // the surface mounted for its final fade, but collapse the column immediately
@@ -732,6 +857,7 @@ function Workspace({
       editor.applyRemote(content);
       setDoc(content);
       setActiveId(null);
+      setActivePopover(null);
     };
     remoteRef.current = handler;
     if (pendingRemote.current) {
@@ -1687,8 +1813,9 @@ function Workspace({
         toolbar={
           <FormatToolbar
             view={view}
-            selectionTick={cursorLine}
+            selectionTick={toolbarTick}
             hasSelection={hasSelection}
+            onInsertLink={handleToolbarInsertLink}
             onAddComment={openComposer}
             onMakeSuggestion={openSuggestionComposer}
           />
@@ -1734,7 +1861,7 @@ function Workspace({
                     : undefined
                   }
               />
-              {!composing ? (
+              {!composing && !activePopover ? (
                 <SelectionActions
                   view={view}
                   selection={selectionRange}
@@ -1742,6 +1869,13 @@ function Workspace({
                   onMakeSuggestion={openSuggestionComposer}
                   provenance={selectionProvenance}
                   provenanceLoading={selectionProvenanceLoading}
+                />
+              ) : null}
+              {activePopover && settings.richPreview ? (
+                <InlineEditPopover
+                  view={view}
+                  popover={activePopover}
+                  onClose={closePopover}
                 />
               ) : null}
             </main>

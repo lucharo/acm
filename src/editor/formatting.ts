@@ -21,7 +21,7 @@ import { EditorSelection, EditorState, StateEffect, StateField } from "@codemirr
 import type { Extension } from "@codemirror/state";
 import type { Command, KeyBinding } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
-import { underlineSpansInRanges } from "./markdownPreview";
+import { underlineSpansInRanges } from "./markdownHiddenRanges";
 
 export type InlineFormatKind = "bold" | "italic" | "underline";
 

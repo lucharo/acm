@@ -31,7 +31,7 @@ import {
   bulletListMarkHideRange,
   quoteMarkHideRange,
   underlineSpansInRanges,
-} from "./markdownPreview";
+} from "./markdownHiddenRanges";
 import { standaloneInsertionTokens } from "./standaloneInsertion";
 
 export interface HiddenSpan {

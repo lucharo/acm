@@ -27,7 +27,7 @@ import { syntaxTree } from "@codemirror/language";
 import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
 import type { DecorationSet, ViewUpdate } from "@codemirror/view";
 import { RangeSetBuilder, StateField } from "@codemirror/state";
-import type { EditorState, Extension, Range, Text } from "@codemirror/state";
+import type { EditorState, Extension, Range } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
 
 import {
@@ -64,13 +64,46 @@ import {
   toggleTaskAt,
 } from "./taskList";
 import {
+  atxHeaderMarkHideRange,
+  bulletListMarkHideRange,
+  quoteMarkHideRange,
+  underlineSpansInRanges,
+} from "./markdownHiddenRanges";
+import type { UnderlineSpan } from "./markdownHiddenRanges";
+import {
   markdownBlockPrefixAtomicRanges,
   markdownBlockPrefixKeymap,
   markdownWidgetAtomicRanges,
 } from "./markdownEditing";
 import { pendingFormatExtension } from "./formatting";
+export {
+  atxHeaderMarkHideRange,
+  bulletListMarkHideRange,
+  quoteMarkHideRange,
+  underlineSpansInRanges,
+};
+export type { UnderlineSpan };
+
+import {
+  editableImageAtPos,
+  editableLinkAtPos,
+  editableMathAtPos,
+} from "./inlineEditModels";
+import type {
+  EditableImage,
+  EditableLink,
+  EditableMath,
+} from "./inlineEditModels";
 
 export const TABLE_CELL_COMMENT_EVENT = "acm:table-cell-comment";
+export const EDIT_LINK_EVENT = "acm:edit-link";
+export const EDIT_MATH_EVENT = "acm:edit-math";
+export const EDIT_IMAGE_EVENT = "acm:edit-image";
+
+export interface InlineEditEventDetail<T> {
+  target: T;
+  anchor: { left: number; right: number; top: number; bottom: number };
+}
 
 export function tableCellReviewState(value: string, cellFrom: number): {
   markdown: string;
@@ -198,12 +231,11 @@ class TaskCheckboxWidget extends WidgetType {
   }
 }
 
-/** Renders an inline `![alt](url)` as the actual image when the line isn't
- *  active (issue #3); the cursor on the line reveals the raw syntax, same as
- *  every other marker. Relative urls are served doc-relative via /api/asset;
- *  a failed load swaps to a compact "missing" chip so a bad path is visible.
- *  eq() by url+alt so selection-driven rebuilds reuse the DOM — otherwise the
- *  <img> would be recreated (and flicker/refetch) on every keystroke. */
+/** Renders an inline `![alt](url)` as the actual image ALWAYS in rich preview;
+ *  hovering or clicking reveals a subtle `✎` edit chip (matching rendered tables)
+ *  that opens a floating popover for alt text and path/URL with zero reflow.
+ *  Relative urls are served doc-relative via /api/asset; a failed load swaps to
+ *  a compact "missing" chip while keeping the `✎` edit button usable. */
 class ImageWidget extends WidgetType {
   constructor(
     readonly url: string,
@@ -214,9 +246,13 @@ class ImageWidget extends WidgetType {
   eq(other: ImageWidget) {
     return other.url === this.url && other.alt === this.alt;
   }
-  toDOM() {
+  toDOM(view: EditorView) {
     const wrap = document.createElement("span");
     wrap.className = "cm-md-image";
+    wrap.setAttribute("contenteditable", "false");
+
+    const media = document.createElement("span");
+    media.className = "cm-md-image-media";
     const img = document.createElement("img");
     const src = /^(https?:|data:)/i.test(this.url)
       ? this.url
@@ -227,20 +263,71 @@ class ImageWidget extends WidgetType {
     // re-drop would insert a broken duplicate ref (or navigate). Not a gesture.
     img.draggable = false;
     img.onerror = () => {
-      wrap.textContent = imageFailureText(this.url, null);
-      wrap.className = "cm-md-image cm-md-image-missing";
+      media.textContent = imageFailureText(this.url, null);
+      wrap.classList.add("cm-md-image-missing");
       // A refused path (403) is "blocked", not "missing" (#64).
       void assetStatus(src).then((answer) => {
-        if (answer?.status === 403) wrap.textContent = imageFailureText(this.url, 403, answer.body);
+        if (answer?.status === 403) {
+          media.textContent = imageFailureText(this.url, 403, answer.body);
+        }
       });
     };
-    wrap.appendChild(img);
+    media.appendChild(img);
+    wrap.appendChild(media);
+
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "cm-md-image-edit";
+    edit.setAttribute("aria-label", `Edit image${this.alt ? `: ${this.alt}` : ""}`);
+    edit.title = "Edit image alt text or path";
+    edit.textContent = "✎";
+
+    const openPopover = () => {
+      const pos = view.posAtDOM(wrap);
+      const target = editableImageAtPos(view.state, pos);
+      if (!target) return;
+      const rect = wrap.getBoundingClientRect();
+      wrap.dispatchEvent(
+        new CustomEvent<InlineEditEventDetail<EditableImage>>(EDIT_IMAGE_EVENT, {
+          bubbles: true,
+          detail: {
+            target,
+            anchor: {
+              left: rect.left,
+              right: rect.right,
+              top: rect.top,
+              bottom: rect.bottom,
+            },
+          },
+        }),
+      );
+    };
+
+    edit.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    edit.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      openPopover();
+    });
+
+    media.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      for (const prev of view.dom.querySelectorAll(".cm-md-image--selected")) {
+        if (prev !== wrap) prev.classList.remove("cm-md-image--selected");
+      }
+      wrap.classList.add("cm-md-image--selected");
+      edit.focus();
+    });
+
+    wrap.appendChild(edit);
     return wrap;
   }
-  // Let the editor handle clicks: they place the cursor at the image, which
-  // makes the line active → raw syntax reveals for editing.
   ignoreEvent() {
-    return false;
+    return true;
   }
 }
 
@@ -254,14 +341,59 @@ class MathWidget extends WidgetType {
   eq(other: MathWidget) {
     return other.latex === this.latex && other.display === this.display;
   }
-  toDOM() {
-    const wrap = document.createElement(this.display ? "div" : "span");
+  toDOM(view: EditorView) {
+    const wrap: HTMLElement = document.createElement(this.display ? "div" : "span");
     wrap.className = "cm-math-widget";
+    wrap.setAttribute("contenteditable", "false");
+    wrap.setAttribute("role", "button");
+    wrap.setAttribute("tabindex", "0");
+    wrap.setAttribute("aria-label", this.display ? "Edit display math" : "Edit inline math");
+    wrap.title = "Click to edit LaTeX";
     if (!appendMath(wrap, this.latex, this.display)) wrap.textContent = this.latex;
+
+    const openPopover = () => {
+      const pos = view.posAtDOM(wrap);
+      const target = editableMathAtPos(view.state, pos);
+      if (!target) return;
+      const rect = wrap.getBoundingClientRect();
+      wrap.dispatchEvent(
+        new CustomEvent<InlineEditEventDetail<EditableMath>>(EDIT_MATH_EVENT, {
+          bubbles: true,
+          detail: {
+            target,
+            anchor: {
+              left: rect.left,
+              right: rect.right,
+              top: rect.top,
+              bottom: rect.bottom,
+            },
+          },
+        }),
+      );
+    };
+
+    wrap.addEventListener("mousedown", (event) => {
+      if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+        event.preventDefault();
+      }
+    });
+    wrap.addEventListener("click", (event) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      openPopover();
+    });
+    wrap.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        event.stopPropagation();
+        openPopover();
+      }
+    });
     return wrap;
   }
   ignoreEvent() {
-    return false;
+    return true;
   }
 }
 
@@ -575,71 +707,6 @@ const HIDDEN_MARK_NODES = new Set<string>([
   // its backticks hidden via CodeMark above.
 ]);
 
-function isHorizontalSpace(ch: string): boolean {
-  return ch === " " || ch === "\t";
-}
-
-/** Hide range for an ATX heading's opening (`# `) or closing (` #`) HeaderMark.
- *  Opening marks require a trailing space/tab so typing `#` / `##` live stays
- *  visible until the space turns the line into a heading. */
-export function atxHeaderMarkHideRange(
-  doc: Text,
-  headerNode: SyntaxNode | null,
-  markNode: SyntaxNode,
-): { from: number; to: number; isPrefix: boolean } | null {
-  if (!headerNode || !headerNode.name.startsWith("ATXHeading")) return null;
-  if (markNode.from === headerNode.from) {
-    const line = doc.lineAt(markNode.from);
-    if (markNode.to >= line.to) return null;
-    const next = doc.sliceString(markNode.to, markNode.to + 1);
-    if (!isHorizontalSpace(next)) return null;
-    return { from: markNode.from, to: markNode.to + 1, isPrefix: true };
-  }
-  // Closing ATX hash run (`# Title #`): include the single leading space.
-  if (markNode.to === headerNode.to && markNode.from > headerNode.from) {
-    const prev = doc.sliceString(markNode.from - 1, markNode.from);
-    return {
-      from: isHorizontalSpace(prev) ? markNode.from - 1 : markNode.from,
-      to: markNode.to,
-      isPrefix: false,
-    };
-  }
-  return { from: markNode.from, to: markNode.to, isPrefix: false };
-}
-
-/** Replace range for an unordered bullet prefix (`- `, `* `, `+ `), excluding
- *  GFM task items (handled by TaskMarker). Requires a trailing space/tab on the
- *  same line so typing bare `-` (e.g. before `---`) stays visibly raw. */
-export function bulletListMarkHideRange(
-  doc: Text,
-  listMarkNode: SyntaxNode,
-): { from: number; to: number } | null {
-  if (listMarkNode.from === listMarkNode.to) return null;
-  if (taskInfoForListItem(doc, listMarkNode.parent)) return null;
-  const mark = doc.sliceString(listMarkNode.from, listMarkNode.to);
-  if (!/^[-*+]$/.test(mark)) return null;
-  const line = doc.lineAt(listMarkNode.from);
-  if (listMarkNode.to >= line.to) return null;
-  const next = doc.sliceString(listMarkNode.to, listMarkNode.to + 1);
-  if (!isHorizontalSpace(next)) return null;
-  return { from: listMarkNode.from, to: listMarkNode.to + 1 };
-}
-
-/** Hide range for a blockquote marker (`>` plus its optional single space/tab). */
-export function quoteMarkHideRange(
-  doc: Text,
-  quoteMarkNode: SyntaxNode,
-): { from: number; to: number } | null {
-  if (quoteMarkNode.from === quoteMarkNode.to) return null;
-  const line = doc.lineAt(quoteMarkNode.from);
-  const next =
-    quoteMarkNode.to < line.to ? doc.sliceString(quoteMarkNode.to, quoteMarkNode.to + 1) : "";
-  return {
-    from: quoteMarkNode.from,
-    to: isHorizontalSpace(next) ? quoteMarkNode.to + 1 : quoteMarkNode.to,
-  };
-}
-
 // Container nodes whose presence we style with a mark class.
 function isSetextHeading(name: string | null): boolean {
   return name === "SetextHeading1" || name === "SetextHeading2";
@@ -698,90 +765,6 @@ function inlineMarkClass(name: string): string | null {
     default:
       return null;
   }
-}
-
-// ── Underline (<u>…</u>, #38) ────────────────────────────────────────────────
-// Markdown has no underline, so ACM stores it as inline HTML. Lezer parses each
-// tag as its own HTMLTag node; pair an exact `<u>` with the next `</u>` inside
-// the same inline container (paragraph, emphasis, link), so an unclosed tag or
-// one crossing an emphasis boundary stays raw rather than underlining half a
-// document. A comment highlight is transparent: `acm comment` may anchor across
-// one tag (`<u>very {==important</u> point==}`), and the pair still holds.
-const UNDERLINE_OPEN = /^<u>$/;
-const UNDERLINE_CLOSE = /^<\/u>$/;
-
-interface UnderlineTag {
-  from: number;
-  to: number;
-  open: boolean;
-  scope: string;
-}
-
-export interface UnderlineSpan {
-  open: { from: number; to: number };
-  close: { from: number; to: number };
-}
-
-/** The document range from the start of the top-level block holding `from` to
- *  the end of the one holding `to`, so a pair is never split by the viewport. */
-function enclosingBlocks(state: EditorState, from: number, to: number): { from: number; to: number } {
-  const tree = syntaxTree(state);
-  const top = (pos: number, side: -1 | 1) => {
-    let node = tree.resolve(pos, side);
-    while (node.parent && node.parent.parent) node = node.parent;
-    return node.parent ? node : null;
-  };
-  return { from: top(from, 1)?.from ?? from, to: top(to, -1)?.to ?? to };
-}
-
-/** Matched non-empty `<u>`…`</u>` pairs in the blocks touching `visibleRanges`.
- *  Skips what the preview never styles (tables, code, standalone insertions) and
- *  skips empty `<u></u>` pairs so they can never turn into invisible cursor traps. */
-export function underlineSpansInRanges(
-  state: EditorState,
-  visibleRanges: readonly { from: number; to: number }[],
-): UnderlineSpan[] {
-  const standaloneInsertions = standaloneInsertionTokens(state);
-  const tags = new Map<number, UnderlineTag>();
-  for (const visible of visibleRanges) {
-    const range = enclosingBlocks(state, visible.from, visible.to);
-    syntaxTree(state).iterate({
-      from: range.from,
-      to: range.to,
-      enter: (node) => {
-        const name = node.name;
-        if (name === "Table" || name === "FencedCode" || name === "CodeBlock") return false;
-        if (standaloneInsertions.some((ins) => ins.from <= node.from && node.to <= ins.to)) return false;
-        if (name !== "HTMLTag") return;
-        const text = state.doc.sliceString(node.from, node.to);
-        const open = UNDERLINE_OPEN.test(text);
-        if (!open && !UNDERLINE_CLOSE.test(text)) return;
-        let scope = node.node.parent;
-        while (scope && scope.name === "CMHighlight") scope = scope.parent;
-        tags.set(node.from, {
-          from: node.from,
-          to: node.to,
-          open,
-          scope: scope ? `${scope.name}@${scope.from}` : "",
-        });
-      },
-    });
-  }
-  const spans: UnderlineSpan[] = [];
-  const openByScope = new Map<string, UnderlineTag[]>();
-  for (const tag of [...tags.values()].sort((a, b) => a.from - b.from)) {
-    const stack = openByScope.get(tag.scope) ?? [];
-    openByScope.set(tag.scope, stack);
-    if (tag.open) {
-      stack.push(tag);
-    } else {
-      const open = stack.pop();
-      if (open && tag.from > open.to) {
-        spans.push({ open: { from: open.from, to: open.to }, close: { from: tag.from, to: tag.to } });
-      }
-    }
-  }
-  return spans;
 }
 
 /** Matched non-empty `<u>`…`</u>` pairs in the blocks the viewport touches. */
@@ -1305,6 +1288,70 @@ const blockPreviewField = StateField.define<DecorationSet>({
   ],
 });
 
+const IGNORED_PROSE_LINK_HOST =
+  "a, .cm-md-table-wrap, .cm-md-html-block, .cm-md-code-block, .cm-crit-comment, .cm-crit-block";
+
+/** Plain click on a rendered prose link leaves cursor placement inside the link
+ *  text untouched AND emits EDIT_LINK_EVENT so the floating Link popover opens.
+ *  Cmd/Ctrl-click stays owned by proseLinkHandler (opens URL directly). */
+const proseLinkPopoverHandler: Extension = EditorView.domEventHandlers({
+  click(event, view) {
+    if (
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    ) {
+      return false;
+    }
+    const rawTarget = event.target as Node | null;
+    const el =
+      rawTarget instanceof Element ? rawTarget : rawTarget?.parentElement ?? null;
+    if (!el || el.closest(IGNORED_PROSE_LINK_HOST)) return false;
+    const linkEl = el.closest(".cm-md-link");
+    if (!linkEl) return false;
+    if (!view.state.selection.main.empty) return false;
+
+    const coordsPos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+    const target =
+      (coordsPos != null ? editableLinkAtPos(view.state, coordsPos) : null) ??
+      editableLinkAtPos(view.state, view.posAtDOM(linkEl));
+    if (!target) return false;
+
+    const rect = linkEl.getBoundingClientRect();
+    view.dom.dispatchEvent(
+      new CustomEvent<InlineEditEventDetail<EditableLink>>(EDIT_LINK_EVENT, {
+        bubbles: true,
+        detail: {
+          target,
+          anchor: {
+            left: rect.left,
+            right: rect.right,
+            top: rect.top,
+            bottom: rect.bottom,
+          },
+        },
+      }),
+    );
+    return false;
+  },
+});
+
+/** Clear selected image ring when clicking elsewhere in the editor. */
+const clearImageSelectionHandler: Extension = EditorView.domEventHandlers({
+  mousedown(event, view) {
+    const rawTarget = event.target as Node | null;
+    const el =
+      rawTarget instanceof Element ? rawTarget : rawTarget?.parentElement ?? null;
+    if (el?.closest(".cm-md-image")) return false;
+    for (const selected of view.dom.querySelectorAll(".cm-md-image--selected")) {
+      selected.classList.remove("cm-md-image--selected");
+    }
+    return false;
+  },
+});
+
 /** The live-preview extension: inline styling/hiding, prose link navigation, and block previews. */
 export const markdownPreview: Extension = [
   styleViewPlugin,
@@ -1315,6 +1362,8 @@ export const markdownPreview: Extension = [
   markdownBlockPrefixKeymap,
   pendingFormatExtension,
   proseLinkHandler(),
+  proseLinkPopoverHandler,
+  clearImageSelectionHandler,
   modKeyHoverPlugin,
   mathPreviewField,
   blockPreviewField,
