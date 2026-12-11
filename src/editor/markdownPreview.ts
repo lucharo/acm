@@ -5,9 +5,13 @@
 //
 //   1. STYLE plugin  — Decoration.mark to size headings, embolden strong, etc.,
 //      plus a line decoration giving blockquote lines a left rule.
-//   2. HIDE plugin    — Decoration.replace (empty) to hide the syntax markers
-//      (#, **, _, `, >, list bullets, link [] () ) UNLESS the cursor/selection is
-//      on that line, in which case the markers are revealed for editing.
+//   2. HIDE plugin    — Decoration.replace (empty or widget) to hide Markdown
+//      syntax markers (# , **, _, `, ~~, <u>, > , list bullets, resolved links,
+//      images) ALWAYS in rich preview, so clicking or editing never explodes
+//      markers or reflows paragraphs. Only a Setext underline (`===`/`---`)
+//      reveals when the cursor is on the underline line itself, so typing `---`
+//      under a paragraph never swallows it. Raw source mode (`</>`) removes all
+//      preview layers cleanly.
 //
 // Tables and safe HTML blocks use a third component: a StateField provides block
 // replacements (which ViewPlugins cannot). Tables expose focused cell inputs;
@@ -22,8 +26,9 @@
 import { syntaxTree } from "@codemirror/language";
 import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
 import type { DecorationSet, ViewUpdate } from "@codemirror/view";
-import { RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
-import type { EditorState, Extension, Range } from "@codemirror/state";
+import { RangeSetBuilder, StateField } from "@codemirror/state";
+import type { EditorState, Extension, Range, Text } from "@codemirror/state";
+import type { SyntaxNode } from "@lezer/common";
 
 import {
   nextMarkdownTableCell,
@@ -557,23 +562,88 @@ const HIDDEN_MARK_NODES = new Set<string>([
   "HeaderMark",
   "EmphasisMark",
   "CodeMark",
+  "StrikethroughMark",
   "QuoteMark",
   // NB: fenced-code nodes (CodeInfo/CodeText/CodeMark fences) are intentionally
   // NOT hidden — hiding CodeText would make code blocks vanish. Inline code keeps
   // its backticks hidden via CodeMark above.
 ]);
 
+function isHorizontalSpace(ch: string): boolean {
+  return ch === " " || ch === "\t";
+}
+
+/** Hide range for an ATX heading's opening (`# `) or closing (` #`) HeaderMark.
+ *  Opening marks require a trailing space/tab so typing `#` / `##` live stays
+ *  visible until the space turns the line into a heading. */
+export function atxHeaderMarkHideRange(
+  doc: Text,
+  headerNode: SyntaxNode | null,
+  markNode: SyntaxNode,
+): { from: number; to: number; isPrefix: boolean } | null {
+  if (!headerNode || !headerNode.name.startsWith("ATXHeading")) return null;
+  if (markNode.from === headerNode.from) {
+    const line = doc.lineAt(markNode.from);
+    if (markNode.to >= line.to) return null;
+    const next = doc.sliceString(markNode.to, markNode.to + 1);
+    if (!isHorizontalSpace(next)) return null;
+    return { from: markNode.from, to: markNode.to + 1, isPrefix: true };
+  }
+  // Closing ATX hash run (`# Title #`): include the single leading space.
+  if (markNode.to === headerNode.to && markNode.from > headerNode.from) {
+    const prev = doc.sliceString(markNode.from - 1, markNode.from);
+    return {
+      from: isHorizontalSpace(prev) ? markNode.from - 1 : markNode.from,
+      to: markNode.to,
+      isPrefix: false,
+    };
+  }
+  return { from: markNode.from, to: markNode.to, isPrefix: false };
+}
+
+/** Replace range for an unordered bullet prefix (`- `, `* `, `+ `), excluding
+ *  GFM task items (handled by TaskMarker). Requires a trailing space/tab on the
+ *  same line so typing bare `-` (e.g. before `---`) stays visibly raw. */
+export function bulletListMarkHideRange(
+  doc: Text,
+  listMarkNode: SyntaxNode,
+): { from: number; to: number } | null {
+  if (listMarkNode.from === listMarkNode.to) return null;
+  if (taskInfoForListItem(doc, listMarkNode.parent)) return null;
+  const mark = doc.sliceString(listMarkNode.from, listMarkNode.to);
+  if (!/^[-*+]$/.test(mark)) return null;
+  const line = doc.lineAt(listMarkNode.from);
+  if (listMarkNode.to >= line.to) return null;
+  const next = doc.sliceString(listMarkNode.to, listMarkNode.to + 1);
+  if (!isHorizontalSpace(next)) return null;
+  return { from: listMarkNode.from, to: listMarkNode.to + 1 };
+}
+
+/** Hide range for a blockquote marker (`>` plus its optional single space/tab). */
+export function quoteMarkHideRange(
+  doc: Text,
+  quoteMarkNode: SyntaxNode,
+): { from: number; to: number } | null {
+  if (quoteMarkNode.from === quoteMarkNode.to) return null;
+  const line = doc.lineAt(quoteMarkNode.from);
+  const next =
+    quoteMarkNode.to < line.to ? doc.sliceString(quoteMarkNode.to, quoteMarkNode.to + 1) : "";
+  return {
+    from: quoteMarkNode.from,
+    to: isHorizontalSpace(next) ? quoteMarkNode.to + 1 : quoteMarkNode.to,
+  };
+}
+
 // Container nodes whose presence we style with a mark class.
 function isSetextHeading(name: string | null): boolean {
   return name === "SetextHeading1" || name === "SetextHeading2";
 }
 
-export function headingPreviewClass(name: string, active: boolean): string | null {
-  // A Setext heading spans two source lines. Keep both lines visibly raw while
-  // the cursor is anywhere inside them, so typing `---` as a separator cannot
-  // silently restyle the preceding prose. Moving away deliberately settles the
-  // valid Markdown back into rich heading preview.
-  if (active && isSetextHeading(name)) return null;
+export function headingPreviewClass(name: string, underlineActive: boolean): string | null {
+  // A Setext heading stays visually rendered while editing its title line (no
+  // reflow jump), but stays raw while the cursor is on its underline line so
+  // typing `---` directly below a paragraph never silently swallows that prose.
+  if (underlineActive && isSetextHeading(name)) return null;
   switch (name) {
     case "ATXHeading1":
     case "SetextHeading1":
@@ -595,15 +665,14 @@ export function headingPreviewClass(name: string, active: boolean): string | nul
 }
 
 /** Whether a heading marker should be hidden in rich preview. Kept separate from
- * the DOM decoration builder so active Setext editing has a direct regression
- * contract: the underline belongs to the whole two-line heading, not just its
- * own line. */
+ *  the DOM decoration builder so Setext underline safety has a direct regression
+ *  contract: ATX markers hide always, while a Setext underline (`===`/`---`)
+ *  reveals only while the cursor is on that underline line. */
 export function shouldHideHeadingMark(
   parentName: string | null,
-  headingActive: boolean,
-  markActive: boolean,
+  underlineActive: boolean,
 ): boolean {
-  return !markActive && !(headingActive && isSetextHeading(parentName));
+  return !(underlineActive && isSetextHeading(parentName));
 }
 
 function inlineMarkClass(name: string): string | null {
@@ -614,6 +683,8 @@ function inlineMarkClass(name: string): string | null {
       return "cm-md-em";
     case "InlineCode":
       return "cm-md-code";
+    case "Strikethrough":
+      return "cm-md-strike";
     case "Blockquote":
       return "cm-md-quote";
     // ListItem text stays normal colour — the bullet (rendered in buildHide) carries
@@ -657,14 +728,16 @@ function enclosingBlocks(state: EditorState, from: number, to: number): { from: 
   return { from: top(from, 1)?.from ?? from, to: top(to, -1)?.to ?? to };
 }
 
-/** Matched `<u>`…`</u>` pairs in the blocks the viewport touches. Skips what the
- *  preview never styles: tables, code and standalone insertions (a comment body
- *  parses as one opaque node, so it holds no tags). */
-export function underlineSpans(view: EditorView): UnderlineSpan[] {
-  const { state } = view;
+/** Matched non-empty `<u>`…`</u>` pairs in the blocks touching `visibleRanges`.
+ *  Skips what the preview never styles (tables, code, standalone insertions) and
+ *  skips empty `<u></u>` pairs so they can never turn into invisible cursor traps. */
+export function underlineSpansInRanges(
+  state: EditorState,
+  visibleRanges: readonly { from: number; to: number }[],
+): UnderlineSpan[] {
   const standaloneInsertions = standaloneInsertionTokens(state);
   const tags = new Map<number, UnderlineTag>();
-  for (const visible of view.visibleRanges) {
+  for (const visible of visibleRanges) {
     const range = enclosingBlocks(state, visible.from, visible.to);
     syntaxTree(state).iterate({
       from: range.from,
@@ -697,21 +770,52 @@ export function underlineSpans(view: EditorView): UnderlineSpan[] {
       stack.push(tag);
     } else {
       const open = stack.pop();
-      if (open) spans.push({ open: { from: open.from, to: open.to }, close: { from: tag.from, to: tag.to } });
+      if (open && tag.from > open.to) {
+        spans.push({ open: { from: open.from, to: open.to }, close: { from: tag.from, to: tag.to } });
+      }
     }
   }
   return spans;
 }
 
+/** Matched non-empty `<u>`…`</u>` pairs in the blocks the viewport touches. */
+export function underlineSpans(view: EditorView): UnderlineSpan[] {
+  return underlineSpansInRanges(view.state, view.visibleRanges);
+}
+
 /** True when the editor is focused AND a selection range touches the line
- *  containing [from,to). Gated on focus so an unfocused document renders fully
- *  (no stray markers revealed by the default cursor-at-0). */
+ *  containing [from,to). Used solely for Setext underline lines (`===`/`---`). */
 function selectionOnRange(view: EditorView, from: number, to: number): boolean {
   if (!view.hasFocus) return false;
   const startLine = view.state.doc.lineAt(from);
   const endLine = view.state.doc.lineAt(to);
   for (const r of view.state.selection.ranges) {
     if (r.to >= startLine.from && r.from <= endLine.to) return true;
+  }
+  return false;
+}
+
+function setextUnderlineActive(view: EditorView, headingNode: SyntaxNode): boolean {
+  const mark = headingNode.getChild("HeaderMark");
+  return mark ? selectionOnRange(view, mark.from, mark.to) : false;
+}
+
+function hasSetextInVisibleRanges(view: EditorView): boolean {
+  let found = false;
+  for (const { from, to } of view.visibleRanges) {
+    syntaxTree(view.state).iterate({
+      from,
+      to,
+      enter(node) {
+        if (found) return false;
+        if (isSetextHeading(node.name)) {
+          found = true;
+          return false;
+        }
+        return;
+      },
+    });
+    if (found) return true;
   }
   return false;
 }
@@ -743,14 +847,11 @@ export function previewStyleNeedsRebuild(change: {
   selectionSet: boolean;
   focusChanged: boolean;
   treeChanged: boolean;
+  hasVisibleSetext?: boolean;
 }): boolean {
-  return (
-    change.docChanged ||
-    change.viewportChanged ||
-    change.selectionSet ||
-    change.focusChanged ||
-    change.treeChanged
-  );
+  if (change.docChanged || change.viewportChanged || change.treeChanged) return true;
+  const hasSetext = change.hasVisibleSetext ?? true;
+  return hasSetext && (change.selectionSet || change.focusChanged);
 }
 
 const underlineMark = Decoration.mark({ class: "cm-md-underline" });
@@ -789,7 +890,7 @@ export function buildStyle(view: EditorView): DecorationSet {
 
         const hClass = headingPreviewClass(
           name,
-          selectionOnRange(view, node.from, node.to),
+          isSetextHeading(name) ? setextUnderlineActive(view, node.node) : false,
         );
         if (hClass) {
           ranges.push(Decoration.mark({ class: hClass }).range(node.from, node.to));
@@ -866,8 +967,10 @@ export function buildStyle(view: EditorView): DecorationSet {
 const styleViewPlugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
+    hasVisibleSetext: boolean;
     constructor(view: EditorView) {
       this.decorations = buildStyle(view);
+      this.hasVisibleSetext = hasSetextInVisibleRanges(view);
     }
     update(u: ViewUpdate) {
       // syntaxTree check: the parse is async on large docs — rebuild when the
@@ -879,9 +982,11 @@ const styleViewPlugin = ViewPlugin.fromClass(
           selectionSet: u.selectionSet,
           focusChanged: u.focusChanged,
           treeChanged: syntaxTree(u.state) !== syntaxTree(u.startState),
+          hasVisibleSetext: this.hasVisibleSetext,
         })
       ) {
         this.decorations = buildStyle(u.view);
+        this.hasVisibleSetext = hasSetextInVisibleRanges(u.view);
       }
     }
   },
@@ -932,15 +1037,12 @@ export function buildHide(view: EditorView): DecorationSet {
         // Reference definitions (`[ref]: url`) stay visibly raw — never hide `:`.
         if (name === "LinkReference") return false;
 
-        // Real links hide their brackets and destination/label off the active
-        // line; unresolved bracketed text like `[run C]` keeps its brackets.
+        // Real links hide their brackets and destination/label ALWAYS in rich
+        // preview; unresolved bracketed text like `[run C]` keeps its brackets.
         if (name === "Link") {
           if (!seenLinks.has(node.from)) {
             seenLinks.add(node.from);
-            if (
-              !selectionOnRange(view, node.from, node.to) &&
-              resolveLinkNode(view.state, node.node, linkDefs)
-            ) {
+            if (resolveLinkNode(view.state, node.node, linkDefs)) {
               const marks = node.node.getChildren("LinkMark");
               if (marks.length >= 2) {
                 if (marks[0].from !== marks[0].to) {
@@ -955,14 +1057,11 @@ export function buildHide(view: EditorView): DecorationSet {
           return;
         }
 
-        // Valid autolinks (`<https://…>`) hide their `<` and `>` off the active line.
+        // Valid autolinks (`<https://…>`) hide their `<` and `>` ALWAYS.
         if (name === "Autolink") {
           if (!seenLinks.has(node.from)) {
             seenLinks.add(node.from);
-            if (
-              !selectionOnRange(view, node.from, node.to) &&
-              resolveAutolinkNode(view.state, node.node, linkDefs)
-            ) {
+            if (resolveAutolinkNode(view.state, node.node, linkDefs)) {
               for (const mark of node.node.getChildren("LinkMark")) {
                 if (mark.from !== mark.to) ranges.push(hiddenMark.range(mark.from, mark.to));
               }
@@ -971,12 +1070,11 @@ export function buildHide(view: EditorView): DecorationSet {
           return false;
         }
 
-        // Images: replace the whole `![alt](url)` with the rendered image (off
-        // the active line). `return false` throughout — the node's LinkMark/URL
-        // children must not ALSO emit hide ranges under (or instead of) the
-        // replacement. Reference-style images (no inline URL child) stay raw.
+        // Images: replace the whole `![alt](url)` with the rendered image ALWAYS.
+        // `return false` throughout — the node's LinkMark/URL children must not
+        // ALSO emit hide ranges under (or instead of) the replacement.
+        // Reference-style images (no inline URL child) stay raw.
         if (name === "Image") {
-          if (selectionOnRange(view, node.from, node.to)) return false; // reveal raw for editing
           const urlNode = node.node.getChild("URL");
           if (!urlNode) return false;
           const url = view.state.doc.sliceString(urlNode.from, urlNode.to);
@@ -989,15 +1087,12 @@ export function buildHide(view: EditorView): DecorationSet {
           return false;
         }
 
-        // List markers: render a bullet for unordered (-, *, +); leave ordered (1.)
-        // visible. Revealed raw on the active line for editing. (Not in HIDDEN_MARK_NODES.)
-        // Skip task items — TaskMarker replaces the unordered marker + checkbox together.
+        // List markers: render a bullet for unordered (- , * , + ); leave ordered (1.)
+        // visible. Always visual in rich preview. Skip task items — TaskMarker
+        // replaces the unordered marker + checkbox together.
         if (name === "ListMark") {
-          if (node.from === node.to) return;
-          if (taskInfoForListItem(view.state.doc, node.node.parent)) return;
-          if (selectionOnRange(view, node.from, node.to)) return;
-          const mark = view.state.doc.sliceString(node.from, node.to);
-          if (/^[-*+]$/.test(mark)) ranges.push(bulletDeco.range(node.from, node.to));
+          const range = bulletListMarkHideRange(view.state.doc, node.node);
+          if (range) ranges.push(bulletDeco.range(range.from, range.to));
           return;
         }
 
@@ -1018,28 +1113,22 @@ export function buildHide(view: EditorView): DecorationSet {
 
         if (!HIDDEN_MARK_NODES.has(name)) return;
         if (node.from === node.to) return;
-        // Reveal markers on the active line so they can be edited. Setext
-        // HeaderMark needs the parent heading's active state too because its
-        // title and underline occupy different lines.
-        const markActive = selectionOnRange(view, node.from, node.to);
-        if (name !== "HeaderMark" && markActive) return;
         if (name === "HeaderMark") {
           const parent = node.node.parent;
-          if (
-            !shouldHideHeadingMark(
-              parent?.name ?? null,
-              parent ? selectionOnRange(view, parent.from, parent.to) : markActive,
-              markActive,
-            )
-          ) {
+          if (isSetextHeading(parent?.name ?? null)) {
+            if (!shouldHideHeadingMark(parent?.name ?? null, selectionOnRange(view, node.from, node.to))) {
+              return;
+            }
+            ranges.push(hiddenMark.range(node.from, node.to));
             return;
           }
-          // Also hide the single space after `#`/`##` so the heading text renders
-          // flush — otherwise the hidden marker leaves a leading space (looks like
-          // the line isn't really a heading).
-          const to =
-            view.state.doc.sliceString(node.to, node.to + 1) === " " ? node.to + 1 : node.to;
-          ranges.push(hiddenMark.range(node.from, to));
+          const range = atxHeaderMarkHideRange(view.state.doc, parent, node.node);
+          if (range) ranges.push(hiddenMark.range(range.from, range.to));
+          return;
+        }
+        if (name === "QuoteMark") {
+          const range = quoteMarkHideRange(view.state.doc, node.node);
+          if (range) ranges.push(hiddenMark.range(range.from, range.to));
           return;
         }
         ranges.push(hiddenMark.range(node.from, node.to));
@@ -1047,10 +1136,8 @@ export function buildHide(view: EditorView): DecorationSet {
     });
   }
 
-  // Underline tags hide like `**`: off the active line only, so the raw tags
-  // come back for editing when the cursor is on their line.
+  // Underline tags stay hidden ALWAYS (non-empty pairs only).
   for (const span of underlineSpans(view)) {
-    if (selectionOnRange(view, span.open.from, span.close.to)) continue;
     ranges.push(hiddenMark.range(span.open.from, span.open.to));
     ranges.push(hiddenMark.range(span.close.from, span.close.to));
   }
@@ -1064,12 +1151,24 @@ export function buildHide(view: EditorView): DecorationSet {
 const hideViewPlugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
+    hasVisibleSetext: boolean;
     constructor(view: EditorView) {
       this.decorations = buildHide(view);
+      this.hasVisibleSetext = hasSetextInVisibleRanges(view);
     }
     update(u: ViewUpdate) {
-      if (u.docChanged || u.viewportChanged || u.selectionSet || u.focusChanged || syntaxTree(u.state) !== syntaxTree(u.startState)) {
+      if (
+        previewStyleNeedsRebuild({
+          docChanged: u.docChanged,
+          viewportChanged: u.viewportChanged,
+          selectionSet: u.selectionSet,
+          focusChanged: u.focusChanged,
+          treeChanged: syntaxTree(u.state) !== syntaxTree(u.startState),
+          hasVisibleSetext: this.hasVisibleSetext,
+        })
+      ) {
         this.decorations = buildHide(u.view);
+        this.hasVisibleSetext = hasSetextInVisibleRanges(u.view);
       }
     }
   },
@@ -1081,28 +1180,7 @@ const hideViewPlugin = ViewPlugin.fromClass(
   },
 );
 
-interface MathPreviewState {
-  focused: boolean;
-  decorations: DecorationSet;
-}
-
-const mathFocusChanged = StateEffect.define<boolean>();
-
-function stateSelectionOnRange(
-  state: EditorState,
-  focused: boolean,
-  from: number,
-  to: number,
-): boolean {
-  if (!focused) return false;
-  const startLine = state.doc.lineAt(from);
-  const endLine = state.doc.lineAt(to);
-  return state.selection.ranges.some(
-    (range) => range.to >= startLine.from && range.from <= endLine.to,
-  );
-}
-
-function buildMathPreview(state: EditorState, focused: boolean): DecorationSet {
+export function buildMathPreview(state: EditorState): DecorationSet {
   const source = state.doc.toString();
   const tableRanges: { from: number; to: number }[] = [];
   syntaxTree(state).iterate({
@@ -1121,8 +1199,7 @@ function buildMathPreview(state: EditorState, focused: boolean): DecorationSet {
         !tableRanges.some((range) => range.from <= math.from && math.to <= range.to) &&
         !standaloneInsertions.some(
           (insertion) => insertion.from <= math.from && math.to <= insertion.to,
-        ) &&
-        !stateSelectionOnRange(state, focused, math.from, math.to),
+        ),
     )
     .map((math) =>
       Decoration.replace({
@@ -1138,34 +1215,22 @@ function buildMathPreview(state: EditorState, focused: boolean): DecorationSet {
   return builder.finish();
 }
 
-const mathPreviewField = StateField.define<MathPreviewState>({
-  create(state) {
-    return { focused: false, decorations: buildMathPreview(state, false) };
-  },
+const mathPreviewField = StateField.define<DecorationSet>({
+  create: buildMathPreview,
   update(value, transaction) {
-    let focused = value.focused;
-    for (const effect of transaction.effects) {
-      if (effect.is(mathFocusChanged)) focused = effect.value;
-    }
     if (
       transaction.docChanged ||
-      transaction.selection !== undefined ||
-      focused !== value.focused ||
       syntaxTree(transaction.state) !== syntaxTree(transaction.startState)
     ) {
-      return { focused, decorations: buildMathPreview(transaction.state, focused) };
+      return buildMathPreview(transaction.state);
     }
     return value;
   },
   provide: (field) => [
-    EditorView.decorations.from(field, (value) => value.decorations),
-    EditorView.atomicRanges.from(field, (value) => () => value.decorations),
+    EditorView.decorations.from(field),
+    EditorView.atomicRanges.from(field, (decorations) => () => decorations),
   ],
 });
-
-const mathFocusExtension = EditorView.focusChangeEffect.of((_state, focusing) =>
-  mathFocusChanged.of(focusing)
-);
 
 function buildBlockPreviews(state: EditorState): DecorationSet {
   const ranges: Range<Decoration>[] = [];
@@ -1241,7 +1306,6 @@ export const markdownPreview: Extension = [
   taskPrefixAtomicRanges,
   proseLinkHandler(),
   modKeyHoverPlugin,
-  mathFocusExtension,
   mathPreviewField,
   blockPreviewField,
 ];

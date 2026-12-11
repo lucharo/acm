@@ -83,6 +83,7 @@ export const acmTheme: Extension = EditorView.theme(
     ".cm-md-strong": { fontWeight: "700" },
     ".cm-md-em": { fontStyle: "italic" },
     ".cm-md-underline": { textDecoration: "underline" },
+    ".cm-md-strike": { textDecoration: "line-through" },
     // Quiet inline code: a faint tint, no box edge, so it reads as part of
     // the sentence rather than a grey block (#79).
     ".cm-md-code": {
@@ -116,11 +117,10 @@ export const acmTheme: Extension = EditorView.theme(
       paddingLeft: "1rem",
       "--cm-ln-inset": "calc(1rem + 3px)", // keeps line numbers in their column
     },
-    // Rendered list bullet (replaces a `-`/`*`/`+` marker). A touch of right space so
-    // "• item" reads as a list, slightly muted so the prose stays the focus.
+    // Rendered list bullet (replaces a `- `/`* `/`+ ` marker + trailing space).
     ".cm-md-bullet": {
       color: "var(--muted)",
-      paddingRight: "0.4em",
+      paddingRight: "0.5em",
     },
     // GFM task list checkbox widget (replaces `- [ ] ` or `[ ] `). High-contrast
     // monochrome box + crisp checkmark + line-through text — colourblind-safe in
