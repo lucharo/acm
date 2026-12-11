@@ -654,7 +654,8 @@ describe("always-visual rich preview (no active-line syntax reveal)", () => {
   });
 
   test("angle-bracket and encoded image destinations unwrap cleanly before reaching ImageWidget", () => {
-    const doc = "A ![plot](<assets/my plot.png>) and ![remote](<https://example.com/a b.png>)";
+    const doc =
+      "A ![plot](<assets/my plot.png>) and ![remote](<https://example.com/a b.png>) and ![https://alt.example](pic.png) and ![https://ref.example][r]\n\n[r]: ref.png";
     const state = EditorState.create({
       doc,
       selection: { anchor: 0 },
@@ -673,7 +674,7 @@ describe("always-visual rich preview (no active-line syntax reveal)", () => {
       const widget = deco.spec.widget as { url?: string } | undefined;
       if (widget?.url) urls.push(widget.url);
     });
-    expect(urls).toEqual(["assets/my plot.png", "https://example.com/a b.png"]);
+    expect(urls).toEqual(["assets/my plot.png", "https://example.com/a b.png", "pic.png"]);
   });
 
   test("inline and display math stay rendered as MathWidget even when the cursor is on their line", () => {

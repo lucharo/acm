@@ -29,6 +29,7 @@ import {
 import {
   atxHeaderMarkHideRange,
   bulletListMarkHideRange,
+  imageDestinationUrlNode,
   quoteMarkHideRange,
   underlineSpansInRanges,
 } from "./markdownHiddenRanges";
@@ -234,7 +235,7 @@ export function hiddenMarkdownWidgetSpans(
       if (SKIPPED_BLOCKS.has(name)) return false;
       if (insideStandalone(standaloneInsertions, node.from, node.to)) return false;
       if (name === "Image") {
-        if (node.node.getChild("URL")) {
+        if (imageDestinationUrlNode(state.doc, node.node)) {
           spans.push({ from: node.from, to: node.to });
         }
         return false;

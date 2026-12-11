@@ -17,6 +17,7 @@ import {
   resolveLinkNode,
   resolveUrlNode,
 } from "./markdownLinks";
+import { imageDestinationUrlNode } from "./markdownHiddenRanges";
 import { findMathRanges } from "./math";
 import { standaloneInsertionTokensField } from "./standaloneInsertion";
 
@@ -738,6 +739,15 @@ export function planMathEdit(target: EditableMath, nextLatex: string): EditPlan 
   }
   const useMultiline = target.multiline || trimmed.includes("\n");
   const insert = useMultiline ? `$$\n${trimmed}\n$$` : `$$${trimmed}$$`;
+  const parsed = findMathRanges(insert);
+  if (
+    parsed.length !== 1 ||
+    parsed[0]!.from !== 0 ||
+    parsed[0]!.to !== insert.length ||
+    !parsed[0]!.display
+  ) {
+    return { error: "Display math cannot end with an unescaped backslash." };
+  }
   return {
     changes: [{ from: target.from, to: target.to, insert }],
     anchor: target.from + insert.length,
@@ -760,7 +770,7 @@ export function editableImageAtPos(state: EditorState, pos: number): EditableIma
   };
   const imgNode = findFrom(tree.resolveInner(pos, 1)) ?? (pos > 0 ? findFrom(tree.resolveInner(pos, -1)) : null);
   if (!imgNode) return null;
-  const urlNode = imgNode.getChild("URL");
+  const urlNode = imageDestinationUrlNode(state.doc, imgNode);
   if (!urlNode) return null;
 
   const rawSource = state.doc.sliceString(imgNode.from, imgNode.to);

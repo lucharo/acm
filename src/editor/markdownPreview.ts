@@ -69,6 +69,7 @@ import {
 import {
   atxHeaderMarkHideRange,
   bulletListMarkHideRange,
+  imageDestinationUrlNode,
   quoteMarkHideRange,
   underlineSpansInRanges,
 } from "./markdownHiddenRanges";
@@ -1093,7 +1094,7 @@ export function buildHide(view: EditorView): DecorationSet {
         // ALSO emit hide ranges under (or instead of) the replacement.
         // Reference-style images (no inline URL child) stay raw.
         if (name === "Image") {
-          const urlNode = node.node.getChild("URL");
+          const urlNode = imageDestinationUrlNode(view.state.doc, node.node);
           if (!urlNode) return false;
           const rawUrl = view.state.doc.sliceString(urlNode.from, urlNode.to).trim();
           const unwrapped =

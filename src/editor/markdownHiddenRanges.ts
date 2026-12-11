@@ -160,3 +160,15 @@ export function underlineSpansInRanges(
   }
   return spans;
 }
+
+/** Return the inline destination `URL` child of an `Image` node (`![alt](url)`),
+ *  requiring it to sit after the opening destination `(` LinkMark so a URL
+ *  inside the alt text (`![https://example.com](pic.png)` or a reference image
+ *  `![https://example.com][ref]`) is never mistaken for the image destination. */
+export function imageDestinationUrlNode(doc: Text, imgNode: SyntaxNode): SyntaxNode | null {
+  const marks = imgNode.getChildren("LinkMark");
+  if (marks.length < 3) return null;
+  const openParen = marks[2]!;
+  if (doc.sliceString(openParen.from, openParen.to) !== "(") return null;
+  return imgNode.getChildren("URL").find((u) => u.from >= openParen.to) ?? null;
+}

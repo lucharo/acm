@@ -396,6 +396,15 @@ describe("editableMathAtPos and math edit plans", () => {
     if (!("error" in mEdited)) {
       expect(applyChanges(mState, mEdited.changes)).toBe("Before\n\n$$\n\\int_0^1 x\\,dx\n$$\n\nAfter");
     }
+
+    // Single-line display math ending in an odd trailing backslash would escape the closing `$$`.
+    expect("error" in planMathEdit(sMath!, "y\\")).toBe(true);
+    // Even trailing backslashes (LaTeX line break `\\`) and multiline equations remain valid.
+    const doubleSlash = planMathEdit(sMath!, "x\\\\");
+    expect("error" in doubleSlash).toBe(false);
+    if (!("error" in doubleSlash)) {
+      expect(applyChanges(sState, doubleSlash.changes)).toBe("Before\n\n$$x\\\\$$\n\nAfter");
+    }
   });
 });
 
@@ -443,5 +452,26 @@ describe("editableImageAtPos and image edit plans", () => {
       expect(nextDoc).toBe('Figure ![C:\\\\](diagram.png "Fig 1") below.');
       expect(editableImageAtPos(stateOf(nextDoc), nextDoc.indexOf("C:"))?.url).toBe("diagram.png");
     }
+
+    // Alt text containing a URL must never shadow the real destination after `(`.
+    const urlAltDoc = "See ![https://example.com](pic.png) and ![https://example.com][ref]\n\n[ref]: other.png";
+    const urlAltState = stateOf(urlAltDoc);
+    const urlAltImg = editableImageAtPos(urlAltState, urlAltDoc.indexOf("example.com"));
+    expect(urlAltImg).toEqual({
+      from: 4,
+      to: 35,
+      alt: "https://example.com",
+      url: "pic.png",
+      title: null,
+    });
+    const altOnly = planImageEdit(urlAltImg!, "Updated caption", urlAltImg!.url);
+    expect("error" in altOnly).toBe(false);
+    if (!("error" in altOnly)) {
+      expect(applyChanges(urlAltState, altOnly.changes)).toBe(
+        "See ![Updated caption](pic.png) and ![https://example.com][ref]\n\n[ref]: other.png",
+      );
+    }
+    // Reference-style images whose alt text holds a URL are not inline images.
+    expect(editableImageAtPos(urlAltState, urlAltDoc.lastIndexOf("example.com"))).toBeNull();
   });
 });
