@@ -20,12 +20,12 @@ class Acm < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/lucharo/acm/releases/download/v0.3.3/acm-darwin-arm64"
-      sha256 "b0ccfc0801702132678a6f054bd752eaf27b713d8aa3ae5d26053f1cf98bbe2b"
+      url "https://github.com/lucharo/acm/releases/download/v0.3.4/acm-darwin-arm64"
+      sha256 "cbc6108cb725b4de161d8386e8ba2d19c29be2581874dbad9d9fe75b6c0aa5e5"
     end
     on_intel do
-      url "https://github.com/lucharo/acm/releases/download/v0.3.3/acm-darwin-x64"
-      sha256 "b9153525185dd3085d09c68b4fdec288d73a3fd676f135afdb38b22db3acdf84"
+      url "https://github.com/lucharo/acm/releases/download/v0.3.4/acm-darwin-x64"
+      sha256 "46e910e59ef418ef24194079fe7b8ef7f538b03fa866a062c01e0daeb03be9b0"
     end
   end
 
@@ -37,12 +37,12 @@ class Acm < Formula
   on_linux do
     depends_on arch: :x86_64
     on_intel do
-      url "https://github.com/lucharo/acm/releases/download/v0.3.3/acm-linux-x64"
-      sha256 "4c787c4f2532bda5dcccacf9dd2db2e81be99a7c58bce2776962057a274dc04d"
+      url "https://github.com/lucharo/acm/releases/download/v0.3.4/acm-linux-x64"
+      sha256 "85627acd51cb54f7f1c10d299e36362fec4e498add7919e80fda273914b988a0"
     end
     on_arm do
-      url "https://github.com/lucharo/acm/releases/download/v0.3.3/acm-linux-x64"
-      sha256 "4c787c4f2532bda5dcccacf9dd2db2e81be99a7c58bce2776962057a274dc04d"
+      url "https://github.com/lucharo/acm/releases/download/v0.3.4/acm-linux-x64"
+      sha256 "85627acd51cb54f7f1c10d299e36362fec4e498add7919e80fda273914b988a0"
     end
   end
 
