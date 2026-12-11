@@ -389,6 +389,40 @@ describe("partial selections and clipboard around hidden inline Markdown", () =>
     }).state;
     press(onlySpace, "Backspace");
     expect(onlySpace.state.doc.toString()).toBe(" ");
+
+    // Multiline emphasis and strikethrough spans must also move surviving
+    // line breaks outside the delimiters so CommonMark keeps the formatting.
+    const multiTail = editor("**one\ntwo**", { anchor: "**one\n".length, head: "**one\ntwo".length }, true);
+    press(multiTail, "Backspace");
+    expect(multiTail.state.doc.toString()).toBe("**one**\n");
+    expect(nodeNames(multiTail.state)).toContain("StrongEmphasis");
+
+    const multiHead = editor("**one\ntwo**", { anchor: "**".length, head: "**one".length }, true);
+    press(multiHead, "Backspace");
+    expect(multiHead.state.doc.toString()).toBe("\n**two**");
+    expect(nodeNames(multiHead.state)).toContain("StrongEmphasis");
+
+    const multiNested = editor("***one\ntwo***", { anchor: "***one\n".length, head: "***one\ntwo".length }, true);
+    press(multiNested, "Backspace");
+    expect(multiNested.state.doc.toString()).toBe("***one***\n");
+    expect(nodeNames(multiNested.state)).toContain("StrongEmphasis");
+    expect(nodeNames(multiNested.state)).toContain("Emphasis");
+
+    const multiStrike = editor("~~one\ntwo~~", { anchor: "~~one\n".length, head: "~~one\ntwo".length }, true);
+    press(multiStrike, "Backspace");
+    expect(multiStrike.state.doc.toString()).toBe("~~one~~\n");
+    expect(nodeNames(multiStrike.state)).toContain("Strikethrough");
+
+    // Non-breaking spaces (Unicode Zs whitespace) break emphasis too and must move outside.
+    const nbspTail = editor("**one\u00A0two**", { anchor: "**one\u00A0".length, head: "**one\u00A0two".length }, true);
+    press(nbspTail, "Backspace");
+    expect(nbspTail.state.doc.toString()).toBe("**one**\u00A0");
+    expect(nodeNames(nbspTail.state)).toContain("StrongEmphasis");
+
+    const nbspHead = editor("**one\u00A0two**", { anchor: "**".length, head: "**one".length }, true);
+    press(nbspHead, "Backspace");
+    expect(nbspHead.state.doc.toString()).toBe("\u00A0**two**");
+    expect(nodeNames(nbspHead.state)).toContain("StrongEmphasis");
   });
 });
 
@@ -534,6 +568,73 @@ describe("rich-preview formatting shortcuts (Mod-b, Mod-i, Mod-u)", () => {
     const orderedTask = editor("1. [ ] **first**\n2. [ ] second", "1. [ ] **first".length, true);
     press(orderedTask, "Enter");
     expect(orderedTask.state.doc.toString()).toBe("1. [ ] **first**\n2. [ ] \n3. [ ] second");
+
+    // Pressing Enter at an opening inline boundary places the newline BEFORE
+    // the hidden opening markers instead of producing broken `**\nword**`.
+    const openBoldEnter = editor("Hello **word**", "Hello **".length, true);
+    press(openBoldEnter, "Enter");
+    expect(openBoldEnter.state.doc.toString()).toBe("Hello \n**word**");
+    expect(openBoldEnter.state.selection.main.head).toBe("Hello \n".length);
+
+    const openOrderedEnter = editor("1. **first**\n2. second", "1. **".length, true);
+    press(openOrderedEnter, "Enter");
+    expect(openOrderedEnter.state.doc.toString()).toBe("1. \n2. **first**\n3. second");
+  });
+
+  test("typing whitespace at an opening emphasis boundary places it before the hidden opening delimiters", () => {
+    const nodeNames = (state: EditorState) => {
+      const names: string[] = [];
+      syntaxTree(state).iterate({ enter(n) { names.push(n.name); } });
+      return names;
+    };
+
+    const boldOpen = editor("**word**", "**".length, true);
+    typeText(boldOpen, " ");
+    expect(boldOpen.state.doc.toString()).toBe(" **word**");
+    expect(boldOpen.state.selection.main.head).toBe(1);
+    expect(nodeNames(boldOpen.state)).toContain("StrongEmphasis");
+
+    const italicOpen = editor("*word*", "*".length, true);
+    typeText(italicOpen, " ");
+    expect(italicOpen.state.doc.toString()).toBe(" *word*");
+    expect(nodeNames(italicOpen.state)).toContain("Emphasis");
+    expect(nodeNames(italicOpen.state)).not.toContain("BulletList");
+
+    const nestedOpen = editor("Hello ***word***", "Hello ***".length, true);
+    typeText(nestedOpen, " ");
+    expect(nestedOpen.state.doc.toString()).toBe("Hello  ***word***");
+    expect(nodeNames(nestedOpen.state)).toContain("StrongEmphasis");
+    expect(nodeNames(nestedOpen.state)).toContain("Emphasis");
+
+    const strikeOpen = editor("~~word~~", "~~".length, true);
+    typeText(strikeOpen, " ");
+    expect(strikeOpen.state.doc.toString()).toBe(" ~~word~~");
+    expect(nodeNames(strikeOpen.state)).toContain("Strikethrough");
+
+    const strikeClose = editor("~~word~~", "~~word".length, true);
+    typeText(strikeClose, " ");
+    expect(strikeClose.state.doc.toString()).toBe("~~word~~ ");
+    expect(nodeNames(strikeClose.state)).toContain("Strikethrough");
+
+    const nbspOpen = editor("**word**", "**".length, true);
+    typeText(nbspOpen, "\u00A0");
+    expect(nbspOpen.state.doc.toString()).toBe("\u00A0**word**");
+    expect(nodeNames(nbspOpen.state)).toContain("StrongEmphasis");
+
+    const typedOpen = editor("**word**", "**".length, true);
+    typeText(typedOpen, " pre ");
+    expect(typedOpen.state.doc.toString()).toBe(" pre **word**");
+    expect(nodeNames(typedOpen.state)).toContain("StrongEmphasis");
+
+    // Single-transaction composed input with leading whitespace (e.g. IME commit).
+    const composedOpen = editor("**word**", "**".length, true);
+    composedOpen.state = composedOpen.state.update({
+      changes: { from: "**".length, to: "**".length, insert: " pre" },
+      selection: { anchor: "**".length + 4 },
+      userEvent: "input.type",
+    }).state;
+    expect(composedOpen.state.doc.toString()).toBe(" **preword**");
+    expect(nodeNames(composedOpen.state)).toContain("StrongEmphasis");
   });
 
   test("toggling one format at a nested closing boundary (***word|***) preserves the word and disables only that format for subsequent text", () => {

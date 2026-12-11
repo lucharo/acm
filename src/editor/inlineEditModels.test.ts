@@ -216,6 +216,28 @@ describe("editableLinkAtPos and link edit plans", () => {
         "Click [![alt](img.png) caption](https://example.com/new) here.",
       );
     }
+
+    // Angle-bracket destinations containing unbalanced parens and quoted titles
+    // must stay intact as nested images when editing the surrounding link label.
+    const angleDoc = 'Click [![alt](<assets/plot(1.png> "t)itle")](https://example.com) here.';
+    const angleState = stateOf(angleDoc);
+    const angleLink = editableLinkAtPos(angleState, angleDoc.indexOf("alt"));
+    expect(angleLink?.kind).toBe("inline");
+    const angleCaption = planLinkEdit(
+      angleLink!,
+      '![alt](<assets/plot(1.png> "t)itle") caption [1]',
+      "https://example.com",
+    );
+    expect("error" in angleCaption).toBe(false);
+    if (!("error" in angleCaption)) {
+      const next = applyChanges(angleState, angleCaption.changes);
+      expect(next).toBe(
+        'Click [![alt](<assets/plot(1.png> "t)itle") caption \\[1\\]](https://example.com) here.',
+      );
+      expect(resolveLinkAtPos(stateOf(next), next.indexOf("caption"))?.href).toBe(
+        "https://example.com/",
+      );
+    }
   });
 
   test("escapes HTML-entity-shaped substrings and backslashes in destinations so round-trip URLs stay exact", () => {

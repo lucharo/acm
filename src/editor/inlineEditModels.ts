@@ -181,110 +181,69 @@ function hasUnbalancedParens(text: string): boolean {
   return depth !== 0;
 }
 
-/** Match a complete inline image (`![alt](dest)`) starting at `start` so
- *  `escapeLinkLabel` can preserve nested image links like `[![alt](img.png)](url)`. */
-function matchInlineImageSpan(text: string, start: number): number {
-  if (text[start] !== "!" || text[start + 1] !== "[") return -1;
-  let i = start + 2;
-  let slashes = 0;
-  let depth = 0;
-  let closeBracket = -1;
-  while (i < text.length) {
-    const ch = text[i]!;
-    if (ch === "\n") return -1;
-    if (ch === "\\") {
-      slashes += 1;
-      i += 1;
-      continue;
-    }
-    if (slashes % 2 === 0) {
-      if (ch === "[") depth += 1;
-      else if (ch === "]") {
-        if (depth === 0) {
-          closeBracket = i;
-          break;
+/** Find top-level inline code spans and inline images (`![alt](dest)`) inside
+ *  `text` using the pinned Lezer Markdown parser so `escapeLinkLabel` preserves
+ *  them verbatim (including angle-bracket destinations, unbalanced parens, and
+ *  quoted titles) without hand-rolled scanning. */
+function protectedLinkLabelSpans(text: string): Array<{ from: number; to: number }> {
+  const probe = `x ${text}`;
+  const tree = markdownLanguage.parser.parse(probe);
+  const spans: Array<{ from: number; to: number }> = [];
+  tree.iterate({
+    enter(node) {
+      if (node.name === "InlineCode") {
+        const from = node.from - 2;
+        const to = node.to - 2;
+        if (from >= 0 && to <= text.length && from < to) {
+          spans.push({ from, to });
         }
-        depth -= 1;
+        return false;
       }
-    }
-    slashes = 0;
-    i += 1;
-  }
-  if (closeBracket < 0 || text[closeBracket + 1] !== "(") return -1;
-  let j = closeBracket + 2;
-  slashes = 0;
-  let parenDepth = 0;
-  while (j < text.length) {
-    const ch = text[j]!;
-    if (ch === "\n") return -1;
-    if (ch === "\\") {
-      slashes += 1;
-      j += 1;
-      continue;
-    }
-    if (slashes % 2 === 0) {
-      if (ch === "(") parenDepth += 1;
-      else if (ch === ")") {
-        if (parenDepth === 0) return j + 1;
-        parenDepth -= 1;
+      if (node.name === "Image") {
+        const marks = node.node.getChildren("LinkMark");
+        if (
+          marks.length >= 4 &&
+          probe.slice(marks[2]!.from, marks[2]!.to) === "(" &&
+          probe.slice(marks[marks.length - 1]!.from, marks[marks.length - 1]!.to) === ")"
+        ) {
+          const from = node.from - 2;
+          const to = node.to - 2;
+          if (from >= 0 && to <= text.length && from < to) {
+            spans.push({ from, to });
+          }
+          return false;
+        }
       }
-    }
-    slashes = 0;
-    j += 1;
-  }
-  return -1;
-}
-
-/** Match a CommonMark inline code span starting at a backtick run (`start`),
- *  returning the index immediately past its matching closing backtick run, or -1. */
-function matchInlineCodeSpan(text: string, start: number): number {
-  if (text[start] !== "`") return -1;
-  let ticks = 0;
-  while (start + ticks < text.length && text[start + ticks] === "`") ticks += 1;
-  let i = start + ticks;
-  while (i < text.length) {
-    if (text[i] === "`") {
-      let run = 0;
-      while (i + run < text.length && text[i + run] === "`") run += 1;
-      if (run === ticks) return i + run;
-      i += run;
-      continue;
-    }
-    i += 1;
-  }
-  return -1;
+    },
+  });
+  return spans;
 }
 
 /** Escape unescaped `[` and `]` in a Markdown link/image label so brackets never
  *  break link syntax while preserving existing escapes, inline code spans, and
  *  nested inline images (`![alt](src)`). */
 export function escapeLinkLabel(text: string): string {
+  const protectedSpans = protectedLinkLabelSpans(text);
+  let spanIdx = 0;
   let out = "";
   let slashes = 0;
   for (let i = 0; i < text.length; i += 1) {
+    while (spanIdx < protectedSpans.length && protectedSpans[spanIdx]!.to <= i) {
+      spanIdx += 1;
+    }
+    const span = protectedSpans[spanIdx];
+    if (span && i === span.from) {
+      out += text.slice(span.from, span.to);
+      i = span.to - 1;
+      slashes = 0;
+      spanIdx += 1;
+      continue;
+    }
     const ch = text[i]!;
     if (ch === "\\") {
       slashes += 1;
       out += ch;
       continue;
-    }
-    if (ch === "`" && slashes % 2 === 0) {
-      const codeEnd = matchInlineCodeSpan(text, i);
-      if (codeEnd > i) {
-        out += text.slice(i, codeEnd);
-        i = codeEnd - 1;
-        slashes = 0;
-        continue;
-      }
-    }
-    if (ch === "!" && slashes % 2 === 0) {
-      const imgEnd = matchInlineImageSpan(text, i);
-      if (imgEnd > i) {
-        out += text.slice(i, imgEnd);
-        i = imgEnd - 1;
-        slashes = 0;
-        continue;
-      }
     }
     if ((ch === "[" || ch === "]") && slashes % 2 === 0) {
       out += `\\${ch}`;

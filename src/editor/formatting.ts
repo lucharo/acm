@@ -176,20 +176,34 @@ function sameFormatSet(
   return true;
 }
 
-/** Find a contiguous chain of closing `StrongEmphasis` / `Emphasis` markers
- *  starting right at `pos` (e.g. `**word|**` or `***word|***`). */
+interface ClosingEmphasisChain extends PendingFormatBridge {
+  /** True only when every delimiter in the chain is bold/italic (can bridge a
+   *  trailing space back into the same span on continued typing). */
+  bridgeable: boolean;
+}
+
+/** Find a contiguous chain of closing `StrongEmphasis` / `Emphasis` /
+ *  `Strikethrough` markers starting right at `pos` (e.g. `**word|**`,
+ *  `***word|***`, `~~word|~~`). */
 function closingEmphasisChainAt(
   state: EditorState,
   pos: number,
-): PendingFormatBridge | null {
-  const found: Array<{ kind: "bold" | "italic"; closeFrom: number; closeTo: number }> = [];
+): ClosingEmphasisChain | null {
+  const found: Array<{ kind: "bold" | "italic" | "strike"; closeFrom: number; closeTo: number }> = [];
   const seen = new Set<string>();
   const tree = syntaxTree(state);
 
   const collectFrom = (start: SyntaxNode | null) => {
     for (let cur = start; cur; cur = cur.parent) {
-      if (cur.name !== "StrongEmphasis" && cur.name !== "Emphasis") continue;
-      const marks = cur.getChildren("EmphasisMark");
+      if (
+        cur.name !== "StrongEmphasis" &&
+        cur.name !== "Emphasis" &&
+        cur.name !== "Strikethrough"
+      ) {
+        continue;
+      }
+      const markName = cur.name === "Strikethrough" ? "StrikethroughMark" : "EmphasisMark";
+      const marks = cur.getChildren(markName);
       if (marks.length < 2) continue;
       const open = marks[0]!;
       const close = marks[marks.length - 1]!;
@@ -198,7 +212,12 @@ function closingEmphasisChainAt(
         if (!seen.has(key)) {
           seen.add(key);
           found.push({
-            kind: cur.name === "StrongEmphasis" ? "bold" : "italic",
+            kind:
+              cur.name === "StrongEmphasis"
+                ? "bold"
+                : cur.name === "Emphasis"
+                  ? "italic"
+                  : "strike",
             closeFrom: close.from,
             closeTo: close.to,
           });
@@ -214,27 +233,167 @@ function closingEmphasisChainAt(
 
   let cursor = pos;
   const formats = new Set<InlineFormatKind>();
+  let bridgeable = true;
+  let matched = false;
   for (const item of found) {
     if (item.closeFrom === cursor && item.closeTo > item.closeFrom) {
-      formats.add(item.kind);
+      matched = true;
+      if (item.kind === "strike") bridgeable = false;
+      else formats.add(item.kind);
       cursor = item.closeTo;
     }
   }
-  if (formats.size === 0) return null;
-  return { closeFrom: pos, closeTo: cursor, formats };
+  if (!matched) return null;
+  return { closeFrom: pos, closeTo: cursor, formats, bridgeable: bridgeable && formats.size > 0 };
 }
 
-const HORIZONTAL_WS_ONLY = /^[ \t]+$/;
+/** Find a contiguous chain of opening `StrongEmphasis` / `Emphasis` /
+ *  `Strikethrough` markers ending right at `pos` (e.g. `**|word**`,
+ *  `*|word*`, `***|word***`, `~~|word~~`). */
+function openingEmphasisChainAt(
+  state: EditorState,
+  pos: number,
+): { openFrom: number; openTo: number } | null {
+  const found: Array<{ openFrom: number; openTo: number }> = [];
+  const seen = new Set<string>();
+  const tree = syntaxTree(state);
+
+  const collectFrom = (start: SyntaxNode | null) => {
+    for (let cur = start; cur; cur = cur.parent) {
+      if (
+        cur.name !== "StrongEmphasis" &&
+        cur.name !== "Emphasis" &&
+        cur.name !== "Strikethrough"
+      ) {
+        continue;
+      }
+      const markName = cur.name === "Strikethrough" ? "StrikethroughMark" : "EmphasisMark";
+      const marks = cur.getChildren(markName);
+      if (marks.length < 2) continue;
+      const open = marks[0]!;
+      const close = marks[marks.length - 1]!;
+      if (open.to <= pos && pos <= close.from) {
+        const key = `${open.from}:${open.to}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          found.push({ openFrom: open.from, openTo: open.to });
+        }
+      }
+    }
+  };
+  collectFrom(tree.resolveInner(pos, -1));
+  collectFrom(tree.resolveInner(pos, 1));
+
+  if (found.length === 0) return null;
+  found.sort((a, b) => b.openTo - a.openTo || b.openFrom - a.openFrom);
+
+  let cursor = pos;
+  for (const item of found) {
+    if (item.openTo === cursor && item.openFrom < item.openTo) {
+      cursor = item.openFrom;
+    }
+  }
+  return cursor < pos ? { openFrom: cursor, openTo: pos } : null;
+}
+
+const HORIZONTAL_WS_ONLY = /^[^\S\r\n]+$/;
 const EMPHASIS_MARK_ONLY = /^[*_]+$/;
 
 function splitHorizontalWhitespace(text: string): { lead: string; core: string; trail: string } {
-  const leadMatch = /^[ \t]*/.exec(text);
+  const leadMatch = /^[^\S\r\n]*/.exec(text);
   const lead = leadMatch ? leadMatch[0] : "";
   const rest = text.slice(lead.length);
-  const trailMatch = /[ \t]*$/.exec(rest);
+  const trailMatch = /[^\S\r\n]*$/.exec(rest);
   const trail = trailMatch ? trailMatch[0] : "";
   const core = rest.slice(0, rest.length - trail.length);
   return { lead, core, trail };
+}
+
+/** Find the start offset of any contiguous chain of opening hidden inline
+ *  formatting markers ending right at `pos` (`**`, `*`, `~~`, `` ` ``, `<u>`,
+ *  resolved link `[`, autolink `<`), so pressing Enter at `Hello **|word**`
+ *  inserts the newline before the opening markers instead of producing
+ *  broken `**\nword**`. */
+function openingInlineBoundaryAt(state: EditorState, pos: number): number | null {
+  const openings: Array<{ from: number; to: number }> = [];
+  const seen = new Set<string>();
+  const add = (from: number, to: number) => {
+    if (to <= from) return;
+    const key = `${from}:${to}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      openings.push({ from, to });
+    }
+  };
+
+  const tree = syntaxTree(state);
+  let linkDefs: ReadonlyMap<string, string> | null = null;
+  const collectFrom = (start: SyntaxNode | null) => {
+    for (let cur = start; cur; cur = cur.parent) {
+      if (cur.name === "StrongEmphasis" || cur.name === "Emphasis") {
+        const marks = cur.getChildren("EmphasisMark");
+        if (marks.length >= 2) {
+          const open = marks[0]!;
+          const close = marks[marks.length - 1]!;
+          if (open.to <= pos && pos <= close.from) add(open.from, open.to);
+        }
+      } else if (cur.name === "Strikethrough") {
+        const marks = cur.getChildren("StrikethroughMark");
+        if (marks.length >= 2) {
+          const open = marks[0]!;
+          const close = marks[marks.length - 1]!;
+          if (open.to <= pos && pos <= close.from) add(open.from, open.to);
+        }
+      } else if (cur.name === "InlineCode") {
+        const marks = cur.getChildren("CodeMark");
+        if (marks.length >= 2) {
+          const open = marks[0]!;
+          const close = marks[marks.length - 1]!;
+          if (open.to <= pos && pos <= close.from) add(open.from, open.to);
+        }
+      } else if (cur.name === "Link") {
+        const marks = cur.getChildren("LinkMark");
+        if (marks.length >= 2 && marks[0]!.to <= pos && pos <= marks[1]!.from) {
+          linkDefs ??= collectLinkDefinitions(state);
+          if (resolveLinkNode(state, cur, linkDefs)) {
+            add(marks[0]!.from, marks[0]!.to);
+          }
+        }
+      } else if (cur.name === "Autolink") {
+        const marks = cur.getChildren("LinkMark");
+        if (marks.length >= 2 && marks[0]!.to <= pos && pos <= marks[marks.length - 1]!.from) {
+          linkDefs ??= collectLinkDefinitions(state);
+          if (resolveAutolinkNode(state, cur, linkDefs)) {
+            add(marks[0]!.from, marks[0]!.to);
+          }
+        }
+      }
+    }
+  };
+  collectFrom(tree.resolveInner(pos, -1));
+  collectFrom(tree.resolveInner(pos, 1));
+
+  for (const span of underlineSpansInRanges(state, [{ from: pos, to: pos }])) {
+    if (span.open.to <= pos && pos <= span.close.from) {
+      add(span.open.from, span.open.to);
+    }
+  }
+
+  if (openings.length === 0) return null;
+  openings.sort((a, b) => b.to - a.to || b.from - a.from);
+
+  let cursor = pos;
+  let advanced = true;
+  while (advanced) {
+    advanced = false;
+    for (const span of openings) {
+      if (span.to === cursor && span.from < cursor) {
+        cursor = span.from;
+        advanced = true;
+      }
+    }
+  }
+  return cursor < pos ? cursor : null;
 }
 
 /** Find the end offset of any contiguous chain of closing hidden inline
@@ -346,9 +505,10 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
 
   // Enter at a closing inline boundary (`Hello **world|**`, `- **item|**`,
   // `> **quote|**`, `1. [ ] **task|**`, `See [docs|](url)`) closes the inline
-  // span BEFORE the newline instead of inserting `\n` ahead of the hidden
-  // closing marker, while preserving list/blockquote continuation and any
-  // following-sibling renumbering edits in the same transaction.
+  // span BEFORE the newline; Enter at an opening inline boundary
+  // (`Hello **|word**`) places the newline BEFORE the opening markers instead
+  // of producing broken `**\nword**`, while preserving list/blockquote
+  // continuation and following-sibling renumbering edits.
   if (
     firstEdit.from === pos &&
     firstEdit.to === pos &&
@@ -365,6 +525,22 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
           ...edits.slice(1),
         ],
         selection: EditorSelection.cursor(boundaryEnd + firstEdit.insert.length),
+        effects: [...tr.effects, setPendingFormats.of(null)],
+        userEvent: "input",
+        scrollIntoView: tr.scrollIntoView,
+      };
+    }
+    const boundaryStart = openingInlineBoundaryAt(start, pos);
+    if (
+      boundaryStart !== null &&
+      edits.slice(1).every((other) => other.from >= pos)
+    ) {
+      return {
+        changes: [
+          { from: boundaryStart, to: boundaryStart, insert: firstEdit.insert },
+          ...edits.slice(1),
+        ],
+        selection: EditorSelection.cursor(boundaryStart + firstEdit.insert.length),
         effects: [...tr.effects, setPendingFormats.of(null)],
         userEvent: "input",
         scrollIntoView: tr.scrollIntoView,
@@ -387,8 +563,37 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
   // ⌘B/⌘I/⌘U or carried across a space after an emphasis span).
   if (activePending) {
     // Leading horizontal whitespace cannot sit inside Markdown emphasis (`** **`
-    // does not parse): let the space pass through and carry pending formats forward.
+    // does not parse): let the space pass through (outside any enclosing opening
+    // or closing emphasis mark) and carry pending formats forward.
     if (edit.insert.trim() === "") {
+      const openChain = openingEmphasisChainAt(start, pos);
+      if (openChain) {
+        const nextPos = openChain.openFrom + edit.insert.length;
+        return {
+          changes: { from: openChain.openFrom, to: openChain.openFrom, insert: edit.insert },
+          selection: EditorSelection.cursor(nextPos),
+          effects: [
+            ...tr.effects,
+            setPendingFormats.of({ pos: nextPos, formats: activePending.formats }),
+          ],
+          userEvent: "input.type",
+          scrollIntoView: tr.scrollIntoView,
+        };
+      }
+      const closeChain = closingEmphasisChainAt(start, pos);
+      if (closeChain) {
+        const nextPos = closeChain.closeTo + edit.insert.length;
+        return {
+          changes: { from: closeChain.closeTo, to: closeChain.closeTo, insert: edit.insert },
+          selection: EditorSelection.cursor(nextPos),
+          effects: [
+            ...tr.effects,
+            setPendingFormats.of({ pos: nextPos, formats: activePending.formats }),
+          ],
+          userEvent: "input.type",
+          scrollIntoView: tr.scrollIntoView,
+        };
+      }
       return {
         changes: tr.changes,
         selection: EditorSelection.cursor(pos + edit.insert.length),
@@ -452,7 +657,8 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
       };
     }
 
-    const prevChar = lead === "" && pos > 0 ? start.doc.sliceString(pos - 1, pos) : "";
+    const openChain = lead.length > 0 ? openingEmphasisChainAt(start, pos) : null;
+    const prevChar = (lead === "" || openChain !== null) && pos > 0 ? start.doc.sliceString(pos - 1, pos) : "";
     const altEmphasis = prevChar === "*";
     let open = "";
     let close = "";
@@ -466,6 +672,21 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
             : delimitersForKind(kind);
       open += pair.open;
       close = pair.close + close;
+    }
+
+    if (openChain) {
+      const body = open + core + close + trail;
+      const caret = pos + lead.length + open.length + core.length + (trail.length > 0 ? close.length + trail.length : 0);
+      return {
+        changes: [
+          { from: openChain.openFrom, to: openChain.openFrom, insert: lead },
+          { from: pos, to: pos, insert: body },
+        ],
+        selection: EditorSelection.cursor(caret),
+        effects: [...tr.effects, setPendingFormats.of(null)],
+        userEvent: "input.type",
+        scrollIntoView: tr.scrollIntoView,
+      };
     }
 
     const emphOnly = [...activePending.formats].every((k) => k === "bold" || k === "italic");
@@ -503,50 +724,93 @@ const pendingFormatInputFilter = EditorState.transactionFilter.of((tr) => {
     };
   }
 
-  // Case 2: Typing trailing horizontal whitespace at the closing boundary of
-  // `**word|**` / `*word|*`. CommonMark forbids whitespace before closing
-  // emphasis marks, so place the whitespace OUTSIDE the closing mark and arm a
-  // bridged pending format so continued typing seamlessly produces `**word foo**`
-  // while toggling ⌘B/⌘I cleanly exits formatting.
+  // Case 2: Typing horizontal whitespace at the closing boundary of
+  // `**word|**` / `*word|*` / `~~word|~~`. CommonMark/GFM forbid whitespace
+  // before closing marks, so place it OUTSIDE the closing mark and (for
+  // bold/italic) arm a bridged pending format so continued typing seamlessly
+  // produces `**word foo**` while toggling ⌘B/⌘I cleanly exits formatting.
   const chain = closingEmphasisChainAt(start, pos);
-  if (!chain) return tr;
+  if (chain) {
+    if (edit.insert.trim() === "") {
+      const endPos = chain.closeTo + edit.insert.length;
+      return {
+        changes: { from: chain.closeTo, to: chain.closeTo, insert: edit.insert },
+        selection: EditorSelection.cursor(endPos),
+        effects: [
+          ...tr.effects,
+          setPendingFormats.of(
+            chain.bridgeable
+              ? {
+                  pos: endPos,
+                  formats: chain.formats,
+                  bridge: { closeFrom: chain.closeFrom, closeTo: chain.closeTo, formats: chain.formats },
+                }
+              : null,
+          ),
+        ],
+        userEvent: "input.type",
+        scrollIntoView: tr.scrollIntoView,
+      };
+    }
+
+    const { lead, core, trail } = splitHorizontalWhitespace(edit.insert);
+    if (trail.length > 0 && core.length > 0) {
+      const closeText = start.doc.sliceString(chain.closeFrom, chain.closeTo);
+      const replacement = lead + core + closeText + trail;
+      const newCloseFrom = pos + lead.length + core.length;
+      const newCloseTo = newCloseFrom + closeText.length;
+      const endPos = newCloseTo + trail.length;
+      return {
+        changes: { from: pos, to: chain.closeTo, insert: replacement },
+        selection: EditorSelection.cursor(endPos),
+        effects: [
+          ...tr.effects,
+          setPendingFormats.of(
+            chain.bridgeable
+              ? {
+                  pos: endPos,
+                  formats: chain.formats,
+                  bridge: { closeFrom: newCloseFrom, closeTo: newCloseTo, formats: chain.formats },
+                }
+              : null,
+          ),
+        ],
+        userEvent: "input.type",
+        scrollIntoView: tr.scrollIntoView,
+      };
+    }
+
+    return tr;
+  }
+
+  // Case 3: Typing horizontal whitespace at the opening boundary of
+  // `**|word**` / `*|word*` / `~~|word~~`. CommonMark/GFM forbid whitespace
+  // right after opening marks (`** word**` breaks emphasis), so place leading
+  // whitespace BEFORE the hidden opening markers.
+  const openChain = openingEmphasisChainAt(start, pos);
+  if (!openChain) return tr;
 
   if (edit.insert.trim() === "") {
-    const endPos = chain.closeTo + edit.insert.length;
+    const nextPos = openChain.openFrom + edit.insert.length;
     return {
-      changes: { from: chain.closeTo, to: chain.closeTo, insert: edit.insert },
-      selection: EditorSelection.cursor(endPos),
-      effects: [
-        ...tr.effects,
-        setPendingFormats.of({
-          pos: endPos,
-          formats: chain.formats,
-          bridge: chain,
-        }),
-      ],
+      changes: { from: openChain.openFrom, to: openChain.openFrom, insert: edit.insert },
+      selection: EditorSelection.cursor(nextPos),
+      effects: [...tr.effects, setPendingFormats.of(null)],
       userEvent: "input.type",
       scrollIntoView: tr.scrollIntoView,
     };
   }
 
   const { lead, core, trail } = splitHorizontalWhitespace(edit.insert);
-  if (trail.length > 0 && core.length > 0) {
-    const closeText = start.doc.sliceString(chain.closeFrom, chain.closeTo);
-    const replacement = lead + core + closeText + trail;
-    const newCloseFrom = pos + lead.length + core.length;
-    const newCloseTo = newCloseFrom + closeText.length;
-    const endPos = newCloseTo + trail.length;
+  if (lead.length > 0 && core.length > 0) {
+    const innerInsert = core + trail;
     return {
-      changes: { from: pos, to: chain.closeTo, insert: replacement },
-      selection: EditorSelection.cursor(endPos),
-      effects: [
-        ...tr.effects,
-        setPendingFormats.of({
-          pos: endPos,
-          formats: chain.formats,
-          bridge: { closeFrom: newCloseFrom, closeTo: newCloseTo, formats: chain.formats },
-        }),
+      changes: [
+        { from: openChain.openFrom, to: openChain.openFrom, insert: lead },
+        { from: pos, to: pos, insert: innerInsert },
       ],
+      selection: EditorSelection.cursor(pos + lead.length + innerInsert.length),
+      effects: [...tr.effects, setPendingFormats.of(null)],
       userEvent: "input.type",
       scrollIntoView: tr.scrollIntoView,
     };

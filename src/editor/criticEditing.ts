@@ -387,8 +387,8 @@ export function guardCriticEdit(tr: Transaction): TransactionSpec | null {
       continue;
     }
 
-    const leadMatch = /^[ \t]+/.exec(inner);
-    const trailMatch = /[ \t]+$/.exec(inner);
+    const leadMatch = /^\s+/.exec(inner);
+    const trailMatch = /\s+$/.exec(inner);
     if (!leadMatch && !trailMatch) continue;
 
     const stepSpecs: ChangeSpec[] = [];
@@ -397,6 +397,9 @@ export function guardCriticEdit(tr: Transaction): TransactionSpec | null {
       const lead = leadMatch[0];
       stepSpecs.push({ from: openFrom, to: openFrom, insert: lead });
       stepSpecs.push({ from: openTo, to: openTo + lead.length });
+      if (curCaret >= openTo && curCaret <= openTo + lead.length) {
+        nextCaret = openFrom + (curCaret - openTo);
+      }
     }
     if (trailMatch) {
       const trail = trailMatch[0];
@@ -404,7 +407,7 @@ export function guardCriticEdit(tr: Transaction): TransactionSpec | null {
       stepSpecs.push({ from: trailFrom, to: closeFrom });
       stepSpecs.push({ from: closeTo, to: closeTo, insert: trail });
       if (curCaret >= trailFrom && curCaret <= closeFrom) {
-        nextCaret = closeTo;
+        nextCaret = closeTo - (closeFrom - curCaret);
       }
     }
     const step = ChangeSet.of(stepSpecs, curDoc.length);
