@@ -16,7 +16,7 @@ import {
   resolveUrlNode,
 } from "./markdownLinks";
 import { findMathRanges } from "./math";
-import { standaloneInsertionTokens } from "./standaloneInsertion";
+import { standaloneInsertionTokensField } from "./standaloneInsertion";
 
 export type EditableLink =
   | {
@@ -357,7 +357,7 @@ function resolveEditableLinkFromNode(
  *  unresolved brackets like `[run C]`, unsafe URLs, or `[ref]: url` lines). */
 export function editableLinkAtPos(state: EditorState, pos: number): EditableLink | null {
   if (pos < 0 || pos > state.doc.length) return null;
-  const standaloneInsertions = standaloneInsertionTokens(state);
+  const standaloneInsertions = state.field(standaloneInsertionTokensField, false) ?? [];
   if (standaloneInsertions.some((ins) => ins.from <= pos && pos <= ins.to)) return null;
 
   const tree = syntaxTree(state);
@@ -470,7 +470,7 @@ export function editableMathAtPos(state: EditorState, pos: number): EditableMath
       return;
     },
   });
-  const standaloneInsertions = standaloneInsertionTokens(state);
+  const standaloneInsertions = state.field(standaloneInsertionTokensField, false) ?? [];
   const source = state.doc.toString();
   const match = findMathRanges(source).find(
     (math) =>
@@ -540,7 +540,7 @@ export function planMathEdit(target: EditableMath, nextLatex: string): EditPlan 
 /** Resolve the inline image covering `pos`, or null. */
 export function editableImageAtPos(state: EditorState, pos: number): EditableImage | null {
   if (pos < 0 || pos > state.doc.length) return null;
-  const standaloneInsertions = standaloneInsertionTokens(state);
+  const standaloneInsertions = state.field(standaloneInsertionTokensField, false) ?? [];
   if (standaloneInsertions.some((ins) => ins.from <= pos && pos <= ins.to)) return null;
 
   const tree = syntaxTree(state);

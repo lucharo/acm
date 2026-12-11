@@ -7,6 +7,8 @@ import { EditorView, keymap } from "@codemirror/view";
 
 import { CriticMarkup } from "./criticMarkupParser";
 import { acmFormattingKeymap, activeInlineFormats } from "./formatting";
+import { editableImageAtPos, editableLinkAtPos, editableMathAtPos } from "./inlineEditModels";
+import { hiddenMarkdownInlineSpans } from "./markdownEditing";
 import { documentPreviewExtension } from "./previewMode";
 import { taskListKeymap } from "./taskList";
 
@@ -396,5 +398,19 @@ describe("rich-preview formatting shortcuts (Mod-b, Mod-i, Mod-u)", () => {
 
     press(view, "Mod-u");
     expect(view.state.doc.toString()).toBe("Hello world");
+  });
+
+  test("raw mode (without standaloneInsertionTokensField) never throws from toolbar/popover queries", () => {
+    const doc = "**bold** <u>under</u> [docs](https://example.com) $x^2$ ![fig](a.png)";
+    const rawView = editor(doc, doc.indexOf("bold") + 2, false);
+    expect(activeInlineFormats(rawView.state)).toEqual({
+      bold: true,
+      italic: false,
+      underline: false,
+    });
+    expect(editableLinkAtPos(rawView.state, doc.indexOf("docs") + 1)?.url).toBe("https://example.com");
+    expect(editableMathAtPos(rawView.state, doc.indexOf("x^2"))?.latex).toBe("x^2");
+    expect(editableImageAtPos(rawView.state, doc.indexOf("fig"))?.url).toBe("a.png");
+    expect(hiddenMarkdownInlineSpans(rawView.state, 0, doc.length).length).toBeGreaterThan(0);
   });
 });

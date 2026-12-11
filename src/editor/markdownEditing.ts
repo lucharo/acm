@@ -32,7 +32,7 @@ import {
   quoteMarkHideRange,
   underlineSpansInRanges,
 } from "./markdownHiddenRanges";
-import { standaloneInsertionTokens } from "./standaloneInsertion";
+import { standaloneInsertionTokensField } from "./standaloneInsertion";
 
 export interface HiddenSpan {
   from: number;
@@ -99,7 +99,7 @@ export function hiddenMarkdownInlineSpans(
   to: number,
 ): HiddenSpan[] {
   const spans: HiddenSpan[] = [];
-  const standaloneInsertions = standaloneInsertionTokens(state);
+  const standaloneInsertions = state.field(standaloneInsertionTokensField, false) ?? [];
   const linkDefs = collectLinkDefinitions(state);
   const seenLinks = new Set<number>();
 
@@ -180,7 +180,7 @@ export function hiddenMarkdownBlockPrefixes(
   to: number,
 ): HiddenSpan[] {
   const spans: HiddenSpan[] = [];
-  const standaloneInsertions = standaloneInsertionTokens(state);
+  const standaloneInsertions = state.field(standaloneInsertionTokensField, false) ?? [];
 
   syntaxTree(state).iterate({
     from,
@@ -221,7 +221,7 @@ export function hiddenMarkdownWidgetSpans(
   to: number,
 ): HiddenSpan[] {
   const spans: HiddenSpan[] = [];
-  const standaloneInsertions = standaloneInsertionTokens(state);
+  const standaloneInsertions = state.field(standaloneInsertionTokensField, false) ?? [];
 
   syntaxTree(state).iterate({
     from,
@@ -252,7 +252,7 @@ export function hiddenMarkdownConstructs(
   to: number,
 ): HiddenConstruct[] {
   const constructs = new Map<string, HiddenConstruct>();
-  const standaloneInsertions = standaloneInsertionTokens(state);
+  const standaloneInsertions = state.field(standaloneInsertionTokensField, false) ?? [];
   const linkDefs = collectLinkDefinitions(state);
 
   const add = (construct: HiddenConstruct) => {

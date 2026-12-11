@@ -447,10 +447,14 @@ function Workspace({
       if (u.selectionSet || u.docChanged) reportSelection(sel.from, sel.to);
     }
     if (u.selectionSet || u.docChanged) {
-      // If the user moves the caret out of the currently-open prose link, or edits
-      // the link text inline in the editor, keep the popover synced or close it.
+      // If the document changes while a math/image/create popover is open, its
+      // offsets may now be stale — dismiss it cleanly. For an open prose link
+      // popover, keep it synced while the caret stays inside that link or close it.
       setActivePopover((current) => {
-        if (!current || current.kind !== "link" || current.mode !== "edit") return current;
+        if (!current) return null;
+        if (current.kind !== "link" || current.mode !== "edit") {
+          return u.docChanged ? null : current;
+        }
         const sel = u.state.selection.main;
         if (!sel.empty) return null;
         const live = editableLinkAtPos(u.state, sel.head);

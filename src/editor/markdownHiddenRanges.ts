@@ -7,7 +7,7 @@ import { syntaxTree } from "@codemirror/language";
 import type { EditorState, Text } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
 
-import { standaloneInsertionTokens } from "./standaloneInsertion";
+import { standaloneInsertionTokensField } from "./standaloneInsertion";
 import { taskInfoForListItem } from "./taskList";
 
 const UNDERLINE_OPEN = /^<u>$/;
@@ -113,7 +113,7 @@ export function underlineSpansInRanges(
   state: EditorState,
   visibleRanges: readonly { from: number; to: number }[],
 ): UnderlineSpan[] {
-  const standaloneInsertions = standaloneInsertionTokens(state);
+  const standaloneInsertions = state.field(standaloneInsertionTokensField, false) ?? [];
   const tags = new Map<number, UnderlineTag>();
   for (const visible of visibleRanges) {
     const range = enclosingBlocks(state, visible.from, visible.to);

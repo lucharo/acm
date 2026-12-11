@@ -250,6 +250,9 @@ export default function InlineEditPopover({
 const inputClass =
   "w-full rounded-md border border-[var(--line-strong)] bg-[var(--bg)] px-2.5 py-1.5 text-base text-[var(--ink)] outline-none placeholder:text-[var(--faint)] focus:border-[var(--accent)] sm:text-[13px]";
 
+const monoInputClass =
+  "w-full rounded-md border border-[var(--line-strong)] bg-[var(--bg)] px-2.5 py-1.5 font-mono text-base text-[var(--ink)] outline-none placeholder:text-[var(--faint)] focus:border-[var(--accent)] sm:text-[12px]";
+
 const secondaryBtnClass =
   "inline-flex items-center gap-1 rounded-md border border-[var(--line-strong)] bg-[var(--panel)] px-2.5 py-1 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--line)] disabled:opacity-45 disabled:hover:bg-[var(--panel)]";
 
@@ -284,6 +287,14 @@ function LinkPopoverBody({
 
   const textRef = useRef<HTMLInputElement | null>(null);
   const urlRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (popover.mode !== "edit") return;
+    const focusedEl = document.activeElement;
+    if (focusedEl === textRef.current || focusedEl === urlRef.current) return;
+    setText(popover.target.text);
+    setUrl(popover.target.url);
+  }, [popover]);
 
   useEffect(() => {
     if (popover.autoFocus === "text") {
@@ -390,7 +401,7 @@ function LinkPopoverBody({
             if (error) setError(null);
           }}
           placeholder="https://example.com"
-          className={`${inputClass} font-mono`}
+          className={monoInputClass}
         />
       </label>
 
@@ -558,7 +569,7 @@ function MathPopoverBody({
             }}
             onKeyDown={onTextareaKeyDown}
             placeholder="\\sum_{i=1}^{n} x_i"
-            className={`${inputClass} resize-y font-mono`}
+            className={`${monoInputClass} resize-y`}
           />
         ) : (
           <input
@@ -571,7 +582,7 @@ function MathPopoverBody({
               if (error) setError(null);
             }}
             placeholder="x^2 + y^2"
-            className={`${inputClass} font-mono`}
+            className={monoInputClass}
           />
         )}
       </label>
@@ -713,7 +724,7 @@ function ImagePopoverBody({
             if (error) setError(null);
           }}
           placeholder="assets/figure.png"
-          className={`${inputClass} font-mono`}
+          className={monoInputClass}
         />
       </label>
 
