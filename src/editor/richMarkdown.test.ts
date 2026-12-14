@@ -399,4 +399,26 @@ describe("safe rich Markdown rendering", () => {
     expect(rendered).toContain("<p>Literal &lt;/details&gt;</p>");
     expect(rendered).toContain("<p>Still inside.</p>");
   });
+
+  test("expands nested inline <details> after outer prose in rich and print rendering", () => {
+    const rendered = renderBlocks(
+      "<details><summary>Outer</summary>Text <details><summary>Inner</summary>**Body**</details></details>",
+    );
+
+    expect(rendered).not.toContain("cm-rich-unsupported");
+    expect(rendered).toBe(
+      '<addition>' +
+        '<details class="cm-rich-details" open="">' +
+          '<summary>Outer</summary>' +
+          '<div class="cm-rich-details-body">' +
+            '<p>Text</p>' +
+            '<details class="cm-rich-details" open="">' +
+              '<summary>Inner</summary>' +
+              '<div class="cm-rich-details-body"><p><strong>Body</strong></p></div>' +
+            '</details>' +
+          '</div>' +
+        '</details>' +
+      '</addition>',
+    );
+  });
 });

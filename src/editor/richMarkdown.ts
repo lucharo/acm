@@ -739,7 +739,19 @@ function stripOuterBlankLines(text: string): string {
   return text.replace(/^(?:[ \t]*\r?\n)+/, "").replace(/(?:\r?\n[ \t]*)+$/, "");
 }
 
-function appendDetailsBlock(parent: HTMLElement, source: string, block: DetailsBlock) {
+function appendBodySlice(parent: HTMLElement, slice: string, singleLine: boolean) {
+  if (!slice.trim()) return;
+  const normalized = singleLine ? slice.trim() : stripOuterBlankLines(slice);
+  if (normalized.trim()) appendParsedBlocks(parent, normalized);
+}
+
+function appendDetailsBlock(
+  parent: HTMLElement,
+  source: string,
+  allBlocks: readonly DetailsBlock[],
+  blockIndex: number,
+) {
+  const block = allBlocks[blockIndex]!;
   const details = parent.ownerDocument.createElement("details") as unknown as HTMLElement;
   details.setAttribute("class", "cm-rich-details");
   details.setAttribute("open", "");
@@ -750,10 +762,34 @@ function appendDetailsBlock(parent: HTMLElement, source: string, block: DetailsB
 
   const rawBody = source.slice(block.bodyFrom, block.bodyTo);
   if (rawBody.trim()) {
-    const bodySource = block.singleLine ? rawBody.trim() : stripOuterBlankLines(rawBody);
     const body = parent.ownerDocument.createElement("div") as unknown as HTMLElement;
     body.setAttribute("class", "cm-rich-details-body");
-    appendRichBlocks(body, bodySource);
+
+    const directChildrenIndices: number[] = [];
+    for (let i = blockIndex + 1; i < allBlocks.length; i += 1) {
+      if (allBlocks[i]!.openTagFrom >= block.closeTagFrom) break;
+      if (allBlocks[i]!.parentIndex === blockIndex) directChildrenIndices.push(i);
+    }
+
+    if (directChildrenIndices.length === 0) {
+      appendBodySlice(body, rawBody, block.singleLine);
+    } else {
+      let cursor = block.bodyFrom;
+      for (const childIdx of directChildrenIndices) {
+        const child = allBlocks[childIdx]!;
+        if (child.openTagFrom > cursor) {
+          const gap = source.slice(cursor, child.openTagFrom);
+          appendBodySlice(body, gap, !gap.includes("\n"));
+        }
+        appendDetailsBlock(body, source, allBlocks, childIdx);
+        cursor = child.closeTagTo;
+      }
+      if (cursor < block.bodyTo) {
+        const tail = source.slice(cursor, block.bodyTo);
+        appendBodySlice(body, tail, !tail.includes("\n"));
+      }
+    }
+
     details.appendChild(body);
   }
 
@@ -763,19 +799,24 @@ function appendDetailsBlock(parent: HTMLElement, source: string, block: DetailsB
 /** Render a conservative block Markdown subset for rich tracked additions. Every
  * node is built through DOM APIs; unsupported blocks stay inspectable as text. */
 export function appendRichBlocks(parent: HTMLElement, source: string) {
-  const topDetails = findDetailsBlocks(source).filter((block) => block.depth === 0);
-  if (topDetails.length === 0) {
+  const allDetails = findDetailsBlocks(source);
+  const topIndices: number[] = [];
+  for (let i = 0; i < allDetails.length; i += 1) {
+    if (allDetails[i]!.depth === 0) topIndices.push(i);
+  }
+  if (topIndices.length === 0) {
     appendParsedBlocks(parent, source);
     return;
   }
 
   let cursor = 0;
-  for (const block of topDetails) {
+  for (const idx of topIndices) {
+    const block = allDetails[idx]!;
     if (block.from > cursor) {
       const before = source.slice(cursor, block.from);
       if (before.trim()) appendParsedBlocks(parent, before);
     }
-    appendDetailsBlock(parent, source, block);
+    appendDetailsBlock(parent, source, allDetails, idx);
     cursor = block.to;
   }
   if (cursor < source.length) {

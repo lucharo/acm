@@ -1119,6 +1119,26 @@ export function guardDetailsEdit(
     ? detailsProtectedWrapperSpans(start, deletions, emptySelection)
     : [];
 
+  // Top-level `<details>` openers and `</details>` closers must stay on their
+  // own line boundaries; if a pure insertion lands right on `block.from` (e.g.
+  // offset 0 after collapsing a full-document section) or right on `closeTagTo`,
+  // separate it with a newline so raw markup is never exposed.
+  const topOpenBoundaries = new Set<number>();
+  const topCloseBoundaries = new Set<number>();
+  for (const layout of foldState.layouts) {
+    if (layout.block.depth !== 0) continue;
+    topOpenBoundaries.add(layout.block.from);
+    topCloseBoundaries.add(layout.block.closeTagTo);
+  }
+
+  const hasBoundaryInsertion = edits.some(
+    (e) =>
+      e.del.from === e.del.to &&
+      e.insert.length > 0 &&
+      ((topOpenBoundaries.has(e.del.from) && !e.insert.endsWith("\n")) ||
+        (topCloseBoundaries.has(e.del.from) && !e.insert.startsWith("\n"))),
+  );
+
   const hasHiddenInsertion = foldedSpans.length > 0 && edits.some(
     (e) =>
       e.del.from === e.del.to &&
@@ -1126,9 +1146,16 @@ export function guardDetailsEdit(
       foldedSpans.some((s) => e.del.from > s.from && e.del.from < s.to),
   );
 
-  if (holes.length === 0 && !hasHiddenInsertion) return null;
+  if (holes.length === 0 && !hasHiddenInsertion && !hasBoundaryInsertion) return null;
 
-  const keptChanges: ChangeSpec[] = [];
+  interface RetainedEdit {
+    from: number;
+    to: number;
+    insert: string;
+    /** Caret offset relative to the mapped `from` after this edit (for boundary newlines). */
+    caretOffset: number;
+  }
+  const retained: RetainedEdit[] = [];
   let changedShape = false;
 
   for (const edit of edits) {
@@ -1138,7 +1165,32 @@ export function guardDetailsEdit(
           changedShape = true;
           continue;
         }
-        keptChanges.push({ from: edit.del.from, to: edit.del.to, insert: edit.insert });
+        if (topOpenBoundaries.has(edit.del.from) && !edit.insert.endsWith("\n")) {
+          changedShape = true;
+          retained.push({
+            from: edit.del.from,
+            to: edit.del.to,
+            insert: `${edit.insert}\n`,
+            caretOffset: edit.insert.length,
+          });
+          continue;
+        }
+        if (topCloseBoundaries.has(edit.del.from) && !edit.insert.startsWith("\n")) {
+          changedShape = true;
+          retained.push({
+            from: edit.del.from,
+            to: edit.del.to,
+            insert: `\n${edit.insert}`,
+            caretOffset: 1 + edit.insert.length,
+          });
+          continue;
+        }
+        retained.push({
+          from: edit.del.from,
+          to: edit.del.to,
+          insert: edit.insert,
+          caretOffset: edit.insert.length,
+        });
       }
       continue;
     }
@@ -1154,40 +1206,50 @@ export function guardDetailsEdit(
       // Deletion was entirely inside a protected wrapper (e.g. Backspace at
       // bodyStart or Delete at bodyEnd): drop both deletion and any replacement.
       if (edit.insert && !holes.some((h) => edit.del.from > h.from && edit.del.to < h.to)) {
-        keptChanges.push({ from: edit.del.from, to: edit.del.from, insert: edit.insert });
+        retained.push({
+          from: edit.del.from,
+          to: edit.del.from,
+          insert: edit.insert,
+          caretOffset: edit.insert.length,
+        });
       }
       continue;
     }
     for (let p = 0; p < pieces.length; p += 1) {
       const piece = pieces[p]!;
-      keptChanges.push({
+      const insert = p === 0 ? edit.insert : "";
+      retained.push({
         from: piece.from,
         to: piece.to,
-        ...(p === 0 && edit.insert ? { insert: edit.insert } : {}),
+        insert,
+        caretOffset: insert.length,
       });
     }
   }
 
   if (!changedShape) return null;
-  if (keptChanges.length === 0) {
+  if (retained.length === 0) {
     return tr.effects.length > 0 ? { effects: tr.effects } : [];
   }
 
+  const keptChanges: ChangeSpec[] = retained.map(({ from, to, insert }) => ({
+    from,
+    to,
+    ...(insert ? { insert } : {}),
+  }));
   const nextChanges = start.changes(keptChanges);
   let selection: EditorSelection;
   if (start.selection.ranges.length === 1) {
-    const inserted = edits.filter((e) => e.insert).map((e) => ({ from: e.del.from, insert: e.insert }));
-    const drop = tr.isUserEvent("move.drop") ? inserted[0] : undefined;
-    if (drop) {
-      const at = nextChanges.mapPos(drop.from, -1);
-      selection = EditorSelection.single(at, at + drop.insert.length);
+    const firstInsert = retained.find((r) => r.insert.length > 0);
+    if (tr.isUserEvent("move.drop") && firstInsert) {
+      const at = nextChanges.mapPos(firstInsert.from, -1);
+      selection = EditorSelection.single(at, at + firstInsert.insert.length);
+    } else if (firstInsert) {
+      const at = nextChanges.mapPos(firstInsert.from, -1);
+      selection = EditorSelection.single(at + firstInsert.caretOffset);
     } else {
-      const rawCaret = Math.min(start.selection.main.from, ...edits.map((e) => e.del.from));
-      const typedLen = edits.find((e) => e.insert && e.del.from === rawCaret)?.insert.length ?? 0;
-      const curCaret = typedLen
-        ? nextChanges.mapPos(rawCaret, -1) + typedLen
-        : nextChanges.mapPos(rawCaret, 1);
-      selection = EditorSelection.single(curCaret);
+      const anchorFrom = retained[0]!.from;
+      selection = EditorSelection.single(nextChanges.mapPos(anchorFrom, 1));
     }
   } else {
     selection = EditorSelection.create(

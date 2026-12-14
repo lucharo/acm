@@ -844,4 +844,77 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       cleanupInner();
     }
   });
+
+  test("typing over a selection starting at offset 0 of a <details> lands the caret inside the body", () => {
+    const doc = [
+      "<details open>",
+      "<summary>Top</summary>",
+      "",
+      "Body text",
+      "",
+      "</details>",
+    ].join("\n");
+
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const bodyStart = doc.indexOf("Body text");
+      view.dispatch({ selection: EditorSelection.range(0, bodyStart + 4) });
+      view.dispatch({
+        ...view.state.replaceSelection("X"),
+        userEvent: "input.type",
+      });
+
+      const after = view.state.doc.toString();
+      expect(after).toBe("<details open>\n<summary>Top</summary>\n\nX text\n\n</details>");
+      const expectedCaret = after.indexOf("X text") + 1;
+      expect(view.state.selection.main.empty).toBe(true);
+      expect(view.state.selection.main.head).toBe(expectedCaret);
+
+      // A subsequent paste lands cleanly inside the body right after `X`, never inside `<details>`.
+      view.dispatch({
+        ...view.state.replaceSelection("YZ"),
+        userEvent: "input.paste",
+      });
+      expect(view.state.doc.toString()).toBe("<details open>\n<summary>Top</summary>\n\nXYZ text\n\n</details>");
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("collapsing a full-document <details> and pasting at offset 0 preserves the opening line boundary", () => {
+    const doc = [
+      "<details open>",
+      "<summary>Only</summary>",
+      "",
+      "Body line",
+      "",
+      "</details>",
+    ].join("\n");
+
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const bodyPos = doc.indexOf("Body line") + 4;
+      view.dispatch({ selection: EditorSelection.cursor(bodyPos) });
+
+      const toggle = view.dom.querySelector<HTMLButtonElement>(".cm-md-details-toggle");
+      expect(toggle).not.toBeNull();
+      toggle!.click();
+
+      // Collapsing itself never modifies the document and moves caret to offset 0.
+      expect(view.state.doc.toString()).toBe(doc);
+      expect(view.state.selection.main.head).toBe(0);
+
+      // Pasting plain text at offset 0 inserts a newline before `<details>` so folding stays intact.
+      view.dispatch({
+        ...view.state.replaceSelection("Intro"),
+        userEvent: "input.paste",
+      });
+      expect(view.state.doc.toString()).toBe(`Intro\n${doc}`);
+      expect(view.state.selection.main.head).toBe(5);
+      expect(view.state.field(detailsFoldField).blocks).toHaveLength(1);
+      expect(isDetailsBlockOpen(view.state.field(detailsFoldField), view.state.field(detailsFoldField).blocks[0]!)).toBe(false);
+    } finally {
+      cleanup();
+    }
+  });
 });
