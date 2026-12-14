@@ -644,5 +644,31 @@ describe("ordered list renumbering (#80)", () => {
       "1. Outside",
       "2. Next",
     ].join("\n"));
+
+    // Indented non-details HTML blocks inside an ordered list must NOT split
+    // the enclosing run when an earlier item is deleted.
+    const nestedHtmlList = [
+      "1. First",
+      "2. Second",
+      "",
+      "   <div>Note</div>",
+      "",
+      "3. Third",
+      "4. Fourth",
+    ].join("\n");
+    const secondFrom = nestedHtmlList.indexOf("2. Second");
+    const secondTo = nestedHtmlList.indexOf("\n\n   <div>Note</div>");
+    const afterDeleteSecond = editor(nestedHtmlList).update({
+      changes: { from: secondFrom, to: secondTo + 1 },
+      userEvent: "delete",
+    });
+    expect(afterDeleteSecond.state.doc.toString()).toBe([
+      "1. First",
+      "",
+      "   <div>Note</div>",
+      "",
+      "2. Third",
+      "3. Fourth",
+    ].join("\n"));
   });
 });

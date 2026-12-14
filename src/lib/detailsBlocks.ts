@@ -1103,6 +1103,29 @@ function parseNonDetailsHtmlBlock(
   return true;
 }
 
+/** Check if `source` opens a CommonMark fenced code block at `pos` (either at
+ *  a physical line start or directly after an emitted inline `<details>` /
+ *  `<summary>` / `</summary>` / `</details>` boundary). */
+function tryOpenFenceAt(
+  source: string,
+  pos: number,
+): { fenceChar: string; fenceLen: number; nextIdx: number } | null {
+  const lineEnd = lineEndOf(source, pos);
+  const seg = source.slice(pos, lineEnd);
+  const openFence = /^[ ]{0,3}(`{3,}|~{3,})/.exec(seg);
+  if (
+    !openFence ||
+    (openFence[1]![0] === "`" && seg.slice(openFence[0].length).includes("`"))
+  ) {
+    return null;
+  }
+  return {
+    fenceChar: openFence[1]![0]!,
+    fenceLen: openFence[1]!.length,
+    nextIdx: lineEnd < source.length ? lineEnd + 1 : lineEnd,
+  };
+}
+
 /** Count open block `<details>` frames preceding `pos` in the current Lezer
  *  input, matching `findDetailsBlocks`'s block-boundary and skip rules so
  *  mid-line `</details>` is split only when it genuinely closes an open block. */
@@ -1140,14 +1163,11 @@ function openDetailsDepthBefore(
         i = lineEnd < prefix.length ? lineEnd + 1 : lineEnd;
         continue;
       }
-      const openFence = /^[ ]{0,3}(`{3,}|~{3,})/.exec(lineText);
-      if (
-        openFence &&
-        !(openFence[1]![0] === "`" && lineText.slice(openFence[0].length).includes("`"))
-      ) {
-        fenceChar = openFence[1]![0]!;
-        fenceLen = openFence[1]!.length;
-        i = lineEnd < prefix.length ? lineEnd + 1 : lineEnd;
+      const fence = tryOpenFenceAt(prefix, i);
+      if (fence) {
+        fenceChar = fence.fenceChar;
+        fenceLen = fence.fenceLen;
+        i = fence.nextIdx;
         continue;
       }
       if (/^(?: {4}|\t)/.test(lineText)) {
@@ -1201,10 +1221,27 @@ function openDetailsDepthBefore(
           const hLen = matchDetailsHeaderLength(tail);
           lastHeaderEnd = i + (hLen > 0 ? hLen : openM[0].length);
           i = lastHeaderEnd;
+          const fence = tryOpenFenceAt(prefix, i);
+          if (fence) {
+            fenceChar = fence.fenceChar;
+            fenceLen = fence.fenceLen;
+            i = fence.nextIdx;
+          }
           continue;
         }
         ignoredInline += 1;
         i += openM[0].length;
+        continue;
+      }
+      const sumCloseM = SUMMARY_CLOSE_RE.exec(tail);
+      if (sumCloseM) {
+        i += sumCloseM[0].length;
+        const fence = tryOpenFenceAt(prefix, i);
+        if (fence) {
+          fenceChar = fence.fenceChar;
+          fenceLen = fence.fenceLen;
+          i = fence.nextIdx;
+        }
         continue;
       }
       const closeM = DETAILS_CLOSE_RE.exec(tail);
@@ -1226,6 +1263,12 @@ function openDetailsDepthBefore(
             depth -= 1;
             lastCloseEnd = closeTo;
             i = closeTo;
+            const fence = tryOpenFenceAt(prefix, i);
+            if (fence) {
+              fenceChar = fence.fenceChar;
+              fenceLen = fence.fenceLen;
+              i = fence.nextIdx;
+            }
             continue;
           }
         }
@@ -1241,18 +1284,56 @@ function openDetailsDepthBefore(
   return depth;
 }
 
+/** Return the start offset of the outermost composite block (e.g. BulletList or
+ *  OrderedList) below Document, or null when already at Document depth. */
+function outermostCompositeStart(
+  cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
+): number | null {
+  if (cx.depth <= 1) return null;
+  const raw = cx as unknown as { stack?: Array<{ from: number; end: number }> };
+  const outer = raw.stack?.[1];
+  return outer ? outer.from : null;
+}
+
 function isRecognizedMidLineDetailsClose(
   cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
   pos: number,
   afterClose: string,
 ): boolean {
-  const depth = openDetailsDepthBefore(cx, pos);
+  const compositeStart = outermostCompositeStart(cx);
+  // Inside a Markdown list (depth > 1), only treat `</details>` as a structural
+  // closure when a `<details>` opened *before* the enclosing list started —
+  // keeping `<details>` genuinely nested inside list items owned by those items.
+  const depth = openDetailsDepthBefore(cx, compositeStart ?? pos);
   if (depth <= 0) return false;
   return (
     depth > 1 ||
     onlyHorizontalSpace(afterClose) ||
     /^[ \t]*<\/?details(?=\s|>)/i.test(afterClose)
   );
+}
+
+/** Position `line` directly at `target` (the `</details>` boundary) and close
+ *  any enclosing composite blocks (`ListItem`, `BulletList`, `OrderedList`) at
+ *  `closeOffset` so Lezer's next advance() step parses `</details>` and any
+ *  following sibling `<details>` at Document level. */
+function handoffLineAtDetailsClose(
+  cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
+  line: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[1],
+  target: number,
+  closeOffset: number,
+): void {
+  const rawCx = cx as unknown as { stack?: Array<{ end: number }> };
+  if (rawCx.stack) {
+    for (let d = 1; d < rawCx.stack.length; d += 1) {
+      rawCx.stack[d]!.end = Math.min(rawCx.stack[d]!.end, closeOffset);
+    }
+  }
+  line.moveBase(target);
+  line.pos = target;
+  line.indent = line.baseIndent;
+  line.next = line.text.charCodeAt(target);
+  (line as unknown as { depth: number }).depth = 1;
 }
 
 export const DetailsMarkup: MarkdownConfig = {
@@ -1272,10 +1353,14 @@ export const DetailsMarkup: MarkdownConfig = {
         );
       },
       leaf(cx) {
-        if (insideBlockquote(cx) || cx.depth > 1) return null;
-        return {
-          nextLine(cx, line, leaf) {
-            if (insideBlockquote(cx) || cx.depth > 1) return false;
+        if (insideBlockquote(cx)) return null;
+        const parser = {
+          nextLine(
+            cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
+            line: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[1],
+            leaf: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["leaf"]>>[1],
+          ) {
+            if (insideBlockquote(cx)) return false;
             if (line.indent >= line.baseIndent + 4) return false;
             const rest = line.text.slice(line.pos);
             if (!/<\/details\b/i.test(rest)) return false;
@@ -1285,32 +1370,41 @@ export const DetailsMarkup: MarkdownConfig = {
             if (!isRecognizedMidLineDetailsClose(cx, cx.lineStart + line.pos, afterClose)) {
               return false;
             }
-            const prefixBeforeClose = line.text.slice(0, line.pos + closeMatch.index);
+            const target = line.pos + closeMatch.index;
+            const closeOffset = cx.lineStart + target;
+            const prefixBeforeClose = line.text.slice(0, target);
             const scrubbed = line.baseIndent
               ? " ".repeat(line.basePos) + prefixBeforeClose.slice(line.basePos)
               : prefixBeforeClose;
             leaf.content += "\n" + scrubbed;
-            const paraTo = cx.lineStart + line.pos + closeMatch.index;
-            cx.addLeafElement(
-              leaf,
-              cx.elt(
-                "Paragraph",
-                leaf.start,
-                paraTo,
-                cx.parser.parseInline(leaf.content, leaf.start),
-              ),
-            );
-            const target = line.pos + closeMatch.index;
-            line.moveBase(target);
-            line.pos = target;
-            line.indent = line.baseIndent;
-            line.next = line.text.charCodeAt(target);
+            // Let sibling leaf parsers (e.g. GFM TaskParser) finish the leaf so
+            // Task / TaskMarker nodes are preserved on multi-line tasks.
+            let handledByLeaf = false;
+            for (const other of leaf.parsers) {
+              if (other !== parser && other.finish(cx, leaf)) {
+                handledByLeaf = true;
+                break;
+              }
+            }
+            if (!handledByLeaf) {
+              cx.addLeafElement(
+                leaf,
+                cx.elt(
+                  "Paragraph",
+                  leaf.start,
+                  closeOffset,
+                  cx.parser.parseInline(leaf.content, leaf.start),
+                ),
+              );
+            }
+            handoffLineAtDetailsClose(cx, line, target, closeOffset);
             return true;
           },
           finish() {
             return false;
           },
         };
+        return parser;
       },
       parse(cx, line) {
         if (insideBlockquote(cx)) return false;
@@ -1379,11 +1473,24 @@ export const DetailsMarkup: MarkdownConfig = {
           const midClose = findBalancedDetailsClose(rest, 0);
           if (midClose && midClose.index > 0) {
             const afterMid = rest.slice(midClose.index + midClose.length);
-            if (
-              isRecognizedMidLineDetailsClose(cx, lineStart, afterMid) &&
-              (cx.depth <= 1 || onlyHorizontalSpace(afterMid))
-            ) {
-              return emitInlineTagRemainder(cx, line, lineStart, 0, lineEnd, rest, false);
+            if (isRecognizedMidLineDetailsClose(cx, lineStart, afterMid)) {
+              if (cx.depth <= 1) {
+                return emitInlineTagRemainder(cx, line, lineStart, 0, lineEnd, rest, false);
+              }
+              const bodyText = rest.slice(0, midClose.index);
+              const bodyEnd = lineStart + midClose.index;
+              if (cx.parentType().name === "ListItem" && /^\[[ xX]\][ \t]/.test(bodyText)) {
+                cx.addElement(
+                  cx.elt("Task", lineStart, bodyEnd, [
+                    cx.elt("TaskMarker", lineStart, lineStart + 3),
+                    ...cx.parser.parseInline(bodyText.slice(3), lineStart + 3),
+                  ]),
+                );
+              } else {
+                emitInlineBodySlice(cx, lineStart, bodyEnd, bodyText);
+              }
+              handoffLineAtDetailsClose(cx, line, line.pos + midClose.index, bodyEnd);
+              return true;
             }
           }
         }

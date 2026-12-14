@@ -1459,6 +1459,53 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
     } finally {
       emphCleanup();
     }
+
+    // Multiline task continuation ending in `</details><details ...>` keeps both
+    // the first task's checkbox and the adjacent sibling section's disclosure + checkbox.
+    const taskContDoc = [
+      "<details open><summary>A</summary>- [ ] First",
+      "continued</details><details open><summary>B</summary>- [ ] Check</details>",
+    ].join("\n");
+    const { view: taskView, cleanup: taskCleanup } = mountEditor(taskContDoc, true);
+    try {
+      const checkboxes = Array.from(
+        taskView.dom.querySelectorAll<HTMLInputElement>(".cm-md-task-checkbox"),
+      );
+      expect(checkboxes).toHaveLength(2);
+      expect(taskView.dom.querySelectorAll(".cm-md-details-toggle")).toHaveLength(2);
+      checkboxes[1]!.click();
+      expect(taskView.state.doc.toString()).toContain("<summary>B</summary>- [x] Check</details>");
+    } finally {
+      taskCleanup();
+    }
+
+    // A fenced code block opening directly after an inline `<details><summary>`
+    // header containing literal `</details>` must not break subsequent closures.
+    const inlineFenceDoc = [
+      "<details open><summary>A</summary>~~~html",
+      "</details>",
+      "~~~",
+      "text</details><details open><summary>B</summary>- [ ] Check</details>",
+    ].join("\n");
+    const { view: fenceView, cleanup: fenceCleanup } = mountEditor(inlineFenceDoc, true);
+    try {
+      const cb = fenceView.dom.querySelector<HTMLInputElement>(".cm-md-task-checkbox");
+      expect(cb).not.toBeNull();
+      expect(fenceView.dom.querySelectorAll(".cm-md-details-toggle")).toHaveLength(2);
+      cb!.click();
+      expect(fenceView.state.doc.toString()).toContain("<summary>B</summary>- [x] Check</details>");
+    } finally {
+      fenceCleanup();
+    }
+
+    // A `<details>` genuinely nested inside a Markdown list item stays owned by that list.
+    const nestedInList = "- <details><summary>Inside list</summary>First\ncontinued</details>";
+    const { view: listView, cleanup: listCleanup } = mountEditor(nestedInList, true);
+    try {
+      expect(listView.dom.querySelectorAll(".cm-md-details-toggle")).toHaveLength(0);
+    } finally {
+      listCleanup();
+    }
   });
 
   test("keeps caret inside nested <details> when toolbar list formatting triggers an outer footer newline split", () => {

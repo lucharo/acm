@@ -121,29 +121,35 @@ function family(label: string): Run["family"] {
 }
 
 const markdownParser = baseMarkdownParser.configure([GFM, DetailsMarkup]);
+const DETAILS_HTML_BLOCK_RE = /^<\/?(?:details|summary)(?=[\s/>]|$)/i;
 
 /** Code (fenced, indented, inline), tables, HTML, HTML-comment and
  * processing-instruction regions, from a full
  * parse of the text. CodeMirror's own tree may be partial (it parses toward
  * the viewport), so it cannot say whether a far line sits in a code block. */
-function literalBlocks(text: string): { literals: Span[]; htmlBlocks: Span[] } {
+function literalBlocks(text: string): { literals: Span[]; detailsTags: Span[] } {
   const literals: Span[] = [];
-  const htmlBlocks: Span[] = [];
+  const detailsTags: Span[] = [];
   markdownParser.parse(text).iterate({
     enter(node) {
       if (!LITERAL_BLOCKS.has(node.name)) return undefined;
       const span = { from: node.from, to: node.to };
       literals.push(span);
-      if (node.name === "HTMLBlock") htmlBlocks.push(span);
+      if (
+        node.name === "HTMLBlock" &&
+        DETAILS_HTML_BLOCK_RE.test(text.slice(node.from, Math.min(node.to, node.from + 16)).trimStart())
+      ) {
+        detailsTags.push(span);
+      }
       return false;
     },
   });
-  return { literals, htmlBlocks };
+  return { literals, detailsTags };
 }
 
 /** Every ordered run in the document, one per list per nesting level. */
 function scanRuns(doc: Text, comments: Span[]): Run[] {
-  const { literals, htmlBlocks } = literalBlocks(doc.toString());
+  const { literals, detailsTags } = literalBlocks(doc.toString());
   const inLiteral = (pos: number) => literals.some((block) => pos >= block.from && pos < block.to);
   const runs: Run[] = [];
   let open: Run[] = []; // innermost last
@@ -203,16 +209,16 @@ function scanRuns(doc: Text, comments: Span[]): Run[] {
   for (let number = 1; number <= doc.lines; number++) {
     const line = doc.line(number);
     // Partition this line around any `<details>` / `<summary>` / `</details>`
-    // (or other) HTMLBlock nodes intersecting it, closing active ordered runs
-    // at every section boundary so lists inside a `<details>` never merge with
-    // sibling or outside lists.
-    const lineHtml = htmlBlocks.filter((b) => b.to > line.from && b.from < line.to);
-    if (lineHtml.length === 0) {
+    // wrapper tags intersecting it, closing active ordered runs at every
+    // section boundary while keeping indentation-aware handling for nested
+    // non-details HTML blocks (e.g. an indented `<div>Note</div>` inside a list).
+    const lineDetails = detailsTags.filter((b) => b.to > line.from && b.from < line.to);
+    if (lineDetails.length === 0) {
       processSegment(number, line.from, line.to);
       continue;
     }
     let cursor = line.from;
-    for (const block of lineHtml) {
+    for (const block of lineDetails) {
       const skipFrom = Math.max(line.from, block.from);
       const skipTo = Math.min(line.to, block.to);
       if (skipFrom > cursor) {
