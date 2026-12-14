@@ -1425,6 +1425,64 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
     }
   });
 
+  test("parses tasks after a multiline <summary> containing blank lines while keeping unclosed <summary> bounded", () => {
+    const blankLineSummary = [
+      "<details open>",
+      "<summary>",
+      "Title",
+      "",
+      "</summary>- [ ] Check",
+      "</details>",
+    ].join("\n");
+    const { view, cleanup } = mountEditor(blankLineSummary, true);
+    try {
+      const cb = view.dom.querySelector<HTMLInputElement>(".cm-md-task-checkbox");
+      expect(cb).not.toBeNull();
+      expect(cb!.checked).toBe(false);
+      cb!.click();
+      expect(view.state.doc.toString()).toContain("</summary>- [x] Check\n</details>");
+
+      const endOfCheck = view.state.doc.toString().lastIndexOf("\n</details>");
+      view.dispatch({ selection: EditorSelection.cursor(endOfCheck) });
+      expect(pressKey(view, "Enter")).toBe(true);
+      expect(view.state.doc.toString()).toContain("</summary>- [x] Check\n- [ ] \n</details>");
+    } finally {
+      cleanup();
+    }
+
+    const withTextAfterBlank = [
+      "<details open>",
+      "<summary>",
+      "Title 1",
+      "",
+      "Title 2</summary>- [ ] Check",
+      "</details>",
+    ].join("\n");
+    const { view: textView, cleanup: textCleanup } = mountEditor(withTextAfterBlank, true);
+    try {
+      expect(textView.dom.querySelector(".cm-md-task-checkbox")).not.toBeNull();
+      expect(textView.dom.textContent).not.toContain("</summary>");
+    } finally {
+      textCleanup();
+    }
+
+    const unclosedSummary = [
+      "<details open>",
+      "<summary>",
+      "Unclosed title",
+      "",
+      "Still **bold** outside.",
+      "</details>",
+    ].join("\n");
+    const { view: unclosedView, cleanup: unclosedCleanup } = mountEditor(unclosedSummary, true);
+    try {
+      expect(unclosedView.dom.querySelector(".cm-md-strong")?.textContent).toBe("bold");
+      expect(unclosedView.dom.textContent).not.toContain("**bold**");
+    } finally {
+      unclosedCleanup();
+    }
+  });
+
   test("keeps folding intact when <summary> contains backslash-escaped <details> or </summary> tags", () => {
     const doc = "<details><summary>Use \\<details> tags</summary>Body</details>";
     const { view, cleanup } = mountEditor(doc, true);

@@ -896,6 +896,79 @@ function emitInlineTagRemainder(
   }
 }
 
+/** Look ahead within the current parse range to verify whether a multiline
+ *  `<summary>` actually closes before any `<details>`/`</details>`/`<summary>`
+ *  tag or EOF, so blank lines inside a real summary are consumed while an
+ *  unclosed `<summary>` still stops safely at its first blank line. */
+function hasMatchingSummaryCloseAhead(
+  cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
+  fromOffset: number,
+): boolean {
+  const raw = cx as unknown as {
+    input?: { length: number; read(from: number, to: number): string };
+    to?: number;
+  };
+  if (!raw.input || typeof raw.input.read !== "function") return false;
+  const limit = Math.min(raw.to ?? raw.input.length, raw.input.length);
+  if (fromOffset >= limit) return false;
+  const slice = raw.input.read(fromOffset, limit);
+  let i = 0;
+  while (i < slice.length) {
+    const ch = slice[i]!;
+    if (ch === "\\" && i + 1 < slice.length && slice[i + 1] !== "\n" && slice[i + 1] !== "\r") {
+      i += 2;
+      continue;
+    }
+    if (ch === "{") {
+      if (slice.slice(i, i + 3) === "{>>") {
+        const end = slice.indexOf("<<}", i + 3);
+        if (end >= 0) {
+          i = end + 3;
+          continue;
+        }
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === "`") {
+      let run = 0;
+      while (slice[i + run] === "`") run += 1;
+      const close = findMatchingBackticks(slice, i + run, run);
+      if (close > 0) {
+        i = close;
+        continue;
+      }
+      i += run;
+      continue;
+    }
+    if (ch === "<") {
+      if (slice.slice(i, i + 4) === "<!--") {
+        const end = slice.indexOf("-->", i + 4);
+        if (end >= 0) {
+          i = end + 3;
+          continue;
+        }
+      }
+      const tail = slice.slice(i);
+      if (SUMMARY_CLOSE_RE.test(tail)) return true;
+      if (
+        DETAILS_CLOSE_RE.test(tail) ||
+        DETAILS_OPEN_RE.test(tail) ||
+        SUMMARY_OPEN_RE.test(tail)
+      ) {
+        return false;
+      }
+      const tagEnd = skipHtmlTagEnd(slice, i);
+      if (tagEnd > i) {
+        i = tagEnd;
+        continue;
+      }
+    }
+    i += 1;
+  }
+  return false;
+}
+
 function consumeMultilineSummary(
   cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
   line: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[1],
@@ -903,9 +976,17 @@ function consumeMultilineSummary(
   initialEnd: number,
 ): true | null {
   let end = initialEnd;
+  let allowBlankLines: boolean | null = null;
   while (cx.nextLine()) {
     const cur = line.text.slice(line.pos);
-    if (onlyHorizontalSpace(cur)) break;
+    if (onlyHorizontalSpace(cur)) {
+      if (allowBlankLines === null) {
+        allowBlankLines = hasMatchingSummaryCloseAhead(cx, cx.lineStart + line.pos);
+      }
+      if (!allowBlankLines) break;
+      end = cx.lineStart + line.text.length;
+      continue;
+    }
     const closeOnLine = findClosingTagSkippingBackticks(cur, 0, SUMMARY_CLOSE_RE);
     if (closeOnLine) {
       const closeEndOffset = closeOnLine.index + closeOnLine.length;
@@ -1076,6 +1157,17 @@ export const DetailsMarkup: MarkdownConfig = {
           }
           // Multi-line `<summary>\n…\n</summary>` (preserving any inline body after `</summary>`).
           return consumeMultilineSummary(cx, line, lineStart, lineEnd);
+        }
+
+        const sumCloseMatch = SUMMARY_CLOSE_RE.exec(rest);
+        if (sumCloseMatch) {
+          const afterClose = rest.slice(sumCloseMatch[0].length);
+          if (onlyHorizontalSpace(afterClose)) {
+            cx.addElement(cx.elt("HTMLBlock", lineStart, lineEnd));
+            cx.nextLine();
+            return true;
+          }
+          return emitInlineTagRemainder(cx, line, lineStart, sumCloseMatch[0].length, lineEnd, rest);
         }
 
         const closeMatch = DETAILS_CLOSE_RE.exec(rest);
