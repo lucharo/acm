@@ -983,20 +983,25 @@ export function detailsProtectedWrapperSpans(
     const fullySelected = !emptySelection && ranges.some((r) => contains(r, blockSpan));
     if (fullySelected) continue;
 
+    const openLine = state.doc.lineAt(block.openTagFrom);
+    const closeLine = state.doc.lineAt(block.closeTagTo);
+    const openStartsOwnLine =
+      openLine.from > 0 &&
+      state.doc.sliceString(openLine.from, block.openTagFrom).trim() === "";
+
     if (!open) {
-      if (ranges.some((r) => overlaps(r, layout.foldedAtomic))) {
-        holes.push(layout.foldedAtomic);
+      const foldedGuard: SourceSpan =
+        !layout.foldedIsBlock && openStartsOwnLine
+          ? { from: openLine.from - 1, to: layout.foldedAtomic.to }
+          : layout.foldedAtomic;
+      if (ranges.some((r) => overlaps(r, foldedGuard))) {
+        holes.push(foldedGuard);
       }
       continue;
     }
 
-    const openLine = state.doc.lineAt(block.openTagFrom);
-    const closeLine = state.doc.lineAt(block.closeTagTo);
     const headerGuard: SourceSpan =
-      !layout.headerIsBlock &&
-      block.depth === 0 &&
-      openLine.from > 0 &&
-      state.doc.sliceString(openLine.from, block.openTagFrom).trim() === ""
+      !layout.headerIsBlock && openStartsOwnLine
         ? { from: openLine.from - 1, to: layout.headerAtomic.to }
         : layout.headerAtomic;
     const footerGuard: SourceSpan =

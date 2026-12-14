@@ -1365,6 +1365,66 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
     }
   });
 
+  test("partial deletion from outer prose into a nested inline <details> preserves the nested opener line boundary", () => {
+    const doc = [
+      "<details open>",
+      "<summary>Outer</summary>",
+      "",
+      "Before",
+      "",
+      "<details open><summary>Inner</summary>Body</details>",
+      "",
+      "</details>",
+    ].join("\n");
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const from = doc.indexOf("Before") + 3; // after `Bef`
+      const to = doc.indexOf("Body") + 2; // after `Bo`
+      view.dispatch({ selection: EditorSelection.range(from, to) });
+      deleteCharBackward(view);
+      const out = view.state.doc.toString();
+      expect(out).toContain("Bef\n<details open><summary>Inner</summary>dy</details>");
+      const state = view.state.field(detailsFoldField);
+      expect(state.blocks).toHaveLength(2);
+      expect(isDetailsBlockOpen(state, state.blocks[1]!)).toBe(true);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("an HTML table closing directly before </details> followed by an adjacent <details> still recognizes both sections", () => {
+    const doc = [
+      "<details open>",
+      "<summary>A</summary>",
+      "",
+      "<table>",
+      "<tr><td>Cell</td></tr>",
+      "</table>",
+      "</details>",
+      "<details>",
+      "<summary>B</summary>",
+      "",
+      "Body B",
+      "",
+      "</details>",
+    ].join("\n");
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const state = view.state.field(detailsFoldField);
+      expect(state.blocks).toHaveLength(2);
+      expect(state.blocks[0]!.summary?.text).toBe("A");
+      expect(state.blocks[1]!.summary?.text).toBe("B");
+      expect(isDetailsBlockOpen(state, state.blocks[0]!)).toBe(true);
+      expect(isDetailsBlockOpen(state, state.blocks[1]!)).toBe(false);
+      // Table inside A renders as rich HTML while B starts cleanly folded (no raw header).
+      expect(view.dom.querySelector("table")).not.toBeNull();
+      expect(view.dom.textContent).not.toContain("<summary>B</summary>");
+      expect(view.dom.textContent).not.toContain("Body B");
+    } finally {
+      cleanup();
+    }
+  });
+
   test("parses a sibling <details> starting directly after a multiline section's </details>", () => {
     const doc = [
       "<details open><summary>A</summary>",

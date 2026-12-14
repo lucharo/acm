@@ -931,6 +931,95 @@ function insideBlockquote(cx: { depth: number; parentType(depth?: number): { nam
   return false;
 }
 
+const VOID_HTML_TAGS = new Set([
+  "area", "base", "br", "col", "embed", "hr", "img", "input",
+  "link", "meta", "param", "source", "track", "wbr",
+]);
+
+/** CommonMark Type 6/7 HTML block opener (excluding Types 1-5: pre/script/style,
+ *  comments, processing instructions, declarations, CDATA, and excluding details/summary). */
+const TYPE6_HTML_BLOCK_RE =
+  /^<\/?(address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|source|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[\s/>]|$)/i;
+const TYPE7_HTML_BLOCK_RE =
+  /^(?:<\/([a-z][\w-]*)\s*>|<([a-z][\w-]*)(\s+[a-z:_][\w-.]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>)[ \t]*\r?$/i;
+
+/** Track balanced open/close depth for `tagName` across one HTML line,
+ *  ignoring HTML comments and quoted attribute values. */
+function updateHtmlContainerDepth(lineText: string, tagName: string, depth: number): number {
+  if (VOID_HTML_TAGS.has(tagName)) return 0;
+  let d = depth;
+  let i = 0;
+  while (i < lineText.length) {
+    if (lineText[i] !== "<") {
+      i += 1;
+      continue;
+    }
+    if (lineText.slice(i, i + 4) === "<!--") {
+      const end = lineText.indexOf("-->", i + 4);
+      i = end >= 0 ? end + 3 : lineText.length;
+      continue;
+    }
+    const end = skipHtmlTagEnd(lineText, i);
+    if (end <= i) {
+      i += 1;
+      continue;
+    }
+    const raw = lineText.slice(i, end);
+    const closeM = /^<\/([a-zA-Z][a-zA-Z0-9:-]*)\s*>$/.exec(raw);
+    if (closeM) {
+      if (closeM[1]!.toLowerCase() === tagName) d = Math.max(0, d - 1);
+    } else {
+      const openM = /^<([a-zA-Z][a-zA-Z0-9:-]*)(?=[\s/>])/.exec(raw);
+      if (openM && openM[1]!.toLowerCase() === tagName && !raw.endsWith("/>")) {
+        d += 1;
+      }
+    }
+    i = end;
+  }
+  return d;
+}
+
+/** Parse a top-level CommonMark Type 6/7 non-details HTML block (`<table>`,
+ *  `<div>`, `<hr>`, etc.) like Lezer's built-in `HTMLBlock`, except stopping
+ *  before a `</details>` or `<details>` line once the opening HTML element has
+ *  closed (`depth === 0`). Keeps `<details>` genuinely inside table cells or
+ *  open `<div>`s owned by their container, while letting a following `</details>`
+ *  and adjacent `<details>` section parse normally without a blank line. */
+function parseNonDetailsHtmlBlock(
+  cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
+  line: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[1],
+  rest: string,
+  lineStart: number,
+): boolean {
+  if (cx.depth > 1 || line.next !== 60 /* '<' */) return false;
+  if (/^<(?:script|pre|style)(?=[\s>]|$)|^<!--|^<\?|^<![A-Z]|^<!\[CDATA\[/i.test(rest)) {
+    return false;
+  }
+  const m6 = TYPE6_HTML_BLOCK_RE.exec(rest);
+  const m7 = m6 ? null : TYPE7_HTML_BLOCK_RE.exec(rest);
+  if (!m6 && !m7) return false;
+  const tagName = (m6?.[1] ?? m7?.[1] ?? m7?.[2] ?? "").toLowerCase();
+  if (!tagName || tagName === "details" || tagName === "summary") return false;
+
+  let depth = updateHtmlContainerDepth(rest, tagName, 0);
+  let end = cx.lineStart + line.text.length;
+  while (cx.nextLine()) {
+    const cur = line.text.slice(line.pos);
+    if (onlyHorizontalSpace(cur)) break;
+    if (
+      depth === 0 &&
+      line.indent < line.baseIndent + 4 &&
+      (DETAILS_CLOSE_RE.test(cur) || DETAILS_OPEN_RE.test(cur))
+    ) {
+      break;
+    }
+    depth = updateHtmlContainerDepth(cur, tagName, depth);
+    end = cx.lineStart + line.text.length;
+  }
+  cx.addElement(cx.elt("HTMLBlock", lineStart, end));
+  return true;
+}
+
 export const DetailsMarkup: MarkdownConfig = {
   parseBlock: [
     {
@@ -1006,6 +1095,8 @@ export const DetailsMarkup: MarkdownConfig = {
             return null;
           }
         }
+
+        if (parseNonDetailsHtmlBlock(cx, line, rest, lineStart)) return true;
 
         return false;
       },
