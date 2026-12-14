@@ -1425,6 +1425,24 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
     }
   });
 
+  test("keeps folding intact when <summary> contains backslash-escaped <details> or </summary> tags", () => {
+    const doc = "<details><summary>Use \\<details> tags</summary>Body</details>";
+    const { view, cleanup } = mountEditor(doc, true);
+    try {
+      const btn = view.dom.querySelector<HTMLButtonElement>(".cm-md-details-toggle");
+      expect(btn).not.toBeNull();
+      expect(btn!.getAttribute("aria-expanded")).toBe("false");
+      expect(btn!.textContent).toContain("Use <details> tags");
+      expect(view.dom.textContent).not.toContain("Body");
+
+      btn!.click();
+      expect(view.dom.textContent).toContain("Body");
+      expect(view.dom.textContent).not.toContain("</details>");
+    } finally {
+      cleanup();
+    }
+  });
+
   test("ordinary list and blockquote Enter after a same-line nested <details> preserve the nested section in visual and Raw modes", () => {
     const cases = [
       {

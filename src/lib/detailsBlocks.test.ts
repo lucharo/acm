@@ -362,6 +362,23 @@ describe("findDetailsBlocks", () => {
     const evenBlocks = findDetailsBlocks(evenBackslash);
     expect(evenBlocks).toHaveLength(1);
     expect(evenBlocks[0]!.to).toBe(evenBackslash.length);
+
+    const escapedInSummary = "<details><summary>Use \\<details> and \\</summary> tags</summary>Body</details>";
+    const summaryBlocks = findDetailsBlocks(escapedInSummary);
+    expect(summaryBlocks).toHaveLength(1);
+    expect(detailsSummaryLabel(summaryBlocks[0]!)).toBe("Use \\<details> and \\</summary> tags");
+    expect(escapedInSummary.slice(summaryBlocks[0]!.bodyFrom, summaryBlocks[0]!.bodyTo)).toBe("Body");
+
+    const evenInSummary = "<details><summary>Slash \\\\</summary>Body</details>";
+    const evenSummaryBlocks = findDetailsBlocks(evenInSummary);
+    expect(evenSummaryBlocks).toHaveLength(1);
+    expect(detailsSummaryLabel(evenSummaryBlocks[0]!)).toBe("Slash \\\\");
+    expect(evenInSummary.slice(evenSummaryBlocks[0]!.bodyFrom, evenSummaryBlocks[0]!.bodyTo)).toBe("Body");
+
+    const commentInSummary = "<details><summary>Note <!-- <details> --></summary>Body</details>";
+    const commentSummaryBlocks = findDetailsBlocks(commentInSummary);
+    expect(commentSummaryBlocks).toHaveLength(1);
+    expect(commentInSummary.slice(commentSummaryBlocks[0]!.bodyFrom, commentSummaryBlocks[0]!.bodyTo)).toBe("Body");
   });
 
   test("trimDetailsFromHtmlBlock separates an inner HTML table ending right before </details>", () => {

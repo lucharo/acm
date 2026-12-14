@@ -316,8 +316,14 @@ export function findDetailsBlocks(
       ignoredOpenContainers.pop();
     }
 
-    // Respect inline backtick code spans and CriticMarkup comments even inside
-    // compact HTMLBlocks or plain-text fallback parses without CriticMarkup.
+    // Respect backslash escapes, inline backtick code spans, HTML comments, and
+    // CriticMarkup comments even inside opaque HTMLBlocks (such as `<summary>`)
+    // or plain-text fallback parses.
+    if (ch === "\\" && i + 1 < source.length && source[i + 1] !== "\n" && source[i + 1] !== "\r") {
+      i += 2;
+      continue;
+    }
+
     if (ch === "{") {
       if (source.slice(i, i + 3) === "{>>") {
         const end = source.indexOf("<<}", i + 3);
@@ -345,6 +351,14 @@ export function findDetailsBlocks(
     if (ch !== "<") {
       i += 1;
       continue;
+    }
+
+    if (source.slice(i, i + 4) === "<!--") {
+      const end = source.indexOf("-->", i + 4);
+      if (end >= 0) {
+        i = end + 3;
+        continue;
+      }
     }
 
     const tail = source.slice(i);
