@@ -61,19 +61,47 @@ function multiLineTokens(state: EditorState): Span[] {
 const startsInside = (spans: Span[], lineFrom: number) =>
   spans.some(({ from, to }) => lineFrom > from && lineFrom < to);
 
-/** Classify a line against active `<details>` layouts in rich preview mode:
- *  - `"skip"`: pure wrapper line (`<details>`, `<summary>`, `</details>`) or
- *    inside a folded `<details>` section — must never receive a block prefix.
- *  - `TouchedLine`: normal line, or body slice on a line sharing inline wrapper tags. */
+/** Build a single `TouchedLine` for an editable body slice `[rawStart, rawEnd]`
+ *  on `line` that carries inline `<details>` tags. */
+function makeInlineDetailsTouchedLine(
+  state: EditorState,
+  line: Line,
+  caret: boolean,
+  rawStart: number,
+  rawEnd: number,
+  headerTo: number | null,
+  footerFrom: number | null,
+  splitBeforeOpen?: Span,
+): TouchedLine | null {
+  if (rawEnd < rawStart) return null;
+  const rawBody = state.doc.sliceString(rawStart, rawEnd);
+  const leadSpace = headerTo !== null ? (/^[ \t]*/.exec(rawBody)?.[0].length ?? 0) : 0;
+  const trailSpace = footerFrom !== null ? (/[ \t]*$/.exec(rawBody.slice(leadSpace))?.[0].length ?? 0) : 0;
+  const bodyFrom = rawStart + leadSpace;
+  const bodyTo = rawEnd - trailSpace;
+  return {
+    from: bodyFrom,
+    text: state.doc.sliceString(bodyFrom, bodyTo),
+    caret,
+    inlineDetails: { headerTo, footerFrom, splitBeforeOpen },
+  };
+}
+
+/** Return the formattable line slice(s) for `line` under selection `[selFrom, selTo]`
+ *  (clamped to `line`). Pure `<details>` wrapper lines and folded sections return `[]`.
+ *  For a line sharing inline `<details>` tags, empty carets resolve the deepest
+ *  enclosing body at the caret, while non-empty selections (e.g. Select All)
+ *  collect every editable body segment on `line` intersecting `[selFrom, selTo]`. */
 function classifyDetailsLine(
   state: EditorState,
   line: Line,
   caret: boolean,
-  focusPos: number,
-): TouchedLine | "skip" {
+  selFrom: number,
+  selTo: number,
+): TouchedLine[] {
   const foldState = state.field(detailsFoldField, false);
   if (!foldState || foldState.layouts.length === 0) {
-    return { from: line.from, text: line.text, caret };
+    return [{ from: line.from, text: line.text, caret }];
   }
 
   const hiddenByFolded = new Set<number>();
@@ -89,15 +117,15 @@ function classifyDetailsLine(
     const open = isDetailsBlockOpen(foldState, block);
     if (!open) {
       hiddenByFolded.add(idx);
-      if (line.from >= block.from && line.to <= block.to) return "skip";
+      if (line.from >= block.from && line.to <= block.to) return [];
       continue;
     }
 
     if (layout.headerIsBlock && line.from >= layout.headerRange.from && line.to <= layout.headerRange.to) {
-      return "skip";
+      return [];
     }
     if (layout.footerIsBlock && line.from >= layout.footerRange.from && line.to <= layout.footerRange.to) {
-      return "skip";
+      return [];
     }
 
     openLayouts.push({ idx, layout });
@@ -110,76 +138,146 @@ function classifyDetailsLine(
       (!footerIsBlock && block.closeTagFrom < line.to && block.closeTagTo > line.from),
   );
   if (!hasInlineWrapperOnLine) {
-    return { from: line.from, text: line.text, caret };
+    return [{ from: line.from, text: line.text, caret }];
   }
 
-  // Pick the deepest open block whose body contains `focusPos`.
-  let ownerEntry: { idx: number; layout: (typeof foldState.layouts)[number] } | null = null;
-  for (const entry of openLayouts) {
-    const { block } = entry.layout;
-    if (block.bodyFrom <= focusPos && focusPos <= block.bodyTo) {
-      if (!ownerEntry || block.depth >= ownerEntry.layout.block.depth) {
-        ownerEntry = entry;
+  // Empty caret: keep exact caret-based ownership (deepest body containing caret).
+  if (caret) {
+    const focusPos = selFrom;
+    let ownerEntry: { idx: number; layout: (typeof foldState.layouts)[number] } | null = null;
+    for (const entry of openLayouts) {
+      const { block } = entry.layout;
+      if (block.bodyFrom <= focusPos && focusPos <= block.bodyTo) {
+        if (!ownerEntry || block.depth >= ownerEntry.layout.block.depth) {
+          ownerEntry = entry;
+        }
       }
     }
-  }
-  if (!ownerEntry) return "skip";
+    if (!ownerEntry) return [];
 
-  const owner = ownerEntry.layout.block;
-  let headerTo: number | null =
-    !ownerEntry.layout.headerIsBlock && owner.headerTo > line.from && owner.headerTo <= line.to
-      ? owner.headerTo
-      : null;
-  let footerFrom: number | null =
-    !ownerEntry.layout.footerIsBlock && owner.closeTagFrom >= line.from && owner.closeTagFrom < line.to
-      ? owner.closeTagFrom
-      : null;
+    const owner = ownerEntry.layout.block;
+    let headerTo: number | null =
+      !ownerEntry.layout.headerIsBlock && owner.headerTo > line.from && owner.headerTo <= line.to
+        ? owner.headerTo
+        : null;
+    let footerFrom: number | null =
+      !ownerEntry.layout.footerIsBlock && owner.closeTagFrom >= line.from && owner.closeTagFrom < line.to
+        ? owner.closeTagFrom
+        : null;
 
-  // Clip the editable segment against any direct child `<details>` sitting on the same line
-  // so formatting outer-body text does not absorb a nested `<details>` tag.
-  for (const { layout } of openLayouts) {
-    const child = layout.block;
-    if (child.parentIndex !== ownerEntry.idx) continue;
-    if (child.closeTagTo > line.from && child.closeTagTo <= focusPos) {
-      headerTo = headerTo === null ? child.closeTagTo : Math.max(headerTo, child.closeTagTo);
+    for (const { layout } of openLayouts) {
+      const child = layout.block;
+      if (child.parentIndex !== ownerEntry.idx) continue;
+      if (child.closeTagTo > line.from && child.closeTagTo <= focusPos) {
+        headerTo = headerTo === null ? child.closeTagTo : Math.max(headerTo, child.closeTagTo);
+      }
+      if (child.openTagFrom < line.to && child.openTagFrom >= focusPos) {
+        footerFrom = footerFrom === null ? child.openTagFrom : Math.min(footerFrom, child.openTagFrom);
+      }
     }
-    if (child.openTagFrom < line.to && child.openTagFrom >= focusPos) {
-      footerFrom = footerFrom === null ? child.openTagFrom : Math.min(footerFrom, child.openTagFrom);
+
+    if (headerTo === null && footerFrom === null) {
+      return [{ from: line.from, text: line.text, caret }];
+    }
+
+    let splitBeforeOpen: Span | undefined;
+    if (owner.depth > 0 && owner.openTagFrom > line.from && owner.openTagFrom < line.to) {
+      const before = state.doc.sliceString(line.from, owner.openTagFrom);
+      const trail = /[ \t]*$/.exec(before)?.[0].length ?? 0;
+      splitBeforeOpen = { from: owner.openTagFrom - trail, to: owner.openTagFrom };
+    }
+
+    const item = makeInlineDetailsTouchedLine(
+      state,
+      line,
+      caret,
+      headerTo ?? line.from,
+      footerFrom ?? line.to,
+      headerTo,
+      footerFrom,
+      splitBeforeOpen,
+    );
+    return item ? [item] : [];
+  }
+
+  // Non-empty selection: collect every editable body segment on `line`
+  // intersecting `[selFrom, selTo]` (e.g. Select All over `<details>…</details>`
+  // or a selection starting in preceding prose and extending into a body).
+  const results: TouchedLine[] = [];
+  for (const entry of openLayouts) {
+    const { block, headerIsBlock, footerIsBlock } = entry.layout;
+    const bodyLineFrom = Math.max(line.from, block.bodyFrom);
+    const bodyLineTo = Math.min(line.to, block.bodyTo);
+    if (bodyLineTo <= bodyLineFrom) continue;
+    if (bodyLineFrom >= selTo || bodyLineTo <= selFrom) continue;
+
+    // Partition this block's body on `line` around any direct child blocks on `line`.
+    const childrenOnLine = openLayouts
+      .map((e) => e.layout.block)
+      .filter((c) => c.parentIndex === entry.idx && c.openTagFrom < bodyLineTo && c.closeTagTo > bodyLineFrom)
+      .sort((a, b) => a.openTagFrom - b.openTagFrom);
+
+    const segments: Array<{
+      rawStart: number;
+      rawEnd: number;
+      headerTo: number | null;
+      footerFrom: number | null;
+    }> = [];
+    let segStart = bodyLineFrom;
+    let segHeaderTo: number | null =
+      !headerIsBlock && block.headerTo > line.from && block.headerTo <= line.to
+        ? block.headerTo
+        : null;
+
+    for (const child of childrenOnLine) {
+      if (child.openTagFrom > segStart) {
+        segments.push({
+          rawStart: segStart,
+          rawEnd: child.openTagFrom,
+          headerTo: segHeaderTo,
+          footerFrom: child.openTagFrom,
+        });
+      }
+      segStart = Math.min(bodyLineTo, child.closeTagTo);
+      segHeaderTo = segStart > line.from ? segStart : null;
+    }
+
+    if (segStart < bodyLineTo) {
+      const segFooterFrom =
+        !footerIsBlock && block.closeTagFrom >= line.from && block.closeTagFrom < line.to
+          ? block.closeTagFrom
+          : null;
+      segments.push({
+        rawStart: segStart,
+        rawEnd: bodyLineTo,
+        headerTo: segHeaderTo,
+        footerFrom: segFooterFrom,
+      });
+    }
+
+    for (const seg of segments) {
+      if (seg.rawStart >= selTo || seg.rawEnd <= selFrom) continue;
+      const item = makeInlineDetailsTouchedLine(
+        state,
+        line,
+        false,
+        seg.rawStart,
+        seg.rawEnd,
+        seg.headerTo,
+        seg.footerFrom,
+      );
+      if (item && item.text.trim() !== "") results.push(item);
     }
   }
 
-  if (headerTo === null && footerFrom === null) {
-    return { from: line.from, text: line.text, caret };
-  }
-
-  let splitBeforeOpen: Span | undefined;
-  if (owner.depth > 0 && owner.openTagFrom > line.from && owner.openTagFrom < line.to) {
-    const before = state.doc.sliceString(line.from, owner.openTagFrom);
-    const trail = /[ \t]*$/.exec(before)?.[0].length ?? 0;
-    splitBeforeOpen = { from: owner.openTagFrom - trail, to: owner.openTagFrom };
-  }
-
-  const rawStart = headerTo ?? line.from;
-  const rawEnd = footerFrom ?? line.to;
-  if (rawEnd < rawStart) return "skip";
-  const rawBody = state.doc.sliceString(rawStart, rawEnd);
-  const leadSpace = headerTo !== null ? (/^[ \t]*/.exec(rawBody)?.[0].length ?? 0) : 0;
-  const trailSpace = footerFrom !== null ? (/[ \t]*$/.exec(rawBody.slice(leadSpace))?.[0].length ?? 0) : 0;
-  const bodyFrom = rawStart + leadSpace;
-  const bodyTo = rawEnd - trailSpace;
-  return {
-    from: bodyFrom,
-    text: state.doc.sliceString(bodyFrom, bodyTo),
-    caret,
-    inlineDetails: { headerTo, footerFrom, splitBeforeOpen },
-  };
+  return results.sort((a, b) => a.from - b.from);
 }
 
 /** Lines the selection touches, except lines that start inside a multi-line
  * CriticMarkup construct (a comment body) or pure `<details>` wrapper lines:
  * a prefix there would split or corrupt the construct. */
 function touchedLines(state: EditorState): TouchedLine[] {
-  const lines = new Map<number, TouchedLine>();
+  const lines = new Map<string, TouchedLine>();
   const inside = multiLineTokens(state);
   for (const range of state.selection.ranges) {
     const first = state.doc.lineAt(range.from).number;
@@ -190,10 +288,11 @@ function touchedLines(state: EditorState): TouchedLine[] {
     for (let n = first; n <= last; n++) {
       const line = state.doc.line(n);
       if (startsInside(inside, line.from)) continue;
-      const focusPos = Math.max(line.from, Math.min(line.to, range.from));
-      const classified = classifyDetailsLine(state, line, range.empty, focusPos);
-      if (classified === "skip") continue;
-      lines.set(n, classified);
+      const selFrom = Math.max(line.from, Math.min(line.to, range.from));
+      const selTo = Math.max(line.from, Math.min(line.to, range.to));
+      for (const item of classifyDetailsLine(state, line, range.empty, selFrom, selTo)) {
+        lines.set(`${n}:${item.from}`, item);
+      }
     }
   }
   return [...lines.values()];

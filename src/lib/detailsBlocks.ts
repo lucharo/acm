@@ -627,12 +627,17 @@ function emitInlineTagRemainder(
   tagEndOffset: number,
   lineEnd: number,
   rest: string,
+  emitFirstHeader = true,
 ) {
   let pos = 0;
   let tagLen = tagEndOffset;
+  let emitHeader = emitFirstHeader;
 
   while (true) {
-    cx.addElement(cx.elt("HTMLBlock", lineStart + pos, lineStart + pos + tagLen));
+    if (emitHeader) {
+      cx.addElement(cx.elt("HTMLBlock", lineStart + pos, lineStart + pos + tagLen));
+    }
+    emitHeader = true;
     const bodyOffset = pos + tagLen;
     const tail = rest.slice(bodyOffset);
     if (onlyHorizontalSpace(tail)) {
@@ -691,6 +696,37 @@ function emitInlineTagRemainder(
   }
 }
 
+function consumeMultilineSummary(
+  cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
+  line: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[1],
+  start: number,
+  initialEnd: number,
+): true {
+  let end = initialEnd;
+  while (cx.nextLine()) {
+    const cur = line.text.slice(line.pos);
+    if (onlyHorizontalSpace(cur)) break;
+    const closeOnLine = findClosingTagSkippingBackticks(cur, 0, SUMMARY_CLOSE_RE);
+    if (closeOnLine) {
+      const closeEndOffset = closeOnLine.index + closeOnLine.length;
+      const closeLineStart = cx.lineStart + line.pos;
+      const closeLineEnd = cx.lineStart + line.text.length;
+      const tail = cur.slice(closeEndOffset);
+      if (onlyHorizontalSpace(tail)) {
+        cx.addElement(cx.elt("HTMLBlock", start, closeLineEnd));
+        cx.nextLine();
+        return true;
+      }
+      cx.addElement(cx.elt("HTMLBlock", start, closeLineStart + closeEndOffset));
+      emitInlineTagRemainder(cx, line, closeLineStart, closeEndOffset, closeLineEnd, cur, false);
+      return true;
+    }
+    end = cx.lineStart + line.text.length;
+  }
+  cx.addElement(cx.elt("HTMLBlock", start, end));
+  return true;
+}
+
 function insideBlockquote(cx: { depth: number; parentType(depth?: number): { name: string } }): boolean {
   for (let d = 0; d < cx.depth; d += 1) {
     if (cx.parentType(d).name === "Blockquote") return true;
@@ -728,6 +764,10 @@ export const DetailsMarkup: MarkdownConfig = {
             cx.nextLine();
             return true;
           }
+          // `<details><summary>` whose `</summary>` sits on a later line.
+          if (SUMMARY_OPEN_RE.test(tail.trimStart())) {
+            return consumeMultilineSummary(cx, line, lineStart, lineEnd);
+          }
           // Split inline tail when it has no nested opener on the same line or
           // closes cleanly on this line (including adjacent compact siblings).
           if (!/<details(?=\s|>)/i.test(tail) || BLOCK_DETAILS_CLOSE_ANY.test(tail)) {
@@ -751,20 +791,8 @@ export const DetailsMarkup: MarkdownConfig = {
             emitInlineTagRemainder(cx, line, lineStart, cursor, lineEnd, rest);
             return true;
           }
-          // Multi-line `<summary>\n…\n</summary>`
-          const start = lineStart;
-          let end = lineEnd;
-          while (cx.nextLine()) {
-            const cur = line.text.slice(line.pos);
-            if (onlyHorizontalSpace(cur)) break;
-            end = cx.lineStart + line.text.length;
-            if (findClosingTagSkippingBackticks(cur, 0, SUMMARY_CLOSE_RE)) {
-              cx.nextLine();
-              break;
-            }
-          }
-          cx.addElement(cx.elt("HTMLBlock", start, end));
-          return true;
+          // Multi-line `<summary>\n…\n</summary>` (preserving any inline body after `</summary>`).
+          return consumeMultilineSummary(cx, line, lineStart, lineEnd);
         }
 
         const closeMatch = DETAILS_CLOSE_RE.exec(rest);

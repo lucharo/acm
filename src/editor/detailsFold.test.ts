@@ -971,4 +971,51 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       cleanup();
     }
   });
+
+  test("Select All over a single-line <details> formats its body with heading or list commands", () => {
+    const doc = "<details open><summary>T</summary>Body</details>";
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      selectAll(view);
+      setBlockStyle(view, 1);
+      expect(view.state.doc.toString()).toBe("<details open><summary>T</summary>\n\n# Body\n\n</details>");
+      expect(view.state.field(detailsFoldField).blocks).toHaveLength(1);
+    } finally {
+      cleanup();
+    }
+
+    const withProse = "Intro\n\n<details open><summary>T</summary>Body</details>";
+    const { view: proseView, cleanup: cleanupProse } = mountEditor(withProse);
+    try {
+      selectAll(proseView);
+      toggleList(proseView, "bullet");
+      expect(proseView.state.doc.toString()).toBe("- Intro\n\n<details open><summary>T</summary>\n\n- Body\n\n</details>");
+      expect(proseView.state.field(detailsFoldField).blocks).toHaveLength(1);
+    } finally {
+      cleanupProse();
+    }
+  });
+
+  test("parses inline Markdown and CriticMarkup on the closing line of a multiline <summary>", () => {
+    const doc = [
+      "<details open>",
+      "<summary>",
+      "Title",
+      "</summary>**Body** and {==note==}{>>@Alex: check<<}",
+      "</details>",
+    ].join("\n");
+
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      expect(view.dom.querySelector(".cm-rich-unsupported")).toBeNull();
+      const strongs = Array.from(view.dom.querySelectorAll(".cm-md-strong")).map((el) => el.textContent);
+      expect(strongs).toContain("Body");
+      const hls = Array.from(view.dom.querySelectorAll(".cm-crit-hl")).map((el) => el.textContent);
+      expect(hls).toContain("note");
+      expect(view.dom.querySelectorAll(".cm-crit-comment-anchor").length).toBeGreaterThanOrEqual(1);
+      expect(view.dom.textContent).not.toContain("**Body**");
+    } finally {
+      cleanup();
+    }
+  });
 });
