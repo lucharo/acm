@@ -116,15 +116,31 @@ function detailsBodyBoundsOnLine(
 ): { from: number; to: number; insideDetails: boolean } {
   let from = line.from;
   let to = line.to;
+  let ownerIdx: number | null = null;
   let deepest = -1;
-  for (const block of blocks) {
+  for (let i = 0; i < blocks.length; i += 1) {
+    const block = blocks[i]!;
     if (block.bodyFrom <= pos && pos <= block.bodyTo && block.depth >= deepest) {
       deepest = block.depth;
+      ownerIdx = i;
       from = Math.max(line.from, block.bodyFrom);
       to = Math.min(line.to, block.bodyTo);
     }
   }
-  return { from, to, insideDetails: deepest >= 0 };
+  // Clamp to the contiguous segment around `pos`, excluding any `<details>`
+  // blocks at the same level (child blocks inside a parent body, or top-level
+  // blocks preceding/following top-level prose on the same line) so task
+  // exit/continuation never deletes or copies an adjacent section.
+  for (const child of blocks) {
+    if (child.parentIndex !== ownerIdx) continue;
+    if (child.closeTagTo > from && child.closeTagTo <= pos) {
+      from = Math.max(from, child.closeTagTo);
+    }
+    if (child.openTagFrom < to && child.openTagFrom >= pos) {
+      to = Math.min(to, child.openTagFrom);
+    }
+  }
+  return { from, to, insideDetails: ownerIdx !== null };
 }
 
 /** Find the GFM task item (and its owning ListItem node) on the line at `pos`. */

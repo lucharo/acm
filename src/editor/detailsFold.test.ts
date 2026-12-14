@@ -1425,6 +1425,54 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
     }
   });
 
+  test("task exit and continuation after a same-line nested <details> preserve the nested section in visual and Raw modes", () => {
+    const emptyTaskDoc =
+      "<details open><summary>Outer</summary><details open><summary>Inner</summary>Keep</details>- [ ] </details>";
+    const expectedAfterExit =
+      "<details open><summary>Outer</summary><details open><summary>Inner</summary>Keep</details></details>";
+
+    const nonEmptyTaskDoc =
+      "<details open><summary>Outer</summary><details open><summary>Inner</summary>Keep</details>- [ ] Check</details>";
+    const expectedAfterContinue =
+      "<details open><summary>Outer</summary><details open><summary>Inner</summary>Keep</details>- [ ] Check\n- [ ] \n</details>";
+
+    const multiChildEmptyTaskDoc =
+      "<details open><summary>Outer</summary><details open><summary>A</summary>One</details><details open><summary>B</summary>Two</details>- [ ] </details>";
+    const expectedMultiAfterExit =
+      "<details open><summary>Outer</summary><details open><summary>A</summary>One</details><details open><summary>B</summary>Two</details></details>";
+
+    for (const richPreview of [true, false]) {
+      const { view: exitView, cleanup: exitCleanup } = mountEditor(emptyTaskDoc, richPreview);
+      try {
+        exitView.dispatch({ selection: EditorSelection.cursor(emptyTaskDoc.lastIndexOf("</details>")) });
+        expect(continueOrExitTask(exitView)).toBe(true);
+        expect(exitView.state.doc.toString()).toBe(expectedAfterExit);
+      } finally {
+        exitCleanup();
+      }
+
+      const { view: contView, cleanup: contCleanup } = mountEditor(nonEmptyTaskDoc, richPreview);
+      try {
+        contView.dispatch({ selection: EditorSelection.cursor(nonEmptyTaskDoc.lastIndexOf("</details>")) });
+        expect(continueOrExitTask(contView)).toBe(true);
+        expect(contView.state.doc.toString()).toBe(expectedAfterContinue);
+      } finally {
+        contCleanup();
+      }
+
+      const { view: multiView, cleanup: multiCleanup } = mountEditor(multiChildEmptyTaskDoc, richPreview);
+      try {
+        multiView.dispatch({
+          selection: EditorSelection.cursor(multiChildEmptyTaskDoc.lastIndexOf("</details>")),
+        });
+        expect(continueOrExitTask(multiView)).toBe(true);
+        expect(multiView.state.doc.toString()).toBe(expectedMultiAfterExit);
+      } finally {
+        multiCleanup();
+      }
+    }
+  });
+
   test("parses a sibling <details> starting directly after a multiline section's </details>", () => {
     const doc = [
       "<details open><summary>A</summary>",
