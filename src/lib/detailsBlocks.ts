@@ -8,6 +8,7 @@
 
 import type { Tree } from "@lezer/common";
 import { GFM, parser as baseMarkdownParser } from "@lezer/markdown";
+import type { MarkdownConfig } from "@lezer/markdown";
 
 export interface SourceSpan {
   from: number;
@@ -440,3 +441,166 @@ export function detailsSummaryLabel(block: DetailsBlock): string {
   const raw = block.summary?.text.replace(/\s+/g, " ").trim() ?? "";
   return raw || "Details";
 }
+
+// ── Lezer Markdown block extension for compact <details> bodies ───────────────
+// CommonMark Type 6 HTML blocks treat `<details>` without a following blank line
+// as one opaque `HTMLBlock` through `</details>`, hiding Markdown emphasis, task
+// checkboxes, links, math, and CriticMarkup inside compact `<details>` blocks.
+// Splitting only the `<details>`, `<summary>…</summary>`, and `</details>` tags
+// into individual `HTMLBlock` leaves lets Lezer's normal Markdown, GFM, and
+// CriticMarkup parsers run on compact bodies with exact document offsets while
+// preserving raw source bytes verbatim.
+
+const BLOCK_DETAILS_CLOSE_ANY = /<\/details\s*>/i;
+
+function findClosingTagSkippingBackticks(
+  text: string,
+  from: number,
+  tagRe: RegExp,
+): { index: number; length: number } | null {
+  let i = from;
+  while (i < text.length) {
+    if (text[i] === "`") {
+      let run = 0;
+      while (text[i + run] === "`") run += 1;
+      const close = findMatchingBackticks(text, i + run, run);
+      if (close > 0) {
+        i = close;
+        continue;
+      }
+      i += run;
+      continue;
+    }
+    if (text[i] === "<") {
+      const m = tagRe.exec(text.slice(i));
+      if (m) return { index: i, length: m[0].length };
+    }
+    i += 1;
+  }
+  return null;
+}
+
+function emitInlineTagRemainder(
+  cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
+  lineStart: number,
+  tagEndOffset: number,
+  lineEnd: number,
+  tail: string,
+) {
+  cx.addElement(cx.elt("HTMLBlock", lineStart, lineStart + tagEndOffset));
+  const closeMatch = findClosingTagSkippingBackticks(tail, 0, DETAILS_CLOSE_RE);
+  if (closeMatch && onlyHorizontalSpace(tail.slice(closeMatch.index + closeMatch.length))) {
+    const bodyStart = lineStart + tagEndOffset;
+    const bodyEnd = bodyStart + closeMatch.index;
+    const bodyText = tail.slice(0, closeMatch.index);
+    if (bodyEnd > bodyStart && bodyText.trim()) {
+      cx.addElement(cx.elt("Paragraph", bodyStart, bodyEnd, cx.parser.parseInline(bodyText, bodyStart)));
+    }
+    cx.addElement(cx.elt("HTMLBlock", bodyEnd, lineEnd));
+    return;
+  }
+  const bodyStart = lineStart + tagEndOffset;
+  if (lineEnd > bodyStart && tail.trim()) {
+    cx.addElement(cx.elt("Paragraph", bodyStart, lineEnd, cx.parser.parseInline(tail, bodyStart)));
+  }
+}
+
+function insideBlockquote(cx: { depth: number; parentType(depth?: number): { name: string } }): boolean {
+  for (let d = 0; d < cx.depth; d += 1) {
+    if (cx.parentType(d).name === "Blockquote") return true;
+  }
+  return false;
+}
+
+export const DetailsMarkup: MarkdownConfig = {
+  parseBlock: [
+    {
+      name: "DetailsTag",
+      before: "HTMLBlock",
+      endLeaf: (cx, line) => {
+        if (insideBlockquote(cx)) return false;
+        if (line.indent >= line.baseIndent + 4) return false;
+        const rest = line.text.slice(line.pos);
+        return (
+          DETAILS_OPEN_RE.test(rest) ||
+          DETAILS_CLOSE_RE.test(rest) ||
+          SUMMARY_OPEN_RE.test(rest)
+        );
+      },
+      parse(cx, line) {
+        if (insideBlockquote(cx)) return false;
+        if (line.indent >= line.baseIndent + 4) return false;
+        const rest = line.text.slice(line.pos);
+        const lineStart = cx.lineStart + line.pos;
+        const lineEnd = cx.lineStart + line.text.length;
+
+        const openMatch = DETAILS_OPEN_RE.exec(rest);
+        if (openMatch) {
+          let cursor = openMatch[0].length;
+          const afterOpen = rest.slice(cursor);
+          const wsBeforeSummary = /^[ \t]*/.exec(afterOpen)?.[0].length ?? 0;
+          const sumOpen = SUMMARY_OPEN_RE.exec(afterOpen.slice(wsBeforeSummary));
+          if (sumOpen) {
+            const sumInnerStart = cursor + wsBeforeSummary + sumOpen[0].length;
+            const sumClose = findClosingTagSkippingBackticks(rest, sumInnerStart, SUMMARY_CLOSE_RE);
+            if (sumClose) cursor = sumClose.index + sumClose.length;
+          }
+          const tail = rest.slice(cursor);
+          if (onlyHorizontalSpace(tail)) {
+            cx.addElement(cx.elt("HTMLBlock", lineStart, lineEnd));
+            cx.nextLine();
+            return true;
+          }
+          // Only split an inline tail when it closes cleanly on this line or
+          // contains no nested `<details>` opener on the same line.
+          if (!/<details(?=\s|>)/i.test(tail) || BLOCK_DETAILS_CLOSE_ANY.test(tail)) {
+            emitInlineTagRemainder(cx, lineStart, cursor, lineEnd, tail);
+            cx.nextLine();
+            return true;
+          }
+          return false;
+        }
+
+        const sumOpen = SUMMARY_OPEN_RE.exec(rest);
+        if (sumOpen) {
+          const sumClose = findClosingTagSkippingBackticks(rest, sumOpen[0].length, SUMMARY_CLOSE_RE);
+          if (sumClose) {
+            const cursor = sumClose.index + sumClose.length;
+            const tail = rest.slice(cursor);
+            if (onlyHorizontalSpace(tail)) {
+              cx.addElement(cx.elt("HTMLBlock", lineStart, lineEnd));
+              cx.nextLine();
+              return true;
+            }
+            emitInlineTagRemainder(cx, lineStart, cursor, lineEnd, tail);
+            cx.nextLine();
+            return true;
+          }
+          // Multi-line `<summary>\n…\n</summary>`
+          const start = lineStart;
+          let end = lineEnd;
+          while (cx.nextLine()) {
+            const cur = line.text.slice(line.pos);
+            if (onlyHorizontalSpace(cur)) break;
+            end = cx.lineStart + line.text.length;
+            if (findClosingTagSkippingBackticks(cur, 0, SUMMARY_CLOSE_RE)) {
+              cx.nextLine();
+              break;
+            }
+          }
+          cx.addElement(cx.elt("HTMLBlock", start, end));
+          return true;
+        }
+
+        const closeMatch = DETAILS_CLOSE_RE.exec(rest);
+        if (closeMatch && onlyHorizontalSpace(rest.slice(closeMatch[0].length))) {
+          cx.addElement(cx.elt("HTMLBlock", lineStart, lineEnd));
+          cx.nextLine();
+          return true;
+        }
+
+        return false;
+      },
+    },
+  ],
+};

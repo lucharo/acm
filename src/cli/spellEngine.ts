@@ -23,6 +23,7 @@ import nspell from "nspell";
 import type { NSpell } from "nspell";
 import { parser as mdParser, GFM } from "@lezer/markdown";
 import { CriticMarkup } from "../editor/criticMarkupParser";
+import { DetailsMarkup } from "../lib/detailsBlocks";
 import { SPELL_SUPPLEMENT } from "../editor/spell-supplement";
 import { wordRe, MIN_LEN, SKIP_NODES, overlapsSkip, matchCase } from "../lib/spellModel";
 import type { Span, FlaggedWord } from "../lib/spellModel";
@@ -33,7 +34,7 @@ import type { SpellVariant } from "../lib/viewSettings";
 // GFM (Autolink → URL) and CriticMarkup (CMComment) add nodes in SKIP_NODES on top of
 // commonmark; the rest can't change which ranges are code / URL / comment. So this
 // pared-down config yields byte-identical skip regions.
-const skipParser = mdParser.configure([GFM, CriticMarkup]);
+const skipParser = mdParser.configure([GFM, CriticMarkup, DetailsMarkup]);
 
 export interface SpellEngine {
   /** Every flagged word in `text`, deduped case-insensitively, in document order. */

@@ -1009,9 +1009,30 @@ export function guardDetailsEdit(
   }
 
   const nextChanges = start.changes(keptChanges);
+  let selection: EditorSelection;
+  if (start.selection.ranges.length === 1) {
+    const inserted = edits.filter((e) => e.insert).map((e) => ({ from: e.del.from, insert: e.insert }));
+    const drop = tr.isUserEvent("move.drop") ? inserted[0] : undefined;
+    if (drop) {
+      const at = nextChanges.mapPos(drop.from, -1);
+      selection = EditorSelection.single(at, at + drop.insert.length);
+    } else {
+      const rawCaret = Math.min(start.selection.main.from, ...edits.map((e) => e.del.from));
+      const typedLen = edits.find((e) => e.insert && e.del.from === rawCaret)?.insert.length ?? 0;
+      const curCaret = typedLen
+        ? nextChanges.mapPos(rawCaret, -1) + typedLen
+        : nextChanges.mapPos(rawCaret, 1);
+      selection = EditorSelection.single(curCaret);
+    }
+  } else {
+    selection = EditorSelection.create(
+      start.selection.ranges.map((range) => EditorSelection.cursor(nextChanges.mapPos(range.from, 1))),
+      start.selection.mainIndex,
+    );
+  }
   return {
     changes: nextChanges,
-    selection: tr.startState.selection.map(nextChanges, 1),
+    selection,
     effects: tr.effects,
     userEvent: tr.annotation(Transaction.userEvent),
     scrollIntoView: tr.scrollIntoView,

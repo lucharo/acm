@@ -329,4 +329,22 @@ describe("safe rich Markdown rendering", () => {
     expect(rendered).not.toContain("<script>");
     expect(rendered).not.toContain("javascript:");
   });
+
+  test("preserves leading 4-space indentation for indented code blocks inside <details>", () => {
+    const rendered = renderBlocks([
+      "<details>",
+      "<summary>Indented code</summary>",
+      "",
+      "    **literal** code",
+      "",
+      "</details>",
+    ].join("\n"));
+
+    expect(rendered).toBe(
+      '<addition><details class="cm-rich-details" open="">' +
+        '<summary>Indented code</summary>' +
+        '<div class="cm-rich-details-body"><pre><code>**literal** code</code></pre></div>' +
+      '</details></addition>',
+    );
+  });
 });

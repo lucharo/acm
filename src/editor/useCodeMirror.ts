@@ -25,6 +25,7 @@ import { listIndentKeymap } from "./listIndent";
 import { taskListKeymap } from "./taskList";
 import { decisionRelabel, listRenumber } from "./listRenumber";
 import { CriticMarkup } from "./criticMarkupParser";
+import { DetailsMarkup } from "../lib/detailsBlocks";
 import { critCallbacksFacet, setCritHighlights } from "./criticMarkupView";
 import type { CritCallbacks } from "./criticMarkupView";
 import { documentPreviewExtension } from "./previewMode";
@@ -250,7 +251,7 @@ export function useCodeMirror(opts: UseCodeMirrorOptions): UseCodeMirrorResult {
         // Prec.high markdownKeymap so empty task lines exit cleanly and Backspace
         // right after a checkbox unwraps the prefix without inserting spaces.
         taskListKeymap,
-        markdown({ base: markdownLanguage, extensions: [CriticMarkup] }),
+        markdown({ base: markdownLanguage, extensions: [CriticMarkup, DetailsMarkup] }),
         previewCompartment.current.of(
           documentPreviewExtension(optsRef.current.richPreview ?? true),
         ),

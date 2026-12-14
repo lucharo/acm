@@ -10,6 +10,7 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 
+import { DetailsMarkup } from "../lib/detailsBlocks";
 import { CriticMarkup } from "./criticMarkupParser";
 import {
   detailsBlocksInState,
@@ -49,7 +50,7 @@ function mountEditor(doc: string, richPreview = true) {
       extensions: [
         keymap.of(defaultKeymap),
         taskListKeymap,
-        markdown({ base: markdownLanguage, extensions: [CriticMarkup] }),
+        markdown({ base: markdownLanguage, extensions: [CriticMarkup, DetailsMarkup] }),
         documentPreviewExtension(richPreview),
       ],
     }),
@@ -358,13 +359,33 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       expect(view.state.doc.toString()).toBe(doc);
 
       // Partial selection from outside <details> into the body deletes only visible prose,
-      // preserving `<details open>\n<summary>Section</summary>\n\n`.
+      // preserving `<details open>\n<summary>Section</summary>\n\n` AND collapsing selection
+      // so a second Backspace deletes the preceding visible character (`f` in `Bef`).
       view.dispatch({ selection: EditorSelection.range(3, bodyStart + 4) });
       deleteCharBackward(view);
       const afterPartial = view.state.doc.toString();
       expect(afterPartial).toContain("<details open>\n<summary>Section</summary>\n\n");
       expect(afterPartial).toContain(" line\n\n</details>");
       expect(afterPartial.startsWith("Bef")).toBe(true);
+      expect(view.state.selection.main.empty).toBe(true);
+      expect(view.state.selection.main.head).toBe(3);
+
+      // Second Backspace now edits the preceding character instead of hitting the header.
+      deleteCharBackward(view);
+      expect(view.state.doc.toString().startsWith("Be\n")).toBe(true);
+      expect(view.state.doc.toString()).toContain("<details open>\n<summary>Section</summary>\n\n");
+
+      // Typing over a cross-boundary selection inserts at the edit point and collapses cursor.
+      const nextBodyStart = view.state.doc.toString().indexOf(" line");
+      view.dispatch({ selection: EditorSelection.range(1, nextBodyStart + 5) });
+      view.dispatch({
+        ...view.state.replaceSelection("X"),
+        userEvent: "input.type",
+      });
+      expect(view.state.doc.toString().startsWith("BX\n")).toBe(true);
+      expect(view.state.selection.main.empty).toBe(true);
+      expect(view.state.selection.main.head).toBe(2);
+      expect(view.state.doc.toString()).toContain("<details open>\n<summary>Section</summary>\n\n");
     } finally {
       cleanup();
     }
@@ -571,6 +592,51 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       expect(view.dom.querySelector(".cm-md-table-wrap.cm-md-details-inner-block")).not.toBeNull();
       expect(view.dom.querySelector(".cm-md-code-block.cm-md-details-inner-block")).not.toBeNull();
       expect(view.dom.querySelector(".cm-math-widget.cm-md-details-inner-block")).not.toBeNull();
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("compact <details> bodies render Markdown emphasis, CriticMarkup, and interactive task checkboxes", () => {
+    const doc = [
+      "<details open>",
+      "<summary>Compact section</summary>",
+      "**bold** and *italic* with {==key note==}{>>@Alex: check this<<}",
+      "- [ ] unchecked task",
+      "- [x] done task",
+      "</details>",
+      "",
+      "<details open><summary>Inline</summary> **inline bold** and {==hl==}{>>@Sam: ok<<} </details>",
+    ].join("\n");
+
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      // Multi-line and single-line compact sections parse Markdown + CriticMarkup + interactive GFM tasks.
+      expect(view.dom.querySelector(".cm-rich-unsupported")).toBeNull();
+      const bolds = Array.from(view.dom.querySelectorAll(".cm-md-strong")).map((el) => el.textContent);
+      expect(bolds).toContain("bold");
+      expect(bolds).toContain("inline bold");
+      expect(view.dom.querySelector(".cm-md-em")?.textContent).toBe("italic");
+      const highlights = Array.from(view.dom.querySelectorAll(".cm-crit-hl")).map((el) => el.textContent);
+      expect(highlights).toContain("key note");
+      expect(highlights).toContain("hl");
+      expect(view.dom.querySelectorAll(".cm-crit-comment-anchor").length).toBeGreaterThanOrEqual(2);
+      expect(view.dom.textContent).not.toContain("**bold**");
+      expect(view.dom.textContent).not.toContain("{>>@Alex");
+
+      // Interactive checkbox inside compact <details> toggles `[ ]` -> `[x]` cleanly
+      // while preserving raw `<details>`/`<summary>` tags verbatim and staying open.
+      const checkboxes = Array.from(view.dom.querySelectorAll<HTMLInputElement>("input.cm-md-task-checkbox"));
+      expect(checkboxes.length).toBe(2);
+      expect(checkboxes[0]!.checked).toBe(false);
+      expect(checkboxes[1]!.checked).toBe(true);
+
+      checkboxes[0]!.click();
+      const updated = view.state.doc.toString();
+      expect(updated).toContain("- [x] unchecked task");
+      expect(updated).toContain("<details open>\n<summary>Compact section</summary>\n");
+      expect(updated).toContain("\n</details>");
+      expect(isDetailsBlockOpen(view.state.field(detailsFoldField), view.state.field(detailsFoldField).blocks[0]!)).toBe(true);
     } finally {
       cleanup();
     }

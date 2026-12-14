@@ -1,4 +1,5 @@
 import { GFM, parser as baseMarkdownParser } from "@lezer/markdown";
+import { DetailsMarkup } from "./detailsBlocks";
 
 export interface SourceRange {
   from: number;
@@ -11,7 +12,7 @@ export interface SourceRange {
   block?: boolean;
 }
 
-const markdownParser = baseMarkdownParser.configure(GFM);
+const markdownParser = baseMarkdownParser.configure([GFM, DetailsMarkup]);
 /** Lezer node names whose bytes are literal (code, HTML, URLs, escapes). */
 export const LITERAL_NODES: ReadonlySet<string> = new Set([
   "FencedCode",

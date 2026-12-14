@@ -733,6 +733,12 @@ function appendParsedBlocks(parent: HTMLElement, source: string) {
   for (const block of blocks) appendBlockNode(parent, source, block);
 }
 
+function stripOuterBlankLines(text: string): string {
+  // Strip only wrapper-adjacent blank lines so leading indentation on the first
+  // real line (such as a 4-space indented code block) is preserved verbatim.
+  return text.replace(/^(?:[ \t]*\r?\n)+/, "").replace(/(?:\r?\n[ \t]*)+$/, "");
+}
+
 function appendDetailsBlock(parent: HTMLElement, source: string, block: DetailsBlock) {
   const details = parent.ownerDocument.createElement("details") as unknown as HTMLElement;
   details.setAttribute("class", "cm-rich-details");
@@ -742,8 +748,9 @@ function appendDetailsBlock(parent: HTMLElement, source: string, block: DetailsB
   appendRichInline(summary, detailsSummaryLabel(block), { html: true });
   details.appendChild(summary);
 
-  const bodySource = source.slice(block.bodyFrom, block.bodyTo).trim();
-  if (bodySource) {
+  const rawBody = source.slice(block.bodyFrom, block.bodyTo);
+  if (rawBody.trim()) {
+    const bodySource = block.singleLine ? rawBody.trim() : stripOuterBlankLines(rawBody);
     const body = parent.ownerDocument.createElement("div") as unknown as HTMLElement;
     body.setAttribute("class", "cm-rich-details-body");
     appendRichBlocks(body, bodySource);
