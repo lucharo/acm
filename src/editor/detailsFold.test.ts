@@ -1254,6 +1254,12 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
     const { view, cleanup } = mountEditor(doc, false);
     try {
       expect(view.state.field(detailsFoldField, false)).toBeUndefined();
+      // Caret after `</details>` is outside the task body: continueOrExitTask declines.
+      view.dispatch({ selection: EditorSelection.cursor(doc.length) });
+      expect(continueOrExitTask(view)).toBe(false);
+      expect(view.state.doc.toString()).toBe(doc);
+
+      // Caret immediately before `</details>` is inside the task body: inserts sibling task.
       view.dispatch({ selection: EditorSelection.cursor(doc.indexOf("</details>")) });
       expect(continueOrExitTask(view)).toBe(true);
       const out = view.state.doc.toString();
@@ -1261,6 +1267,37 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       expect(view.state.selection.main.head).toBe(out.indexOf("\n</details>"));
     } finally {
       cleanup();
+    }
+  });
+
+  test("parses nested inline <details> bodies after parent prose with interactive tasks and headings", () => {
+    const doc =
+      "<details open><summary>Outer</summary>Text <details open><summary>Inner</summary>- [ ] Check</details></details>";
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const checkbox = view.dom.querySelector<HTMLInputElement>("input.cm-md-task-checkbox");
+      expect(checkbox).not.toBeNull();
+      expect(checkbox?.checked).toBe(false);
+      checkbox!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      checkbox!.click();
+      expect(view.state.doc.toString()).toBe(
+        "<details open><summary>Outer</summary>Text <details open><summary>Inner</summary>- [x] Check</details></details>",
+      );
+    } finally {
+      cleanup();
+    }
+
+    const headingDoc =
+      "<details open><summary>Outer</summary>Before <details open><summary>Inner</summary>## Nested</details> After</details>";
+    const { view: hView, cleanup: hCleanup } = mountEditor(headingDoc);
+    try {
+      const h2 = hView.dom.querySelector(".cm-md-h2");
+      expect(h2).not.toBeNull();
+      expect(h2?.textContent).toContain("Nested");
+      expect(hView.dom.textContent).not.toContain("## ");
+      expect(hView.state.field(detailsFoldField).blocks).toHaveLength(2);
+    } finally {
+      hCleanup();
     }
   });
 

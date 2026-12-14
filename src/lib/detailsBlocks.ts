@@ -652,12 +652,32 @@ function matchDetailsHeaderLength(text: string): number {
   return cursor;
 }
 
-/** Emit the tag header plus any inline body on the same line, handling both
- *  adjacent same-line compact siblings (`<details>…</details><details>…</details>`)
- *  and multiline compact bodies (by advancing `line.moveBase` and returning `null`
- *  so Lezer's standard block and leaf parsers — Setext headings, tables, lists,
- *  fenced code, link references, and multiline paragraphs — parse the remainder
- *  natively with exact source offsets). */
+function emitInlineBodySlice(
+  cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
+  bodyStart: number,
+  bodyEnd: number,
+  bodyText: string,
+): void {
+  if (bodyEnd <= bodyStart || !bodyText.trim()) return;
+  const subTree = cx.parser.parse(bodyText);
+  let emitted = false;
+  for (let child = subTree.topNode.firstChild; child; child = child.nextSibling) {
+    if (child.tree) {
+      cx.addElement(cx.elt(child.tree, bodyStart + child.from));
+      emitted = true;
+    }
+  }
+  if (!emitted) {
+    cx.addElement(
+      cx.elt("Paragraph", bodyStart, bodyEnd, cx.parser.parseInline(bodyText, bodyStart)),
+    );
+  }
+}
+
+/** Emit the tag header plus any inline body on the same line, handling nested
+ *  inline `<details>`, adjacent same-line compact siblings, and multiline
+ *  compact bodies (advancing `line.moveBase` and returning `null` so Lezer's
+ *  standard block and leaf parsers parse the remainder natively). */
 function emitInlineTagRemainder(
   cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
   line: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[1],
@@ -672,7 +692,7 @@ function emitInlineTagRemainder(
   let emitHeader = emitFirstHeader;
 
   while (true) {
-    if (emitHeader) {
+    if (emitHeader && tagLen > 0) {
       cx.addElement(cx.elt("HTMLBlock", lineStart + pos, lineStart + pos + tagLen));
     }
     emitHeader = true;
@@ -683,33 +703,40 @@ function emitInlineTagRemainder(
       return true;
     }
 
+    const nestedOpen = findClosingTagSkippingBackticks(tail, 0, DETAILS_OPEN_RE);
     const closeMatch = findClosingTagSkippingBackticks(tail, 0, DETAILS_CLOSE_RE);
+
+    // If a nested `<details>` opener appears before any closing `</details>` on
+    // this line (e.g. `<details open><summary>O</summary>Text <details…>`),
+    // parse the parent prose before it and hand off at the nested opener so
+    // the nested section's header and body parse independently.
+    if (nestedOpen && (!closeMatch || nestedOpen.index < closeMatch.index)) {
+      const prefixStart = lineStart + bodyOffset;
+      const prefixEnd = prefixStart + nestedOpen.index;
+      emitInlineBodySlice(cx, prefixStart, prefixEnd, tail.slice(0, nestedOpen.index));
+      line.moveBase(line.pos + bodyOffset + nestedOpen.index);
+      return null;
+    }
+
     if (closeMatch) {
       const afterCloseOffset = closeMatch.index + closeMatch.length;
       const afterClose = tail.slice(afterCloseOffset);
       const wsAfter = /^[ \t]*/.exec(afterClose)?.[0].length ?? 0;
       const nextHeaderLen = matchDetailsHeaderLength(afterClose.slice(wsAfter));
       const trailingCloseMatch = DETAILS_CLOSE_RE.exec(afterClose.slice(wsAfter));
+      const hasOuterCloseLater =
+        findClosingTagSkippingBackticks(afterClose, 0, DETAILS_CLOSE_RE) !== null;
 
-      if (onlyHorizontalSpace(afterClose) || nextHeaderLen > 0 || trailingCloseMatch) {
+      if (
+        onlyHorizontalSpace(afterClose) ||
+        nextHeaderLen > 0 ||
+        trailingCloseMatch ||
+        hasOuterCloseLater
+      ) {
         const bodyStart = lineStart + bodyOffset;
         const bodyEnd = bodyStart + closeMatch.index;
-        const bodyText = tail.slice(0, closeMatch.index);
-        if (bodyEnd > bodyStart && bodyText.trim()) {
-          const subTree = cx.parser.parse(bodyText);
-          let emitted = false;
-          for (let child = subTree.topNode.firstChild; child; child = child.nextSibling) {
-            if (child.tree) {
-              cx.addElement(cx.elt(child.tree, bodyStart + child.from));
-              emitted = true;
-            }
-          }
-          if (!emitted) {
-            cx.addElement(
-              cx.elt("Paragraph", bodyStart, bodyEnd, cx.parser.parseInline(bodyText, bodyStart)),
-            );
-          }
-        }
+        emitInlineBodySlice(cx, bodyStart, bodyEnd, tail.slice(0, closeMatch.index));
+
         let closeFrom = bodyEnd;
         let closeEnd = closeFrom + closeMatch.length;
         let remOffset = bodyOffset + afterCloseOffset;
@@ -734,6 +761,12 @@ function emitInlineTagRemainder(
           if (nextSiblingLen > 0) {
             pos = remOffset + remWs;
             tagLen = nextSiblingLen;
+            break;
+          }
+          if (findClosingTagSkippingBackticks(remText, 0, DETAILS_CLOSE_RE) !== null) {
+            pos = remOffset;
+            tagLen = 0;
+            emitHeader = false;
             break;
           }
           line.moveBase(line.pos + remOffset);

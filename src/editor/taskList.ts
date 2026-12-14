@@ -100,20 +100,23 @@ export function taskInfoForMarker(doc: Text, markerNode: SyntaxNode): TaskItemIn
  *  (when `pos` sits inside an inline `<details>` body), so task lookup and Enter
  *  continuation never copy hidden `<details>`/`<summary>` tags or jump across
  *  adjacent same-line sections — in both visual mode and Raw mode. */
+function detailsBlocksForLine(state: EditorState, lineText: string) {
+  const foldState = state.field(detailsFoldField, false);
+  if (foldState) return foldState.blocks;
+  return /<\/?(?:details|summary)\b/i.test(lineText)
+    ? findDetailsBlocks(state.doc.toString(), { tree: syntaxTree(state) })
+    : [];
+}
+
 function detailsBodyBoundsOnLine(
   state: EditorState,
   line: { from: number; to: number; text: string },
   pos: number,
-): { from: number; to: number } {
+  blocks = detailsBlocksForLine(state, line.text),
+): { from: number; to: number; insideDetails: boolean } {
   let from = line.from;
   let to = line.to;
   let deepest = -1;
-  const foldState = state.field(detailsFoldField, false);
-  const blocks =
-    foldState?.blocks ??
-    (/<\/?(?:details|summary)\b/i.test(line.text)
-      ? findDetailsBlocks(state.doc.toString(), { tree: syntaxTree(state) })
-      : []);
   for (const block of blocks) {
     if (block.bodyFrom <= pos && pos <= block.bodyTo && block.depth >= deepest) {
       deepest = block.depth;
@@ -121,7 +124,7 @@ function detailsBodyBoundsOnLine(
       to = Math.min(line.to, block.bodyTo);
     }
   }
-  return { from, to };
+  return { from, to, insideDetails: deepest >= 0 };
 }
 
 /** Find the GFM task item (and its owning ListItem node) on the line at `pos`. */
@@ -132,7 +135,8 @@ function taskNodeAtLine(
 ): { info: TaskItemInfo; listItem: SyntaxNode } | null {
   const clamped = Math.max(0, Math.min(pos, state.doc.length));
   const line = state.doc.lineAt(clamped);
-  const bounds = detailsBodyBoundsOnLine(state, line, clamped);
+  const blocks = detailsBlocksForLine(state, line.text);
+  const bounds = detailsBodyBoundsOnLine(state, line, clamped, blocks);
   const tree = ensureSyntaxTree(state, parseTo ?? line.to, PARSE_BUDGET_MS) ?? syntaxTree(state);
   let exact: { info: TaskItemInfo; listItem: SyntaxNode } | null = null;
   let fallback: { info: TaskItemInfo; listItem: SyntaxNode } | null = null;
@@ -145,6 +149,12 @@ function taskNodeAtLine(
         return false;
       }
       if (node.name === "TaskMarker" && node.from >= bounds.from && node.to <= bounds.to) {
+        // Never match a task sitting inside an inline `<details>` body when
+        // `pos` lies outside that body (e.g. Raw mode caret after `</details>`).
+        const markerBounds = detailsBodyBoundsOnLine(state, line, node.from, blocks);
+        if (markerBounds.insideDetails && (clamped < markerBounds.from || clamped > markerBounds.to)) {
+          return false;
+        }
         const info = taskInfoForMarker(state.doc, node.node);
         const listItem = node.node.parent?.parent ?? null;
         if (info && listItem?.name === "ListItem") {
