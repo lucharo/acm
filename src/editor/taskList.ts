@@ -14,6 +14,7 @@ import type { ChangeSpec, EditorState, Extension, RangeSet, Text } from "@codemi
 import { Decoration, EditorView, keymap } from "@codemirror/view";
 import type { Command } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
+import { detailsBlocksInState } from "./detailsFold";
 import { standaloneInsertionTokensField } from "./standaloneInsertion";
 
 export interface TaskItemInfo {
@@ -94,6 +95,28 @@ export function taskInfoForMarker(doc: Text, markerNode: SyntaxNode): TaskItemIn
   return taskInfoForListItem(doc, taskNode.parent);
 }
 
+/** Clamp a physical line to the deepest enclosing `<details>` body around `pos`
+ *  (when `pos` sits inside an inline `<details>` body), so task lookup and Enter
+ *  continuation never copy hidden `<details>`/`<summary>` tags or jump across
+ *  adjacent same-line sections. */
+function detailsBodyBoundsOnLine(
+  state: EditorState,
+  line: { from: number; to: number },
+  pos: number,
+): { from: number; to: number } {
+  let from = line.from;
+  let to = line.to;
+  let deepest = -1;
+  for (const block of detailsBlocksInState(state)) {
+    if (block.bodyFrom <= pos && pos <= block.bodyTo && block.depth >= deepest) {
+      deepest = block.depth;
+      from = Math.max(line.from, block.bodyFrom);
+      to = Math.min(line.to, block.bodyTo);
+    }
+  }
+  return { from, to };
+}
+
 /** Find the GFM task item (and its owning ListItem node) on the line at `pos`. */
 function taskNodeAtLine(
   state: EditorState,
@@ -102,25 +125,38 @@ function taskNodeAtLine(
 ): { info: TaskItemInfo; listItem: SyntaxNode } | null {
   const clamped = Math.max(0, Math.min(pos, state.doc.length));
   const line = state.doc.lineAt(clamped);
+  const bounds = detailsBodyBoundsOnLine(state, line, clamped);
   const tree = ensureSyntaxTree(state, parseTo ?? line.to, PARSE_BUDGET_MS) ?? syntaxTree(state);
-  let found: { info: TaskItemInfo; listItem: SyntaxNode } | null = null;
+  let exact: { info: TaskItemInfo; listItem: SyntaxNode } | null = null;
+  let fallback: { info: TaskItemInfo; listItem: SyntaxNode } | null = null;
   tree.iterate({
-    from: line.from,
-    to: line.to,
+    from: bounds.from,
+    to: bounds.to,
     enter: (node) => {
+      if (exact) return false;
       if (node.name === "FencedCode" || node.name === "CodeBlock" || node.name === "Table" || node.name === "CMComment") {
         return false;
       }
-      if (node.name === "TaskMarker" && node.from >= line.from && node.to <= line.to) {
+      if (node.name === "TaskMarker" && node.from >= bounds.from && node.to <= bounds.to) {
         const info = taskInfoForMarker(state.doc, node.node);
         const listItem = node.node.parent?.parent ?? null;
-        if (info && listItem?.name === "ListItem") found = { info, listItem };
+        if (info && listItem?.name === "ListItem") {
+          const hit = { info, listItem };
+          if (
+            (listItem.from <= clamped && clamped <= listItem.to) ||
+            (info.replaceFrom <= clamped && clamped <= info.replaceTo)
+          ) {
+            exact = hit;
+          } else if (!fallback) {
+            fallback = hit;
+          }
+        }
         return false;
       }
       return undefined;
     },
   });
-  return found;
+  return exact ?? fallback;
 }
 
 /** Find the GFM task item whose marker sits on the line containing `pos`. */
@@ -374,7 +410,9 @@ export const continueOrExitTask: Command = (view) => {
     const { info } = found;
 
     const line = state.doc.lineAt(pos);
-    const restOfLine = line.text.slice(info.replaceTo - line.from);
+    const bounds = detailsBodyBoundsOnLine(state, line, pos);
+    const bodyText = state.doc.sliceString(bounds.from, bounds.to);
+    const restOfLine = state.doc.sliceString(info.replaceTo, bounds.to);
     const listMarkText = state.doc.sliceString(info.listMarkFrom, info.listMarkTo);
     const ord = ORDERED_MARK.exec(listMarkText);
 
@@ -395,8 +433,8 @@ export const continueOrExitTask: Command = (view) => {
     };
 
     if (restOfLine.trim() === "") {
-      const clearFrom = emptyTaskClearFrom(state, line.from, line.text, info.listMarkFrom);
-      const changes: ChangeSpec[] = [{ from: clearFrom, to: line.to, insert: "" }];
+      const clearFrom = emptyTaskClearFrom(state, bounds.from, bodyText, info.listMarkFrom);
+      const changes: ChangeSpec[] = [{ from: clearFrom, to: bounds.to, insert: "" }];
       maybeRenumber(-1, changes);
       return {
         changes,
@@ -406,8 +444,8 @@ export const continueOrExitTask: Command = (view) => {
 
     const prefixBeforeMark = continuationPrefixBeforeMark(
       state,
-      line.from,
-      line.text,
+      bounds.from,
+      bodyText,
       info.listMarkFrom,
     );
     const betweenMarkAndTask = state.doc.sliceString(info.listMarkTo, info.markerFrom);

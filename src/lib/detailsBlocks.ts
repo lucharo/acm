@@ -181,6 +181,18 @@ function collectSkipSpans(source: string, options?: FindDetailsOptions): SkipAna
         containersRaw.push({ from: node.from, to: node.to });
         return;
       }
+      if (node.name === "HTMLTag") {
+        const raw = source.slice(node.from, node.to);
+        if (
+          !DETAILS_OPEN_RE.test(raw) &&
+          !SUMMARY_OPEN_RE.test(raw) &&
+          !SUMMARY_CLOSE_RE.test(raw) &&
+          !DETAILS_CLOSE_RE.test(raw)
+        ) {
+          opaqueRaw.push({ from: node.from, to: node.to });
+          return false;
+        }
+      }
       if (node.name === "HTMLBlock") {
         const head = source.slice(node.from, node.to).trimStart();
         if (
@@ -444,6 +456,14 @@ export function findDetailsBlocks(
       }
     }
 
+    // Skip complete non-details/non-summary HTML tags (including quoted
+    // attributes like `<img alt="<details>">` or `<div title="</details>">`).
+    const nonDetailsTagEnd = skipHtmlTagEnd(source, i);
+    if (nonDetailsTagEnd > i) {
+      i = nonDetailsTagEnd;
+      continue;
+    }
+
     i += 1;
   }
 
@@ -552,6 +572,34 @@ export function detailsSummaryLabel(block: DetailsBlock): string {
 // CriticMarkup parsers run on compact bodies with exact document offsets while
 // preserving raw source bytes verbatim.
 
+/** If `text` at `from` begins a complete HTML open/close tag (`<tag …>` or `</tag>`),
+ *  return the offset just past its closing `>`, respecting quoted attribute
+ *  values (`"…"` / `'…'`). Returns `-1` when `from` does not start a valid tag. */
+function skipHtmlTagEnd(text: string, from: number): number {
+  if (text[from] !== "<") return -1;
+  let i = from + 1;
+  if (text[i] === "/") i += 1;
+  if (i >= text.length || !/[a-zA-Z]/.test(text[i]!)) return -1;
+  i += 1;
+  while (i < text.length && /[a-zA-Z0-9:-]/.test(text[i]!)) i += 1;
+  if (i < text.length && !/[\s/>]/.test(text[i]!)) return -1;
+  let quote = "";
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (quote) {
+      if (ch === quote) quote = "";
+    } else if (ch === "\"" || ch === "'") {
+      quote = ch;
+    } else if (ch === ">") {
+      return i + 1;
+    } else if (ch === "<") {
+      return -1;
+    }
+    i += 1;
+  }
+  return -1;
+}
+
 function findClosingTagSkippingBackticks(
   text: string,
   from: number,
@@ -577,6 +625,11 @@ function findClosingTagSkippingBackticks(
     if (text[i] === "<") {
       const m = tagRe.exec(text.slice(i));
       if (m) return { index: i, length: m[0].length };
+      const tagEnd = skipHtmlTagEnd(text, i);
+      if (tagEnd > i) {
+        i = tagEnd;
+        continue;
+      }
     }
     i += 1;
   }

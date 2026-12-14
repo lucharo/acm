@@ -28,7 +28,7 @@ import {
   unfoldDetailsEffects,
 } from "./detailsFold";
 import { documentPreviewExtension } from "./previewMode";
-import { taskListKeymap } from "./taskList";
+import { continueOrExitTask, taskListKeymap } from "./taskList";
 
 let registeredDom = false;
 beforeAll(() => {
@@ -1182,6 +1182,62 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       expect(state.blocks).toHaveLength(2);
       expect(isDetailsBlockOpen(state, state.blocks[1]!)).toBe(false);
       expect(view.dom.textContent).not.toContain("Secret");
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("Enter on a single-line <details> task inserts a sibling task without duplicating wrapper tags", () => {
+    const doc = "<details open><summary>T</summary>- [ ] Check</details>";
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const afterCheck = doc.indexOf("</details>");
+      view.dispatch({ selection: EditorSelection.cursor(afterCheck) });
+      expect(continueOrExitTask(view)).toBe(true);
+      const out = view.state.doc.toString();
+      expect(out).toBe("<details open><summary>T</summary>- [ ] Check\n- [ ] \n</details>");
+      // Caret sits right after `- [ ] ` on line 2, and exactly one valid <details> remains.
+      expect(view.state.selection.main.head).toBe(out.indexOf("\n</details>"));
+      expect(view.state.field(detailsFoldField).blocks).toHaveLength(1);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("clicking checkboxes in adjacent same-line <details> toggles only the clicked task", () => {
+    const doc =
+      "<details open><summary>A</summary>- [ ] First</details><details open><summary>B</summary>- [ ] Second</details>";
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const checkboxes = view.dom.querySelectorAll<HTMLInputElement>("input.cm-md-task-checkbox");
+      expect(checkboxes.length).toBe(2);
+      checkboxes[0]!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      checkboxes[0]!.click();
+      expect(view.state.doc.toString()).toBe(
+        "<details open><summary>A</summary>- [x] First</details><details open><summary>B</summary>- [ ] Second</details>",
+      );
+
+      const updatedBoxes = view.dom.querySelectorAll<HTMLInputElement>("input.cm-md-task-checkbox");
+      updatedBoxes[1]!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      updatedBoxes[1]!.click();
+      expect(view.state.doc.toString()).toBe(
+        "<details open><summary>A</summary>- [x] First</details><details open><summary>B</summary>- [x] Second</details>",
+      );
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("ignores quoted <details> and </details> inside non-details HTML tag attributes", () => {
+    const doc =
+      '<details open><summary>T</summary>Text <img alt="<details>" title="</details>"> rest</details>';
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const state = view.state.field(detailsFoldField);
+      expect(state.blocks).toHaveLength(1);
+      expect(state.blocks[0]!.openTagFrom).toBe(0);
+      expect(state.blocks[0]!.closeTagTo).toBe(doc.length);
+      expect(view.dom.querySelectorAll(".cm-md-details-toggle")).toHaveLength(1);
     } finally {
       cleanup();
     }

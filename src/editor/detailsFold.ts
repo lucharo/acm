@@ -1164,7 +1164,44 @@ export function guardDetailsEdit(
       foldedSpans.some((s) => e.del.from > s.from && e.del.from < s.to),
   );
 
-  if (holes.length === 0 && !hasHiddenInsertion && !hasBoundaryInsertion) return null;
+  // When a newline splits a single-line `<details>…</details>` body across lines
+  // (e.g. Enter mid-body, list/task continuation, or multiline paste), ensure
+  // `</details>` starts its own line in the resulting document so it stays valid.
+  const closeSplits = new Set<number>();
+  if (edits.some((e) => e.insert.includes("\n"))) {
+    for (const layout of foldState.layouts) {
+      const { block } = layout;
+      if (layout.footerIsBlock || !isDetailsBlockOpen(foldState, block)) continue;
+      if (
+        !edits.some(
+          (e) =>
+            e.insert.includes("\n") &&
+            e.del.from >= block.bodyFrom &&
+            e.del.to <= block.bodyTo,
+        )
+      ) {
+        continue;
+      }
+      const newOpenLine = tr.newDoc.lineAt(tr.changes.mapPos(block.openTagFrom, 1));
+      const newClosePos = tr.changes.mapPos(block.closeTagFrom, 1);
+      const newCloseLine = tr.newDoc.lineAt(newClosePos);
+      if (
+        newCloseLine.number > newOpenLine.number &&
+        !onlyHorizontalSpace(tr.newDoc.sliceString(newCloseLine.from, newClosePos))
+      ) {
+        closeSplits.add(block.closeTagFrom);
+      }
+    }
+  }
+
+  if (
+    holes.length === 0 &&
+    !hasHiddenInsertion &&
+    !hasBoundaryInsertion &&
+    closeSplits.size === 0
+  ) {
+    return null;
+  }
 
   interface RetainedEdit {
     from: number;
@@ -1172,6 +1209,8 @@ export function guardDetailsEdit(
     insert: string;
     /** Caret offset relative to the mapped `from` after this edit (for boundary newlines). */
     caretOffset: number;
+    /** Auxiliary structural newline (do not move caret to this edit). */
+    auxiliary?: boolean;
   }
   const retained: RetainedEdit[] = [];
   let changedShape = false;
@@ -1187,10 +1226,11 @@ export function guardDetailsEdit(
           topCloseBoundaries.has(edit.del.from) && !edit.insert.startsWith("\n");
         const needsTrailingNl =
           topOpenBoundaries.has(edit.del.from) && !edit.insert.endsWith("\n");
-        if (needsLeadingNl || needsTrailingNl) {
+        const needsCloseSplit = closeSplits.delete(edit.del.from);
+        if (needsLeadingNl || needsTrailingNl || needsCloseSplit) {
           changedShape = true;
           const prefix = needsLeadingNl ? "\n" : "";
-          const suffix = needsTrailingNl ? "\n" : "";
+          const suffix = needsTrailingNl || needsCloseSplit ? "\n" : "";
           retained.push({
             from: edit.del.from,
             to: edit.del.to,
@@ -1225,14 +1265,28 @@ export function guardDetailsEdit(
     for (let p = 0; p < pieces.length; p += 1) {
       const piece = pieces[p]!;
       const insert = p === 0 ? edit.insert : "";
+      const needsCloseSplit = p === pieces.length - 1 && closeSplits.delete(piece.to);
+      if (needsCloseSplit) changedShape = true;
       retained.push({
         from: piece.from,
         to: piece.to,
-        insert,
+        insert: needsCloseSplit ? `${insert}\n` : insert,
         caretOffset: insert.length,
       });
     }
   }
+
+  for (const splitPos of closeSplits) {
+    changedShape = true;
+    retained.push({
+      from: splitPos,
+      to: splitPos,
+      insert: "\n",
+      caretOffset: 0,
+      auxiliary: true,
+    });
+  }
+  retained.sort((a, b) => a.from - b.from || a.to - b.to);
 
   if (!changedShape) return null;
   if (retained.length === 0) {
@@ -1247,7 +1301,7 @@ export function guardDetailsEdit(
   const nextChanges = start.changes(keptChanges);
   let selection: EditorSelection;
   if (start.selection.ranges.length === 1) {
-    const firstInsert = retained.find((r) => r.insert.length > 0);
+    const firstInsert = retained.find((r) => !r.auxiliary && r.insert.length > 0);
     if (tr.isUserEvent("move.drop") && firstInsert) {
       const at = nextChanges.mapPos(firstInsert.from, -1);
       selection = EditorSelection.single(at, at + firstInsert.insert.length);
@@ -1255,8 +1309,8 @@ export function guardDetailsEdit(
       const at = nextChanges.mapPos(firstInsert.from, -1);
       selection = EditorSelection.single(at + firstInsert.caretOffset);
     } else {
-      const anchorFrom = retained[0]!.from;
-      selection = EditorSelection.single(nextChanges.mapPos(anchorFrom, 1));
+      const firstPrimary = retained.find((r) => !r.auxiliary) ?? retained[0]!;
+      selection = EditorSelection.single(nextChanges.mapPos(firstPrimary.from, 1));
     }
   } else {
     selection = EditorSelection.create(
