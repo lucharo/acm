@@ -1138,4 +1138,52 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       cleanup();
     }
   });
+
+  test("renders single-line <details> task lists with interactive checkboxes and ATX headings", () => {
+    const taskDoc = "<details open><summary>Tasks</summary>- [ ] Check</details>";
+    const { view: taskView, cleanup: cleanupTask } = mountEditor(taskDoc);
+    try {
+      const checkbox = taskView.dom.querySelector<HTMLInputElement>("input.cm-md-task-checkbox");
+      expect(checkbox).not.toBeNull();
+      expect(checkbox?.checked).toBe(false);
+      checkbox!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      checkbox!.click();
+      expect(taskView.state.doc.toString()).toBe(
+        "<details open><summary>Tasks</summary>- [x] Check</details>",
+      );
+    } finally {
+      cleanupTask();
+    }
+
+    const headingDoc = "<details open><summary>Note</summary>## Subheading</details>";
+    const { view: headingView, cleanup: cleanupHeading } = mountEditor(headingDoc);
+    try {
+      const h2 = headingView.dom.querySelector(".cm-md-h2");
+      expect(h2).not.toBeNull();
+      expect(h2?.textContent).toContain("Subheading");
+      expect(headingView.dom.textContent).not.toContain("## ");
+    } finally {
+      cleanupHeading();
+    }
+  });
+
+  test("formatting parent prose beside a folded inline child <details> leaves the folded child untouched", () => {
+    const doc =
+      "<details open><summary>Outer</summary>Before <details><summary>Inner</summary>Secret</details> After</details>";
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      view.dispatch({ selection: EditorSelection.cursor(doc.indexOf("After") + 2) });
+      toggleList(view, "bullet");
+      const out = view.state.doc.toString();
+      expect(out).toContain("<details><summary>Inner</summary>Secret</details>");
+      expect(out).toContain("\n\n- After\n\n</details>");
+      // Both Outer and Inner remain recognized blocks, with Inner still folded.
+      const state = view.state.field(detailsFoldField);
+      expect(state.blocks).toHaveLength(2);
+      expect(isDetailsBlockOpen(state, state.blocks[1]!)).toBe(false);
+      expect(view.dom.textContent).not.toContain("Secret");
+    } finally {
+      cleanup();
+    }
+  });
 });

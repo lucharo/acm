@@ -131,12 +131,19 @@ function classifyDetailsLine(
     openLayouts.push({ idx, layout });
   }
 
-  // Does any open block have an inline header or inline footer on this line?
-  const hasInlineWrapperOnLine = openLayouts.some(
-    ({ layout: { block, headerIsBlock, footerIsBlock } }) =>
-      (!headerIsBlock && block.openTagFrom < line.to && block.headerTo > line.from) ||
-      (!footerIsBlock && block.closeTagFrom < line.to && block.closeTagTo > line.from),
-  );
+  // Does any open block have an inline wrapper on this line, or does any
+  // visible folded child sit inline inside an open block on this line?
+  const hasInlineWrapperOnLine =
+    openLayouts.some(
+      ({ layout: { block, headerIsBlock, footerIsBlock } }) =>
+        (!headerIsBlock && block.openTagFrom < line.to && block.headerTo > line.from) ||
+        (!footerIsBlock && block.closeTagFrom < line.to && block.closeTagTo > line.from),
+    ) ||
+    foldState.layouts.some((layout) => {
+      const { block } = layout;
+      if (block.parentIndex !== null && hiddenByFolded.has(block.parentIndex)) return false;
+      return !isDetailsBlockOpen(foldState, block) && !layout.foldedIsBlock && block.from < line.to && block.to > line.from;
+    });
   if (!hasInlineWrapperOnLine) {
     return [{ from: line.from, text: line.text, caret }];
   }
@@ -165,7 +172,9 @@ function classifyDetailsLine(
         ? owner.closeTagFrom
         : null;
 
-    for (const { layout } of openLayouts) {
+    // Clip against ALL direct children (both open and folded) on this line so
+    // formatting sibling prose never wraps a folded child into a list or heading.
+    for (const layout of foldState.layouts) {
       const child = layout.block;
       if (child.parentIndex !== ownerEntry.idx) continue;
       if (child.closeTagTo > line.from && child.closeTagTo <= focusPos) {
@@ -211,9 +220,10 @@ function classifyDetailsLine(
     if (bodyLineTo <= bodyLineFrom) continue;
     if (bodyLineFrom >= selTo || bodyLineTo <= selFrom) continue;
 
-    // Partition this block's body on `line` around any direct child blocks on `line`.
-    const childrenOnLine = openLayouts
-      .map((e) => e.layout.block)
+    // Partition this block's body on `line` around all direct child blocks
+    // (both open and folded) so formatting never swallows a folded child.
+    const childrenOnLine = foldState.layouts
+      .map((l) => l.block)
       .filter((c) => c.parentIndex === entry.idx && c.openTagFrom < bodyLineTo && c.closeTagTo > bodyLineFrom)
       .sort((a, b) => a.openTagFrom - b.openTagFrom);
 

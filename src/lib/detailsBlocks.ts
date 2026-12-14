@@ -643,9 +643,19 @@ function emitInlineTagRemainder(
         const bodyEnd = bodyStart + closeMatch.index;
         const bodyText = tail.slice(0, closeMatch.index);
         if (bodyEnd > bodyStart && bodyText.trim()) {
-          cx.addElement(
-            cx.elt("Paragraph", bodyStart, bodyEnd, cx.parser.parseInline(bodyText, bodyStart)),
-          );
+          const subTree = cx.parser.parse(bodyText);
+          let emitted = false;
+          for (let child = subTree.topNode.firstChild; child; child = child.nextSibling) {
+            if (child.tree) {
+              cx.addElement(cx.elt(child.tree, bodyStart + child.from));
+              emitted = true;
+            }
+          }
+          if (!emitted) {
+            cx.addElement(
+              cx.elt("Paragraph", bodyStart, bodyEnd, cx.parser.parseInline(bodyText, bodyStart)),
+            );
+          }
         }
         let closeFrom = bodyEnd;
         let closeEnd = closeFrom + closeMatch.length;
