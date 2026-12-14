@@ -416,6 +416,12 @@ export function blockStyleChanges(state: EditorState, style: BlockStyle): Change
   if (!tree) return [];
   const handled = new Set<number>();
   return touched.flatMap(({ from, text, inlineDetails }) => {
+    const setext = setextHeadingOn(state, tree, from);
+    if (setext) {
+      if (handled.has(setext.from)) return [];
+      handled.add(setext.from);
+      return setextChanges(state, tree, setext, style);
+    }
     if (inlineDetails) {
       const opening = HEADING.exec(text);
       const closing = opening ? CLOSING_HASHES.exec(text) : null;
@@ -453,12 +459,6 @@ export function blockStyleChanges(state: EditorState, style: BlockStyle): Change
         }
       }
       return changes;
-    }
-    const setext = setextHeadingOn(state, tree, from);
-    if (setext) {
-      if (handled.has(setext.from)) return [];
-      handled.add(setext.from);
-      return setextChanges(state, tree, setext, style);
     }
     const opening = HEADING.exec(text);
     const changes: ChangeSpec[] = [

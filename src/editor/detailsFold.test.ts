@@ -1117,4 +1117,25 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       cleanup();
     }
   });
+
+  test("renders compact <details> Setext headings via native Lezer leaf parsers in visual mode", () => {
+    const doc = [
+      "<details open><summary>T</summary>Heading",
+      "---",
+      "</details>",
+    ].join("\n");
+
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      expect(view.dom.querySelector(".cm-rich-unsupported")).toBeNull();
+      const h2 = view.dom.querySelector(".cm-md-h2");
+      expect(h2).not.toBeNull();
+      expect(h2?.textContent).toContain("Heading");
+      // The `---` Setext underline must NOT render as a separate horizontal rule.
+      expect(view.dom.querySelector(".cm-md-hr")).toBeNull();
+      expect(view.dom.textContent).not.toContain("---");
+    } finally {
+      cleanup();
+    }
+  });
 });

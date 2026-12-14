@@ -583,21 +583,6 @@ function findClosingTagSkippingBackticks(
   return null;
 }
 
-const PARAGRAPH_INTERRUPT_RE =
-  /^(?:#{1,6}(?:[ \t]|$)|>|`{3,}|~{3,}|(?:[-*_])(?:[ \t]*[-*_]){2,}[ \t]*\r?$|[-*+][ \t]|1[.)][ \t]|<!--|<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|pre|script|search|section|style|summary|table|tbody|td|textarea|tfoot|th|thead|title|tr|track|ul)(?=[\s/>]|$))/i;
-const GFM_TABLE_DELIM_RE =
-  /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*\r?$/;
-
-function interruptsInlineContinuation(
-  cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
-  cur: string,
-): boolean {
-  if (onlyHorizontalSpace(cur)) return true;
-  if (PARAGRAPH_INTERRUPT_RE.test(cur)) return true;
-  if (cur.includes("|") && GFM_TABLE_DELIM_RE.test(cx.peekLine())) return true;
-  return false;
-}
-
 /** Advance past `<details…>` plus an optional single-line `<summary>…</summary>`. */
 function matchDetailsHeaderLength(text: string): number {
   const openMatch = DETAILS_OPEN_RE.exec(text);
@@ -616,8 +601,10 @@ function matchDetailsHeaderLength(text: string): number {
 
 /** Emit the tag header plus any inline body on the same line, handling both
  *  adjacent same-line compact siblings (`<details>…</details><details>…</details>`)
- *  and multiline paragraph continuations (`<details><summary>T</summary>**Hello\nworld**\n</details>`).
- *  Leaves `cx` positioned on the first unconsumed line. */
+ *  and multiline compact bodies (by advancing `line.moveBase` and returning `null`
+ *  so Lezer's standard block and leaf parsers — Setext headings, tables, lists,
+ *  fenced code, link references, and multiline paragraphs — parse the remainder
+ *  natively with exact source offsets). */
 function emitInlineTagRemainder(
   cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
   line: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[1],
@@ -626,7 +613,7 @@ function emitInlineTagRemainder(
   lineEnd: number,
   rest: string,
   emitFirstHeader = true,
-) {
+): true | null {
   let pos = 0;
   let tagLen = tagEndOffset;
   let emitHeader = emitFirstHeader;
@@ -640,7 +627,7 @@ function emitInlineTagRemainder(
     const tail = rest.slice(bodyOffset);
     if (onlyHorizontalSpace(tail)) {
       cx.nextLine();
-      return;
+      return true;
     }
 
     const closeMatch = findClosingTagSkippingBackticks(tail, 0, DETAILS_CLOSE_RE);
@@ -649,8 +636,9 @@ function emitInlineTagRemainder(
       const afterClose = tail.slice(afterCloseOffset);
       const wsAfter = /^[ \t]*/.exec(afterClose)?.[0].length ?? 0;
       const nextHeaderLen = matchDetailsHeaderLength(afterClose.slice(wsAfter));
+      const trailingCloseMatch = DETAILS_CLOSE_RE.exec(afterClose.slice(wsAfter));
 
-      if (onlyHorizontalSpace(afterClose) || nextHeaderLen > 0) {
+      if (onlyHorizontalSpace(afterClose) || nextHeaderLen > 0 || trailingCloseMatch) {
         const bodyStart = lineStart + bodyOffset;
         const bodyEnd = bodyStart + closeMatch.index;
         const bodyText = tail.slice(0, closeMatch.index);
@@ -659,38 +647,45 @@ function emitInlineTagRemainder(
             cx.elt("Paragraph", bodyStart, bodyEnd, cx.parser.parseInline(bodyText, bodyStart)),
           );
         }
-        const closeEnd = bodyEnd + closeMatch.length;
-        cx.addElement(cx.elt("HTMLBlock", bodyEnd, onlyHorizontalSpace(afterClose) ? lineEnd : closeEnd));
-        if (nextHeaderLen > 0) {
-          pos = bodyOffset + afterCloseOffset + wsAfter;
-          tagLen = nextHeaderLen;
-          continue;
+        let closeFrom = bodyEnd;
+        let closeEnd = closeFrom + closeMatch.length;
+        let remOffset = bodyOffset + afterCloseOffset;
+        let remText = afterClose;
+        while (true) {
+          if (onlyHorizontalSpace(remText)) {
+            cx.addElement(cx.elt("HTMLBlock", closeFrom, lineEnd));
+            cx.nextLine();
+            return true;
+          }
+          cx.addElement(cx.elt("HTMLBlock", closeFrom, closeEnd));
+          const remWs = /^[ \t]*/.exec(remText)?.[0].length ?? 0;
+          const nextClose = DETAILS_CLOSE_RE.exec(remText.slice(remWs));
+          if (nextClose) {
+            closeFrom = lineStart + remOffset + remWs;
+            closeEnd = closeFrom + nextClose[0].length;
+            remOffset += remWs + nextClose[0].length;
+            remText = rest.slice(remOffset);
+            continue;
+          }
+          const nextSiblingLen = matchDetailsHeaderLength(remText.slice(remWs));
+          if (nextSiblingLen > 0) {
+            pos = remOffset + remWs;
+            tagLen = nextSiblingLen;
+            break;
+          }
+          line.moveBase(line.pos + remOffset);
+          return null;
         }
-        cx.nextLine();
-        return;
+        continue;
       }
     }
 
-    // No closing `</details>` ending this section on the same line: collect
-    // continuation paragraph lines until a blank line or block boundary so
-    // multiline inline constructs (`**Hello\nworld**`) parse as one Paragraph.
-    const paraStart = lineStart + bodyOffset;
-    let paraText = tail;
-    let paraEnd = lineEnd;
-    let hasMoreLines = cx.nextLine();
-    while (hasMoreLines) {
-      const cur = line.text.slice(line.pos);
-      if (interruptsInlineContinuation(cx, cur)) break;
-      paraText += `\n${line.text.slice(line.basePos)}`;
-      paraEnd = cx.lineStart + line.text.length;
-      hasMoreLines = cx.nextLine();
-    }
-    if (paraEnd > paraStart && paraText.trim()) {
-      cx.addElement(
-        cx.elt("Paragraph", paraStart, paraEnd, cx.parser.parseInline(paraText, paraStart)),
-      );
-    }
-    return;
+    // No closing `</details>` ending this section on the same line: advance the
+    // line base past the emitted header tag and return `null` so Lezer's own
+    // block and leaf parsers handle headings (ATX & Setext), lists, tables,
+    // code blocks, and multiline paragraphs natively.
+    line.moveBase(line.pos + bodyOffset);
+    return null;
   }
 }
 
@@ -699,7 +694,7 @@ function consumeMultilineSummary(
   line: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[1],
   start: number,
   initialEnd: number,
-): true {
+): true | null {
   let end = initialEnd;
   while (cx.nextLine()) {
     const cur = line.text.slice(line.pos);
@@ -716,8 +711,7 @@ function consumeMultilineSummary(
         return true;
       }
       cx.addElement(cx.elt("HTMLBlock", start, closeLineStart + closeEndOffset));
-      emitInlineTagRemainder(cx, line, closeLineStart, closeEndOffset, closeLineEnd, cur, false);
-      return true;
+      return emitInlineTagRemainder(cx, line, closeLineStart, closeEndOffset, closeLineEnd, cur, false);
     }
     end = cx.lineStart + line.text.length;
   }
@@ -766,16 +760,9 @@ export const DetailsMarkup: MarkdownConfig = {
           if (SUMMARY_OPEN_RE.test(tail.trimStart())) {
             return consumeMultilineSummary(cx, line, lineStart, lineEnd);
           }
-          // Split inline tail when it has no unescaped/non-code nested opener on
-          // the same line or closes cleanly on this line (including adjacent siblings).
-          if (
-            !findClosingTagSkippingBackticks(tail, 0, DETAILS_OPEN_RE) ||
-            findClosingTagSkippingBackticks(tail, 0, DETAILS_CLOSE_RE)
-          ) {
-            emitInlineTagRemainder(cx, line, lineStart, headerLen, lineEnd, rest);
-            return true;
-          }
-          return false;
+          // Split inline tail (handling same-line closes, adjacent siblings, and
+          // multiline compact bodies via Lezer's native block/leaf parsers).
+          return emitInlineTagRemainder(cx, line, lineStart, headerLen, lineEnd, rest);
         }
 
         const sumOpen = SUMMARY_OPEN_RE.exec(rest);
@@ -789,8 +776,7 @@ export const DetailsMarkup: MarkdownConfig = {
               cx.nextLine();
               return true;
             }
-            emitInlineTagRemainder(cx, line, lineStart, cursor, lineEnd, rest);
-            return true;
+            return emitInlineTagRemainder(cx, line, lineStart, cursor, lineEnd, rest);
           }
           // Multi-line `<summary>\n…\n</summary>` (preserving any inline body after `</summary>`).
           return consumeMultilineSummary(cx, line, lineStart, lineEnd);
