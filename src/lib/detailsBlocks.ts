@@ -67,6 +67,7 @@ const TREE_SKIP_NODES = new Set([
   "CommentBlock",
   "Comment",
   "CMComment",
+  "Escape",
 ]);
 
 /** Enclosing Markdown containers whose inner `<details>` tags stay owned by
@@ -127,11 +128,12 @@ function lineStartOf(source: string, pos: number): number {
 
 function lineEndOf(source: string, pos: number): number {
   const nl = source.indexOf("\n", pos);
-  return nl < 0 ? source.length : nl;
+  const end = nl < 0 ? source.length : nl;
+  return end > pos && source[end - 1] === "\r" ? end - 1 : end;
 }
 
 function onlyHorizontalSpace(text: string): boolean {
-  return /^[ \t]*$/.test(text);
+  return /^[ \t]*\r?$/.test(text);
 }
 
 /** Collect CriticMarkup `{>>…<<}` comment spans outside already-skipped ranges
@@ -240,7 +242,12 @@ function collectSkipSpans(source: string, options?: FindDetailsOptions): SkipAna
 function findMatchingBackticks(source: string, afterOpen: number, tickCount: number): number {
   let i = afterOpen;
   while (i < source.length) {
-    if (source[i] === "\n" && source[i + 1] === "\n") return -1;
+    if (
+      source[i] === "\n" &&
+      (source[i + 1] === "\n" || (source[i + 1] === "\r" && source[i + 2] === "\n"))
+    ) {
+      return -1;
+    }
     if (source[i] === "`") {
       let run = 0;
       while (source[i + run] === "`") run += 1;
@@ -454,10 +461,47 @@ export function findDetailsBlocks(
   return blocks;
 }
 
-/** True when a top-level `HTMLBlock` `[from, to)` belongs to `<details>` markup
+/** Given a top-level `HTMLBlock` `[from, to)`, return the non-details body sub-span
+ *  that should still render as an `HtmlBlockWidget`, or `null` if the entire node is
+ *  owned by `<details>` markup. When an inner HTML block (e.g. `<table>…</table>`)
+ *  ends on the line right before `</details>` without a blank line, Lezer's
+ *  `HTMLBlock` absorbs that closing line; trimming at `closeTagFrom` preserves the
+ *  inner HTML widget without colliding with the `</details>` footer decoration. */
+export function trimDetailsFromHtmlBlock(
+  source: string,
+  from: number,
+  to: number,
+  blocks: readonly DetailsBlock[],
+): SourceSpan | null {
+  let start = from;
+  let end = to;
+
+  for (const block of blocks) {
+    // Compact single `HTMLBlock` enclosing the entire `<details>` block.
+    if (start <= block.openTagFrom && block.closeTagTo <= end) return null;
+    // Overlaps `<details>…<summary>…</summary>` header.
+    if (start < block.headerTo && block.openTagFrom < end) return null;
+    // Overlaps `</details>` footer: keep any preceding body HTML lines before `closeTagFrom`.
+    if (start < block.closeTagTo && block.closeTagFrom < end) {
+      if (block.closeTagFrom <= start) return null;
+      end = Math.min(end, block.closeTagFrom);
+    }
+  }
+
+  // Strip trailing whitespace / line break separating the body HTML from `</details>`.
+  if (end < to) {
+    while (end > start && (source[end - 1] === "\n" || source[end - 1] === "\r" || source[end - 1] === " " || source[end - 1] === "\t")) {
+      end -= 1;
+    }
+    if (end <= start) return null;
+  }
+
+  return { from: start, to: end };
+}
+
+/** True when a top-level `HTMLBlock` `[from, to)` belongs entirely to `<details>` markup
  *  (header, footer, or a compact block enclosing `<details>`) and must not be
- *  turned into a read-only `HtmlBlockWidget`. An unrelated HTML block (such as a
- *  `<table>`) cleanly separated inside an open `<details>` body returns false. */
+ *  turned into a read-only `HtmlBlockWidget`. */
 export function htmlBlockOwnedByDetails(
   from: number,
   to: number,
@@ -510,6 +554,10 @@ function findClosingTagSkippingBackticks(
 ): { index: number; length: number } | null {
   let i = from;
   while (i < text.length) {
+    if (text[i] === "\\" && i + 1 < text.length) {
+      i += 2;
+      continue;
+    }
     if (text[i] === "`") {
       let run = 0;
       while (text[i + run] === "`") run += 1;

@@ -43,7 +43,7 @@ import type {
 } from "./markdownTable";
 import { appendRichBlocks, appendRichInline } from "./richMarkdown";
 import { appendMath, findMathRanges } from "./math";
-import { htmlBlockOwnedByDetails } from "../lib/detailsBlocks";
+import { trimDetailsFromHtmlBlock } from "../lib/detailsBlocks";
 import { detailsBlocksInState, detailsDepthAt } from "./detailsFold";
 import { standaloneInsertionTokens } from "./standaloneInsertion";
 import { assetStatus, imageFailureText } from "./imageFailure";
@@ -1314,18 +1314,24 @@ function buildBlockPreviews(state: EditorState): DecorationSet {
         return false;
       }
       if (node.name === "HTMLBlock" && node.node.parent?.name === "Document") {
-        if (htmlBlockOwnedByDetails(node.from, node.to, detailsBlocks)) {
+        const htmlSpan = trimDetailsFromHtmlBlock(
+          state.doc.toString(),
+          node.from,
+          node.to,
+          detailsBlocks,
+        );
+        if (!htmlSpan) {
           return false;
         }
         ranges.push(
           Decoration.replace({
             widget: new HtmlBlockWidget(
-              state.doc.sliceString(node.from, node.to),
-              detailsDepthAt(state, node.from),
+              state.doc.sliceString(htmlSpan.from, htmlSpan.to),
+              detailsDepthAt(state, htmlSpan.from),
             ),
             block: true,
             inclusive: false,
-          }).range(node.from, node.to),
+          }).range(htmlSpan.from, htmlSpan.to),
         );
         return false;
       }

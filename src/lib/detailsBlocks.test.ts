@@ -9,6 +9,7 @@ import {
   detailsSummaryLabel,
   findDetailsBlocks,
   htmlBlockOwnedByDetails,
+  trimDetailsFromHtmlBlock,
 } from "./detailsBlocks";
 
 describe("findDetailsBlocks", () => {
@@ -309,5 +310,74 @@ describe("findDetailsBlocks", () => {
       "- Second item",
     ].join("\n");
     expect(findDetailsBlocks(inList)).toHaveLength(0);
+  });
+
+  test("handles CRLF line endings without discarding balanced <details> sections", () => {
+    const doc = [
+      "Intro",
+      "",
+      "<details>",
+      "<summary>CRLF section</summary>",
+      "",
+      "**bold** body",
+      "",
+      "</details>",
+      "",
+      "Outro",
+    ].join("\r\n");
+
+    const blocks = findDetailsBlocks(doc);
+    expect(blocks).toHaveLength(1);
+    expect(detailsSummaryLabel(blocks[0]!)).toBe("CRLF section");
+    expect(doc.slice(blocks[0]!.openTagFrom, blocks[0]!.closeTagTo)).toStartWith("<details>");
+    expect(doc.slice(blocks[0]!.openTagFrom, blocks[0]!.closeTagTo)).toEndWith("</details>");
+    expect(doc.slice(blocks[0]!.bodyFrom, blocks[0]!.bodyTo)).toContain("**bold** body");
+  });
+
+  test("ignores backslash-escaped \\</details> while honouring even-backslash \\\\</details>", () => {
+    const doc = [
+      "<details>",
+      "<summary>Escaped</summary>",
+      "",
+      "Literal \\</details>",
+      "",
+      "Still inside.",
+      "",
+      "</details>",
+    ].join("\n");
+    const blocks = findDetailsBlocks(doc);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]!.to).toBe(doc.length);
+    const body = doc.slice(blocks[0]!.bodyFrom, blocks[0]!.bodyTo);
+    expect(body).toContain("Literal \\</details>");
+    expect(body).toContain("Still inside.");
+
+    const singleLine = "<details><summary>Esc</summary> Literal \\</details> </details>";
+    const singleBlocks = findDetailsBlocks(singleLine);
+    expect(singleBlocks).toHaveLength(1);
+    expect(singleBlocks[0]!.to).toBe(singleLine.length);
+    expect(singleLine.slice(singleBlocks[0]!.bodyFrom, singleBlocks[0]!.bodyTo)).toContain("Literal \\</details>");
+
+    const evenBackslash = "<details><summary>Even</summary> Backslash \\\\</details>";
+    const evenBlocks = findDetailsBlocks(evenBackslash);
+    expect(evenBlocks).toHaveLength(1);
+    expect(evenBlocks[0]!.to).toBe(evenBackslash.length);
+  });
+
+  test("trimDetailsFromHtmlBlock separates an inner HTML table ending right before </details>", () => {
+    const doc = [
+      "<details open>",
+      "<summary>T</summary>",
+      "<table><tr><td>Hi</td></tr></table>",
+      "</details>",
+    ].join("\n");
+    const blocks = findDetailsBlocks(doc);
+    const tableFrom = doc.indexOf("<table>");
+    const tableTo = doc.indexOf("</table>") + "</table>".length;
+    // Simulate Lezer absorbing `\n</details>` into the table's HTMLBlock.
+    const trimmed = trimDetailsFromHtmlBlock(doc, tableFrom, doc.length, blocks);
+    expect(trimmed).toEqual({ from: tableFrom, to: tableTo });
+    expect(trimDetailsFromHtmlBlock(doc, 0, doc.indexOf("<summary>") - 1, blocks)).toBeNull();
+    expect(trimDetailsFromHtmlBlock(doc, doc.indexOf("</details>"), doc.length, blocks)).toBeNull();
   });
 });

@@ -382,4 +382,21 @@ describe("safe rich Markdown rendering", () => {
     expect(rendered).toContain('<table class="cm-rich-html-table">');
     expect(rendered).toContain("<td><details><summary>Cell</summary>\nHi\n</details></td>");
   });
+
+  test("keeps escaped \\</details> literal inside rich <details> bodies", () => {
+    const rendered = renderBlocks([
+      "<details>",
+      "<summary>Escaped</summary>",
+      "",
+      "Literal \\</details>",
+      "",
+      "Still inside.",
+      "",
+      "</details>",
+    ].join("\n"));
+
+    expect(rendered).not.toContain("cm-rich-unsupported");
+    expect(rendered).toContain("<p>Literal &lt;/details&gt;</p>");
+    expect(rendered).toContain("<p>Still inside.</p>");
+  });
 });

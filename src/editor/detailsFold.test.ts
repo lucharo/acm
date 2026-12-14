@@ -11,6 +11,7 @@ import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 
 import { DetailsMarkup } from "../lib/detailsBlocks";
+import { setBlockStyle, toggleList } from "./blockFormat";
 import { CriticMarkup } from "./criticMarkupParser";
 import {
   detailsBlocksInState,
@@ -720,6 +721,56 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
         userEvent: "input.paste",
       });
       expect(view.state.doc.toString()).toBe(docBeforeHidden);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("toolbar heading and list commands format single-line <details> body without prefixing wrapper tags", () => {
+    const doc = "<details open><summary>T</summary>Body</details>";
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const bodyStart = doc.indexOf("Body");
+      view.dispatch({ selection: EditorSelection.cursor(bodyStart) });
+      setBlockStyle(view, 1);
+
+      expect(view.state.doc.toString()).toBe("<details open><summary>T</summary>\n\n# Body\n\n</details>");
+      expect(view.state.field(detailsFoldField).blocks).toHaveLength(1);
+      expect(isDetailsBlockOpen(view.state.field(detailsFoldField), view.state.field(detailsFoldField).blocks[0]!)).toBe(true);
+      expect(view.state.selection.main.head).toBe(view.state.doc.toString().indexOf("Body"));
+    } finally {
+      cleanup();
+    }
+
+    const { view: listView, cleanup: cleanupList } = mountEditor(doc);
+    try {
+      const bodyEnd = doc.indexOf("Body") + "Body".length;
+      listView.dispatch({ selection: EditorSelection.cursor(bodyEnd) });
+      toggleList(listView, "bullet");
+
+      expect(listView.state.doc.toString()).toBe("<details open><summary>T</summary>\n\n- Body\n\n</details>");
+      expect(listView.state.field(detailsFoldField).blocks).toHaveLength(1);
+      expect(listView.state.selection.main.head).toBe(listView.state.doc.toString().indexOf("Body") + "Body".length);
+    } finally {
+      cleanupList();
+    }
+  });
+
+  test("an HTML table ending immediately before </details> without a blank line still renders as a rich HTML block", () => {
+    const doc = [
+      "<details open>",
+      "<summary>T</summary>",
+      "<table><tr><td>Hi</td></tr></table>",
+      "</details>",
+    ].join("\n");
+
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const htmlBlock = view.dom.querySelector(".cm-md-html-block.cm-md-details-inner-block");
+      expect(htmlBlock).not.toBeNull();
+      expect(htmlBlock!.querySelector("table td")?.textContent).toBe("Hi");
+      expect(view.dom.querySelector(".cm-md-details-footer")).not.toBeNull();
+      expect(view.dom.querySelector(".cm-rich-unsupported")).toBeNull();
     } finally {
       cleanup();
     }

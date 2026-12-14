@@ -7,6 +7,7 @@ import type { ChangeSpec, EditorState, Line } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { SyntaxNode, Tree } from "@lezer/common";
 import { scanTokens } from "../lib/criticmarkup";
+import { detailsFoldField, isDetailsBlockOpen } from "./detailsFold";
 
 export type BlockStyle = 0 | 1 | 2 | 3; // 0 = normal text
 export type ListKind = "bullet" | "number" | "todo";
@@ -24,11 +25,21 @@ function isListKind(text: string, kind: ListKind): boolean {
   return kind === "bullet" ? BULLET_LINE.test(text) : NUMBER_LINE.test(text);
 }
 
+interface InlineDetailsBounds {
+  /** End of inline `<details><summary>…</summary>` header on this line, or null. */
+  headerTo: number | null;
+  /** Start of inline `</details>` closer on this line, or null. */
+  footerFrom: number | null;
+}
+
 interface TouchedLine {
   from: number;
   text: string;
   /** The caret sits on this (empty) line: format it even though it is blank. */
   caret: boolean;
+  /** Present when this line carries an inline `<details>` header and/or footer
+   *  alongside editable body text (e.g. `<details open><summary>T</summary>Body</details>`). */
+  inlineDetails?: InlineDetailsBounds;
 }
 
 interface Span {
@@ -46,8 +57,76 @@ function multiLineTokens(state: EditorState): Span[] {
 const startsInside = (spans: Span[], lineFrom: number) =>
   spans.some(({ from, to }) => lineFrom > from && lineFrom < to);
 
+/** Classify a line against active `<details>` layouts in rich preview mode:
+ *  - `"skip"`: pure wrapper line (`<details>`, `<summary>`, `</details>`) or
+ *    inside a folded `<details>` section — must never receive a block prefix.
+ *  - `TouchedLine`: normal line, or body slice on a line sharing inline wrapper tags. */
+function classifyDetailsLine(
+  state: EditorState,
+  line: Line,
+  caret: boolean,
+): TouchedLine | "skip" {
+  const foldState = state.field(detailsFoldField, false);
+  if (!foldState || foldState.layouts.length === 0) {
+    return { from: line.from, text: line.text, caret };
+  }
+
+  let headerTo: number | null = null;
+  let footerFrom: number | null = null;
+  const hiddenByFolded = new Set<number>();
+
+  for (let idx = 0; idx < foldState.layouts.length; idx += 1) {
+    const layout = foldState.layouts[idx]!;
+    const { block } = layout;
+    if (block.parentIndex !== null && hiddenByFolded.has(block.parentIndex)) {
+      hiddenByFolded.add(idx);
+      continue;
+    }
+    const open = isDetailsBlockOpen(foldState, block);
+    if (!open) {
+      hiddenByFolded.add(idx);
+      if (line.from >= block.from && line.to <= block.to) return "skip";
+      continue;
+    }
+
+    if (layout.headerIsBlock && line.from >= layout.headerRange.from && line.to <= layout.headerRange.to) {
+      return "skip";
+    }
+    if (layout.footerIsBlock && line.from >= layout.footerRange.from && line.to <= layout.footerRange.to) {
+      return "skip";
+    }
+
+    if (!layout.headerIsBlock && block.headerTo > line.from && block.headerTo <= line.to) {
+      headerTo = headerTo === null ? block.headerTo : Math.max(headerTo, block.headerTo);
+    }
+    if (!layout.footerIsBlock && block.closeTagFrom >= line.from && block.closeTagFrom < line.to) {
+      footerFrom = footerFrom === null ? block.closeTagFrom : Math.min(footerFrom, block.closeTagFrom);
+    }
+  }
+
+  if (headerTo === null && footerFrom === null) {
+    return { from: line.from, text: line.text, caret };
+  }
+
+  const rawStart = headerTo ?? line.from;
+  const rawEnd = footerFrom ?? line.to;
+  if (rawEnd < rawStart) return "skip";
+  const rawBody = state.doc.sliceString(rawStart, rawEnd);
+  const leadSpace = headerTo !== null ? (/^[ \t]*/.exec(rawBody)?.[0].length ?? 0) : 0;
+  const trailSpace = footerFrom !== null ? (/[ \t]*$/.exec(rawBody.slice(leadSpace))?.[0].length ?? 0) : 0;
+  const bodyFrom = rawStart + leadSpace;
+  const bodyTo = rawEnd - trailSpace;
+  return {
+    from: bodyFrom,
+    text: state.doc.sliceString(bodyFrom, bodyTo),
+    caret,
+    inlineDetails: { headerTo, footerFrom },
+  };
+}
+
 /** Lines the selection touches, except lines that start inside a multi-line
- * CriticMarkup construct (a comment body): a prefix there would split it. */
+ * CriticMarkup construct (a comment body) or pure `<details>` wrapper lines:
+ * a prefix there would split or corrupt the construct. */
 function touchedLines(state: EditorState): TouchedLine[] {
   const lines = new Map<number, TouchedLine>();
   const inside = multiLineTokens(state);
@@ -60,7 +139,9 @@ function touchedLines(state: EditorState): TouchedLine[] {
     for (let n = first; n <= last; n++) {
       const line = state.doc.line(n);
       if (startsInside(inside, line.from)) continue;
-      lines.set(n, { from: line.from, text: line.text, caret: range.empty });
+      const classified = classifyDetailsLine(state, line, range.empty);
+      if (classified === "skip") continue;
+      lines.set(n, classified);
     }
   }
   return [...lines.values()];
@@ -183,7 +264,38 @@ export function blockStyleChanges(state: EditorState, style: BlockStyle): Change
   const tree = last ? ensureSyntaxTree(state, last.from + last.text.length, PARSE_BUDGET_MS) : null;
   if (!tree) return [];
   const handled = new Set<number>();
-  return touched.flatMap(({ from, text }) => {
+  return touched.flatMap(({ from, text, inlineDetails }) => {
+    if (inlineDetails) {
+      const opening = HEADING.exec(text);
+      const closing = opening ? CLOSING_HASHES.exec(text) : null;
+      if (style === 0 && !opening) return [];
+      const prefix = style === 0 ? "" : `${"#".repeat(style)} `;
+      const changes: ChangeSpec[] = [];
+      if (inlineDetails.headerTo !== null) {
+        changes.push({
+          from: inlineDetails.headerTo,
+          to: from + (opening?.[0].length ?? 0),
+          insert: `\n\n${prefix}`,
+        });
+      } else {
+        changes.push({
+          from,
+          to: from + (opening?.[0].length ?? 0),
+          insert: prefix,
+        });
+      }
+      if (closing && inlineDetails.footerFrom !== null) {
+        changes.push({ from: from + closing.index, to: inlineDetails.footerFrom, insert: "\n\n" });
+      } else {
+        if (closing) {
+          changes.push({ from: from + closing.index, to: from + text.length, insert: "" });
+        }
+        if (inlineDetails.footerFrom !== null) {
+          changes.push({ from: from + text.length, to: inlineDetails.footerFrom, insert: "\n\n" });
+        }
+      }
+      return changes;
+    }
     const setext = setextHeadingOn(state, tree, from);
     if (setext) {
       if (handled.has(setext.from)) return [];
@@ -203,7 +315,7 @@ export function blockStyleChanges(state: EditorState, style: BlockStyle): Change
 export function listChanges(state: EditorState, kind: ListKind): ChangeSpec[] {
   const lines = touchedLines(state).filter(formattable);
   const allAlready = lines.length > 0 && lines.every(({ text }) => isListKind(text, kind));
-  return lines.flatMap(({ from, text }, index): ChangeSpec[] => {
+  return lines.flatMap(({ from, text, inlineDetails }, index): ChangeSpec[] => {
     const existing = LIST.exec(text);
     const indent = existing?.[1] ?? /^[ \t]*/.exec(text)![0];
     const to = from + (existing?.[0].length ?? indent.length);
@@ -212,26 +324,75 @@ export function listChanges(state: EditorState, kind: ListKind): ChangeSpec[] {
     if (kind === "todo" && TASK_LINE.test(text)) return [];
     const insert =
       kind === "todo" ? "- [ ] " : kind === "bullet" ? "- " : `${index + 1}. `;
+    if (inlineDetails) {
+      const changes: ChangeSpec[] = [];
+      if (inlineDetails.headerTo !== null) {
+        changes.push({
+          from: inlineDetails.headerTo,
+          to,
+          insert: `\n\n${insert}`,
+        });
+      } else {
+        changes.push({ from: from + indent.length, to, insert });
+      }
+      if (inlineDetails.footerFrom !== null) {
+        changes.push({ from: from + text.length, to: inlineDetails.footerFrom, insert: "\n\n" });
+      }
+      return changes;
+    }
     return [{ from: from + indent.length, to, insert }];
   });
 }
 
+function mapBlockFormatSelection(
+  state: EditorState,
+  changes: ReturnType<EditorState["changes"]>,
+): EditorSelection {
+  const inlineFooters = new Set<number>();
+  for (const line of touchedLines(state)) {
+    if (line.inlineDetails?.footerFrom != null) {
+      inlineFooters.add(line.inlineDetails.footerFrom);
+    }
+  }
+  const mapPos = (pos: number) =>
+    changes.mapPos(pos, inlineFooters.has(pos) ? -1 : 1);
+  return EditorSelection.create(
+    state.selection.ranges.map((range) =>
+      range.empty
+        ? EditorSelection.cursor(mapPos(range.head))
+        : EditorSelection.range(mapPos(range.anchor), mapPos(range.head)),
+    ),
+    state.selection.mainIndex,
+  );
+}
+
 export function setBlockStyle(view: EditorView, style: BlockStyle) {
-  view.dispatch({ changes: blockStyleChanges(view.state, style), userEvent: "input.format" });
+  const specs = blockStyleChanges(view.state, style);
+  if (specs.length === 0) {
+    view.focus();
+    return;
+  }
+  const changes = view.state.changes(specs);
+  view.dispatch({
+    changes,
+    selection: mapBlockFormatSelection(view.state, changes),
+    userEvent: "input.format",
+  });
   view.focus();
 }
 
 export function toggleList(view: EditorView, kind: ListKind) {
-  const changes = view.state.changes(listChanges(view.state, kind));
-  const selection = EditorSelection.create(
-    view.state.selection.ranges.map((range) =>
-      range.empty
-        ? EditorSelection.cursor(changes.mapPos(range.head, 1))
-        : EditorSelection.range(changes.mapPos(range.anchor, 1), changes.mapPos(range.head, 1)),
-    ),
-    view.state.selection.mainIndex,
-  );
-  view.dispatch({ changes, selection, userEvent: "input.format" });
+  const specs = listChanges(view.state, kind);
+  if (specs.length === 0) {
+    view.focus();
+    return;
+  }
+  const changes = view.state.changes(specs);
+  view.dispatch({
+    changes,
+    selection: mapBlockFormatSelection(view.state, changes),
+    userEvent: "input.format",
+  });
   view.focus();
 }
 

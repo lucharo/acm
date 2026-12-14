@@ -361,4 +361,21 @@ describe("print document DOM", () => {
     expect(rendered).toContain('<table class="cm-rich-html-table">');
     expect(rendered).toContain("<td><details><summary>Cell</summary>\nHi\n</details></td>");
   });
+
+  test("print output renders CRLF <details> documents expanded with rich Markdown", () => {
+    const root = rootElement();
+    const model = preparePrintDocument(
+      ["Intro.", "", "<details>", "<summary>Win</summary>", "", "**bold** note", "", "</details>", ""].join("\r\n"),
+      "simple",
+      true,
+    );
+
+    renderPrintDocument(root, { ok: true, model });
+    const rendered = new XMLSerializer().serializeToString(root as never);
+
+    expect(rendered).not.toContain("cm-rich-unsupported");
+    expect(rendered).toContain('<details class="cm-rich-details" open="">');
+    expect(rendered).toContain("<summary>Win</summary>");
+    expect(rendered).toContain("<strong>bold</strong> note");
+  });
 });
