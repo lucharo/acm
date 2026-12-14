@@ -669,4 +669,59 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       cleanup();
     }
   });
+
+  test("collapsing a section moves an inside caret to a visible boundary and blocks hidden insertions", () => {
+    const doc = [
+      "Before",
+      "",
+      "<details open>",
+      "<summary>Notes</summary>",
+      "",
+      "Body text",
+      "",
+      "</details>",
+      "",
+      "After",
+    ].join("\n");
+
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const bodyPos = doc.indexOf("Body text") + 4;
+      view.dispatch({ selection: EditorSelection.cursor(bodyPos) });
+
+      // Collapse while caret is inside the body: doc unchanged, selection moved outside.
+      const toggle = view.dom.querySelector<HTMLButtonElement>(".cm-md-details-toggle");
+      expect(toggle).not.toBeNull();
+      toggle!.click();
+
+      expect(view.state.doc.toString()).toBe(doc);
+      const layout = view.state.field(detailsFoldField).layouts[0]!;
+      const headAfterCollapse = view.state.selection.main.head;
+      expect(
+        headAfterCollapse <= layout.foldedAtomic.from || headAfterCollapse >= layout.foldedAtomic.to,
+      ).toBe(true);
+
+      // Pasting now writes outside the folded section without touching the hidden body.
+      view.dispatch({
+        ...view.state.replaceSelection("Outside"),
+        userEvent: "input.paste",
+      });
+      const afterPaste = view.state.doc.toString();
+      expect(afterPaste).toContain("Outside");
+      expect(afterPaste).toContain("<details open>\n<summary>Notes</summary>\n\nBody text\n\n</details>");
+
+      // Even if selection is placed strictly inside a folded block programmatically,
+      // user insertions (Enter/paste) cannot silently mutate the hidden body.
+      const docBeforeHidden = view.state.doc.toString();
+      const hiddenBodyPos = docBeforeHidden.indexOf("Body text") + 2;
+      view.dispatch({ selection: EditorSelection.cursor(hiddenBodyPos) });
+      view.dispatch({
+        changes: { from: hiddenBodyPos, to: hiddenBodyPos, insert: "\nInjected" },
+        userEvent: "input.paste",
+      });
+      expect(view.state.doc.toString()).toBe(docBeforeHidden);
+    } finally {
+      cleanup();
+    }
+  });
 });

@@ -12,6 +12,7 @@
 // (Transaction.remote) are never renumbered; undo/redo bypass filters.
 
 import { GFM, parser as baseMarkdownParser } from "@lezer/markdown";
+import { DetailsMarkup } from "../lib/detailsBlocks";
 import { history } from "@codemirror/commands";
 import { Annotation, EditorState, Transaction } from "@codemirror/state";
 import type { ChangeSpec, Extension, Text } from "@codemirror/state";
@@ -119,7 +120,7 @@ function family(label: string): Run["family"] {
   return label === label.toLowerCase() ? "lower" : "upper";
 }
 
-const markdownParser = baseMarkdownParser.configure(GFM);
+const markdownParser = baseMarkdownParser.configure([GFM, DetailsMarkup]);
 
 /** Code (fenced, indented, inline), tables, HTML, HTML-comment and
  * processing-instruction regions, from a full

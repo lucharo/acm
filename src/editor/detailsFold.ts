@@ -1001,37 +1001,128 @@ export function detailsProtectedWrapperSpans(
   return mergeSpans(holes);
 }
 
+/** Find a visible caret position outside a folded block's atomic span so
+ *  collapsing a section never traps the selection inside hidden body text. */
+function visibleBoundaryOutside(docLength: number, span: SourceSpan): number {
+  if (span.from > 0) return span.from;
+  if (span.to < docLength) return span.to;
+  return 0;
+}
+
+function selectionInsideFoldedSpan(
+  selection: EditorSelection,
+  span: SourceSpan,
+): boolean {
+  for (const range of selection.ranges) {
+    if (range.empty) {
+      if (range.head > span.from && range.head < span.to) return true;
+    } else if (range.from < span.to && range.to > span.from) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Protect hidden `<details>` / `<summary>` / `</summary>` / `</details>` wrapper
- *  syntax (and folded blocks under empty-caret deletes) from accidental corruption
- *  while leaving edits inside open body prose and full-block selections untouched. */
+ *  syntax and folded bodies from accidental corruption while leaving edits inside
+ *  open body prose and full-block selections untouched. Also relocates the caret
+ *  out of a section when a fold effect collapses it. */
 export function guardDetailsEdit(
   tr: Transaction,
 ): TransactionSpec | readonly TransactionSpec[] | null {
-  if (!tr.docChanged) return null;
-  if (tr.annotation(detailsSummaryEdit)) return null;
-  if (!GUARDED_EVENTS.some((event) => tr.isUserEvent(event))) return null;
-
   const start = tr.startState;
   const foldState = start.field(detailsFoldField, false);
   if (!foldState || foldState.layouts.length === 0) return null;
+
+  // 1. Fold-toggle transactions: if any block is being collapsed while the
+  //    selection rests inside it, move the selection to a visible boundary
+  //    without modifying the document.
+  if (!tr.docChanged && tr.effects.length > 0) {
+    let relocated: EditorSelection | null = null;
+    for (const effect of tr.effects) {
+      let targetFrom: number | null = null;
+      let closing = false;
+      if (effect.is(toggleDetailsFold)) {
+        targetFrom = effect.value;
+        const layout = foldState.layouts.find((l) => l.block.openTagFrom === targetFrom);
+        if (layout && isDetailsBlockOpen(foldState, layout.block)) closing = true;
+      } else if (effect.is(setDetailsOpen) && !effect.value.open) {
+        targetFrom = effect.value.openTagFrom;
+        closing = true;
+      }
+      if (!closing || targetFrom === null) continue;
+      const layout = foldState.layouts.find((l) => l.block.openTagFrom === targetFrom);
+      if (!layout) continue;
+      const sel = relocated ?? tr.selection ?? start.selection;
+      if (selectionInsideFoldedSpan(sel, layout.foldedAtomic)) {
+        relocated = EditorSelection.single(
+          visibleBoundaryOutside(start.doc.length, layout.foldedAtomic),
+        );
+      }
+    }
+    if (relocated) {
+      return {
+        selection: relocated,
+        effects: tr.effects,
+        userEvent: tr.annotation(Transaction.userEvent),
+        scrollIntoView: tr.scrollIntoView,
+      };
+    }
+    return null;
+  }
+
+  if (!tr.docChanged) return null;
+  if (tr.annotation(detailsSummaryEdit)) return null;
+  if (!GUARDED_EVENTS.some((event) => tr.isUserEvent(event))) return null;
 
   const edits: Array<{ del: SourceSpan; insert: string }> = [];
   tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
     edits.push({ del: { from: fromA, to: toA }, insert: inserted.toString() });
   });
-  const deletions = edits.map((e) => e.del).filter((d) => d.to > d.from);
-  if (deletions.length === 0) return null;
 
+  // Collect strictly-folded spans so pure insertions (typing, Enter, paste)
+  // cannot silently mutate a hidden folded body if a selection ever sits inside.
+  const foldedSpans: SourceSpan[] = [];
+  const hiddenByFolded = new Set<number>();
+  for (let idx = 0; idx < foldState.layouts.length; idx += 1) {
+    const layout = foldState.layouts[idx]!;
+    if (layout.block.parentIndex !== null && hiddenByFolded.has(layout.block.parentIndex)) {
+      hiddenByFolded.add(idx);
+      continue;
+    }
+    if (!isDetailsBlockOpen(foldState, layout.block)) {
+      hiddenByFolded.add(idx);
+      foldedSpans.push(layout.foldedAtomic);
+    }
+  }
+
+  const deletions = edits.map((e) => e.del).filter((d) => d.to > d.from);
   const emptySelection = start.selection.ranges.every((r) => r.empty);
-  const holes = detailsProtectedWrapperSpans(start, deletions, emptySelection);
-  if (holes.length === 0) return null;
+  const holes = deletions.length > 0
+    ? detailsProtectedWrapperSpans(start, deletions, emptySelection)
+    : [];
+
+  const hasHiddenInsertion = foldedSpans.length > 0 && edits.some(
+    (e) =>
+      e.del.from === e.del.to &&
+      e.insert.length > 0 &&
+      foldedSpans.some((s) => e.del.from > s.from && e.del.from < s.to),
+  );
+
+  if (holes.length === 0 && !hasHiddenInsertion) return null;
 
   const keptChanges: ChangeSpec[] = [];
   let changedShape = false;
 
   for (const edit of edits) {
     if (edit.del.to === edit.del.from) {
-      if (edit.insert) keptChanges.push({ from: edit.del.from, to: edit.del.to, insert: edit.insert });
+      if (edit.insert) {
+        if (foldedSpans.some((s) => edit.del.from > s.from && edit.del.from < s.to)) {
+          changedShape = true;
+          continue;
+        }
+        keptChanges.push({ from: edit.del.from, to: edit.del.to, insert: edit.insert });
+      }
       continue;
     }
     const pieces = subtractSpans(edit.del, holes);

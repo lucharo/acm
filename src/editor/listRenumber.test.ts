@@ -550,4 +550,25 @@ describe("ordered list renumbering (#80)", () => {
     const prose = "Intro.\n\n2. two\n\nMore prose.\n";
     expect(deleteLine(prose, "Intro.")).toBe("\n2. two\n\nMore prose.\n");
   });
+
+  test("numbered lists inside compact <details> sections renumber cleanly", () => {
+    const doc = [
+      "<details open>",
+      "<summary>Steps</summary>",
+      "1. First",
+      "2. Second",
+      "3. Third",
+      "</details>",
+      "",
+    ].join("\n");
+
+    expect(deleteLine(doc, "2. Second")).toBe([
+      "<details open>",
+      "<summary>Steps</summary>",
+      "1. First",
+      "2. Third",
+      "</details>",
+      "",
+    ].join("\n"));
+  });
 });
