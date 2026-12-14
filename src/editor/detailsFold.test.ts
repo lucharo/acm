@@ -1,0 +1,578 @@
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+  deleteCharBackward,
+  deleteCharForward,
+  defaultKeymap,
+  selectAll,
+} from "@codemirror/commands";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { EditorSelection, EditorState } from "@codemirror/state";
+import { EditorView, keymap } from "@codemirror/view";
+
+import { CriticMarkup } from "./criticMarkupParser";
+import {
+  detailsBlocksInState,
+  detailsDepthAt,
+  detailsFoldField,
+  detailsProtectedWrapperSpans,
+  foldedDetailsBlockAt,
+  isDetailsBlockOpen,
+  setDetailsOpen,
+  toggleDetailsFold,
+  unfoldDetailsAt,
+  unfoldDetailsEffects,
+} from "./detailsFold";
+import { documentPreviewExtension } from "./previewMode";
+import { taskListKeymap } from "./taskList";
+
+let registeredDom = false;
+beforeAll(() => {
+  if (typeof globalThis.document === "undefined") {
+    GlobalRegistrator.register();
+    registeredDom = true;
+  }
+});
+afterAll(() => {
+  if (registeredDom) {
+    GlobalRegistrator.unregister();
+    registeredDom = false;
+  }
+});
+
+function mountEditor(doc: string, richPreview = true) {
+  const parent = document.createElement("div");
+  document.body.appendChild(parent);
+  const view = new EditorView({
+    state: EditorState.create({
+      doc,
+      extensions: [
+        keymap.of(defaultKeymap),
+        taskListKeymap,
+        markdown({ base: markdownLanguage, extensions: [CriticMarkup] }),
+        documentPreviewExtension(richPreview),
+      ],
+    }),
+    parent,
+  });
+  return {
+    view,
+    cleanup() {
+      view.destroy();
+      parent.remove();
+    },
+  };
+}
+
+function pressKey(view: EditorView, key: string): boolean {
+  for (const bindings of view.state.facet(keymap)) {
+    for (const binding of bindings) {
+      if (binding.key === key && binding.run?.(view)) return true;
+    }
+  }
+  return false;
+}
+
+describe("collapsible <details>/<summary> visual fold layer", () => {
+  test("starts folded for <details> and expanded for <details open>, with Details fallback", () => {
+    const doc = [
+      "<details>",
+      "<summary>Voice memo transcript</summary>",
+      "",
+      "Hidden body paragraph.",
+      "",
+      "</details>",
+      "",
+      "<details open>",
+      "<summary>Methodology</summary>",
+      "",
+      "Visible **bold** body.",
+      "",
+      "</details>",
+      "",
+      "<details>",
+      "",
+      "No summary body.",
+      "",
+      "</details>",
+    ].join("\n");
+
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const foldState = view.state.field(detailsFoldField);
+      expect(foldState.blocks).toHaveLength(3);
+      expect(foldState.blocks.map((b) => isDetailsBlockOpen(foldState, b))).toEqual([
+        false,
+        true,
+        false,
+      ]);
+
+      const foldedToggles = [...view.dom.querySelectorAll<HTMLButtonElement>(".cm-md-details-folded .cm-md-details-toggle")];
+      expect(foldedToggles).toHaveLength(2);
+      expect(foldedToggles[0]!.getAttribute("aria-expanded")).toBe("false");
+      expect(foldedToggles[0]!.querySelector(".cm-md-details-chevron")?.getAttribute("data-state")).toBe("folded");
+      expect(foldedToggles[0]!.textContent).toContain("Voice memo transcript");
+      expect(foldedToggles[1]!.textContent).toContain("Details");
+
+      const openToggles = [...view.dom.querySelectorAll<HTMLButtonElement>(".cm-md-details-header .cm-md-details-toggle")];
+      expect(openToggles).toHaveLength(1);
+      expect(openToggles[0]!.getAttribute("aria-expanded")).toBe("true");
+      expect(openToggles[0]!.querySelector(".cm-md-details-chevron")?.getAttribute("data-state")).toBe("expanded");
+      expect(openToggles[0]!.textContent).toContain("Methodology");
+
+      // No raw unsupported HTML block fallback anywhere.
+      expect(view.dom.querySelectorAll(".cm-rich-unsupported")).toHaveLength(0);
+      expect(view.dom.querySelectorAll(".cm-md-html-block")).toHaveLength(0);
+      // Expanded body is real editable CM text with live bold preview.
+      const bodyLines = [...view.dom.querySelectorAll(".cm-line.cm-md-details-body-line")];
+      expect(bodyLines.map((el) => el.textContent)).toEqual(["Visible bold body."]);
+      expect(bodyLines[0]!.querySelector(".cm-md-strong")?.textContent).toBe("bold");
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("clicking the disclosure bar toggles open/closed without modifying state.doc", () => {
+    const doc = [
+      "Above.",
+      "",
+      "<details>",
+      "<summary>Transcript</summary>",
+      "",
+      "Line inside body.",
+      "",
+      "</details>",
+      "",
+      "Below.",
+    ].join("\n");
+
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const foldedBtn = view.dom.querySelector<HTMLButtonElement>(".cm-md-details-folded .cm-md-details-toggle");
+      expect(foldedBtn).not.toBeNull();
+      foldedBtn!.click();
+
+      expect(view.state.doc.toString()).toBe(doc);
+      expect(view.dom.querySelector(".cm-md-details-folded")).toBeNull();
+      const openBtn = view.dom.querySelector<HTMLButtonElement>(".cm-md-details-header .cm-md-details-toggle");
+      expect(openBtn).not.toBeNull();
+      expect(openBtn!.getAttribute("aria-expanded")).toBe("true");
+      expect(view.dom.textContent).toContain("Line inside body.");
+
+      openBtn!.click();
+      expect(view.state.doc.toString()).toBe(doc);
+      expect(view.dom.querySelector(".cm-md-details-header")).toBeNull();
+      expect(view.dom.querySelector(".cm-md-details-folded")).not.toBeNull();
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("editing inside an open body or above it keeps the block expanded and preserves raw tags", () => {
+    const doc = [
+      "Intro",
+      "",
+      "<details>",
+      "<summary>Notes</summary>",
+      "",
+      "First line.",
+      "",
+      "</details>",
+    ].join("\n");
+
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const block = view.state.field(detailsFoldField).blocks[0]!;
+      view.dispatch({ effects: toggleDetailsFold.of(block.openTagFrom) });
+      expect(isDetailsBlockOpen(view.state.field(detailsFoldField), view.state.field(detailsFoldField).blocks[0]!)).toBe(true);
+
+      // Insert text ABOVE `<details>` — shifts openTagFrom forward.
+      view.dispatch({
+        changes: { from: 5, to: 5, insert: " expanded header text" },
+        userEvent: "input.type",
+      });
+      let state = view.state.field(detailsFoldField);
+      expect(isDetailsBlockOpen(state, state.blocks[0]!)).toBe(true);
+
+      // Type INSIDE the open body.
+      const bodyEnd = view.state.doc.toString().indexOf("First line.") + "First line.".length;
+      view.dispatch({
+        changes: { from: bodyEnd, to: bodyEnd, insert: "\n\nSecond **edited** line." },
+        selection: EditorSelection.cursor(bodyEnd + "\n\nSecond **edited** line.".length),
+        userEvent: "input.type",
+      });
+      state = view.state.field(detailsFoldField);
+      expect(isDetailsBlockOpen(state, state.blocks[0]!)).toBe(true);
+
+      const saved = view.state.doc.toString();
+      expect(saved).toContain("<details>\n<summary>Notes</summary>");
+      expect(saved).toContain("First line.\n\nSecond **edited** line.");
+      expect(saved).toContain("</details>");
+      expect(view.dom.querySelector(".cm-md-details-body-line .cm-md-strong")?.textContent).toBe("edited");
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("handles compact multi-line and single-line <details> without HtmlBlockWidget hijacking them", () => {
+    const doc = [
+      "<details>",
+      "<summary>Compact multi</summary>",
+      "Compact body line",
+      "</details>",
+      "",
+      "<details><summary>Compact single</summary> Inline editable text </details>",
+    ].join("\n");
+
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      expect(view.dom.querySelectorAll(".cm-md-html-block")).toHaveLength(0);
+      expect(view.dom.querySelectorAll(".cm-md-details-folded")).toHaveLength(2);
+
+      // Open both blocks.
+      const blocks = view.state.field(detailsFoldField).blocks;
+      view.dispatch({
+        effects: blocks.map((b) => setDetailsOpen.of({ openTagFrom: b.openTagFrom, open: true })),
+      });
+
+      expect(view.dom.querySelector(".cm-md-details-body-line")?.textContent).toBe("Compact body line");
+      const singleLine = view.dom.querySelector(".cm-line.cm-md-details-singleline");
+      expect(singleLine).not.toBeNull();
+      expect(singleLine!.textContent).toContain("Compact single");
+      expect(singleLine!.textContent).toContain("Inline editable text");
+      expect(singleLine!.textContent).not.toContain("</details>");
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("nested <details> keep independent fold state and reveal both levels on unfoldDetailsAt", () => {
+    const doc = [
+      "<details>",
+      "<summary>Outer</summary>",
+      "",
+      "Outer prose.",
+      "",
+      "<details>",
+      "<summary>Inner</summary>",
+      "",
+      "Inner {==flagged==}{>>@Alex: check<<} prose.",
+      "",
+      "</details>",
+      "",
+      "</details>",
+    ].join("\n");
+
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      // Initially only Outer folded bar is rendered (Inner is hidden inside folded Outer).
+      expect(view.dom.querySelectorAll(".cm-md-details-folded")).toHaveLength(1);
+      const commentPos = doc.indexOf("flagged");
+      expect(foldedDetailsBlockAt(view.state, commentPos)?.openTagFrom).toBe(0);
+
+      // Unfolding the inner comment position opens BOTH Outer and Inner at once without editing doc.
+      expect(unfoldDetailsAt(view, commentPos)).toBe(true);
+      expect(view.state.doc.toString()).toBe(doc);
+
+      const foldState = view.state.field(detailsFoldField);
+      expect(foldState.blocks.every((b) => isDetailsBlockOpen(foldState, b))).toBe(true);
+      expect(view.dom.querySelectorAll(".cm-md-details-header")).toHaveLength(2);
+      expect(view.dom.querySelector(".cm-md-details-body-nested")?.textContent).toContain("Inner flagged");
+      expect(foldedDetailsBlockAt(view.state, commentPos)).toBeNull();
+
+      // Folding Outer hides Inner, then re-expanding Outer restores Inner's open state.
+      view.dispatch({ effects: toggleDetailsFold.of(foldState.blocks[0]!.openTagFrom) });
+      expect(view.dom.querySelectorAll(".cm-md-details-folded")).toHaveLength(1);
+      view.dispatch({ effects: toggleDetailsFold.of(foldState.blocks[0]!.openTagFrom) });
+      expect(view.dom.querySelectorAll(".cm-md-details-header")).toHaveLength(2);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("edits summary text inline via the edit button without collapsing or corrupting tags", () => {
+    const doc = [
+      "<details open>",
+      "<summary>Old title</summary>",
+      "",
+      "Body text.",
+      "",
+      "</details>",
+    ].join("\n");
+
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const editBtn = view.dom.querySelector<HTMLButtonElement>(".cm-md-details-edit");
+      expect(editBtn).not.toBeNull();
+      editBtn!.click();
+
+      const input = view.dom.querySelector<HTMLInputElement>(".cm-md-details-summary-input");
+      expect(input).not.toBeNull();
+      expect(input!.value).toBe("Old title");
+
+      input!.value = "Updated title";
+      input!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+
+      expect(view.state.doc.toString()).toBe(doc.replace("Old title", "Updated title"));
+      const foldState = view.state.field(detailsFoldField);
+      expect(isDetailsBlockOpen(foldState, foldState.blocks[0]!)).toBe(true);
+      expect(view.dom.querySelector(".cm-md-details-summary")?.textContent).toBe("Updated title");
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("protects hidden <details>, <summary>, and </details> wrappers from Backspace, Delete, and partial cuts", () => {
+    const doc = [
+      "Before",
+      "",
+      "<details open>",
+      "<summary>Section</summary>",
+      "",
+      "Body line",
+      "",
+      "</details>",
+      "",
+      "After",
+    ].join("\n");
+
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const bodyStart = doc.indexOf("Body line");
+      const bodyEnd = bodyStart + "Body line".length;
+
+      // Backspace at start of first body line must NOT eat header or GFM blank line.
+      view.dispatch({ selection: EditorSelection.cursor(bodyStart) });
+      pressKey(view, "Backspace");
+      expect(view.state.doc.toString()).toBe(doc);
+
+      // Direct deleteCharBackward (e.g. if bypassed keymap) is still blocked by detailsEditGuard.
+      deleteCharBackward(view);
+      expect(view.state.doc.toString()).toBe(doc);
+
+      // Delete at end of last body line must NOT eat </details>.
+      view.dispatch({ selection: EditorSelection.cursor(bodyEnd) });
+      pressKey(view, "Delete");
+      expect(view.state.doc.toString()).toBe(doc);
+      deleteCharForward(view);
+      expect(view.state.doc.toString()).toBe(doc);
+
+      // Partial selection from outside <details> into the body deletes only visible prose,
+      // preserving `<details open>\n<summary>Section</summary>\n\n`.
+      view.dispatch({ selection: EditorSelection.range(3, bodyStart + 4) });
+      deleteCharBackward(view);
+      const afterPartial = view.state.doc.toString();
+      expect(afterPartial).toContain("<details open>\n<summary>Section</summary>\n\n");
+      expect(afterPartial).toContain(" line\n\n</details>");
+      expect(afterPartial.startsWith("Bef")).toBe(true);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("protects folded <details> from empty-caret Backspace/Delete while allowing Select-All Delete", () => {
+    const doc = [
+      "Before",
+      "",
+      "<details>",
+      "<summary>Folded</summary>",
+      "",
+      "Secret body",
+      "",
+      "</details>",
+      "",
+      "After",
+    ].join("\n");
+
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const lineBefore = doc.indexOf("\n<details>");
+      const lineAfter = doc.indexOf("</details>") + "</details>".length + 1;
+
+      // Delete just before folded block (empty caret) is blocked.
+      view.dispatch({ selection: EditorSelection.cursor(lineBefore) });
+      pressKey(view, "Delete");
+      expect(view.state.doc.toString()).toBe(doc);
+
+      // Backspace just after folded block (empty caret) is blocked.
+      view.dispatch({ selection: EditorSelection.cursor(lineAfter) });
+      pressKey(view, "Backspace");
+      expect(view.state.doc.toString()).toBe(doc);
+
+      // Explicit full-document selection + Delete removes the whole document cleanly.
+      selectAll(view);
+      deleteCharBackward(view);
+      expect(view.state.doc.toString()).toBe("");
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("Backspace on a heading/bullet or bold word at body start preserves details wrapper", () => {
+    const doc = [
+      "<details open>",
+      "<summary>Heading body</summary>",
+      "",
+      "- **bold** item",
+      "",
+      "</details>",
+    ].join("\n");
+
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const afterBullet = doc.indexOf("**bold**");
+      // First Backspace unwraps `- ` bullet cleanly.
+      view.dispatch({ selection: EditorSelection.cursor(afterBullet) });
+      pressKey(view, "Backspace");
+      expect(view.state.doc.toString()).toBe(doc.replace("- **bold** item", "**bold** item"));
+
+      // Caret is now at `|**bold**`; moving inside `**|bold**` and pressing Backspace hops over `**`
+      // and must NOT cross into `<details>` header.
+      const insideBold = view.state.doc.toString().indexOf("bold");
+      view.dispatch({ selection: EditorSelection.cursor(insideBold) });
+      pressKey(view, "Backspace");
+      expect(view.state.doc.toString()).toContain("<details open>\n<summary>Heading body</summary>\n\n**bold** item");
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("Raw mode (richPreview = false) omits detailsFoldField safely and edits raw tags directly", () => {
+    const doc = "<details>\n<summary>Raw</summary>\n\nBody\n\n</details>";
+    const { view, cleanup } = mountEditor(doc, false);
+    try {
+      expect(view.state.field(detailsFoldField, false)).toBeUndefined();
+      expect(detailsBlocksInState(view.state)).toEqual([]);
+      expect(foldedDetailsBlockAt(view.state, 10)).toBeNull();
+      expect(detailsDepthAt(view.state, doc.indexOf("Body"))).toBe(0);
+      expect(unfoldDetailsEffects(view.state, 10)).toEqual([]);
+      expect(unfoldDetailsAt(view, 10)).toBe(false);
+      expect(detailsProtectedWrapperSpans(view.state, [{ from: 0, to: 10 }], true)).toEqual([]);
+      expect(view.dom.textContent).toContain("<details>");
+      expect(view.dom.textContent).toContain("</details>");
+
+      // Character-by-character Backspace works on raw `<details>` in Raw mode.
+      view.dispatch({ selection: EditorSelection.cursor(9) });
+      deleteCharBackward(view);
+      expect(view.state.doc.toString().startsWith("<details\n")).toBe(true);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("inserts a <summary> tag when editing summary on a summary-less <details>, and Escape cancels", () => {
+    const doc = "<details open>\n\nBody text.\n\n</details>";
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const editBtn = view.dom.querySelector<HTMLButtonElement>(".cm-md-details-edit");
+      expect(editBtn).not.toBeNull();
+      editBtn!.click();
+
+      const input = view.dom.querySelector<HTMLInputElement>(".cm-md-details-summary-input");
+      expect(input).not.toBeNull();
+      input!.value = "Abandoned title";
+      input!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      expect(view.state.doc.toString()).toBe(doc);
+
+      view.dom.querySelector<HTMLButtonElement>(".cm-md-details-edit")!.click();
+      const input2 = view.dom.querySelector<HTMLInputElement>(".cm-md-details-summary-input")!;
+      input2.value = "Added title";
+      input2.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+
+      expect(view.state.doc.toString()).toBe("<details open>\n<summary>Added title</summary>\n\nBody text.\n\n</details>");
+      expect(view.dom.querySelector(".cm-md-details-summary")?.textContent).toBe("Added title");
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("clicking empty-section button on a zero-body <details> creates an editable body line", () => {
+    const doc = "<details open>\n<summary>Empty</summary>\n</details>";
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const addBtn = view.dom.querySelector<HTMLButtonElement>(".cm-md-details-empty-add");
+      expect(addBtn).not.toBeNull();
+      addBtn!.click();
+
+      expect(view.state.doc.toString()).toBe("<details open>\n<summary>Empty</summary>\n\n\n\n</details>");
+      expect(view.dom.querySelector(".cm-md-details-empty-add")).toBeNull();
+      expect(view.dom.querySelectorAll(".cm-line.cm-md-details-body-line")).toHaveLength(1);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("clipboard filter strips half-<details> wrapper on partial copy and keeps whole block on full copy", () => {
+    const doc = "Before\n\n<details open>\n<summary>Title</summary>\n\nInside text\n\n</details>\n\nAfter";
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const filters = view.state.facet(EditorView.clipboardOutputFilter);
+      const runClipboard = (from: number, to: number) => {
+        view.dispatch({ selection: EditorSelection.range(from, to) });
+        let out = view.state.sliceDoc(from, to);
+        for (const fn of filters) out = fn(out, view.state);
+        return out;
+      };
+
+      const partialEnd = doc.indexOf("Inside text") + "Inside".length;
+      const partial = runClipboard(0, partialEnd);
+      expect(partial).not.toContain("<details");
+      expect(partial).not.toContain("<summary");
+      expect(partial).toContain("Before");
+      expect(partial).toContain("Inside");
+
+      const full = runClipboard(0, doc.length);
+      expect(full).toBe(doc);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("remote attribute flip (<details> to <details open>) updates fold state while body edits preserve overrides", () => {
+    const doc = "<details>\n<summary>Log</summary>\n\nEntry one.\n\n</details>";
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      // User expands locally, then closes locally -> explicit false override.
+      const openFrom = view.state.field(detailsFoldField).blocks[0]!.openTagFrom;
+      view.dispatch({ effects: toggleDetailsFold.of(openFrom) });
+      view.dispatch({ effects: toggleDetailsFold.of(openFrom) });
+      expect(isDetailsBlockOpen(view.state.field(detailsFoldField), view.state.field(detailsFoldField).blocks[0]!)).toBe(false);
+
+      // Remote edit flips `<details>` to `<details open>` -> drops stale closed override.
+      view.dispatch({ changes: { from: 8, to: 8, insert: " open" } });
+      expect(isDetailsBlockOpen(view.state.field(detailsFoldField), view.state.field(detailsFoldField).blocks[0]!)).toBe(true);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("tables, fenced code, and display math inside an open <details> render with container depth", () => {
+    const doc = [
+      "<details open>",
+      "<summary>Rich body</summary>",
+      "",
+      "| Col A | Col B |",
+      "| --- | --- |",
+      "| 1 | 2 |",
+      "",
+      "```ts",
+      "const x = 1;",
+      "```",
+      "",
+      "$$",
+      "E = mc^2",
+      "$$",
+      "",
+      "</details>",
+    ].join("\n");
+
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      expect(view.dom.querySelector(".cm-md-table-wrap.cm-md-details-inner-block")).not.toBeNull();
+      expect(view.dom.querySelector(".cm-md-code-block.cm-md-details-inner-block")).not.toBeNull();
+      expect(view.dom.querySelector(".cm-math-widget.cm-md-details-inner-block")).not.toBeNull();
+    } finally {
+      cleanup();
+    }
+  });
+});

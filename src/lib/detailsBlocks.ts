@@ -1,0 +1,442 @@
+// ── Collapsible <details> / <summary> block scanner ───────────────────────────
+// Pure, zero-DOM parser shared by the visual editor fold layer (detailsFold.ts),
+// rich block rendering (richMarkdown.ts), and print layout (printDocument.ts).
+// Handles standard GFM multi-block <details>, compact multi-line / single-line
+// forms, `<details open>`, missing `<summary>`, adjacent siblings, and nested
+// `<details>` while skipping fenced/indented/inline code, HTML comments,
+// CriticMarkup comments, and inline prose occurrences.
+
+import type { Tree } from "@lezer/common";
+import { GFM, parser as baseMarkdownParser } from "@lezer/markdown";
+
+export interface SourceSpan {
+  from: number;
+  to: number;
+}
+
+export interface DetailsSummarySpan {
+  openFrom: number;
+  openTo: number;
+  closeFrom: number;
+  closeTo: number;
+  /** Raw source inside `<summary>…</summary>`. */
+  text: string;
+}
+
+export interface DetailsBlock {
+  /** Start of the `<details>` block (start of opening line when only horizontal
+   *  whitespace precedes `<details>`, else `openTagFrom`). */
+  from: number;
+  /** End of the closing `</details>` tag. */
+  to: number;
+  openTagFrom: number;
+  openTagTo: number;
+  closeTagFrom: number;
+  closeTagTo: number;
+  /** True when the opening `<details>` carries the HTML boolean `open` attribute. */
+  defaultOpen: boolean;
+  /** First direct `<summary>…</summary>` child, if present before any body text. */
+  summary: DetailsSummarySpan | null;
+  /** End of the header markup (`summary.closeTo` when present, else `openTagTo`). */
+  headerTo: number;
+  /** Start of the editable body content (immediately after `headerTo`). */
+  bodyFrom: number;
+  /** End of the editable body content (`closeTagFrom`). */
+  bodyTo: number;
+  /** True when `<details>` and `</details>` lie on the same document line. */
+  singleLine: boolean;
+  /** Nesting depth among matched `<details>` blocks (0 = top-level). */
+  depth: number;
+  /** Index of the immediately enclosing matched block in the returned array, or null. */
+  parentIndex: number | null;
+}
+
+export interface FindDetailsOptions {
+  /** Pre-parsed Lezer tree (e.g. `syntaxTree(state)` in CodeMirror) to avoid
+   *  re-parsing and to include CriticMarkup `CMComment` nodes automatically. */
+  tree?: Tree;
+  /** Additional opaque ranges to skip (e.g. standalone CriticMarkup insertions). */
+  skipRanges?: readonly SourceSpan[];
+}
+
+const markdownParser = baseMarkdownParser.configure(GFM);
+
+const TREE_SKIP_NODES = new Set([
+  "FencedCode",
+  "CodeBlock",
+  "InlineCode",
+  "CommentBlock",
+  "Comment",
+  "CMComment",
+]);
+
+const DETAILS_OPEN_RE = /^<details(?=\s|>)((?:\s+(?:[^>"'/]|"[^"]*"|'[^']*'|\/(?!>))*)?)\s*>/i;
+const DETAILS_CLOSE_RE = /^<\/details\s*>/i;
+const SUMMARY_OPEN_RE = /^<summary(?=\s|>)(?:\s+(?:[^>"'/]|"[^"]*"|'[^']*'|\/(?!>))*)?\s*>/i;
+const SUMMARY_CLOSE_RE = /^<\/summary\s*>/i;
+const ATTR_RE = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?/g;
+const RAW_LITERAL_HTML_RE = /<(code|pre|script|style|textarea)(?=\s|>)[^>]*>[\s\S]*?<\/\1\s*>/gi;
+
+function mergeSpans(spans: readonly SourceSpan[]): SourceSpan[] {
+  if (spans.length === 0) return [];
+  const sorted = spans
+    .filter((s) => s.to > s.from)
+    .sort((a, b) => a.from - b.from || b.to - a.to);
+  const merged: SourceSpan[] = [];
+  for (const span of sorted) {
+    const prev = merged.at(-1);
+    if (prev && span.from <= prev.to) prev.to = Math.max(prev.to, span.to);
+    else merged.push({ from: span.from, to: span.to });
+  }
+  return merged;
+}
+
+function findContainingSpan(pos: number, spans: readonly SourceSpan[]): SourceSpan | null {
+  let lo = 0;
+  let hi = spans.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const span = spans[mid]!;
+    if (pos < span.from) hi = mid - 1;
+    else if (pos >= span.to) lo = mid + 1;
+    else return span;
+  }
+  return null;
+}
+
+function hasBooleanOpenAttribute(attrText: string): boolean {
+  ATTR_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = ATTR_RE.exec(attrText)) !== null) {
+    if (match[1]!.toLowerCase() === "open") return true;
+  }
+  return false;
+}
+
+function lineStartOf(source: string, pos: number): number {
+  const nl = source.lastIndexOf("\n", pos - 1);
+  return nl < 0 ? 0 : nl + 1;
+}
+
+function lineEndOf(source: string, pos: number): number {
+  const nl = source.indexOf("\n", pos);
+  return nl < 0 ? source.length : nl;
+}
+
+function onlyHorizontalSpace(text: string): boolean {
+  return /^[ \t]*$/.test(text);
+}
+
+/** Collect CriticMarkup `{>>…<<}` comment spans outside already-skipped ranges
+ *  for pure-string callers that did not pass a CriticMarkup-aware syntax tree. */
+function collectCriticCommentSpans(
+  source: string,
+  baseSkips: readonly SourceSpan[],
+): SourceSpan[] {
+  const out: SourceSpan[] = [];
+  let pos = 0;
+  while (pos < source.length) {
+    const open = source.indexOf("{>>", pos);
+    if (open < 0) break;
+    const skip = findContainingSpan(open, baseSkips);
+    if (skip) {
+      pos = skip.to;
+      continue;
+    }
+    const close = source.indexOf("<<}", open + 3);
+    if (close < 0) break;
+    out.push({ from: open, to: close + 3 });
+    pos = close + 3;
+  }
+  return out;
+}
+
+function collectSkipSpans(source: string, options?: FindDetailsOptions): SourceSpan[] {
+  const tree = options?.tree ?? markdownParser.parse(source);
+  const raw: SourceSpan[] = [];
+  tree.iterate({
+    enter(node) {
+      if (TREE_SKIP_NODES.has(node.name)) {
+        raw.push({ from: node.from, to: node.to });
+        return false;
+      }
+      return;
+    },
+  });
+  if (options?.skipRanges) {
+    for (const span of options.skipRanges) {
+      if (span.to > span.from) raw.push({ from: span.from, to: span.to });
+    }
+  }
+  const treeAndCallerSkips = mergeSpans(raw);
+  const extraSkips: SourceSpan[] = [];
+
+  for (const match of source.matchAll(RAW_LITERAL_HTML_RE)) {
+    const from = match.index;
+    if (findContainingSpan(from, treeAndCallerSkips)) continue;
+    extraSkips.push({ from, to: from + match[0].length });
+  }
+  // HTML comments inside HTMLBlocks aren't always separate tree nodes. Skip any
+  // `<!--` sitting inside already-identified code/comment tree ranges so an
+  // unclosed `<!--` inside a fenced code block or inline code can never swallow
+  // a real `<details>` block later in the document.
+  let commentPos = 0;
+  while (commentPos < source.length) {
+    const start = source.indexOf("<!--", commentPos);
+    if (start < 0) break;
+    const inside = findContainingSpan(start, treeAndCallerSkips);
+    if (inside) {
+      commentPos = inside.to;
+      continue;
+    }
+    const end = source.indexOf("-->", start + 4);
+    if (end < 0) break;
+    extraSkips.push({ from: start, to: end + 3 });
+    commentPos = end + 3;
+  }
+
+  const baseMerged = extraSkips.length > 0 ? mergeSpans([...treeAndCallerSkips, ...extraSkips]) : treeAndCallerSkips;
+  // If caller did not pass a CriticMarkup-aware tree, also skip `{>>…<<}`.
+  if (!options?.tree) {
+    const cm = collectCriticCommentSpans(source, baseMerged);
+    if (cm.length > 0) return mergeSpans([...baseMerged, ...cm]);
+  }
+  return baseMerged;
+}
+
+/** Find closing run of `tickCount` backticks matching a CommonMark inline code
+ *  span starting at `afterOpen`, stopping at blank lines so stray backticks
+ *  cannot swallow half a document. */
+function findMatchingBackticks(source: string, afterOpen: number, tickCount: number): number {
+  let i = afterOpen;
+  while (i < source.length) {
+    if (source[i] === "\n" && source[i + 1] === "\n") return -1;
+    if (source[i] === "`") {
+      let run = 0;
+      while (source[i + run] === "`") run += 1;
+      if (run === tickCount) return i + run;
+      i += run;
+      continue;
+    }
+    i += 1;
+  }
+  return -1;
+}
+
+interface OpenFrame {
+  from: number;
+  openTagFrom: number;
+  openTagTo: number;
+  defaultOpen: boolean;
+  summary: DetailsSummarySpan | null;
+  pendingSummary: { openFrom: number; openTo: number } | null;
+}
+
+/** Find all balanced `<details>…</details>` blocks in `source`, sorted by
+ *  `openTagFrom` (outer blocks precede their nested children). */
+export function findDetailsBlocks(
+  source: string,
+  options?: FindDetailsOptions,
+): DetailsBlock[] {
+  if (!/<details\b/i.test(source)) return [];
+
+  const skips = collectSkipSpans(source, options);
+  const stack: OpenFrame[] = [];
+  const matched: Omit<DetailsBlock, "depth" | "parentIndex">[] = [];
+
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i]!;
+
+    // Fast-skip opaque regions (code blocks, HTML comments, CriticMarkup comments).
+    const skip = findContainingSpan(i, skips);
+    if (skip) {
+      i = skip.to;
+      continue;
+    }
+
+    // Respect inline backtick code spans even inside compact HTMLBlocks where
+    // Lezer does not emit InlineCode nodes.
+    if (ch === "`") {
+      let run = 0;
+      while (source[i + run] === "`") run += 1;
+      const close = findMatchingBackticks(source, i + run, run);
+      if (close > 0) {
+        i = close;
+        continue;
+      }
+      i += run;
+      continue;
+    }
+
+    if (ch !== "<") {
+      i += 1;
+      continue;
+    }
+
+    const tail = source.slice(i);
+
+    // 1. Opening `<details ...>`
+    if (tail.length >= 9 && (tail[1] === "d" || tail[1] === "D")) {
+      const openMatch = DETAILS_OPEN_RE.exec(tail);
+      if (openMatch) {
+        const lineStart = lineStartOf(source, i);
+        const prefix = source.slice(lineStart, i);
+        const atLineStart = onlyHorizontalSpace(prefix);
+        // Top-level `<details>` must start at the beginning of its line so inline
+        // prose like `Hello <details>…</details> world` or blockquoted `> <details>`
+        // is never hijacked. Nested `<details>` inside an open block may appear at
+        // line start or directly after a sibling tag.
+        if (atLineStart || stack.length > 0) {
+          const openTagFrom = i;
+          const openTagTo = i + openMatch[0].length;
+          stack.push({
+            from: atLineStart ? lineStart : openTagFrom,
+            openTagFrom,
+            openTagTo,
+            defaultOpen: hasBooleanOpenAttribute(openMatch[1] ?? ""),
+            summary: null,
+            pendingSummary: null,
+          });
+          i = openTagTo;
+          continue;
+        }
+      }
+    }
+
+    // 2. Closing `</details>`
+    if (stack.length > 0 && tail.length >= 10 && tail[1] === "/" && (tail[2] === "d" || tail[2] === "D")) {
+      const closeMatch = DETAILS_CLOSE_RE.exec(tail);
+      if (closeMatch) {
+        const closeTagFrom = i;
+        const closeTagTo = i + closeMatch[0].length;
+        const lineEnd = lineEndOf(source, closeTagTo);
+        const trailing = source.slice(closeTagTo, lineEnd);
+        const validTopClose =
+          stack.length > 1 ||
+          onlyHorizontalSpace(trailing) ||
+          /^[ \t]*<\/?details(?=\s|>)/i.test(trailing);
+        if (validTopClose) {
+          const frame = stack.pop()!;
+          const headerTo = frame.summary ? frame.summary.closeTo : frame.openTagTo;
+          const singleLine = !source.slice(frame.openTagFrom, closeTagTo).includes("\n");
+          matched.push({
+            from: frame.from,
+            to: closeTagTo,
+            openTagFrom: frame.openTagFrom,
+            openTagTo: frame.openTagTo,
+            closeTagFrom,
+            closeTagTo,
+            defaultOpen: frame.defaultOpen,
+            summary: frame.summary,
+            headerTo,
+            bodyFrom: headerTo,
+            bodyTo: closeTagFrom,
+            singleLine,
+          });
+          i = closeTagTo;
+          continue;
+        }
+      }
+    }
+
+    // 3. Direct `<summary>` child of the innermost open `<details>`
+    if (stack.length > 0 && tail.length >= 9 && (tail[1] === "s" || tail[1] === "S")) {
+      const top = stack[stack.length - 1]!;
+      if (!top.summary && !top.pendingSummary) {
+        const sumOpen = SUMMARY_OPEN_RE.exec(tail);
+        if (sumOpen) {
+          // Only bind `<summary>` when nothing but whitespace precedes it inside
+          // this `<details>` (the HTML first-child disclosure label).
+          if (/^\s*$/.test(source.slice(top.openTagTo, i))) {
+            top.pendingSummary = { openFrom: i, openTo: i + sumOpen[0].length };
+            i += sumOpen[0].length;
+            continue;
+          }
+        }
+      }
+    }
+
+    // 4. Closing `</summary>` for the active pending `<summary>`
+    if (stack.length > 0 && tail.length >= 10 && tail[1] === "/" && (tail[2] === "s" || tail[2] === "S")) {
+      const top = stack[stack.length - 1]!;
+      if (top.pendingSummary) {
+        const sumClose = SUMMARY_CLOSE_RE.exec(tail);
+        if (sumClose) {
+          const closeFrom = i;
+          const closeTo = i + sumClose[0].length;
+          top.summary = {
+            openFrom: top.pendingSummary.openFrom,
+            openTo: top.pendingSummary.openTo,
+            closeFrom,
+            closeTo,
+            text: source.slice(top.pendingSummary.openTo, closeFrom),
+          };
+          top.pendingSummary = null;
+          i = closeTo;
+          continue;
+        }
+      }
+    }
+
+    i += 1;
+  }
+
+  if (matched.length === 0) return [];
+
+  matched.sort((a, b) => a.openTagFrom - b.openTagFrom || b.to - a.to);
+
+  // Recompute nesting depth and parentIndex strictly among matched blocks so an
+  // unclosed outer `<details>` never skews a matched inner block's depth.
+  const blocks: DetailsBlock[] = [];
+  const activeParents: number[] = [];
+  for (const item of matched) {
+    while (activeParents.length > 0 && blocks[activeParents[activeParents.length - 1]!]!.to <= item.openTagFrom) {
+      activeParents.pop();
+    }
+    const parentIndex = activeParents.length > 0 ? activeParents[activeParents.length - 1]! : null;
+    const depth = activeParents.length;
+    const idx = blocks.length;
+    blocks.push({ ...item, depth, parentIndex });
+    activeParents.push(idx);
+  }
+  return blocks;
+}
+
+/** True when a top-level `HTMLBlock` `[from, to)` belongs to `<details>` markup
+ *  (header, footer, or a compact block enclosing `<details>`) and must not be
+ *  turned into a read-only `HtmlBlockWidget`. An unrelated HTML block (such as a
+ *  `<table>`) cleanly separated inside an open `<details>` body returns false. */
+export function htmlBlockOwnedByDetails(
+  from: number,
+  to: number,
+  blocks: readonly DetailsBlock[],
+): boolean {
+  for (const block of blocks) {
+    // Overlaps `<details>…<summary>…</summary>` header
+    if (from < block.headerTo && block.openTagFrom < to) return true;
+    // Overlaps `</details>` footer
+    if (from < block.closeTagTo && block.closeTagFrom < to) return true;
+    // Compact single `HTMLBlock` enclosing the entire `<details>` block
+    if (from <= block.openTagFrom && block.closeTagTo <= to) return true;
+  }
+  return false;
+}
+
+/** Number of matched `<details>` blocks whose body contains `pos`. */
+export function detailsNestingDepthAt(
+  pos: number,
+  blocks: readonly DetailsBlock[],
+): number {
+  let depth = 0;
+  for (const block of blocks) {
+    if (pos >= block.bodyFrom && pos <= block.bodyTo) depth += 1;
+  }
+  return depth;
+}
+
+/** Display label for a `<details>` block: trimmed `<summary>` text, or `"Details"`. */
+export function detailsSummaryLabel(block: DetailsBlock): string {
+  const raw = block.summary?.text.replace(/\s+/g, " ").trim() ?? "";
+  return raw || "Details";
+}

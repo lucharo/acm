@@ -84,6 +84,7 @@ import {
 } from "./editor/markdownPreview";
 import type { InlineEditEventDetail } from "./editor/markdownPreview";
 import { flashRange } from "./editor/footnotes";
+import { unfoldDetailsEffects } from "./editor/detailsFold";
 import {
   scanTokens,
   applySuggestion,
@@ -587,6 +588,11 @@ function Workspace({
   // move the page; otherwise it lands in the MIDDLE of the view so the active
   // card or composer box is never clipped above the top or cut off at the bottom.
   const revealReviewAnchor = useCallback((v: EditorView, from: number) => {
+    const unfold = unfoldDetailsEffects(v.state, from);
+    if (unfold.length > 0) {
+      v.dispatch({ effects: [...unfold, EditorView.scrollIntoView(from, { y: "center" })] });
+      return;
+    }
     const coords = v.coordsAtPos(from, 1) ?? v.coordsAtPos(from, -1);
     const box = v.scrollDOM.getBoundingClientRect();
     if (!coords || anchorNeedsCentring(coords.top, coords.bottom, box.top, box.bottom)) {
@@ -880,11 +886,12 @@ function Workspace({
       setActiveId(token.id);
       const v = editor.viewRef.current;
       if (!v) return;
+      const pos = tokenAnchorPos(token, cards, anchorRangeByCardId);
       v.dispatch({
-        effects: EditorView.scrollIntoView(
-          tokenAnchorPos(token, cards, anchorRangeByCardId),
-          { y: "center" },
-        ),
+        effects: [
+          ...unfoldDetailsEffects(v.state, pos),
+          EditorView.scrollIntoView(pos, { y: "center" }),
+        ],
       });
     },
     [editor.viewRef, cards, anchorRangeByCardId],
@@ -1052,11 +1059,14 @@ function Workspace({
       ranges: ReadonlyMap<string, { from: number; to: number }> = anchorRangeByCardId,
     ) => {
       setActiveId(card.comments[0]?.id ?? card.id);
-      editor.viewRef.current?.dispatch({
-        effects: EditorView.scrollIntoView(
-          reviewAnchorPos(card, ranges),
-          mobileReviewScrollOptions(),
-        ),
+      const v = editor.viewRef.current;
+      if (!v) return;
+      const pos = reviewAnchorPos(card, ranges);
+      v.dispatch({
+        effects: [
+          ...unfoldDetailsEffects(v.state, pos),
+          EditorView.scrollIntoView(pos, mobileReviewScrollOptions()),
+        ],
       });
     },
     [editor.viewRef, anchorRangeByCardId],
@@ -1085,7 +1095,14 @@ function Workspace({
         if (target && v) {
           const targetPos = tokenAnchorPos(target, cards, anchorRangeByCardId);
           if (commentRailWideEnough) revealReviewAnchor(v, targetPos);
-          else v.dispatch({ effects: EditorView.scrollIntoView(targetPos, mobileReviewScrollOptions()) });
+          else {
+            v.dispatch({
+              effects: [
+                ...unfoldDetailsEffects(v.state, targetPos),
+                EditorView.scrollIntoView(targetPos, mobileReviewScrollOptions()),
+              ],
+            });
+          }
         }
       }
     },
@@ -1128,7 +1145,14 @@ function Workspace({
   const goToFirstIssue = useCallback(() => {
     const v = editor.viewRef.current;
     const first = diagnostics[0];
-    if (v && first) v.dispatch({ effects: EditorView.scrollIntoView(first.from, { y: "center" }) });
+    if (v && first) {
+      v.dispatch({
+        effects: [
+          ...unfoldDetailsEffects(v.state, first.from),
+          EditorView.scrollIntoView(first.from, { y: "center" }),
+        ],
+      });
+    }
   }, [editor.viewRef, diagnostics]);
 
   const printResult = useMemo(() => acceptedMarkdown(doc), [doc]);
@@ -1249,12 +1273,26 @@ function Workspace({
   }, [editor.viewRef]);
 
   const jumpTo = useCallback((from: number) => {
-    editor.viewRef.current?.dispatch({ effects: EditorView.scrollIntoView(from, { y: "center" }) });
+    const v = editor.viewRef.current;
+    if (!v) return;
+    v.dispatch({
+      effects: [
+        ...unfoldDetailsEffects(v.state, from),
+        EditorView.scrollIntoView(from, { y: "center" }),
+      ],
+    });
   }, [editor.viewRef]);
 
   // Jump to a heading (TOC) — anchor it near the top, like Google Docs' outline.
   const jumpToHeading = useCallback((from: number) => {
-    editor.viewRef.current?.dispatch({ effects: EditorView.scrollIntoView(from, { y: "start", yMargin: 8 }) });
+    const v = editor.viewRef.current;
+    if (!v) return;
+    v.dispatch({
+      effects: [
+        ...unfoldDetailsEffects(v.state, from),
+        EditorView.scrollIntoView(from, { y: "start", yMargin: 8 }),
+      ],
+    });
   }, [editor.viewRef]);
 
   // Highlight the heading the reader is currently under: the last one at/above the
@@ -1442,7 +1480,14 @@ function Workspace({
       if (target) {
         const targetPos = tokenAnchorPos(target, afterCards, afterRanges);
         if (commentRailWideEnough) revealReviewAnchor(v, targetPos);
-        else v.dispatch({ effects: EditorView.scrollIntoView(targetPos, mobileReviewScrollOptions()) });
+        else {
+          v.dispatch({
+            effects: [
+              ...unfoldDetailsEffects(v.state, targetPos),
+              EditorView.scrollIntoView(targetPos, mobileReviewScrollOptions()),
+            ],
+          });
+        }
       }
     },
     [editor.viewRef, settings.author, seen, revealReviewAnchor, commentRailWideEnough],
@@ -1482,8 +1527,12 @@ function Workspace({
       const v = editor.viewRef.current;
       const last = [...threads].sort((a, b) => a.from - b.from).at(-1);
       if (v && last) {
+        const pos = tokenAnchorPos(last, cards, anchorRangeByCardId);
         v.dispatch({
-          effects: EditorView.scrollIntoView(tokenAnchorPos(last, cards, anchorRangeByCardId), { y: "center" }),
+          effects: [
+            ...unfoldDetailsEffects(v.state, pos),
+            EditorView.scrollIntoView(pos, { y: "center" }),
+          ],
         });
       }
     };

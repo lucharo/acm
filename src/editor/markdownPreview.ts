@@ -43,6 +43,8 @@ import type {
 } from "./markdownTable";
 import { appendRichBlocks, appendRichInline } from "./richMarkdown";
 import { appendMath, findMathRanges } from "./math";
+import { htmlBlockOwnedByDetails } from "../lib/detailsBlocks";
+import { detailsBlocksInState, detailsDepthAt } from "./detailsFold";
 import { standaloneInsertionTokens } from "./standaloneInsertion";
 import { assetStatus, imageFailureText } from "./imageFailure";
 import {
@@ -363,15 +365,26 @@ class MathWidget extends WidgetType {
   constructor(
     readonly latex: string,
     readonly display: boolean,
+    readonly detailsDepth = 0,
   ) {
     super();
   }
   eq(other: MathWidget) {
-    return other.latex === this.latex && other.display === this.display;
+    return (
+      other.latex === this.latex &&
+      other.display === this.display &&
+      other.detailsDepth === this.detailsDepth
+    );
   }
   toDOM(view: EditorView) {
     const wrap: HTMLElement = document.createElement(this.display ? "div" : "span");
-    wrap.className = "cm-math-widget";
+    wrap.className =
+      this.display && this.detailsDepth > 0
+        ? "cm-math-widget cm-md-details-inner-block"
+        : "cm-math-widget";
+    if (this.display && this.detailsDepth > 0) {
+      wrap.dataset.detailsDepth = String(this.detailsDepth);
+    }
     wrap.setAttribute("contenteditable", "false");
     wrap.setAttribute("role", "button");
     wrap.setAttribute("tabindex", "0");
@@ -466,15 +479,24 @@ function focusRenderedTableCell(
  * its Markdown in a native input; committing replaces the complete table in one
  * aligned CodeMirror transaction, so undo restores the exact previous source. */
 class TableWidget extends WidgetType {
-  constructor(readonly model: MarkdownTableModel) {
+  constructor(
+    readonly model: MarkdownTableModel,
+    readonly detailsDepth = 0,
+  ) {
     super();
   }
   eq(other: TableWidget) {
-    return other.model.from === this.model.from && other.model.source === this.model.source;
+    return (
+      other.model.from === this.model.from &&
+      other.model.source === this.model.source &&
+      other.detailsDepth === this.detailsDepth
+    );
   }
   toDOM(view: EditorView) {
     const wrap = document.createElement("div");
-    wrap.className = "cm-md-table-wrap";
+    wrap.className =
+      this.detailsDepth > 0 ? "cm-md-table-wrap cm-md-details-inner-block" : "cm-md-table-wrap";
+    if (this.detailsDepth > 0) wrap.dataset.detailsDepth = String(this.detailsDepth);
     wrap.dataset.tableFrom = String(this.model.from);
     wrap.setAttribute("contenteditable", "false");
 
@@ -518,15 +540,20 @@ class TableWidget extends WidgetType {
 }
 
 class HtmlBlockWidget extends WidgetType {
-  constructor(readonly source: string) {
+  constructor(
+    readonly source: string,
+    readonly detailsDepth = 0,
+  ) {
     super();
   }
   eq(other: HtmlBlockWidget) {
-    return other.source === this.source;
+    return other.source === this.source && other.detailsDepth === this.detailsDepth;
   }
   toDOM() {
     const wrap = document.createElement("div");
-    wrap.className = "cm-md-html-block";
+    wrap.className =
+      this.detailsDepth > 0 ? "cm-md-html-block cm-md-details-inner-block" : "cm-md-html-block";
+    if (this.detailsDepth > 0) wrap.dataset.detailsDepth = String(this.detailsDepth);
     wrap.setAttribute("contenteditable", "false");
     appendRichBlocks(wrap, this.source);
     return wrap;
@@ -534,15 +561,20 @@ class HtmlBlockWidget extends WidgetType {
 }
 
 class CodeBlockWidget extends WidgetType {
-  constructor(readonly source: string) {
+  constructor(
+    readonly source: string,
+    readonly detailsDepth = 0,
+  ) {
     super();
   }
   eq(other: CodeBlockWidget) {
-    return other.source === this.source;
+    return other.source === this.source && other.detailsDepth === this.detailsDepth;
   }
   toDOM() {
     const wrap = document.createElement("div");
-    wrap.className = "cm-md-code-block";
+    wrap.className =
+      this.detailsDepth > 0 ? "cm-md-code-block cm-md-details-inner-block" : "cm-md-code-block";
+    if (this.detailsDepth > 0) wrap.dataset.detailsDepth = String(this.detailsDepth);
     wrap.setAttribute("contenteditable", "false");
     appendRichBlocks(wrap, this.source);
     return wrap;
@@ -1227,7 +1259,11 @@ export function buildMathPreview(state: EditorState): DecorationSet {
     )
     .map((math) =>
       Decoration.replace({
-        widget: new MathWidget(math.latex, math.display),
+        widget: new MathWidget(
+          math.latex,
+          math.display,
+          math.display ? detailsDepthAt(state, math.from) : 0,
+        ),
         block: math.display,
         inclusive: false,
       }).range(math.from, math.to),
@@ -1258,6 +1294,7 @@ const mathPreviewField = StateField.define<DecorationSet>({
 
 function buildBlockPreviews(state: EditorState): DecorationSet {
   const ranges: Range<Decoration>[] = [];
+  const detailsBlocks = detailsBlocksInState(state);
   syntaxTree(state).iterate({
     enter(node) {
       if (
@@ -1266,7 +1303,10 @@ function buildBlockPreviews(state: EditorState): DecorationSet {
       ) {
         ranges.push(
           Decoration.replace({
-            widget: new CodeBlockWidget(state.doc.sliceString(node.from, node.to)),
+            widget: new CodeBlockWidget(
+              state.doc.sliceString(node.from, node.to),
+              detailsDepthAt(state, node.from),
+            ),
             block: true,
             inclusive: false,
           }).range(node.from, node.to),
@@ -1274,9 +1314,15 @@ function buildBlockPreviews(state: EditorState): DecorationSet {
         return false;
       }
       if (node.name === "HTMLBlock" && node.node.parent?.name === "Document") {
+        if (htmlBlockOwnedByDetails(node.from, node.to, detailsBlocks)) {
+          return false;
+        }
         ranges.push(
           Decoration.replace({
-            widget: new HtmlBlockWidget(state.doc.sliceString(node.from, node.to)),
+            widget: new HtmlBlockWidget(
+              state.doc.sliceString(node.from, node.to),
+              detailsDepthAt(state, node.from),
+            ),
             block: true,
             inclusive: false,
           }).range(node.from, node.to),
@@ -1288,7 +1334,7 @@ function buildBlockPreviews(state: EditorState): DecorationSet {
         if (model) {
           ranges.push(
             Decoration.replace({
-              widget: new TableWidget(model),
+              widget: new TableWidget(model, detailsDepthAt(state, node.from)),
               block: true,
               inclusive: false,
             }).range(node.from, node.to),
@@ -1324,7 +1370,7 @@ const blockPreviewField = StateField.define<DecorationSet>({
 });
 
 const IGNORED_PROSE_LINK_HOST =
-  "a, .cm-md-table-wrap, .cm-md-html-block, .cm-md-code-block, .cm-crit-comment, .cm-crit-block";
+  "a, .cm-md-table-wrap, .cm-md-html-block, .cm-md-code-block, .cm-md-details-folded, .cm-md-details-header, .cm-md-details-footer, .cm-md-details-inline-header, .cm-crit-comment, .cm-crit-block";
 
 /** Plain click on a rendered prose link leaves cursor placement inside the link
  *  text untouched AND emits EDIT_LINK_EVENT so the floating Link popover opens.

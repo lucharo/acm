@@ -7,6 +7,8 @@ import type {
   Node as XmlNode,
 } from "@xmldom/xmldom";
 
+import { detailsSummaryLabel, findDetailsBlocks } from "../lib/detailsBlocks";
+import type { DetailsBlock } from "../lib/detailsBlocks";
 import { extractMarkdownTable } from "./markdownTable";
 import { appendMath, findMathRanges } from "./math";
 
@@ -721,9 +723,7 @@ function appendBlockNode(parent: HTMLElement, source: string, node: SyntaxNode) 
   parent.appendChild(unsupported);
 }
 
-/** Render a conservative block Markdown subset for rich tracked additions. Every
- * node is built through DOM APIs; unsupported blocks stay inspectable as text. */
-export function appendRichBlocks(parent: HTMLElement, source: string) {
+function appendParsedBlocks(parent: HTMLElement, source: string) {
   const documentNode = markdownParser.parse(source).topNode;
   const blocks = directChildren(documentNode);
   if (blocks.length === 0) {
@@ -731,4 +731,48 @@ export function appendRichBlocks(parent: HTMLElement, source: string) {
     return;
   }
   for (const block of blocks) appendBlockNode(parent, source, block);
+}
+
+function appendDetailsBlock(parent: HTMLElement, source: string, block: DetailsBlock) {
+  const details = parent.ownerDocument.createElement("details") as unknown as HTMLElement;
+  details.setAttribute("class", "cm-rich-details");
+  details.setAttribute("open", "");
+
+  const summary = parent.ownerDocument.createElement("summary") as unknown as HTMLElement;
+  appendRichInline(summary, detailsSummaryLabel(block), { html: true });
+  details.appendChild(summary);
+
+  const bodySource = source.slice(block.bodyFrom, block.bodyTo).trim();
+  if (bodySource) {
+    const body = parent.ownerDocument.createElement("div") as unknown as HTMLElement;
+    body.setAttribute("class", "cm-rich-details-body");
+    appendRichBlocks(body, bodySource);
+    details.appendChild(body);
+  }
+
+  parent.appendChild(details);
+}
+
+/** Render a conservative block Markdown subset for rich tracked additions. Every
+ * node is built through DOM APIs; unsupported blocks stay inspectable as text. */
+export function appendRichBlocks(parent: HTMLElement, source: string) {
+  const topDetails = findDetailsBlocks(source).filter((block) => block.depth === 0);
+  if (topDetails.length === 0) {
+    appendParsedBlocks(parent, source);
+    return;
+  }
+
+  let cursor = 0;
+  for (const block of topDetails) {
+    if (block.from > cursor) {
+      const before = source.slice(cursor, block.from);
+      if (before.trim()) appendParsedBlocks(parent, before);
+    }
+    appendDetailsBlock(parent, source, block);
+    cursor = block.to;
+  }
+  if (cursor < source.length) {
+    const after = source.slice(cursor);
+    if (after.trim()) appendParsedBlocks(parent, after);
+  }
 }

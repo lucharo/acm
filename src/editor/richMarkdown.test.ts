@@ -267,4 +267,66 @@ describe("safe rich Markdown rendering", () => {
       '</ul></blockquote></addition>',
     );
   });
+
+  test("renders multi-block, compact, nested, and no-summary <details> blocks cleanly without unsupported dumps", () => {
+    const rendered = renderBlocks([
+      "<details>",
+      "<summary>Voice memo **notes**</summary>",
+      "",
+      "First paragraph with [link](https://example.com).",
+      "",
+      "- [x] Done item",
+      "",
+      "<details>",
+      "",
+      "Nested **detail**.",
+      "",
+      "</details>",
+      "",
+      "</details>",
+      "",
+      "<details><summary>Quick</summary> Compact *body* </details>",
+    ].join("\n"));
+
+    expect(rendered).not.toContain("cm-rich-unsupported");
+    expect(rendered).toBe(
+      '<addition>' +
+        '<details class="cm-rich-details" open="">' +
+          '<summary>Voice memo <strong>notes</strong></summary>' +
+          '<div class="cm-rich-details-body">' +
+            '<p>First paragraph with <a href="https://example.com" target="_blank" rel="noopener noreferrer">link</a>.</p>' +
+            '<ul><li class="cm-rich-task-item"><p class="cm-rich-task cm-rich-task--done"><input type="checkbox" disabled="" class="cm-rich-task-checkbox" checked=""/><span class="cm-rich-task-text cm-rich-task-text--done">Done item</span></p></li></ul>' +
+            '<details class="cm-rich-details" open="">' +
+              '<summary>Details</summary>' +
+              '<div class="cm-rich-details-body"><p>Nested <strong>detail</strong>.</p></div>' +
+            '</details>' +
+          '</div>' +
+        '</details>' +
+        '<details class="cm-rich-details" open="">' +
+          '<summary>Quick</summary>' +
+          '<div class="cm-rich-details-body"><p>Compact <em>body</em></p></div>' +
+        '</details>' +
+      '</addition>',
+    );
+  });
+
+  test("keeps <details> inside fenced code literal and sanitizes unsafe tags inside <details>", () => {
+    const rendered = renderBlocks([
+      "```html",
+      "<details><summary>Literal</summary>Body</details>",
+      "```",
+      "",
+      "<details>",
+      "<summary>Safe <script>alert(1)</script></summary>",
+      "",
+      '<a href="javascript:alert(1)">bad</a> <script>boom()</script>',
+      "",
+      "</details>",
+    ].join("\n"));
+
+    expect(rendered).toContain('<pre><code data-language="html">&lt;details&gt;&lt;summary&gt;Literal&lt;/summary&gt;Body&lt;/details&gt;</code></pre>');
+    expect(rendered).toContain('<details class="cm-rich-details" open="">');
+    expect(rendered).not.toContain("<script>");
+    expect(rendered).not.toContain("javascript:");
+  });
 });

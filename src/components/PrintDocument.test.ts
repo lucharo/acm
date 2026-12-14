@@ -298,4 +298,41 @@ describe("print document DOM", () => {
     expect(rendered).toContain('Ship <strong>release</strong><sup class="acm-print-footnote-ref">1</sup>');
     expect(rendered).toContain("Verify install");
   });
+
+  test("print output renders multi-block <details> sections open with rich Markdown and footnotes", () => {
+    for (const style of ["simple", "tufte"] as const) {
+      const root = rootElement();
+      const model = preparePrintDocument(
+        [
+          "Intro.",
+          "",
+          "<details>",
+          "<summary>Voice memo transcript</summary>",
+          "",
+          "Key **finding**[^one].",
+          "",
+          "- First point",
+          "- Second point",
+          "",
+          "</details>",
+          "",
+          "[^one]: Source recording.",
+        ].join("\n"),
+        style,
+        true,
+      );
+
+      renderPrintDocument(root, { ok: true, model });
+      const rendered = new XMLSerializer().serializeToString(root as never);
+
+      expect(rendered).not.toContain("cm-rich-unsupported");
+      expect(rendered).not.toContain("&lt;details&gt;");
+      expect(rendered).not.toContain("&lt;/details&gt;");
+      expect(rendered).toContain('<details class="cm-rich-details" open="">');
+      expect(rendered).toContain("<summary>Voice memo transcript</summary>");
+      expect(rendered).toContain('Key <strong>finding</strong><sup class="acm-print-footnote-ref">1</sup>.');
+      expect(rendered).toContain("<li><p>First point</p></li>");
+      expect(rendered).toContain("Source recording.");
+    }
+  });
 });

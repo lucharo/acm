@@ -1,0 +1,1088 @@
+// ── Collapsible <details> / <summary> visual fold layer (rich preview only) ───
+// Pure view-state folding via CodeMirror StateField + StateEffect:
+//   • `<details>` starts folded; `<details open>` starts expanded.
+//   • Toggling fold never mutates `state.doc` (no dirty buffer, no save).
+//   • When expanded, body lines are real live-editable CodeMirror lines with
+//     full always-visual Markdown preview and CriticMarkup support.
+//   • Hidden `<details>` / `<summary>` / `</summary>` / `</details>` wrapper
+//     ranges are protected via atomicRanges + detailsEditGuard + keymap, and the
+//     summary title edits cleanly inline via a subtle `✎` button on the open bar.
+//   • All readers outside this module read `detailsFoldField` optionally
+//     (`state.field(detailsFoldField, false)`) so Raw mode (`</>`) stays safe.
+
+import { syntaxTree } from "@codemirror/language";
+import {
+  Annotation,
+  EditorSelection,
+  EditorState,
+  MapMode,
+  Prec,
+  RangeSetBuilder,
+  StateEffect,
+  StateField,
+  Transaction,
+} from "@codemirror/state";
+import type { ChangeSpec, Extension, Range, TransactionSpec } from "@codemirror/state";
+import { Decoration, EditorView, WidgetType, keymap } from "@codemirror/view";
+import type { Command, DecorationSet } from "@codemirror/view";
+
+import {
+  detailsNestingDepthAt,
+  detailsSummaryLabel,
+  findDetailsBlocks,
+} from "../lib/detailsBlocks";
+import type { DetailsBlock, SourceSpan } from "../lib/detailsBlocks";
+import { appendRichInline } from "./richMarkdown";
+import { standaloneInsertionTokensField } from "./standaloneInsertion";
+
+// ── Effects & annotations ─────────────────────────────────────────────────────
+
+/** Toggle one `<details>` block's view-only fold state (keyed by `openTagFrom`). */
+export const toggleDetailsFold = StateEffect.define<number>({
+  map: (pos, change) => change.mapPos(pos, 1),
+});
+
+/** Explicitly open or close one `<details>` block (keyed by `openTagFrom`). */
+export const setDetailsOpen = StateEffect.define<{ openTagFrom: number; open: boolean }>({
+  map: (val, change) => ({ openTagFrom: change.mapPos(val.openTagFrom, 1), open: val.open }),
+});
+
+/** Marks intentional summary-title edits from the expanded header's inline input
+ *  so `detailsEditGuard` permits updating `<summary>…</summary>`. */
+export const detailsSummaryEdit = Annotation.define<boolean>();
+
+// ── Layout geometry for a single DetailsBlock ─────────────────────────────────
+
+export interface DetailsBlockLayout {
+  block: DetailsBlock;
+  foldedIsBlock: boolean;
+  foldedRange: SourceSpan;
+  foldedAtomic: SourceSpan;
+  headerIsBlock: boolean;
+  headerRange: SourceSpan;
+  headerAtomic: SourceSpan;
+  footerIsBlock: boolean;
+  footerRange: SourceSpan;
+  footerAtomic: SourceSpan;
+  /** Inclusive 1-based line numbers of visible body lines when expanded, or null
+   *  when the block has zero body lines (`<details><summary>T</summary>\n</details>`). */
+  bodyLines: { first: number; last: number } | null;
+  hasNoBodyLines: boolean;
+}
+
+function onlyHorizontalSpace(text: string): boolean {
+  return /^[ \t]*$/.test(text);
+}
+
+export function computeDetailsLayout(
+  doc: EditorState["doc"],
+  block: DetailsBlock,
+): DetailsBlockLayout {
+  const openLine = doc.lineAt(block.openTagFrom);
+  const headerEndLine = doc.lineAt(block.headerTo);
+  const closeLine = doc.lineAt(block.closeTagFrom);
+
+  const openStartsOwnLine = onlyHorizontalSpace(doc.sliceString(openLine.from, block.openTagFrom));
+  const headerEndsOwnLine = onlyHorizontalSpace(doc.sliceString(block.headerTo, headerEndLine.to));
+  const closeStartsOwnLine = onlyHorizontalSpace(doc.sliceString(closeLine.from, block.closeTagFrom));
+  const closeEndsOwnLine = onlyHorizontalSpace(doc.sliceString(block.closeTagTo, closeLine.to));
+
+  const foldedIsBlock = openStartsOwnLine && closeEndsOwnLine;
+  const foldedRange: SourceSpan = foldedIsBlock
+    ? { from: openLine.from, to: closeLine.to }
+    : { from: block.openTagFrom, to: block.closeTagTo };
+  const foldedAtomic: SourceSpan = foldedIsBlock
+    ? {
+        from: Math.max(0, foldedRange.from - 1),
+        to: Math.min(doc.length, foldedRange.to + 1),
+      }
+    : foldedRange;
+
+  const headerIsBlock =
+    !block.singleLine &&
+    headerEndLine.number < closeLine.number &&
+    openStartsOwnLine &&
+    headerEndsOwnLine;
+
+  let effectiveHeaderEndLine = headerEndLine;
+  if (headerIsBlock && headerEndLine.number + 2 < closeLine.number) {
+    const nextLine = doc.line(headerEndLine.number + 1);
+    if (nextLine.text.trim() === "") effectiveHeaderEndLine = nextLine;
+  }
+
+  const headerRange: SourceSpan = headerIsBlock
+    ? { from: openLine.from, to: effectiveHeaderEndLine.to }
+    : { from: block.openTagFrom, to: block.headerTo };
+  const headerAtomic: SourceSpan = headerIsBlock
+    ? {
+        from: Math.max(0, headerRange.from - 1),
+        to: Math.min(doc.length, headerRange.to + 1),
+      }
+    : headerRange;
+
+  const footerIsBlock =
+    !block.singleLine &&
+    headerEndLine.number < closeLine.number &&
+    closeStartsOwnLine &&
+    closeEndsOwnLine;
+
+  let effectiveFooterStartLine = closeLine;
+  if (footerIsBlock && closeLine.number - 1 > effectiveHeaderEndLine.number + 1) {
+    const prevLine = doc.line(closeLine.number - 1);
+    if (prevLine.text.trim() === "") effectiveFooterStartLine = prevLine;
+  }
+
+  const footerRange: SourceSpan = footerIsBlock
+    ? { from: effectiveFooterStartLine.from, to: closeLine.to }
+    : { from: block.closeTagFrom, to: block.closeTagTo };
+  const footerAtomic: SourceSpan = footerIsBlock
+    ? {
+        from: Math.max(0, footerRange.from - 1),
+        to: Math.min(doc.length, footerRange.to + 1),
+      }
+    : footerRange;
+
+  let bodyLines: { first: number; last: number } | null = null;
+  let hasNoBodyLines = false;
+  if (headerIsBlock && footerIsBlock) {
+    const first = effectiveHeaderEndLine.number + 1;
+    const last = effectiveFooterStartLine.number - 1;
+    if (first <= last) bodyLines = { first, last };
+    else hasNoBodyLines = true;
+  } else if (headerIsBlock && !footerIsBlock) {
+    const first = effectiveHeaderEndLine.number + 1;
+    const last = closeLine.number;
+    if (first <= last) bodyLines = { first, last };
+  } else if (!headerIsBlock && footerIsBlock) {
+    const first = headerEndLine.number;
+    const last = effectiveFooterStartLine.number - 1;
+    if (first <= last) bodyLines = { first, last };
+  } else {
+    bodyLines = { first: openLine.number, last: closeLine.number };
+  }
+
+  return {
+    block,
+    foldedIsBlock,
+    foldedRange,
+    foldedAtomic,
+    headerIsBlock,
+    headerRange,
+    headerAtomic,
+    footerIsBlock,
+    footerRange,
+    footerAtomic,
+    bodyLines,
+    hasNoBodyLines,
+  };
+}
+
+// ── StateField definition ─────────────────────────────────────────────────────
+
+export interface DetailsFoldState {
+  blocks: readonly DetailsBlock[];
+  layouts: readonly DetailsBlockLayout[];
+  /** Explicit view-only open/closed overrides keyed by `block.openTagFrom`. */
+  overrides: ReadonlyMap<number, boolean>;
+  decorations: DecorationSet;
+  atomicRanges: DecorationSet;
+}
+
+export function isDetailsBlockOpen(
+  foldState: Pick<DetailsFoldState, "overrides">,
+  block: DetailsBlock,
+): boolean {
+  return foldState.overrides.get(block.openTagFrom) ?? block.defaultOpen;
+}
+
+function mergeSpans(spans: readonly SourceSpan[]): SourceSpan[] {
+  if (spans.length === 0) return [];
+  const sorted = spans
+    .filter((s) => s.to > s.from)
+    .sort((a, b) => a.from - b.from || a.to - b.to);
+  const merged: SourceSpan[] = [];
+  for (const span of sorted) {
+    const prev = merged.at(-1);
+    if (prev && span.from <= prev.to) prev.to = Math.max(prev.to, span.to);
+    else merged.push({ from: span.from, to: span.to });
+  }
+  return merged;
+}
+
+// ── Widgets ───────────────────────────────────────────────────────────────────
+
+function resolveLiveBlock(
+  view: EditorView,
+  widgetEl: HTMLElement,
+  fallbackOpenTagFrom: number,
+  role: "folded" | "header" | "footer" = "header",
+): DetailsBlock | null {
+  const foldState = view.state.field(detailsFoldField, false);
+  if (!foldState || foldState.blocks.length === 0) return null;
+  let pos = fallbackOpenTagFrom;
+  try {
+    pos = view.posAtDOM(widgetEl);
+  } catch {
+    // Detached/off-viewport DOM fallback.
+  }
+  if (role === "footer") {
+    const byFooter = foldState.layouts.find(
+      (l) => l.footerRange.from === pos || l.block.closeTagFrom === pos,
+    );
+    if (byFooter) return byFooter.block;
+  } else if (role === "folded") {
+    const byFolded = foldState.layouts.find(
+      (l) => l.foldedRange.from === pos || l.block.openTagFrom === pos || l.block.from === pos,
+    );
+    if (byFolded) return byFolded.block;
+  } else {
+    const byHeader = foldState.layouts.find(
+      (l) => l.headerRange.from === pos || l.block.openTagFrom === pos || l.block.from === pos,
+    );
+    if (byHeader) return byHeader.block;
+  }
+  let best: DetailsBlock | null = null;
+  for (const b of foldState.blocks) {
+    if (b.from <= pos && pos <= b.to) {
+      if (!best || b.depth >= best.depth) best = b;
+    }
+  }
+  return best ?? foldState.blocks.find((b) => b.openTagFrom === fallbackOpenTagFrom) ?? null;
+}
+
+function refocusToggle(view: EditorView, openTagFrom: number, nowOpen: boolean) {
+  const selector = nowOpen
+    ? `[data-details-open-from="${openTagFrom}"] .cm-md-details-toggle`
+    : `[data-details-folded-from="${openTagFrom}"] .cm-md-details-toggle`;
+  requestAnimationFrame(() => {
+    const btn = view.dom.querySelector<HTMLElement>(selector);
+    btn?.focus();
+  });
+}
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function createChevronIcon(expanded: boolean): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", "cm-md-details-chevron");
+  svg.setAttribute("width", "11");
+  svg.setAttribute("height", "11");
+  svg.setAttribute("viewBox", "0 0 11 11");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("data-state", expanded ? "expanded" : "folded");
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", expanded ? "M1.5 3 L5.5 8.5 L9.5 3 Z" : "M3 1.5 L8.5 5.5 L3 9.5 Z");
+  path.setAttribute("fill", "currentColor");
+  svg.appendChild(path);
+  return svg;
+}
+
+class DetailsFoldedWidget extends WidgetType {
+  constructor(
+    readonly label: string,
+    readonly openTagFrom: number,
+    readonly depth: number,
+    readonly inline: boolean,
+  ) {
+    super();
+  }
+  eq(other: DetailsFoldedWidget): boolean {
+    return (
+      other.label === this.label &&
+      other.openTagFrom === this.openTagFrom &&
+      other.depth === this.depth &&
+      other.inline === this.inline
+    );
+  }
+  toDOM(view: EditorView): HTMLElement {
+    const wrap = document.createElement(this.inline ? "span" : "div");
+    wrap.className = this.inline
+      ? "cm-md-details-folded cm-md-details-folded--inline"
+      : `cm-md-details-folded${this.depth > 0 ? " cm-md-details-nested" : ""}`;
+    wrap.dataset.detailsFoldedFrom = String(this.openTagFrom);
+    wrap.dataset.detailsDepth = String(this.depth);
+    wrap.setAttribute("contenteditable", "false");
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "cm-md-details-bar cm-md-details-bar--folded cm-md-details-toggle";
+    button.setAttribute("aria-expanded", "false");
+    button.title = "Expand section";
+
+    button.appendChild(createChevronIcon(false));
+
+    const summary = document.createElement("span");
+    summary.className = "cm-md-details-summary";
+    appendRichInline(summary, this.label, { html: true });
+    button.appendChild(summary);
+
+    button.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const block = resolveLiveBlock(view, wrap, this.openTagFrom, "folded");
+      if (!block) return;
+      const fromKeyboard = event.detail === 0;
+      view.dispatch({ effects: toggleDetailsFold.of(block.openTagFrom) });
+      if (fromKeyboard) refocusToggle(view, block.openTagFrom, true);
+    });
+
+    wrap.appendChild(button);
+    return wrap;
+  }
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+class DetailsHeaderWidget extends WidgetType {
+  constructor(
+    readonly label: string,
+    readonly rawSummary: string,
+    readonly hasSummaryTag: boolean,
+    readonly openTagFrom: number,
+    readonly depth: number,
+    readonly inline: boolean,
+  ) {
+    super();
+  }
+  eq(other: DetailsHeaderWidget): boolean {
+    return (
+      other.label === this.label &&
+      other.rawSummary === this.rawSummary &&
+      other.hasSummaryTag === this.hasSummaryTag &&
+      other.openTagFrom === this.openTagFrom &&
+      other.depth === this.depth &&
+      other.inline === this.inline
+    );
+  }
+  toDOM(view: EditorView): HTMLElement {
+    const wrap = document.createElement(this.inline ? "span" : "div");
+    wrap.className = this.inline
+      ? "cm-md-details-inline-header"
+      : `cm-md-details-header${this.depth > 0 ? " cm-md-details-nested" : ""}`;
+    wrap.dataset.detailsOpenFrom = String(this.openTagFrom);
+    wrap.dataset.detailsDepth = String(this.depth);
+    wrap.setAttribute("contenteditable", "false");
+
+    const bar = document.createElement(this.inline ? "span" : "div");
+    bar.className = this.inline
+      ? "cm-md-details-bar cm-md-details-bar--inline-open"
+      : "cm-md-details-bar cm-md-details-bar--open";
+
+    const renderReadMode = () => {
+      bar.replaceChildren();
+
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "cm-md-details-toggle";
+      toggle.setAttribute("aria-expanded", "true");
+      toggle.title = "Collapse section";
+
+      toggle.appendChild(createChevronIcon(true));
+
+      const summary = document.createElement("span");
+      summary.className = "cm-md-details-summary";
+      appendRichInline(summary, this.label, { html: true });
+      toggle.appendChild(summary);
+
+      toggle.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      });
+      toggle.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const block = resolveLiveBlock(view, wrap, this.openTagFrom);
+        if (!block) return;
+        const fromKeyboard = event.detail === 0;
+        view.dispatch({ effects: toggleDetailsFold.of(block.openTagFrom) });
+        if (fromKeyboard) refocusToggle(view, block.openTagFrom, false);
+      });
+      bar.appendChild(toggle);
+
+      if (!view.state.readOnly) {
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "cm-md-details-edit";
+        editBtn.setAttribute("aria-label", `Edit summary: ${this.label}`);
+        editBtn.title = "Edit summary title";
+        editBtn.textContent = "✎";
+        editBtn.addEventListener("mousedown", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        });
+        editBtn.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          activateEdit();
+        });
+        bar.appendChild(editBtn);
+      }
+    };
+
+    const activateEdit = () => {
+      if (view.state.readOnly || bar.querySelector("input")) return;
+      const liveBlock = resolveLiveBlock(view, wrap, this.openTagFrom);
+      const initial = liveBlock?.summary ? liveBlock.summary.text.replace(/\s+/g, " ").trim() : this.rawSummary;
+
+      bar.replaceChildren();
+
+      bar.appendChild(createChevronIcon(true));
+
+      const input = document.createElement("input");
+      input.type = "text";
+      input.className = "cm-md-details-summary-input";
+      input.value = initial;
+      input.placeholder = "Details";
+      input.setAttribute("aria-label", "Section summary title");
+
+      let finished = false;
+      const commit = (focusToggleAfter: boolean) => {
+        if (finished) return;
+        finished = true;
+        const nextTitle = input.value.trim();
+        const block = resolveLiveBlock(view, wrap, this.openTagFrom);
+        if (!block || !nextTitle) {
+          renderReadMode();
+          if (focusToggleAfter) bar.querySelector<HTMLElement>(".cm-md-details-toggle")?.focus();
+          return;
+        }
+        const currentRaw = block.summary?.text ?? "";
+        if (block.summary && nextTitle === currentRaw) {
+          renderReadMode();
+          if (focusToggleAfter) bar.querySelector<HTMLElement>(".cm-md-details-toggle")?.focus();
+          return;
+        }
+        const change: ChangeSpec = block.summary
+          ? { from: block.summary.openTo, to: block.summary.closeFrom, insert: nextTitle }
+          : {
+              from: block.openTagTo,
+              to: block.openTagTo,
+              insert: block.singleLine
+                ? `<summary>${nextTitle}</summary>`
+                : `\n<summary>${nextTitle}</summary>`,
+            };
+        view.dispatch({
+          changes: change,
+          annotations: detailsSummaryEdit.of(true),
+          userEvent: "input.details",
+        });
+        if (focusToggleAfter) refocusToggle(view, block.openTagFrom, true);
+      };
+
+      input.addEventListener("mousedown", (event) => {
+        event.stopPropagation();
+      });
+      input.addEventListener("click", (event) => {
+        event.stopPropagation();
+      });
+      input.addEventListener("keydown", (event) => {
+        event.stopPropagation();
+        if (event.key === "Escape") {
+          event.preventDefault();
+          finished = true;
+          renderReadMode();
+          bar.querySelector<HTMLElement>(".cm-md-details-toggle")?.focus();
+        } else if (event.key === "Enter") {
+          event.preventDefault();
+          commit(true);
+        }
+      });
+      input.addEventListener("blur", () => commit(false));
+
+      bar.appendChild(input);
+      input.focus();
+      input.select();
+    };
+
+    renderReadMode();
+    wrap.appendChild(bar);
+    return wrap;
+  }
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+class DetailsFooterWidget extends WidgetType {
+  constructor(
+    readonly openTagFrom: number,
+    readonly depth: number,
+    readonly hasNoBodyLines: boolean,
+  ) {
+    super();
+  }
+  eq(other: DetailsFooterWidget): boolean {
+    return (
+      other.openTagFrom === this.openTagFrom &&
+      other.depth === this.depth &&
+      other.hasNoBodyLines === this.hasNoBodyLines
+    );
+  }
+  toDOM(view: EditorView): HTMLElement {
+    const wrap = document.createElement("div");
+    wrap.className = `cm-md-details-footer${this.depth > 0 ? " cm-md-details-nested" : ""}`;
+    wrap.dataset.detailsFooterFrom = String(this.openTagFrom);
+    wrap.dataset.detailsDepth = String(this.depth);
+    wrap.setAttribute("contenteditable", "false");
+
+    const cap = document.createElement("div");
+    cap.className = this.hasNoBodyLines
+      ? "cm-md-details-cap cm-md-details-cap--empty"
+      : "cm-md-details-cap";
+
+    if (this.hasNoBodyLines && !view.state.readOnly) {
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "cm-md-details-empty-add";
+      addBtn.textContent = "Empty section — click to write";
+      addBtn.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      });
+      addBtn.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const block = resolveLiveBlock(view, wrap, this.openTagFrom, "footer");
+        if (!block) return;
+        const insertPos = block.headerTo;
+        view.dispatch({
+          changes: { from: insertPos, to: insertPos, insert: "\n\n\n" },
+          selection: EditorSelection.cursor(insertPos + 2),
+          annotations: detailsSummaryEdit.of(true),
+          userEvent: "input.details",
+          scrollIntoView: true,
+        });
+        view.focus();
+      });
+      cap.appendChild(addBtn);
+    }
+
+    wrap.appendChild(cap);
+    return wrap;
+  }
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+// ── Decoration & atomic-range builder ─────────────────────────────────────────
+
+const hiddenCloseTag = Decoration.replace({ inclusive: false });
+
+function buildDetailsFoldState(
+  state: EditorState,
+  overrides: ReadonlyMap<number, boolean>,
+): DetailsFoldState {
+  const standaloneInsertions = state.field(standaloneInsertionTokensField, false) ?? [];
+  const blocks = findDetailsBlocks(state.doc.toString(), {
+    tree: syntaxTree(state),
+    skipRanges: standaloneInsertions,
+  });
+
+  if (blocks.length === 0) {
+    return {
+      blocks,
+      layouts: [],
+      overrides: new Map(),
+      decorations: Decoration.none,
+      atomicRanges: Decoration.none,
+    };
+  }
+
+  // Keep only overrides that still match a live `<details>` block.
+  const validStarts = new Set(blocks.map((b) => b.openTagFrom));
+  const cleanOverrides = new Map<number, boolean>();
+  for (const [key, val] of overrides) {
+    if (validStarts.has(key)) cleanOverrides.set(key, val);
+  }
+
+  const layouts = blocks.map((block) => computeDetailsLayout(state.doc, block));
+
+  // Track which blocks are hidden inside a folded ancestor.
+  const hiddenByFoldedAncestor = new Set<number>();
+  const decoRanges: Range<Decoration>[] = [];
+  const atomicSpans: SourceSpan[] = [];
+  const replacedLineNumbers = new Set<number>();
+  const bodyLineMeta = new Map<
+    number,
+    { depth: number; first: boolean; last: boolean; singleLine: boolean }
+  >();
+
+  const markReplacedLines = (from: number, to: number) => {
+    const startLine = state.doc.lineAt(from).number;
+    const endLine = state.doc.lineAt(to).number;
+    for (let ln = startLine; ln <= endLine; ln += 1) replacedLineNumbers.add(ln);
+  };
+
+  for (let idx = 0; idx < layouts.length; idx += 1) {
+    const layout = layouts[idx]!;
+    const { block } = layout;
+
+    if (block.parentIndex !== null && hiddenByFoldedAncestor.has(block.parentIndex)) {
+      hiddenByFoldedAncestor.add(idx);
+      continue;
+    }
+
+    const open = isDetailsBlockOpen({ overrides: cleanOverrides }, block);
+    const label = detailsSummaryLabel(block);
+
+    if (!open) {
+      hiddenByFoldedAncestor.add(idx);
+      const widget = new DetailsFoldedWidget(
+        label,
+        block.openTagFrom,
+        block.depth,
+        !layout.foldedIsBlock,
+      );
+      decoRanges.push(
+        Decoration.replace({
+          widget,
+          block: layout.foldedIsBlock,
+          ...(layout.foldedIsBlock ? {} : { inclusive: false }),
+        }).range(layout.foldedRange.from, layout.foldedRange.to),
+      );
+      atomicSpans.push(layout.foldedAtomic);
+      if (layout.foldedIsBlock) {
+        markReplacedLines(layout.foldedRange.from, layout.foldedRange.to);
+      }
+      continue;
+    }
+
+    // Expanded block: header widget + live editable body lines + footer cap/hidden close.
+    const rawSummary = block.summary?.text.replace(/\s+/g, " ").trim() ?? "";
+    const headerWidget = new DetailsHeaderWidget(
+      label,
+      rawSummary,
+      block.summary !== null,
+      block.openTagFrom,
+      block.depth,
+      !layout.headerIsBlock,
+    );
+    decoRanges.push(
+      Decoration.replace({
+        widget: headerWidget,
+        block: layout.headerIsBlock,
+        ...(layout.headerIsBlock ? {} : { inclusive: false }),
+      }).range(layout.headerRange.from, layout.headerRange.to),
+    );
+    atomicSpans.push(layout.headerAtomic);
+    if (layout.headerIsBlock) {
+      markReplacedLines(layout.headerRange.from, layout.headerRange.to);
+    }
+
+    if (layout.footerIsBlock) {
+      const footerWidget = new DetailsFooterWidget(
+        block.openTagFrom,
+        block.depth,
+        layout.hasNoBodyLines,
+      );
+      decoRanges.push(
+        Decoration.replace({
+          widget: footerWidget,
+          block: true,
+        }).range(layout.footerRange.from, layout.footerRange.to),
+      );
+      markReplacedLines(layout.footerRange.from, layout.footerRange.to);
+    } else if (layout.footerRange.to > layout.footerRange.from) {
+      decoRanges.push(
+        hiddenCloseTag.range(layout.footerRange.from, layout.footerRange.to),
+      );
+    }
+    atomicSpans.push(layout.footerAtomic);
+
+    if (layout.bodyLines) {
+      const singleLine = !layout.headerIsBlock && !layout.footerIsBlock && block.singleLine;
+      const depth = block.depth + 1;
+      for (let ln = layout.bodyLines.first; ln <= layout.bodyLines.last; ln += 1) {
+        const prev = bodyLineMeta.get(ln);
+        bodyLineMeta.set(ln, {
+          depth: Math.max(prev?.depth ?? 0, depth),
+          first: (prev?.first ?? false) || (layout.headerIsBlock && ln === layout.bodyLines.first),
+          last: (prev?.last ?? false) || (layout.footerIsBlock && ln === layout.bodyLines.last),
+          singleLine: prev?.singleLine ?? singleLine,
+        });
+      }
+    }
+  }
+
+  for (const [ln, meta] of bodyLineMeta) {
+    if (replacedLineNumbers.has(ln)) continue;
+    const line = state.doc.line(ln);
+    const classes: string[] = [];
+    if (meta.singleLine && meta.depth === 1) {
+      classes.push("cm-md-details-singleline");
+    } else {
+      classes.push("cm-md-details-body-line");
+      if (meta.depth > 1) classes.push("cm-md-details-body-nested");
+      if (meta.first) classes.push("cm-md-details-body-first");
+      if (meta.last) classes.push("cm-md-details-body-last");
+    }
+    decoRanges.push(
+      Decoration.line({
+        class: classes.join(" "),
+        attributes: { "data-details-depth": String(meta.depth) },
+      }).range(line.from),
+    );
+  }
+
+  decoRanges.sort((a, b) => a.from - b.from || a.value.startSide - b.value.startSide);
+  const decoBuilder = new RangeSetBuilder<Decoration>();
+  for (const r of decoRanges) decoBuilder.add(r.from, r.to, r.value);
+
+  const filler = Decoration.replace({});
+  const atomicBuilder = new RangeSetBuilder<Decoration>();
+  for (const span of mergeSpans(atomicSpans)) {
+    atomicBuilder.add(span.from, span.to, filler);
+  }
+
+  return {
+    blocks,
+    layouts,
+    overrides: cleanOverrides,
+    decorations: decoBuilder.finish(),
+    atomicRanges: atomicBuilder.finish(),
+  };
+}
+
+export const detailsFoldField = StateField.define<DetailsFoldState>({
+  create(state) {
+    return buildDetailsFoldState(state, new Map());
+  },
+  update(value, tr) {
+    let nextOverrides: Map<number, boolean> | null = null;
+    let foldEffectApplied = false;
+
+    if (tr.docChanged && value.overrides.size > 0) {
+      nextOverrides = new Map();
+      for (const [oldPos, open] of value.overrides) {
+        const mapped = tr.changes.mapPos(oldPos, 1, MapMode.TrackDel);
+        if (mapped !== null) nextOverrides.set(mapped, open);
+      }
+    }
+
+    for (const effect of tr.effects) {
+      if (effect.is(toggleDetailsFold)) {
+        foldEffectApplied = true;
+        const map = nextOverrides ?? new Map(value.overrides);
+        nextOverrides = map;
+        const target = effect.value;
+        const prevBlock = value.blocks.find(
+          (b) => (tr.docChanged ? tr.changes.mapPos(b.openTagFrom, 1) : b.openTagFrom) === target,
+        );
+        const current = map.get(target) ?? prevBlock?.defaultOpen ?? false;
+        map.set(target, !current);
+      } else if (effect.is(setDetailsOpen)) {
+        foldEffectApplied = true;
+        const map = nextOverrides ?? new Map(value.overrides);
+        nextOverrides = map;
+        map.set(effect.value.openTagFrom, effect.value.open);
+      }
+    }
+
+    const treeChanged = syntaxTree(tr.state) !== syntaxTree(tr.startState);
+    const standaloneChanged =
+      tr.state.field(standaloneInsertionTokensField, false) !==
+      tr.startState.field(standaloneInsertionTokensField, false);
+
+    if (!tr.docChanged && !treeChanged && !standaloneChanged && !foldEffectApplied) {
+      return value;
+    }
+
+    // If a remote/raw edit explicitly flipped `<details>` ↔ `<details open>`,
+    // drop the old override on that block so the edited attribute takes effect.
+    const overridesToUse = nextOverrides ?? value.overrides;
+    if (tr.docChanged && !foldEffectApplied && overridesToUse.size > 0) {
+      const oldDefaultsByMappedPos = new Map<number, boolean>();
+      for (const oldBlock of value.blocks) {
+        const mapped = tr.changes.mapPos(oldBlock.openTagFrom, 1, MapMode.TrackDel);
+        if (mapped !== null) oldDefaultsByMappedPos.set(mapped, oldBlock.defaultOpen);
+      }
+      const rebuilt = buildDetailsFoldState(tr.state, overridesToUse);
+      let droppedAny = false;
+      const adjusted = new Map(rebuilt.overrides);
+      for (const newBlock of rebuilt.blocks) {
+        const prevDefault = oldDefaultsByMappedPos.get(newBlock.openTagFrom);
+        if (prevDefault !== undefined && prevDefault !== newBlock.defaultOpen && adjusted.has(newBlock.openTagFrom)) {
+          adjusted.delete(newBlock.openTagFrom);
+          droppedAny = true;
+        }
+      }
+      return droppedAny ? buildDetailsFoldState(tr.state, adjusted) : rebuilt;
+    }
+
+    return buildDetailsFoldState(tr.state, overridesToUse);
+  },
+  provide: (field) => [
+    EditorView.decorations.from(field, (s) => s.decorations),
+    EditorView.atomicRanges.from(field, (s) => () => s.atomicRanges),
+  ],
+});
+
+// ── Optional-safe state queries (safe in Raw mode where field is absent) ──────
+
+/** All parsed `<details>` blocks in rich preview, or `[]` in Raw mode. */
+export function detailsBlocksInState(state: EditorState): readonly DetailsBlock[] {
+  return state.field(detailsFoldField, false)?.blocks ?? [];
+}
+
+/** Outermost folded `<details>` block containing `pos`, or `null` if none / Raw mode. */
+export function foldedDetailsBlockAt(state: EditorState, pos: number): DetailsBlock | null {
+  const foldState = state.field(detailsFoldField, false);
+  if (!foldState) return null;
+  for (const block of foldState.blocks) {
+    if (block.from <= pos && pos <= block.to && !isDetailsBlockOpen(foldState, block)) {
+      return block;
+    }
+  }
+  return null;
+}
+
+/** Nesting depth of `pos` inside `<details>` bodies (0 outside or in Raw mode). */
+export function detailsDepthAt(state: EditorState, pos: number): number {
+  const foldState = state.field(detailsFoldField, false);
+  if (!foldState) return 0;
+  return detailsNestingDepthAt(pos, foldState.blocks);
+}
+
+/** Effects that unfold every folded `<details>` block enclosing `pos`. Empty if
+ *  none are folded or in Raw mode. */
+export function unfoldDetailsEffects(
+  state: EditorState,
+  pos: number,
+): StateEffect<{ openTagFrom: number; open: boolean }>[] {
+  const foldState = state.field(detailsFoldField, false);
+  if (!foldState) return [];
+  const effects: StateEffect<{ openTagFrom: number; open: boolean }>[] = [];
+  for (const block of foldState.blocks) {
+    if (block.from <= pos && pos <= block.to && !isDetailsBlockOpen(foldState, block)) {
+      effects.push(setDetailsOpen.of({ openTagFrom: block.openTagFrom, open: true }));
+    }
+  }
+  return effects;
+}
+
+/** Unfold all folded `<details>` blocks enclosing `pos` without modifying `state.doc`.
+ *  Returns true if at least one block was unfolded. */
+export function unfoldDetailsAt(view: EditorView, pos: number): boolean {
+  const effects = unfoldDetailsEffects(view.state, pos);
+  if (effects.length === 0) return false;
+  view.dispatch({ effects });
+  return true;
+}
+
+// ── Edit guards & boundary delete protection ──────────────────────────────────
+
+const GUARDED_EVENTS = ["delete", "input", "move.drop"];
+
+const overlaps = (a: SourceSpan, b: SourceSpan) => a.from < b.to && b.from < a.to;
+const contains = (outer: SourceSpan, inner: SourceSpan) =>
+  outer.from <= inner.from && inner.to <= outer.to;
+
+function subtractSpans(range: SourceSpan, holes: readonly SourceSpan[]): SourceSpan[] {
+  let pieces: SourceSpan[] = [range];
+  for (const hole of holes) {
+    pieces = pieces.flatMap((p) => {
+      if (!overlaps(p, hole)) return [p];
+      const out: SourceSpan[] = [];
+      if (p.from < hole.from) out.push({ from: p.from, to: hole.from });
+      if (hole.to < p.to) out.push({ from: hole.to, to: p.to });
+      return out;
+    });
+  }
+  return pieces.filter((p) => p.to > p.from);
+}
+
+/** Protected wrapper spans for a partial deletion/copy spanning `ranges`. */
+export function detailsProtectedWrapperSpans(
+  state: EditorState,
+  ranges: readonly SourceSpan[],
+  emptySelection: boolean,
+): SourceSpan[] {
+  const foldState = state.field(detailsFoldField, false);
+  if (!foldState || foldState.layouts.length === 0) return [];
+
+  const holes: SourceSpan[] = [];
+  const hiddenByFoldedAncestor = new Set<number>();
+
+  for (let idx = 0; idx < foldState.layouts.length; idx += 1) {
+    const layout = foldState.layouts[idx]!;
+    const { block } = layout;
+    if (block.parentIndex !== null && hiddenByFoldedAncestor.has(block.parentIndex)) {
+      hiddenByFoldedAncestor.add(idx);
+      continue;
+    }
+
+    const open = isDetailsBlockOpen(foldState, block);
+    if (!open) hiddenByFoldedAncestor.add(idx);
+
+    const blockSpan: SourceSpan = { from: block.from, to: block.to };
+    // An explicit non-empty range selection covering the entire `<details>…</details>`
+    // block (e.g. Select All + Backspace) may delete the whole block cleanly.
+    const fullySelected = !emptySelection && ranges.some((r) => contains(r, blockSpan));
+    if (fullySelected) continue;
+
+    if (!open) {
+      if (ranges.some((r) => overlaps(r, layout.foldedAtomic))) {
+        holes.push(layout.foldedAtomic);
+      }
+      continue;
+    }
+
+    if (ranges.some((r) => overlaps(r, layout.headerAtomic))) {
+      holes.push(layout.headerAtomic);
+    }
+    if (ranges.some((r) => overlaps(r, layout.footerAtomic))) {
+      holes.push(layout.footerAtomic);
+    }
+  }
+
+  return mergeSpans(holes);
+}
+
+/** Protect hidden `<details>` / `<summary>` / `</summary>` / `</details>` wrapper
+ *  syntax (and folded blocks under empty-caret deletes) from accidental corruption
+ *  while leaving edits inside open body prose and full-block selections untouched. */
+export function guardDetailsEdit(
+  tr: Transaction,
+): TransactionSpec | readonly TransactionSpec[] | null {
+  if (!tr.docChanged) return null;
+  if (tr.annotation(detailsSummaryEdit)) return null;
+  if (!GUARDED_EVENTS.some((event) => tr.isUserEvent(event))) return null;
+
+  const start = tr.startState;
+  const foldState = start.field(detailsFoldField, false);
+  if (!foldState || foldState.layouts.length === 0) return null;
+
+  const edits: Array<{ del: SourceSpan; insert: string }> = [];
+  tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+    edits.push({ del: { from: fromA, to: toA }, insert: inserted.toString() });
+  });
+  const deletions = edits.map((e) => e.del).filter((d) => d.to > d.from);
+  if (deletions.length === 0) return null;
+
+  const emptySelection = start.selection.ranges.every((r) => r.empty);
+  const holes = detailsProtectedWrapperSpans(start, deletions, emptySelection);
+  if (holes.length === 0) return null;
+
+  const keptChanges: ChangeSpec[] = [];
+  let changedShape = false;
+
+  for (const edit of edits) {
+    if (edit.del.to === edit.del.from) {
+      if (edit.insert) keptChanges.push({ from: edit.del.from, to: edit.del.to, insert: edit.insert });
+      continue;
+    }
+    const pieces = subtractSpans(edit.del, holes);
+    if (
+      pieces.length !== 1 ||
+      pieces[0]!.from !== edit.del.from ||
+      pieces[0]!.to !== edit.del.to
+    ) {
+      changedShape = true;
+    }
+    if (pieces.length === 0) {
+      // Deletion was entirely inside a protected wrapper (e.g. Backspace at
+      // bodyStart or Delete at bodyEnd): drop both deletion and any replacement.
+      if (edit.insert && !holes.some((h) => edit.del.from > h.from && edit.del.to < h.to)) {
+        keptChanges.push({ from: edit.del.from, to: edit.del.from, insert: edit.insert });
+      }
+      continue;
+    }
+    for (let p = 0; p < pieces.length; p += 1) {
+      const piece = pieces[p]!;
+      keptChanges.push({
+        from: piece.from,
+        to: piece.to,
+        ...(p === 0 && edit.insert ? { insert: edit.insert } : {}),
+      });
+    }
+  }
+
+  if (!changedShape) return null;
+  if (keptChanges.length === 0) {
+    return tr.effects.length > 0 ? { effects: tr.effects } : [];
+  }
+
+  const nextChanges = start.changes(keptChanges);
+  return {
+    changes: nextChanges,
+    selection: tr.startState.selection.map(nextChanges, 1),
+    effects: tr.effects,
+    userEvent: tr.annotation(Transaction.userEvent),
+    scrollIntoView: tr.scrollIntoView,
+  };
+}
+
+const detailsEditGuard: Extension = EditorState.transactionFilter.of(
+  (tr) => guardDetailsEdit(tr) ?? tr,
+);
+
+/** Consume empty-caret Backspace/Delete directly against a `<details>` header,
+ *  footer, or folded block boundary so the caret stays put cleanly instead of
+ *  jumping or deleting hidden wrapper tags. */
+function guardBoundaryDelete(forward: boolean): Command {
+  return (view) => {
+    const { state } = view;
+    if (state.readOnly || state.selection.ranges.length !== 1) return false;
+    const main = state.selection.main;
+    if (!main.empty) return false;
+    const foldState = state.field(detailsFoldField, false);
+    if (!foldState || foldState.layouts.length === 0) return false;
+
+    const head = main.head;
+    const hiddenByFoldedAncestor = new Set<number>();
+    for (let idx = 0; idx < foldState.layouts.length; idx += 1) {
+      const layout = foldState.layouts[idx]!;
+      const { block } = layout;
+      if (block.parentIndex !== null && hiddenByFoldedAncestor.has(block.parentIndex)) {
+        hiddenByFoldedAncestor.add(idx);
+        continue;
+      }
+      const open = isDetailsBlockOpen(foldState, block);
+      if (!open) {
+        hiddenByFoldedAncestor.add(idx);
+        if (forward && head === layout.foldedAtomic.from && layout.foldedAtomic.to > head) {
+          return true;
+        }
+        if (!forward && head === layout.foldedAtomic.to && layout.foldedAtomic.from < head) {
+          return true;
+        }
+        continue;
+      }
+      if (!forward && head === layout.headerAtomic.to && layout.headerAtomic.from < head) {
+        return true;
+      }
+      if (forward && head === layout.headerAtomic.from && layout.headerAtomic.to > head) {
+        return true;
+      }
+      if (forward && head === layout.footerAtomic.from && layout.footerAtomic.to > head) {
+        return true;
+      }
+      if (!forward && head === layout.footerAtomic.to && layout.footerAtomic.from < head) {
+        return true;
+      }
+    }
+    return false;
+  };
+}
+
+const detailsDeleteKeymap: Extension = Prec.highest(
+  keymap.of([
+    { key: "Backspace", run: guardBoundaryDelete(false) },
+    { mac: "Ctrl-h", run: guardBoundaryDelete(false) },
+    { key: "Delete", run: guardBoundaryDelete(true) },
+    { mac: "Ctrl-d", run: guardBoundaryDelete(true) },
+  ]),
+);
+
+/** Complete collapsible `<details>` / `<summary>` visual-mode extension. */
+export const detailsFoldExtension: Extension = [
+  detailsFoldField,
+  detailsDeleteKeymap,
+  detailsEditGuard,
+];

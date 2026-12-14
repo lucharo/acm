@@ -381,6 +381,26 @@ body {
   .acm-print-main [data-align="right"] { text-align: right; }
   .acm-print-main .cm-rich-html-table ul,
   .acm-print-main .cm-rich-html-table ol { margin: 0; }
+  .acm-print-main .cm-rich-details {
+    margin: 0.9em 0;
+    padding: 0.55em 0.85em;
+    border: 1px solid var(--print-line);
+    border-left: 2.5pt solid var(--print-line);
+    border-radius: 3px;
+  }
+  .acm-print-main .cm-rich-details > summary {
+    font-weight: 700;
+    color: var(--print-ink);
+    list-style: none;
+  }
+  .acm-print-main .cm-rich-details > summary::-webkit-details-marker {
+    display: none;
+  }
+  .acm-print-main .cm-rich-details-body {
+    margin-top: 0.45em;
+  }
+  .acm-print-main .cm-rich-details-body > :first-child { margin-top: 0; }
+  .acm-print-main .cm-rich-details-body > :last-child { margin-bottom: 0; }
 
   .acm-print-endnotes {
     break-before: auto;
