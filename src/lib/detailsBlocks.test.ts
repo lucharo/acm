@@ -380,4 +380,18 @@ describe("findDetailsBlocks", () => {
     expect(trimDetailsFromHtmlBlock(doc, 0, doc.indexOf("<summary>") - 1, blocks)).toBeNull();
     expect(trimDetailsFromHtmlBlock(doc, doc.indexOf("</details>"), doc.length, blocks)).toBeNull();
   });
+
+  test("recognizes adjacent compact siblings on the same line while still rejecting inline prose", () => {
+    const siblings = "<details><summary>A</summary>One</details><details><summary>B</summary>Two</details>";
+    const blocks = findDetailsBlocks(siblings);
+    expect(blocks).toHaveLength(2);
+    expect(detailsSummaryLabel(blocks[0]!)).toBe("A");
+    expect(detailsSummaryLabel(blocks[1]!)).toBe("B");
+    expect(blocks[0]!.depth).toBe(0);
+    expect(blocks[1]!.depth).toBe(0);
+    expect(siblings.slice(blocks[1]!.bodyFrom, blocks[1]!.bodyTo)).toBe("Two");
+
+    const prose = "Hello <details><summary>A</summary>One</details><details><summary>B</summary>Two</details>";
+    expect(findDetailsBlocks(prose)).toHaveLength(0);
+  });
 });

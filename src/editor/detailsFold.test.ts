@@ -917,4 +917,58 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       cleanup();
     }
   });
+
+  test("typing over a selection covering only the protected header at offset 0 does not corrupt <details>", () => {
+    const doc = [
+      "<details open>",
+      "<summary>Top</summary>",
+      "",
+      "Body text",
+      "",
+      "</details>",
+    ].join("\n");
+
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const bodyStart = doc.indexOf("Body text");
+      // Simulates Cmd+Shift+Up from bodyStart (selects [0, bodyStart], strictly header + blank line).
+      view.dispatch({ selection: EditorSelection.range(0, bodyStart) });
+      view.dispatch({
+        ...view.state.replaceSelection("X"),
+        userEvent: "input.type",
+      });
+
+      expect(view.state.doc.toString()).toBe(doc);
+      expect(view.state.field(detailsFoldField).blocks).toHaveLength(1);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("renders adjacent same-line compact siblings and multiline inline emphasis cleanly", () => {
+    const doc = [
+      "<details open><summary>A</summary>**One**</details><details open><summary>B</summary>*Two*</details>",
+      "",
+      "<details open><summary>Multi</summary>**Hello",
+      "world**",
+      "</details>",
+    ].join("\n");
+
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      expect(view.state.field(detailsFoldField).blocks).toHaveLength(3);
+      expect(view.dom.querySelectorAll(".cm-md-details-toggle").length).toBe(3);
+      expect(view.dom.querySelector(".cm-rich-unsupported")).toBeNull();
+
+      const strongs = Array.from(view.dom.querySelectorAll(".cm-md-strong")).map((el) => el.textContent);
+      expect(strongs).toContain("One");
+      expect(strongs).toContain("Hello");
+      expect(strongs).toContain("world");
+      expect(view.dom.querySelector(".cm-md-em")?.textContent).toBe("Two");
+      expect(view.dom.textContent).not.toContain("**Hello");
+      expect(view.dom.textContent).not.toContain("world**");
+    } finally {
+      cleanup();
+    }
+  });
 });

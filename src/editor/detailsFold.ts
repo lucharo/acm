@@ -1204,15 +1204,8 @@ export function guardDetailsEdit(
     }
     if (pieces.length === 0) {
       // Deletion was entirely inside a protected wrapper (e.g. Backspace at
-      // bodyStart or Delete at bodyEnd): drop both deletion and any replacement.
-      if (edit.insert && !holes.some((h) => edit.del.from > h.from && edit.del.to < h.to)) {
-        retained.push({
-          from: edit.del.from,
-          to: edit.del.from,
-          insert: edit.insert,
-          caretOffset: edit.insert.length,
-        });
-      }
+      // bodyStart, Delete at bodyEnd, or Cmd+Shift+Up over the header + typing):
+      // drop both deletion and replacement so hidden tags are never corrupted.
       continue;
     }
     for (let p = 0; p < pieces.length; p += 1) {

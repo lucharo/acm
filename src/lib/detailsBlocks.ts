@@ -283,6 +283,7 @@ export function findDetailsBlocks(
    *  matching `</details>` inside the same container never closes an outer block. */
   const ignoredOpenContainers: SourceSpan[] = [];
   const matched: Omit<DetailsBlock, "depth" | "parentIndex">[] = [];
+  let lastTopCloseEnd = -1;
 
   let i = 0;
   while (i < source.length) {
@@ -334,11 +335,16 @@ export function findDetailsBlocks(
         const lineStart = lineStartOf(source, i);
         const prefix = source.slice(lineStart, i);
         const atLineStart = onlyHorizontalSpace(prefix);
-        // Top-level `<details>` must start at the beginning of its line so inline
-        // prose like `Hello <details>…</details> world` or blockquoted `> <details>`
-        // is never hijacked. Nested `<details>` inside an open block may appear at
-        // line start or directly after a sibling tag.
-        if (atLineStart || stack.length > 0) {
+        const afterSiblingClose =
+          lastTopCloseEnd >= 0 &&
+          lastTopCloseEnd >= lineStart &&
+          onlyHorizontalSpace(source.slice(lastTopCloseEnd, i));
+        // Top-level `<details>` must start at the beginning of its line (or
+        // directly follow a matched sibling `</details>` on the same line) so
+        // inline prose like `Hello <details>…</details> world` is never hijacked.
+        // Nested `<details>` inside an open block may appear at line start or
+        // directly after a sibling tag.
+        if (atLineStart || afterSiblingClose || stack.length > 0) {
           const openTagFrom = i;
           const openTagTo = i + openMatch[0].length;
           stack.push({
@@ -391,6 +397,7 @@ export function findDetailsBlocks(
               bodyTo: closeTagFrom,
               singleLine,
             });
+            if (stack.length === 0) lastTopCloseEnd = closeTagTo;
             i = closeTagTo;
             continue;
           }
@@ -578,28 +585,109 @@ function findClosingTagSkippingBackticks(
   return null;
 }
 
+const PARAGRAPH_INTERRUPT_RE =
+  /^(?:#{1,6}(?:[ \t]|$)|>|`{3,}|~{3,}|(?:[-*_])(?:[ \t]*[-*_]){2,}[ \t]*\r?$|[-*+][ \t]|1[.)][ \t]|<!--|<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|pre|script|search|section|style|summary|table|tbody|td|textarea|tfoot|th|thead|title|tr|track|ul)(?=[\s/>]|$))/i;
+const GFM_TABLE_DELIM_RE =
+  /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*\r?$/;
+
+function interruptsInlineContinuation(
+  cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
+  cur: string,
+): boolean {
+  if (onlyHorizontalSpace(cur)) return true;
+  if (PARAGRAPH_INTERRUPT_RE.test(cur)) return true;
+  if (cur.includes("|") && GFM_TABLE_DELIM_RE.test(cx.peekLine())) return true;
+  return false;
+}
+
+/** Advance past `<details…>` plus an optional single-line `<summary>…</summary>`. */
+function matchDetailsHeaderLength(text: string): number {
+  const openMatch = DETAILS_OPEN_RE.exec(text);
+  if (!openMatch) return -1;
+  let cursor = openMatch[0].length;
+  const afterOpen = text.slice(cursor);
+  const wsBeforeSummary = /^[ \t]*/.exec(afterOpen)?.[0].length ?? 0;
+  const sumOpen = SUMMARY_OPEN_RE.exec(afterOpen.slice(wsBeforeSummary));
+  if (sumOpen) {
+    const sumInnerStart = cursor + wsBeforeSummary + sumOpen[0].length;
+    const sumClose = findClosingTagSkippingBackticks(text, sumInnerStart, SUMMARY_CLOSE_RE);
+    if (sumClose) cursor = sumClose.index + sumClose.length;
+  }
+  return cursor;
+}
+
+/** Emit the tag header plus any inline body on the same line, handling both
+ *  adjacent same-line compact siblings (`<details>…</details><details>…</details>`)
+ *  and multiline paragraph continuations (`<details><summary>T</summary>**Hello\nworld**\n</details>`).
+ *  Leaves `cx` positioned on the first unconsumed line. */
 function emitInlineTagRemainder(
   cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
+  line: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[1],
   lineStart: number,
   tagEndOffset: number,
   lineEnd: number,
-  tail: string,
+  rest: string,
 ) {
-  cx.addElement(cx.elt("HTMLBlock", lineStart, lineStart + tagEndOffset));
-  const closeMatch = findClosingTagSkippingBackticks(tail, 0, DETAILS_CLOSE_RE);
-  if (closeMatch && onlyHorizontalSpace(tail.slice(closeMatch.index + closeMatch.length))) {
-    const bodyStart = lineStart + tagEndOffset;
-    const bodyEnd = bodyStart + closeMatch.index;
-    const bodyText = tail.slice(0, closeMatch.index);
-    if (bodyEnd > bodyStart && bodyText.trim()) {
-      cx.addElement(cx.elt("Paragraph", bodyStart, bodyEnd, cx.parser.parseInline(bodyText, bodyStart)));
+  let pos = 0;
+  let tagLen = tagEndOffset;
+
+  while (true) {
+    cx.addElement(cx.elt("HTMLBlock", lineStart + pos, lineStart + pos + tagLen));
+    const bodyOffset = pos + tagLen;
+    const tail = rest.slice(bodyOffset);
+    if (onlyHorizontalSpace(tail)) {
+      cx.nextLine();
+      return;
     }
-    cx.addElement(cx.elt("HTMLBlock", bodyEnd, lineEnd));
+
+    const closeMatch = findClosingTagSkippingBackticks(tail, 0, DETAILS_CLOSE_RE);
+    if (closeMatch) {
+      const afterCloseOffset = closeMatch.index + closeMatch.length;
+      const afterClose = tail.slice(afterCloseOffset);
+      const wsAfter = /^[ \t]*/.exec(afterClose)?.[0].length ?? 0;
+      const nextHeaderLen = matchDetailsHeaderLength(afterClose.slice(wsAfter));
+
+      if (onlyHorizontalSpace(afterClose) || nextHeaderLen > 0) {
+        const bodyStart = lineStart + bodyOffset;
+        const bodyEnd = bodyStart + closeMatch.index;
+        const bodyText = tail.slice(0, closeMatch.index);
+        if (bodyEnd > bodyStart && bodyText.trim()) {
+          cx.addElement(
+            cx.elt("Paragraph", bodyStart, bodyEnd, cx.parser.parseInline(bodyText, bodyStart)),
+          );
+        }
+        const closeEnd = bodyEnd + closeMatch.length;
+        cx.addElement(cx.elt("HTMLBlock", bodyEnd, onlyHorizontalSpace(afterClose) ? lineEnd : closeEnd));
+        if (nextHeaderLen > 0) {
+          pos = bodyOffset + afterCloseOffset + wsAfter;
+          tagLen = nextHeaderLen;
+          continue;
+        }
+        cx.nextLine();
+        return;
+      }
+    }
+
+    // No closing `</details>` ending this section on the same line: collect
+    // continuation paragraph lines until a blank line or block boundary so
+    // multiline inline constructs (`**Hello\nworld**`) parse as one Paragraph.
+    const paraStart = lineStart + bodyOffset;
+    let paraText = tail;
+    let paraEnd = lineEnd;
+    let hasMoreLines = cx.nextLine();
+    while (hasMoreLines) {
+      const cur = line.text.slice(line.pos);
+      if (interruptsInlineContinuation(cx, cur)) break;
+      paraText += `\n${line.text.slice(line.basePos)}`;
+      paraEnd = cx.lineStart + line.text.length;
+      hasMoreLines = cx.nextLine();
+    }
+    if (paraEnd > paraStart && paraText.trim()) {
+      cx.addElement(
+        cx.elt("Paragraph", paraStart, paraEnd, cx.parser.parseInline(paraText, paraStart)),
+      );
+    }
     return;
-  }
-  const bodyStart = lineStart + tagEndOffset;
-  if (lineEnd > bodyStart && tail.trim()) {
-    cx.addElement(cx.elt("Paragraph", bodyStart, lineEnd, cx.parser.parseInline(tail, bodyStart)));
   }
 }
 
@@ -632,28 +720,18 @@ export const DetailsMarkup: MarkdownConfig = {
         const lineStart = cx.lineStart + line.pos;
         const lineEnd = cx.lineStart + line.text.length;
 
-        const openMatch = DETAILS_OPEN_RE.exec(rest);
-        if (openMatch) {
-          let cursor = openMatch[0].length;
-          const afterOpen = rest.slice(cursor);
-          const wsBeforeSummary = /^[ \t]*/.exec(afterOpen)?.[0].length ?? 0;
-          const sumOpen = SUMMARY_OPEN_RE.exec(afterOpen.slice(wsBeforeSummary));
-          if (sumOpen) {
-            const sumInnerStart = cursor + wsBeforeSummary + sumOpen[0].length;
-            const sumClose = findClosingTagSkippingBackticks(rest, sumInnerStart, SUMMARY_CLOSE_RE);
-            if (sumClose) cursor = sumClose.index + sumClose.length;
-          }
-          const tail = rest.slice(cursor);
+        const headerLen = matchDetailsHeaderLength(rest);
+        if (headerLen > 0) {
+          const tail = rest.slice(headerLen);
           if (onlyHorizontalSpace(tail)) {
             cx.addElement(cx.elt("HTMLBlock", lineStart, lineEnd));
             cx.nextLine();
             return true;
           }
-          // Only split an inline tail when it closes cleanly on this line or
-          // contains no nested `<details>` opener on the same line.
+          // Split inline tail when it has no nested opener on the same line or
+          // closes cleanly on this line (including adjacent compact siblings).
           if (!/<details(?=\s|>)/i.test(tail) || BLOCK_DETAILS_CLOSE_ANY.test(tail)) {
-            emitInlineTagRemainder(cx, lineStart, cursor, lineEnd, tail);
-            cx.nextLine();
+            emitInlineTagRemainder(cx, line, lineStart, headerLen, lineEnd, rest);
             return true;
           }
           return false;
@@ -670,8 +748,7 @@ export const DetailsMarkup: MarkdownConfig = {
               cx.nextLine();
               return true;
             }
-            emitInlineTagRemainder(cx, lineStart, cursor, lineEnd, tail);
-            cx.nextLine();
+            emitInlineTagRemainder(cx, line, lineStart, cursor, lineEnd, rest);
             return true;
           }
           // Multi-line `<summary>\n…\n</summary>`
