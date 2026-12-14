@@ -1425,6 +1425,107 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
     }
   });
 
+  test("ordinary list and blockquote Enter after a same-line nested <details> preserve the nested section in visual and Raw modes", () => {
+    const cases = [
+      {
+        doc: "<details open><summary>Outer</summary><details open><summary>Inner</summary>Keep</details>- \n</details>",
+        pos: "<details open><summary>Outer</summary><details open><summary>Inner</summary>Keep</details>- ".length,
+        expected:
+          "<details open><summary>Outer</summary><details open><summary>Inner</summary>Keep</details>\n</details>",
+      },
+      {
+        doc: "<details open><summary>Outer</summary><details open><summary>Inner</summary>Keep</details>- </details>",
+        pos: "<details open><summary>Outer</summary><details open><summary>Inner</summary>Keep</details>- ".length,
+        expected:
+          "<details open><summary>Outer</summary><details open><summary>Inner</summary>Keep</details></details>",
+      },
+      {
+        doc: "<details open><summary>Outer</summary><details open><summary>Inner</summary>Keep</details>- Item\n</details>",
+        pos: "<details open><summary>Outer</summary><details open><summary>Inner</summary>Keep</details>- Item".length,
+        expected:
+          "<details open><summary>Outer</summary><details open><summary>Inner</summary>Keep</details>- Item\n- \n</details>",
+      },
+      {
+        doc: "<details open><summary>Outer</summary><details open><summary>Inner</summary>Keep</details>1. \n</details>",
+        pos: "<details open><summary>Outer</summary><details open><summary>Inner</summary>Keep</details>1. ".length,
+        expected:
+          "<details open><summary>Outer</summary><details open><summary>Inner</summary>Keep</details>\n</details>",
+      },
+      {
+        doc: "<details open><summary>Outer</summary><details open><summary>Inner</summary>Keep</details>1. First\n</details>",
+        pos: "<details open><summary>Outer</summary><details open><summary>Inner</summary>Keep</details>1. First".length,
+        expected:
+          "<details open><summary>Outer</summary><details open><summary>Inner</summary>Keep</details>1. First\n2. \n</details>",
+      },
+      {
+        doc: "<details open><summary>Outer</summary><details open><summary>Inner</summary>Keep</details>> \n</details>",
+        pos: "<details open><summary>Outer</summary><details open><summary>Inner</summary>Keep</details>> ".length,
+        expected:
+          "<details open><summary>Outer</summary><details open><summary>Inner</summary>Keep</details>\n</details>",
+      },
+    ];
+
+    for (const richPreview of [true, false]) {
+      for (const tc of cases) {
+        const { view, cleanup } = mountEditor(tc.doc, richPreview);
+        try {
+          view.dispatch({ selection: EditorSelection.cursor(tc.pos) });
+          expect(pressKey(view, "Enter")).toBe(true);
+          expect(view.state.doc.toString()).toBe(tc.expected);
+        } finally {
+          cleanup();
+        }
+      }
+    }
+  });
+
+  test("parses tasks, emphasis, and CriticMarkup following a multiline nested </details> closing tag", () => {
+    const taskDoc = [
+      "<details open>",
+      "<summary>Outer</summary>",
+      "<details open>",
+      "<summary>Inner</summary>",
+      "Body",
+      "</details>- [ ] Check",
+      "</details>",
+    ].join("\n");
+    const { view, cleanup } = mountEditor(taskDoc, true);
+    try {
+      const cb = view.dom.querySelector<HTMLInputElement>(".cm-md-task-checkbox");
+      expect(cb).not.toBeNull();
+      expect(cb!.checked).toBe(false);
+      cb!.click();
+      expect(view.state.doc.toString()).toContain("</details>- [x] Check\n</details>");
+
+      // Enter at end of the task continues cleanly without losing Inner.
+      const endOfCheck = view.state.doc.toString().lastIndexOf("\n</details>");
+      view.dispatch({ selection: EditorSelection.cursor(endOfCheck) });
+      expect(pressKey(view, "Enter")).toBe(true);
+      expect(view.state.doc.toString()).toContain("Body\n</details>- [x] Check\n- [ ] \n</details>");
+    } finally {
+      cleanup();
+    }
+
+    const richDoc = [
+      "<details open>",
+      "<summary>Outer</summary>",
+      "<details open>",
+      "<summary>Inner</summary>",
+      "Body",
+      "</details>**Bold** {>>@Alex: note<<}",
+      "</details>",
+    ].join("\n");
+    const { view: richView, cleanup: richCleanup } = mountEditor(richDoc, true);
+    try {
+      expect(richView.dom.querySelector(".cm-md-strong")?.textContent).toBe("Bold");
+      expect(richView.dom.querySelector(".cm-crit-comment-anchor")).not.toBeNull();
+      expect(richView.dom.textContent).not.toContain("**Bold**");
+      expect(richView.dom.textContent).not.toContain("{>>");
+    } finally {
+      richCleanup();
+    }
+  });
+
   test("task exit and continuation after a same-line nested <details> preserve the nested section in visual and Raw modes", () => {
     const emptyTaskDoc =
       "<details open><summary>Outer</summary><details open><summary>Inner</summary>Keep</details>- [ ] </details>";

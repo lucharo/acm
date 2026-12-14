@@ -831,58 +831,46 @@ function emitInlineTagRemainder(
     if (closeMatch) {
       const afterCloseOffset = closeMatch.index + closeMatch.length;
       const afterClose = tail.slice(afterCloseOffset);
-      const wsAfter = /^[ \t]*/.exec(afterClose)?.[0].length ?? 0;
-      const nextHeaderLen = matchDetailsHeaderLength(afterClose.slice(wsAfter));
-      const trailingCloseMatch = DETAILS_CLOSE_RE.exec(afterClose.slice(wsAfter));
-      const hasOuterCloseLater = findBalancedDetailsClose(afterClose, 0) !== null;
+      const bodyStart = lineStart + bodyOffset;
+      const bodyEnd = bodyStart + closeMatch.index;
+      emitInlineBodySlice(cx, bodyStart, bodyEnd, tail.slice(0, closeMatch.index));
 
-      if (
-        onlyHorizontalSpace(afterClose) ||
-        nextHeaderLen > 0 ||
-        trailingCloseMatch ||
-        hasOuterCloseLater
-      ) {
-        const bodyStart = lineStart + bodyOffset;
-        const bodyEnd = bodyStart + closeMatch.index;
-        emitInlineBodySlice(cx, bodyStart, bodyEnd, tail.slice(0, closeMatch.index));
-
-        let closeFrom = bodyEnd;
-        let closeEnd = closeFrom + closeMatch.length;
-        let remOffset = bodyOffset + afterCloseOffset;
-        let remText = afterClose;
-        while (true) {
-          if (onlyHorizontalSpace(remText)) {
-            cx.addElement(cx.elt("HTMLBlock", closeFrom, lineEnd));
-            cx.nextLine();
-            return true;
-          }
-          cx.addElement(cx.elt("HTMLBlock", closeFrom, closeEnd));
-          const remWs = /^[ \t]*/.exec(remText)?.[0].length ?? 0;
-          const nextClose = DETAILS_CLOSE_RE.exec(remText.slice(remWs));
-          if (nextClose) {
-            closeFrom = lineStart + remOffset + remWs;
-            closeEnd = closeFrom + nextClose[0].length;
-            remOffset += remWs + nextClose[0].length;
-            remText = rest.slice(remOffset);
-            continue;
-          }
-          const nextSiblingLen = matchDetailsHeaderLength(remText.slice(remWs));
-          if (nextSiblingLen > 0) {
-            pos = remOffset + remWs;
-            tagLen = nextSiblingLen;
-            break;
-          }
-          if (findBalancedDetailsClose(remText, 0) !== null) {
-            pos = remOffset;
-            tagLen = 0;
-            emitHeader = false;
-            break;
-          }
-          line.moveBase(line.pos + remOffset);
-          return null;
+      let closeFrom = bodyEnd;
+      let closeEnd = closeFrom + closeMatch.length;
+      let remOffset = bodyOffset + afterCloseOffset;
+      let remText = afterClose;
+      while (true) {
+        if (onlyHorizontalSpace(remText)) {
+          cx.addElement(cx.elt("HTMLBlock", closeFrom, lineEnd));
+          cx.nextLine();
+          return true;
         }
-        continue;
+        cx.addElement(cx.elt("HTMLBlock", closeFrom, closeEnd));
+        const remWs = /^[ \t]*/.exec(remText)?.[0].length ?? 0;
+        const nextClose = DETAILS_CLOSE_RE.exec(remText.slice(remWs));
+        if (nextClose) {
+          closeFrom = lineStart + remOffset + remWs;
+          closeEnd = closeFrom + nextClose[0].length;
+          remOffset += remWs + nextClose[0].length;
+          remText = rest.slice(remOffset);
+          continue;
+        }
+        const nextSiblingLen = matchDetailsHeaderLength(remText.slice(remWs));
+        if (nextSiblingLen > 0) {
+          pos = remOffset + remWs;
+          tagLen = nextSiblingLen;
+          break;
+        }
+        if (findBalancedDetailsClose(remText, 0) !== null) {
+          pos = remOffset;
+          tagLen = 0;
+          emitHeader = false;
+          break;
+        }
+        line.moveBase(line.pos + remOffset);
+        return null;
       }
+      continue;
     }
 
     // No closing `</details>` ending this section on the same line: advance the
@@ -1084,16 +1072,7 @@ export const DetailsMarkup: MarkdownConfig = {
             cx.nextLine();
             return true;
           }
-          const wsAfter = /^[ \t]*/.exec(afterClose)?.[0].length ?? 0;
-          const restAfterClose = afterClose.slice(wsAfter);
-          if (
-            matchDetailsHeaderLength(restAfterClose) > 0 ||
-            DETAILS_CLOSE_RE.test(restAfterClose)
-          ) {
-            cx.addElement(cx.elt("HTMLBlock", lineStart, lineStart + closeMatch[0].length));
-            line.moveBase(line.pos + closeMatch[0].length);
-            return null;
-          }
+          return emitInlineTagRemainder(cx, line, lineStart, closeMatch[0].length, lineEnd, rest);
         }
 
         if (parseNonDetailsHtmlBlock(cx, line, rest, lineStart)) return true;

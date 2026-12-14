@@ -519,11 +519,229 @@ export const continueOrExitTask: Command = (view) => {
   return true;
 };
 
-/** Installed ahead of `markdown()` so task Enter/Backspace take precedence over
- *  `@codemirror/lang-markdown`'s `Prec.high` bindings on task items only. */
+/** Enter on an ordinary Markdown list (`- `, `* `, `+ `, `1. `) or blockquote
+ *  (`> `) inside an inline `<details>` body segment (sharing its physical line
+ *  with `<details>`/`<summary>`, a preceding nested `<details>`, or an inline
+ *  `</details>`). `@codemirror/lang-markdown`'s `insertNewlineContinueMarkup`
+ *  assumes list/quote markup owns `[line.from, line.to]`, so exiting an empty
+ *  bullet there would delete preceding nested sections and continuing before an
+ *  inline `</details>` would mis-detect empty items or skip splitting the close
+ *  tag in Raw mode. */
+export const continueOrExitDetailsMarkup: Command = (view) => {
+  const { state } = view;
+  if (state.readOnly) return false;
+  let dont = false;
+  const result = state.changeByRange((range) => {
+    if (!range.empty) {
+      dont = true;
+      return { range };
+    }
+    const pos = range.head;
+    const line = state.doc.lineAt(pos);
+    const blocks = detailsBlocksForLine(state, line.text);
+    const bounds = detailsBodyBoundsOnLine(state, line, pos, blocks);
+    if (!bounds.insideDetails || (bounds.from === line.from && bounds.to === line.to)) {
+      dont = true;
+      return { range };
+    }
+
+    const tree = ensureSyntaxTree(state, line.to, PARSE_BUDGET_MS) ?? syntaxTree(state);
+    let listItem: SyntaxNode | null = null;
+    let blockquote: SyntaxNode | null = null;
+    for (let cur: SyntaxNode | null = tree.resolveInner(pos, -1); cur; cur = cur.parent) {
+      if (
+        cur.name === "FencedCode" ||
+        cur.name === "CodeBlock" ||
+        cur.name === "CMComment" ||
+        cur.name === "HTMLBlock"
+      ) {
+        dont = true;
+        return { range };
+      }
+      if (!listItem && cur.name === "ListItem" && cur.from >= bounds.from && cur.from <= pos) {
+        listItem = cur;
+      }
+      if (!blockquote && cur.name === "Blockquote" && cur.from >= bounds.from && cur.from <= pos) {
+        blockquote = cur;
+      }
+    }
+
+    const bodyText = state.doc.sliceString(bounds.from, bounds.to);
+    const hasFoldGuard = Boolean(state.field(detailsFoldField, false));
+    const needsCloseSplit = !hasFoldGuard && bounds.to < line.to;
+
+    if (listItem) {
+      const listMark = listItem.getChild("ListMark");
+      if (!listMark || listMark.from < bounds.from || listMark.to > bounds.to) {
+        dont = true;
+        return { range };
+      }
+      if (taskInfoForListItem(state.doc, listItem)) {
+        dont = true;
+        return { range };
+      }
+
+      const listMarkText = state.doc.sliceString(listMark.from, listMark.to);
+      const ord = ORDERED_MARK.exec(listMarkText);
+      const isUnordered = !ord && UNORDERED_MARK.test(listMarkText);
+      if (!ord && !isUnordered) {
+        dont = true;
+        return { range };
+      }
+
+      let prefixEnd = listMark.to;
+      let spaces = 0;
+      while (prefixEnd < bounds.to && spaces < 4) {
+        const ch = state.doc.sliceString(prefixEnd, prefixEnd + 1);
+        if (ch !== " " && ch !== "\t") break;
+        prefixEnd += 1;
+        spaces += 1;
+      }
+      const restAfterMark = state.doc.sliceString(listMark.to, bounds.to);
+      if (pos < listMark.to || (restAfterMark.trim() !== "" && pos < prefixEnd)) {
+        dont = true;
+        return { range };
+      }
+
+      const maybeRenumber = (delta: 1 | -1, changes: ChangeSpec[]) => {
+        if (!ord) return;
+        const fullTree = ensureSyntaxTree(state, state.doc.length, PARSE_BUDGET_MS) ?? syntaxTree(state);
+        let fullItem: SyntaxNode | null = null;
+        for (let cur: SyntaxNode | null = fullTree.resolveInner(pos, -1); cur; cur = cur.parent) {
+          if (cur.name === "ListItem" && cur.from === listItem!.from) {
+            fullItem = cur;
+            break;
+          }
+        }
+        const target = fullItem ?? listItem!;
+        const list = target.parent;
+        const hasLaterCursorInList =
+          list !== null &&
+          state.selection.ranges.some(
+            (other) => other.head > target.to && other.head <= list.to,
+          );
+        if (!hasLaterCursorInList) {
+          renumberFollowingOrderedSiblings(state, target, delta, changes);
+        }
+      };
+
+      if (restAfterMark.trim() === "") {
+        const clearFrom = emptyTaskClearFrom(state, bounds.from, bodyText, listMark.from);
+        const changes: ChangeSpec[] = [{ from: clearFrom, to: bounds.to, insert: "" }];
+        maybeRenumber(-1, changes);
+        return {
+          changes,
+          range: EditorSelection.cursor(clearFrom),
+        };
+      }
+
+      const prefixBeforeMark = continuationPrefixBeforeMark(
+        state,
+        bounds.from,
+        bodyText,
+        listMark.from,
+      );
+      const afterMark = state.doc.sliceString(listMark.to, prefixEnd) || " ";
+      const nextMark = ord ? `${Number(ord[1]) + 1}${ord[2]}` : listMarkText;
+      const nextPrefix = `${prefixBeforeMark}${nextMark}${afterMark}`;
+      let insertFrom = pos;
+      while (
+        insertFrom > prefixEnd &&
+        (line.text[insertFrom - line.from - 1] === " " ||
+          line.text[insertFrom - line.from - 1] === "\t")
+      ) {
+        insertFrom -= 1;
+      }
+
+      const insert = `${state.lineBreak}${nextPrefix}`;
+      const changes: ChangeSpec[] =
+        needsCloseSplit && pos === bounds.to
+          ? [{ from: insertFrom, to: pos, insert: `${insert}${state.lineBreak}` }]
+          : [
+              { from: insertFrom, to: pos, insert },
+              ...(needsCloseSplit ? [{ from: bounds.to, to: bounds.to, insert: state.lineBreak }] : []),
+            ];
+      maybeRenumber(1, changes);
+      return {
+        changes,
+        range: EditorSelection.cursor(insertFrom + insert.length),
+      };
+    }
+
+    if (blockquote) {
+      let lastQuoteMarkTo = -1;
+      tree.iterate({
+        from: bounds.from,
+        to: Math.min(bounds.to, pos),
+        enter: (node) => {
+          if (node.name === "QuoteMark" && node.from >= bounds.from && node.to <= bounds.to) {
+            lastQuoteMarkTo = Math.max(lastQuoteMarkTo, node.to);
+            return false;
+          }
+          return undefined;
+        },
+      });
+      if (lastQuoteMarkTo < 0) {
+        dont = true;
+        return { range };
+      }
+      const nextChar =
+        lastQuoteMarkTo < bounds.to
+          ? state.doc.sliceString(lastQuoteMarkTo, lastQuoteMarkTo + 1)
+          : "";
+      const prefixEnd = nextChar === " " ? lastQuoteMarkTo + 1 : lastQuoteMarkTo;
+      const restAfterQuote = state.doc.sliceString(lastQuoteMarkTo, bounds.to);
+      if (restAfterQuote.trim() !== "" && pos < prefixEnd) {
+        dont = true;
+        return { range };
+      }
+      if (restAfterQuote.trim() === "") {
+        return {
+          changes: [{ from: bounds.from, to: bounds.to, insert: "" }],
+          range: EditorSelection.cursor(bounds.from),
+        };
+      }
+      const quotePrefix = state.doc.sliceString(bounds.from, prefixEnd);
+      let insertFrom = pos;
+      while (
+        insertFrom > prefixEnd &&
+        (line.text[insertFrom - line.from - 1] === " " ||
+          line.text[insertFrom - line.from - 1] === "\t")
+      ) {
+        insertFrom -= 1;
+      }
+      const insert = `${state.lineBreak}${quotePrefix}`;
+      const changes: ChangeSpec[] =
+        needsCloseSplit && pos === bounds.to
+          ? [{ from: insertFrom, to: pos, insert: `${insert}${state.lineBreak}` }]
+          : [
+              { from: insertFrom, to: pos, insert },
+              ...(needsCloseSplit ? [{ from: bounds.to, to: bounds.to, insert: state.lineBreak }] : []),
+            ];
+      return {
+        changes,
+        range: EditorSelection.cursor(insertFrom + insert.length),
+      };
+    }
+
+    dont = true;
+    return { range };
+  });
+
+  if (dont) return false;
+  view.dispatch(state.update(result, { scrollIntoView: true, userEvent: "input" }));
+  return true;
+};
+
+/** Installed ahead of `markdown()` so task and inline-`<details>` list/quote
+ *  Enter/Backspace take precedence over `@codemirror/lang-markdown`'s
+ *  `Prec.high` bindings. */
 export const taskListKeymap: Extension = Prec.high(
   keymap.of([
-    { key: "Enter", run: continueOrExitTask },
+    {
+      key: "Enter",
+      run: (view) => continueOrExitTask(view) || continueOrExitDetailsMarkup(view),
+    },
     { key: "Backspace", run: deleteTaskPrefixBackward },
     { mac: "Ctrl-h", run: deleteTaskPrefixBackward },
   ]),
