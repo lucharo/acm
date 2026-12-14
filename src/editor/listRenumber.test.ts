@@ -570,5 +570,23 @@ describe("ordered list renumbering (#80)", () => {
       "</details>",
       "",
     ].join("\n"));
+
+    // Deleting the first item on the same line as `<details open><summary>T</summary>`
+    // moves `2. Second` onto the header line; renumbering must scan the body slice
+    // after the header tag and produce `1. Second` / `2. Third` without duplicates.
+    const inlineHead = [
+      "<details open><summary>T</summary>1. First",
+      "2. Second",
+      "3. Third",
+      "</details>",
+    ].join("\n");
+    const firstFrom = inlineHead.indexOf("1. First");
+    const firstTo = inlineHead.indexOf("2. Second");
+    const edited = editor(inlineHead).update({ changes: { from: firstFrom, to: firstTo } });
+    expect(edited.state.doc.toString()).toBe([
+      "<details open><summary>T</summary>1. Second",
+      "2. Third",
+      "</details>",
+    ].join("\n"));
   });
 });

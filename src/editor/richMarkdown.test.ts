@@ -400,9 +400,9 @@ describe("safe rich Markdown rendering", () => {
     expect(rendered).toContain("<p>Still inside.</p>");
   });
 
-  test("expands nested inline <details> after outer prose in rich and print rendering", () => {
+  test("expands nested compact <details> directly after outer header in rich and print rendering", () => {
     const rendered = renderBlocks(
-      "<details><summary>Outer</summary>Text <details><summary>Inner</summary>**Body**</details></details>",
+      "<details><summary>Outer</summary><details><summary>Inner</summary>**Body**</details> After</details>",
     );
 
     expect(rendered).not.toContain("cm-rich-unsupported");
@@ -411,11 +411,11 @@ describe("safe rich Markdown rendering", () => {
         '<details class="cm-rich-details" open="">' +
           '<summary>Outer</summary>' +
           '<div class="cm-rich-details-body">' +
-            '<p>Text</p>' +
             '<details class="cm-rich-details" open="">' +
               '<summary>Inner</summary>' +
               '<div class="cm-rich-details-body"><p><strong>Body</strong></p></div>' +
             '</details>' +
+            '<p>After</p>' +
           '</div>' +
         '</details>' +
       '</addition>',

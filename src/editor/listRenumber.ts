@@ -126,38 +126,63 @@ const markdownParser = baseMarkdownParser.configure([GFM, DetailsMarkup]);
  * processing-instruction regions, from a full
  * parse of the text. CodeMirror's own tree may be partial (it parses toward
  * the viewport), so it cannot say whether a far line sits in a code block. */
-function literalBlocks(text: string): Span[] {
-  const blocks: Span[] = [];
+function literalBlocks(text: string): { literals: Span[]; htmlBlocks: Span[] } {
+  const literals: Span[] = [];
+  const htmlBlocks: Span[] = [];
   markdownParser.parse(text).iterate({
     enter(node) {
       if (!LITERAL_BLOCKS.has(node.name)) return undefined;
-      blocks.push({ from: node.from, to: node.to });
+      const span = { from: node.from, to: node.to };
+      literals.push(span);
+      if (node.name === "HTMLBlock") htmlBlocks.push(span);
       return false;
     },
   });
-  return blocks;
+  return { literals, htmlBlocks };
 }
 
 /** Every ordered run in the document, one per list per nesting level. */
 function scanRuns(doc: Text, comments: Span[]): Run[] {
-  const literals = literalBlocks(doc.toString());
+  const { literals, htmlBlocks } = literalBlocks(doc.toString());
   const inLiteral = (pos: number) => literals.some((block) => pos >= block.from && pos < block.to);
   const runs: Run[] = [];
   let open: Run[] = []; // innermost last
   let previousBlank = true;
   for (let number = 1; number <= doc.lines; number++) {
     const line = doc.line(number);
-    const indent = indentColumn(line.text);
+    // Advance past any leading single-line `<details>` / `<summary>` / `</details>`
+    // HTMLBlock tags sharing this line with an editable body item (e.g.
+    // `<details open><summary>T</summary>1. First`), closing any list opened
+    // before the section boundary.
+    let segFrom = line.from;
+    while (segFrom < line.to) {
+      const ws = /^[ \t]*/.exec(doc.sliceString(segFrom, line.to))?.[0].length ?? 0;
+      const probe = segFrom + ws;
+      const hit = htmlBlocks.find(
+        (b) => b.from <= probe && probe < b.to && b.to <= line.to,
+      );
+      if (!hit) break;
+      segFrom = hit.to;
+    }
+    if (segFrom > line.from) {
+      open = [];
+      if (segFrom >= line.to) {
+        previousBlank = false;
+        continue;
+      }
+    }
+    const segText = segFrom === line.from ? line.text : doc.sliceString(segFrom, line.to);
+    const indent = indentColumn(segText);
     if (indent < 0) {
       previousBlank = true;
       continue;
     }
     // A comment body is not document text: skip its lines without ending or
     // extending any list.
-    if (comments.some((range) => line.from >= range.from && line.from < range.to)) continue;
+    if (comments.some((range) => segFrom >= range.from && segFrom < range.to)) continue;
     for (const run of open) if (run.indent < indent) run.nested = true;
-    const match = markerAt(line.text);
-    const literal = inLiteral(line.from + (match ? match[1].length : 0));
+    const match = markerAt(segText);
+    const literal = inLiteral(segFrom + (match ? match[1].length : 0));
     if (match && !literal) {
       const label = match[2];
       const delimiter = match[3];
@@ -165,8 +190,8 @@ function scanRuns(doc: Text, comments: Span[]): Run[] {
       const current = open.at(-1);
       const item: Item = {
         line: number,
-        labelFrom: line.from + match[1].length,
-        labelTo: line.from + match[1].length + label.length,
+        labelFrom: segFrom + match[1].length,
+        labelTo: segFrom + match[1].length + label.length,
         label,
       };
       if (
@@ -188,7 +213,7 @@ function scanRuns(doc: Text, comments: Span[]): Run[] {
         runs.push(run);
         open.push(run);
       }
-    } else if (previousBlank || literal || BLOCK_START.test(line.text)) {
+    } else if (previousBlank || literal || BLOCK_START.test(segText)) {
       // A paragraph after a blank line, or any other block, ends every list it
       // is not nested in; a plain line straight after an item is a lazy
       // continuation and ends nothing.

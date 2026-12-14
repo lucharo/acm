@@ -817,15 +817,15 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
 
   test("toolbar formatting on nested single-line <details> targets only the body holding the caret", () => {
     const doc =
-      "<details open><summary>Outer</summary>Outer text <details open><summary>Inner</summary>Inner text</details></details>";
+      "<details open><summary>Outer</summary><details open><summary>Inner</summary>Inner text</details> Outer tail</details>";
 
-    // 1. Caret in Outer text -> formats Outer text, preserves Inner untouched.
+    // 1. Caret in Outer tail -> formats Outer tail, preserves Inner untouched.
     const { view: outerView, cleanup: cleanupOuter } = mountEditor(doc);
     try {
-      outerView.dispatch({ selection: EditorSelection.cursor(doc.indexOf("Outer text") + 3) });
+      outerView.dispatch({ selection: EditorSelection.cursor(doc.indexOf("Outer tail") + 3) });
       setBlockStyle(outerView, 1);
       const out = outerView.state.doc.toString();
-      expect(out).toContain("# Outer text");
+      expect(out).toContain("# Outer tail");
       expect(out).toContain("<details open><summary>Inner</summary>Inner text</details>");
       expect(out).not.toContain("# Inner text");
       expect(outerView.state.field(detailsFoldField).blocks).toHaveLength(2);
@@ -833,14 +833,14 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       cleanupOuter();
     }
 
-    // 2. Caret in Inner text -> formats Inner text, preserves Outer text untouched.
+    // 2. Caret in Inner text -> formats Inner text, preserves Outer tail untouched.
     const { view: innerView, cleanup: cleanupInner } = mountEditor(doc);
     try {
       innerView.dispatch({ selection: EditorSelection.cursor(doc.indexOf("Inner text") + 3) });
       toggleList(innerView, "bullet");
       const out = innerView.state.doc.toString();
       expect(out).toContain("- Inner text");
-      expect(out).not.toContain("- Outer text");
+      expect(out).not.toContain("- Outer tail");
       expect(innerView.state.field(detailsFoldField).blocks).toHaveLength(2);
     } finally {
       cleanupInner();
@@ -1175,7 +1175,7 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
 
   test("formatting parent prose beside a folded inline child <details> leaves the folded child untouched", () => {
     const doc =
-      "<details open><summary>Outer</summary>Before <details><summary>Inner</summary>Secret</details> After</details>";
+      "<details open><summary>Outer</summary><details><summary>Inner</summary>Secret</details> After</details>";
     const { view, cleanup } = mountEditor(doc);
     try {
       view.dispatch({ selection: EditorSelection.cursor(doc.indexOf("After") + 2) });
@@ -1270,9 +1270,9 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
     }
   });
 
-  test("parses nested inline <details> bodies after parent prose with interactive tasks and headings", () => {
+  test("parses nested compact <details> directly after parent header with interactive tasks and headings, while leaving mid-prose <details> inline", () => {
     const doc =
-      "<details open><summary>Outer</summary>Text <details open><summary>Inner</summary>- [ ] Check</details></details>";
+      "<details open><summary>Outer</summary><details open><summary>Inner</summary>- [ ] Check</details></details>";
     const { view, cleanup } = mountEditor(doc);
     try {
       const checkbox = view.dom.querySelector<HTMLInputElement>("input.cm-md-task-checkbox");
@@ -1281,14 +1281,14 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       checkbox!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
       checkbox!.click();
       expect(view.state.doc.toString()).toBe(
-        "<details open><summary>Outer</summary>Text <details open><summary>Inner</summary>- [x] Check</details></details>",
+        "<details open><summary>Outer</summary><details open><summary>Inner</summary>- [x] Check</details></details>",
       );
     } finally {
       cleanup();
     }
 
     const headingDoc =
-      "<details open><summary>Outer</summary>Before <details open><summary>Inner</summary>## Nested</details> After</details>";
+      "<details open><summary>Outer</summary><details open><summary>Inner</summary>## Nested</details> After</details>";
     const { view: hView, cleanup: hCleanup } = mountEditor(headingDoc);
     try {
       const h2 = hView.dom.querySelector(".cm-md-h2");
@@ -1298,6 +1298,41 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       expect(hView.state.field(detailsFoldField).blocks).toHaveLength(2);
     } finally {
       hCleanup();
+    }
+
+    // Mid-prose `<details>` inside a body stays literal inline HTML and does not
+    // prematurely close or split its enclosing outer `<details>` section.
+    const midProseDoc = [
+      "<details open>",
+      "<summary>Outer</summary>",
+      "Text <details open><summary>Inline</summary>inside</details> tail",
+      "</details>",
+    ].join("\n");
+    const { view: mView, cleanup: mCleanup } = mountEditor(midProseDoc);
+    try {
+      const state = mView.state.field(detailsFoldField);
+      expect(state.blocks).toHaveLength(1);
+      expect(state.blocks[0]!.openTagFrom).toBe(0);
+      expect(state.blocks[0]!.closeTagTo).toBe(midProseDoc.length);
+    } finally {
+      mCleanup();
+    }
+  });
+
+  test("preserves CriticMarkup comments containing literal <details> inside compact sections", () => {
+    const doc =
+      "<details open><summary>T</summary>Text {>>@Alex: try <details>example</details><<} tail</details>";
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const state = view.state.field(detailsFoldField);
+      expect(state.blocks).toHaveLength(1);
+      expect(state.blocks[0]!.openTagFrom).toBe(0);
+      expect(state.blocks[0]!.closeTagTo).toBe(doc.length);
+      expect(view.dom.querySelectorAll(".cm-md-details-toggle")).toHaveLength(1);
+      expect(view.dom.querySelectorAll(".cm-crit-comment-anchor").length).toBeGreaterThanOrEqual(1);
+      expect(view.dom.textContent).not.toContain("{>>");
+    } finally {
+      cleanup();
     }
   });
 

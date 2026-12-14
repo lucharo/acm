@@ -279,6 +279,9 @@ interface OpenFrame {
   defaultOpen: boolean;
   summary: DetailsSummarySpan | null;
   pendingSummary: { openFrom: number; openTo: number } | null;
+  /** Count of mid-prose `<details>` tags seen inside this frame that were
+   *  ignored as inline HTML so their matching `</details>` do not close it. */
+  ignoredInlineOpens: number;
 }
 
 /** Find all balanced `<details>…</details>` blocks in `source`, sorted by
@@ -295,7 +298,7 @@ export function findDetailsBlocks(
    *  matching `</details>` inside the same container never closes an outer block. */
   const ignoredOpenContainers: SourceSpan[] = [];
   const matched: Omit<DetailsBlock, "depth" | "parentIndex">[] = [];
-  let lastTopCloseEnd = -1;
+  let lastCloseEnd = -1;
 
   let i = 0;
   while (i < source.length) {
@@ -313,8 +316,20 @@ export function findDetailsBlocks(
       ignoredOpenContainers.pop();
     }
 
-    // Respect inline backtick code spans even inside compact HTMLBlocks where
-    // Lezer does not emit InlineCode nodes.
+    // Respect inline backtick code spans and CriticMarkup comments even inside
+    // compact HTMLBlocks or plain-text fallback parses without CriticMarkup.
+    if (ch === "{") {
+      if (source.slice(i, i + 3) === "{>>") {
+        const end = source.indexOf("<<}", i + 3);
+        if (end >= 0) {
+          i = end + 3;
+          continue;
+        }
+      }
+      i += 1;
+      continue;
+    }
+
     if (ch === "`") {
       let run = 0;
       while (source[i + run] === "`") run += 1;
@@ -348,15 +363,25 @@ export function findDetailsBlocks(
         const prefix = source.slice(lineStart, i);
         const atLineStart = onlyHorizontalSpace(prefix);
         const afterSiblingClose =
-          lastTopCloseEnd >= 0 &&
-          lastTopCloseEnd >= lineStart &&
-          onlyHorizontalSpace(source.slice(lastTopCloseEnd, i));
-        // Top-level `<details>` must start at the beginning of its line (or
-        // directly follow a matched sibling `</details>` on the same line) so
-        // inline prose like `Hello <details>…</details> world` is never hijacked.
-        // Nested `<details>` inside an open block may appear at line start or
-        // directly after a sibling tag.
-        if (atLineStart || afterSiblingClose || stack.length > 0) {
+          lastCloseEnd >= 0 &&
+          lastCloseEnd >= lineStart &&
+          onlyHorizontalSpace(source.slice(lastCloseEnd, i));
+        const topFrame = stack[stack.length - 1];
+        const topHeaderEnd = topFrame
+          ? topFrame.summary
+            ? topFrame.summary.closeTo
+            : topFrame.openTagTo
+          : -1;
+        const afterParentHeader =
+          topFrame !== undefined &&
+          topFrame.ignoredInlineOpens === 0 &&
+          topHeaderEnd >= lineStart &&
+          onlyHorizontalSpace(source.slice(topHeaderEnd, i));
+        // `<details>` is a CommonMark Type 6 block tag: it must start its line,
+        // directly follow a matched sibling `</details>` on the same line, or
+        // directly follow its enclosing parent's header tag — never mid-line
+        // after arbitrary prose (`Text <details>…</details>`).
+        if (atLineStart || afterSiblingClose || afterParentHeader) {
           const openTagFrom = i;
           const openTagTo = i + openMatch[0].length;
           stack.push({
@@ -366,8 +391,14 @@ export function findDetailsBlocks(
             defaultOpen: hasBooleanOpenAttribute(openMatch[1] ?? ""),
             summary: null,
             pendingSummary: null,
+            ignoredInlineOpens: 0,
           });
           i = openTagTo;
+          continue;
+        }
+        if (topFrame) {
+          topFrame.ignoredInlineOpens += 1;
+          i += openMatch[0].length;
           continue;
         }
       }
@@ -381,6 +412,11 @@ export function findDetailsBlocks(
         const closeTagTo = i + closeMatch[0].length;
         if (ignoredOpenContainers.length > 0) {
           ignoredOpenContainers.pop();
+          i = closeTagTo;
+          continue;
+        }
+        if (stack.length > 0 && stack[stack.length - 1]!.ignoredInlineOpens > 0) {
+          stack[stack.length - 1]!.ignoredInlineOpens -= 1;
           i = closeTagTo;
           continue;
         }
@@ -409,7 +445,7 @@ export function findDetailsBlocks(
               bodyTo: closeTagFrom,
               singleLine,
             });
-            if (stack.length === 0) lastTopCloseEnd = closeTagTo;
+            lastCloseEnd = closeTagTo;
             i = closeTagTo;
             continue;
           }
@@ -420,7 +456,7 @@ export function findDetailsBlocks(
     // 3. Direct `<summary>` child of the innermost open `<details>`
     if (stack.length > 0 && tail.length >= 9 && (tail[1] === "s" || tail[1] === "S")) {
       const top = stack[stack.length - 1]!;
-      if (!top.summary && !top.pendingSummary) {
+      if (top.ignoredInlineOpens === 0 && !top.summary && !top.pendingSummary) {
         const sumOpen = SUMMARY_OPEN_RE.exec(tail);
         if (sumOpen) {
           // Only bind `<summary>` when nothing but whitespace precedes it inside
@@ -611,6 +647,13 @@ function findClosingTagSkippingBackticks(
       i += 2;
       continue;
     }
+    if (text[i] === "{" && text.slice(i, i + 3) === "{>>") {
+      const end = text.indexOf("<<}", i + 3);
+      if (end >= 0) {
+        i = end + 3;
+        continue;
+      }
+    }
     if (text[i] === "`") {
       let run = 0;
       while (text[i + run] === "`") run += 1;
@@ -623,8 +666,80 @@ function findClosingTagSkippingBackticks(
       continue;
     }
     if (text[i] === "<") {
+      if (text.slice(i, i + 4) === "<!--") {
+        const end = text.indexOf("-->", i + 4);
+        if (end >= 0) {
+          i = end + 3;
+          continue;
+        }
+      }
       const m = tagRe.exec(text.slice(i));
       if (m) return { index: i, length: m[0].length };
+      const tagEnd = skipHtmlTagEnd(text, i);
+      if (tagEnd > i) {
+        i = tagEnd;
+        continue;
+      }
+    }
+    i += 1;
+  }
+  return null;
+}
+
+/** Find the closing `</details>` matching the current `<details>` frame on `text`,
+ *  skipping escaped tags, inline code, CriticMarkup/HTML comments, non-details
+ *  HTML tags, and balanced inline `<details>…</details>` pairs in prose. */
+function findBalancedDetailsClose(
+  text: string,
+  from: number,
+): { index: number; length: number } | null {
+  let i = from;
+  let inlineDepth = 0;
+  while (i < text.length) {
+    if (text[i] === "\\" && i + 1 < text.length) {
+      i += 2;
+      continue;
+    }
+    if (text[i] === "{" && text.slice(i, i + 3) === "{>>") {
+      const end = text.indexOf("<<}", i + 3);
+      if (end >= 0) {
+        i = end + 3;
+        continue;
+      }
+    }
+    if (text[i] === "`") {
+      let run = 0;
+      while (text[i + run] === "`") run += 1;
+      const close = findMatchingBackticks(text, i + run, run);
+      if (close > 0) {
+        i = close;
+        continue;
+      }
+      i += run;
+      continue;
+    }
+    if (text[i] === "<") {
+      if (text.slice(i, i + 4) === "<!--") {
+        const end = text.indexOf("-->", i + 4);
+        if (end >= 0) {
+          i = end + 3;
+          continue;
+        }
+      }
+      const slice = text.slice(i);
+      const openM = DETAILS_OPEN_RE.exec(slice);
+      if (openM) {
+        inlineDepth += 1;
+        i += openM[0].length;
+        continue;
+      }
+      const closeM = DETAILS_CLOSE_RE.exec(slice);
+      if (closeM) {
+        if (inlineDepth === 0) return { index: i, length: closeM[0].length };
+        inlineDepth -= 1;
+        i += closeM[0].length;
+        continue;
+      }
       const tagEnd = skipHtmlTagEnd(text, i);
       if (tagEnd > i) {
         i = tagEnd;
@@ -703,29 +818,23 @@ function emitInlineTagRemainder(
       return true;
     }
 
-    const nestedOpen = findClosingTagSkippingBackticks(tail, 0, DETAILS_OPEN_RE);
-    const closeMatch = findClosingTagSkippingBackticks(tail, 0, DETAILS_CLOSE_RE);
-
-    // If a nested `<details>` opener appears before any closing `</details>` on
-    // this line (e.g. `<details open><summary>O</summary>Text <details…>`),
-    // parse the parent prose before it and hand off at the nested opener so
-    // the nested section's header and body parse independently.
-    if (nestedOpen && (!closeMatch || nestedOpen.index < closeMatch.index)) {
-      const prefixStart = lineStart + bodyOffset;
-      const prefixEnd = prefixStart + nestedOpen.index;
-      emitInlineBodySlice(cx, prefixStart, prefixEnd, tail.slice(0, nestedOpen.index));
-      line.moveBase(line.pos + bodyOffset + nestedOpen.index);
+    // When a nested `<details>` directly follows this header (with only optional
+    // horizontal whitespace), hand off to `DetailsMarkup` at the nested opener
+    // so both sections parse independently through the same block rules.
+    const leadingWs = /^[ \t]*/.exec(tail)?.[0].length ?? 0;
+    if (matchDetailsHeaderLength(tail.slice(leadingWs)) > 0) {
+      line.moveBase(line.pos + bodyOffset + leadingWs);
       return null;
     }
 
+    const closeMatch = findBalancedDetailsClose(tail, 0);
     if (closeMatch) {
       const afterCloseOffset = closeMatch.index + closeMatch.length;
       const afterClose = tail.slice(afterCloseOffset);
       const wsAfter = /^[ \t]*/.exec(afterClose)?.[0].length ?? 0;
       const nextHeaderLen = matchDetailsHeaderLength(afterClose.slice(wsAfter));
       const trailingCloseMatch = DETAILS_CLOSE_RE.exec(afterClose.slice(wsAfter));
-      const hasOuterCloseLater =
-        findClosingTagSkippingBackticks(afterClose, 0, DETAILS_CLOSE_RE) !== null;
+      const hasOuterCloseLater = findBalancedDetailsClose(afterClose, 0) !== null;
 
       if (
         onlyHorizontalSpace(afterClose) ||
@@ -763,7 +872,7 @@ function emitInlineTagRemainder(
             tagLen = nextSiblingLen;
             break;
           }
-          if (findClosingTagSkippingBackticks(remText, 0, DETAILS_CLOSE_RE) !== null) {
+          if (findBalancedDetailsClose(remText, 0) !== null) {
             pos = remOffset;
             tagLen = 0;
             emitHeader = false;
