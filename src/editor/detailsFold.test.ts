@@ -4,7 +4,9 @@ import {
   deleteCharBackward,
   deleteCharForward,
   defaultKeymap,
+  moveLineUp,
   selectAll,
+  transposeChars,
 } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { EditorSelection, EditorState } from "@codemirror/state";
@@ -1014,6 +1016,103 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       expect(hls).toContain("note");
       expect(view.dom.querySelectorAll(".cm-crit-comment-anchor").length).toBeGreaterThanOrEqual(1);
       expect(view.dom.textContent).not.toContain("**Body**");
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("rejects Ctrl-T transpose and Alt-Up line move across hidden <details> wrappers while preserving body moves", () => {
+    const single = "<details open><summary>T</summary>Body</details>";
+    const { view: singleView, cleanup: cleanupSingle } = mountEditor(single);
+    try {
+      const bodyStart = single.indexOf("Body");
+      // Ctrl-T right before `Body` must NOT transpose `>` with `B`.
+      singleView.dispatch({ selection: EditorSelection.cursor(bodyStart) });
+      transposeChars(singleView);
+      expect(singleView.state.doc.toString()).toBe(single);
+
+      // Ctrl-T inside the body (`Bo|dy`) still transposes `o` and `d` normally.
+      singleView.dispatch({ selection: EditorSelection.cursor(bodyStart + 2) });
+      transposeChars(singleView);
+      expect(singleView.state.doc.toString()).toBe("<details open><summary>T</summary>Bdoy</details>");
+    } finally {
+      cleanupSingle();
+    }
+
+    const compact = [
+      "<details open>",
+      "<summary>T</summary>",
+      "First line",
+      "Second line",
+      "</details>",
+    ].join("\n");
+    const { view: multiView, cleanup: cleanupMulti } = mountEditor(compact);
+    try {
+      // Alt-ArrowUp on first body line must NOT swap `<summary>T</summary>` below `First line`.
+      multiView.dispatch({ selection: EditorSelection.cursor(compact.indexOf("First line")) });
+      moveLineUp(multiView);
+      expect(multiView.state.doc.toString()).toBe(compact);
+
+      // Alt-ArrowUp on second body line still swaps the two body lines cleanly.
+      multiView.dispatch({ selection: EditorSelection.cursor(compact.indexOf("Second line")) });
+      moveLineUp(multiView);
+      expect(multiView.state.doc.toString()).toBe([
+        "<details open>",
+        "<summary>T</summary>",
+        "Second line",
+        "First line",
+        "</details>",
+      ].join("\n"));
+    } finally {
+      cleanupMulti();
+    }
+  });
+
+  test("parses compact <details> body when inline code or escaped <details> appears on the opening line", () => {
+    const doc = [
+      "<details open><summary>T</summary>See `<details>`",
+      "**More**",
+      "</details>",
+    ].join("\n");
+
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      expect(view.dom.querySelector(".cm-rich-unsupported")).toBeNull();
+      const strongs = Array.from(view.dom.querySelectorAll(".cm-md-strong")).map((el) => el.textContent);
+      expect(strongs).toContain("More");
+      expect(view.dom.querySelector(".cm-md-code")?.textContent).toBe("<details>");
+      expect(view.dom.textContent).not.toContain("**More**");
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("pasting between adjacent same-line <details> siblings after collapsing the second preserves both blocks", () => {
+    const doc =
+      "<details><summary>A</summary>One</details><details open><summary>B</summary>Two</details>";
+
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const bBody = doc.indexOf("Two") + 1;
+      view.dispatch({ selection: EditorSelection.cursor(bBody) });
+
+      // Collapse B: caret moves to B's opener (which is also A's closeTagTo), doc unchanged.
+      const toggles = view.dom.querySelectorAll<HTMLButtonElement>(".cm-md-details-toggle");
+      expect(toggles.length).toBe(2);
+      toggles[1]!.click();
+      expect(view.state.doc.toString()).toBe(doc);
+
+      // Pasting `X` preserves BOTH A's closing boundary and B's opening boundary.
+      view.dispatch({
+        ...view.state.replaceSelection("X"),
+        userEvent: "input.paste",
+      });
+      const after = view.state.doc.toString();
+      expect(after).toBe(
+        "<details><summary>A</summary>One</details>\nX\n<details open><summary>B</summary>Two</details>",
+      );
+      expect(view.state.selection.main.head).toBe(after.indexOf("\nX\n") + 2);
+      expect(view.state.field(detailsFoldField).blocks).toHaveLength(2);
     } finally {
       cleanup();
     }

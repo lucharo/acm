@@ -552,8 +552,6 @@ export function detailsSummaryLabel(block: DetailsBlock): string {
 // CriticMarkup parsers run on compact bodies with exact document offsets while
 // preserving raw source bytes verbatim.
 
-const BLOCK_DETAILS_CLOSE_ANY = /<\/details\s*>/i;
-
 function findClosingTagSkippingBackticks(
   text: string,
   from: number,
@@ -768,9 +766,12 @@ export const DetailsMarkup: MarkdownConfig = {
           if (SUMMARY_OPEN_RE.test(tail.trimStart())) {
             return consumeMultilineSummary(cx, line, lineStart, lineEnd);
           }
-          // Split inline tail when it has no nested opener on the same line or
-          // closes cleanly on this line (including adjacent compact siblings).
-          if (!/<details(?=\s|>)/i.test(tail) || BLOCK_DETAILS_CLOSE_ANY.test(tail)) {
+          // Split inline tail when it has no unescaped/non-code nested opener on
+          // the same line or closes cleanly on this line (including adjacent siblings).
+          if (
+            !findClosingTagSkippingBackticks(tail, 0, DETAILS_OPEN_RE) ||
+            findClosingTagSkippingBackticks(tail, 0, DETAILS_CLOSE_RE)
+          ) {
             emitInlineTagRemainder(cx, line, lineStart, headerLen, lineEnd, rest);
             return true;
           }

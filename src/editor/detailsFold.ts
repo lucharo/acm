@@ -934,7 +934,7 @@ export function unfoldDetailsAt(view: EditorView, pos: number): boolean {
 
 // ── Edit guards & boundary delete protection ──────────────────────────────────
 
-const GUARDED_EVENTS = ["delete", "input", "move.drop"];
+const GUARDED_EVENTS = ["delete", "input", "move"];
 
 const overlaps = (a: SourceSpan, b: SourceSpan) => a.from < b.to && b.from < a.to;
 const contains = (outer: SourceSpan, inner: SourceSpan) =>
@@ -1114,10 +1114,28 @@ export function guardDetailsEdit(
   }
 
   const deletions = edits.map((e) => e.del).filter((d) => d.to > d.from);
-  const emptySelection = start.selection.ranges.every((r) => r.empty);
+  const isAtomicMove = tr.isUserEvent("move.character") || tr.isUserEvent("move.line");
+  const emptySelection = isAtomicMove ? false : start.selection.ranges.every((r) => r.empty);
   const holes = deletions.length > 0
     ? detailsProtectedWrapperSpans(start, deletions, emptySelection)
     : [];
+
+  // Reject boundary character transpositions (Ctrl-T) and line moves (Alt-Up/Down)
+  // that would cross a hidden `<details>` wrapper or move lines into a folded body.
+  if (isAtomicMove) {
+    if (holes.length > 0) return [];
+    const crossesFolded =
+      foldedSpans.length > 0 &&
+      edits.some((e) =>
+        foldedSpans.some(
+          (s) =>
+            (e.del.from > s.from && e.del.from < s.to) ||
+            (e.del.to > s.from && e.del.to < s.to),
+        ),
+      );
+    if (crossesFolded) return [];
+    return null;
+  }
 
   // Top-level `<details>` openers and `</details>` closers must stay on their
   // own line boundaries; if a pure insertion lands right on `block.from` (e.g.
@@ -1165,23 +1183,19 @@ export function guardDetailsEdit(
           changedShape = true;
           continue;
         }
-        if (topOpenBoundaries.has(edit.del.from) && !edit.insert.endsWith("\n")) {
+        const needsLeadingNl =
+          topCloseBoundaries.has(edit.del.from) && !edit.insert.startsWith("\n");
+        const needsTrailingNl =
+          topOpenBoundaries.has(edit.del.from) && !edit.insert.endsWith("\n");
+        if (needsLeadingNl || needsTrailingNl) {
           changedShape = true;
+          const prefix = needsLeadingNl ? "\n" : "";
+          const suffix = needsTrailingNl ? "\n" : "";
           retained.push({
             from: edit.del.from,
             to: edit.del.to,
-            insert: `${edit.insert}\n`,
-            caretOffset: edit.insert.length,
-          });
-          continue;
-        }
-        if (topCloseBoundaries.has(edit.del.from) && !edit.insert.startsWith("\n")) {
-          changedShape = true;
-          retained.push({
-            from: edit.del.from,
-            to: edit.del.to,
-            insert: `\n${edit.insert}`,
-            caretOffset: 1 + edit.insert.length,
+            insert: `${prefix}${edit.insert}${suffix}`,
+            caretOffset: prefix.length + edit.insert.length,
           });
           continue;
         }
