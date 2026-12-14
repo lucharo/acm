@@ -26,10 +26,14 @@ function isListKind(text: string, kind: ListKind): boolean {
 }
 
 interface InlineDetailsBounds {
-  /** End of inline `<details><summary>…</summary>` header on this line, or null. */
+  /** Start of raw body segment right after a preceding inline tag on this line, or null. */
   headerTo: number | null;
-  /** Start of inline `</details>` closer on this line, or null. */
+  /** End of raw body segment right before a following inline tag on this line, or null. */
   footerFrom: number | null;
+  /** When formatting inside an inline nested `<details>` that starts mid-line,
+   *  the span of whitespace immediately before the nested `<details>` opener
+   *  that should become `\n\n` so the nested section starts on its own line. */
+  splitBeforeOpen?: Span;
 }
 
 interface TouchedLine {
@@ -65,15 +69,15 @@ function classifyDetailsLine(
   state: EditorState,
   line: Line,
   caret: boolean,
+  focusPos: number,
 ): TouchedLine | "skip" {
   const foldState = state.field(detailsFoldField, false);
   if (!foldState || foldState.layouts.length === 0) {
     return { from: line.from, text: line.text, caret };
   }
 
-  let headerTo: number | null = null;
-  let footerFrom: number | null = null;
   const hiddenByFolded = new Set<number>();
+  const openLayouts: Array<{ idx: number; layout: (typeof foldState.layouts)[number] }> = [];
 
   for (let idx = 0; idx < foldState.layouts.length; idx += 1) {
     const layout = foldState.layouts[idx]!;
@@ -96,16 +100,63 @@ function classifyDetailsLine(
       return "skip";
     }
 
-    if (!layout.headerIsBlock && block.headerTo > line.from && block.headerTo <= line.to) {
-      headerTo = headerTo === null ? block.headerTo : Math.max(headerTo, block.headerTo);
+    openLayouts.push({ idx, layout });
+  }
+
+  // Does any open block have an inline header or inline footer on this line?
+  const hasInlineWrapperOnLine = openLayouts.some(
+    ({ layout: { block, headerIsBlock, footerIsBlock } }) =>
+      (!headerIsBlock && block.openTagFrom < line.to && block.headerTo > line.from) ||
+      (!footerIsBlock && block.closeTagFrom < line.to && block.closeTagTo > line.from),
+  );
+  if (!hasInlineWrapperOnLine) {
+    return { from: line.from, text: line.text, caret };
+  }
+
+  // Pick the deepest open block whose body contains `focusPos`.
+  let ownerEntry: { idx: number; layout: (typeof foldState.layouts)[number] } | null = null;
+  for (const entry of openLayouts) {
+    const { block } = entry.layout;
+    if (block.bodyFrom <= focusPos && focusPos <= block.bodyTo) {
+      if (!ownerEntry || block.depth >= ownerEntry.layout.block.depth) {
+        ownerEntry = entry;
+      }
     }
-    if (!layout.footerIsBlock && block.closeTagFrom >= line.from && block.closeTagFrom < line.to) {
-      footerFrom = footerFrom === null ? block.closeTagFrom : Math.min(footerFrom, block.closeTagFrom);
+  }
+  if (!ownerEntry) return "skip";
+
+  const owner = ownerEntry.layout.block;
+  let headerTo: number | null =
+    !ownerEntry.layout.headerIsBlock && owner.headerTo > line.from && owner.headerTo <= line.to
+      ? owner.headerTo
+      : null;
+  let footerFrom: number | null =
+    !ownerEntry.layout.footerIsBlock && owner.closeTagFrom >= line.from && owner.closeTagFrom < line.to
+      ? owner.closeTagFrom
+      : null;
+
+  // Clip the editable segment against any direct child `<details>` sitting on the same line
+  // so formatting outer-body text does not absorb a nested `<details>` tag.
+  for (const { layout } of openLayouts) {
+    const child = layout.block;
+    if (child.parentIndex !== ownerEntry.idx) continue;
+    if (child.closeTagTo > line.from && child.closeTagTo <= focusPos) {
+      headerTo = headerTo === null ? child.closeTagTo : Math.max(headerTo, child.closeTagTo);
+    }
+    if (child.openTagFrom < line.to && child.openTagFrom >= focusPos) {
+      footerFrom = footerFrom === null ? child.openTagFrom : Math.min(footerFrom, child.openTagFrom);
     }
   }
 
   if (headerTo === null && footerFrom === null) {
     return { from: line.from, text: line.text, caret };
+  }
+
+  let splitBeforeOpen: Span | undefined;
+  if (owner.depth > 0 && owner.openTagFrom > line.from && owner.openTagFrom < line.to) {
+    const before = state.doc.sliceString(line.from, owner.openTagFrom);
+    const trail = /[ \t]*$/.exec(before)?.[0].length ?? 0;
+    splitBeforeOpen = { from: owner.openTagFrom - trail, to: owner.openTagFrom };
   }
 
   const rawStart = headerTo ?? line.from;
@@ -120,7 +171,7 @@ function classifyDetailsLine(
     from: bodyFrom,
     text: state.doc.sliceString(bodyFrom, bodyTo),
     caret,
-    inlineDetails: { headerTo, footerFrom },
+    inlineDetails: { headerTo, footerFrom, splitBeforeOpen },
   };
 }
 
@@ -139,7 +190,8 @@ function touchedLines(state: EditorState): TouchedLine[] {
     for (let n = first; n <= last; n++) {
       const line = state.doc.line(n);
       if (startsInside(inside, line.from)) continue;
-      const classified = classifyDetailsLine(state, line, range.empty);
+      const focusPos = Math.max(line.from, Math.min(line.to, range.from));
+      const classified = classifyDetailsLine(state, line, range.empty, focusPos);
       if (classified === "skip") continue;
       lines.set(n, classified);
     }
@@ -271,6 +323,13 @@ export function blockStyleChanges(state: EditorState, style: BlockStyle): Change
       if (style === 0 && !opening) return [];
       const prefix = style === 0 ? "" : `${"#".repeat(style)} `;
       const changes: ChangeSpec[] = [];
+      if (inlineDetails.splitBeforeOpen) {
+        changes.push({
+          from: inlineDetails.splitBeforeOpen.from,
+          to: inlineDetails.splitBeforeOpen.to,
+          insert: "\n\n",
+        });
+      }
       if (inlineDetails.headerTo !== null) {
         changes.push({
           from: inlineDetails.headerTo,
@@ -326,6 +385,13 @@ export function listChanges(state: EditorState, kind: ListKind): ChangeSpec[] {
       kind === "todo" ? "- [ ] " : kind === "bullet" ? "- " : `${index + 1}. `;
     if (inlineDetails) {
       const changes: ChangeSpec[] = [];
+      if (inlineDetails.splitBeforeOpen) {
+        changes.push({
+          from: inlineDetails.splitBeforeOpen.from,
+          to: inlineDetails.splitBeforeOpen.to,
+          insert: "\n\n",
+        });
+      }
       if (inlineDetails.headerTo !== null) {
         changes.push({
           from: inlineDetails.headerTo,

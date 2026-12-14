@@ -990,11 +990,28 @@ export function detailsProtectedWrapperSpans(
       continue;
     }
 
-    if (ranges.some((r) => overlaps(r, layout.headerAtomic))) {
-      holes.push(layout.headerAtomic);
+    const openLine = state.doc.lineAt(block.openTagFrom);
+    const closeLine = state.doc.lineAt(block.closeTagTo);
+    const headerGuard: SourceSpan =
+      !layout.headerIsBlock &&
+      block.depth === 0 &&
+      openLine.from > 0 &&
+      state.doc.sliceString(openLine.from, block.openTagFrom).trim() === ""
+        ? { from: openLine.from - 1, to: layout.headerAtomic.to }
+        : layout.headerAtomic;
+    const footerGuard: SourceSpan =
+      !layout.footerIsBlock &&
+      block.depth === 0 &&
+      closeLine.to < state.doc.length &&
+      state.doc.sliceString(block.closeTagTo, closeLine.to).trim() === ""
+        ? { from: layout.footerAtomic.from, to: closeLine.to + 1 }
+        : layout.footerAtomic;
+
+    if (ranges.some((r) => overlaps(r, headerGuard))) {
+      holes.push(headerGuard);
     }
-    if (ranges.some((r) => overlaps(r, layout.footerAtomic))) {
-      holes.push(layout.footerAtomic);
+    if (ranges.some((r) => overlaps(r, footerGuard))) {
+      holes.push(footerGuard);
     }
   }
 

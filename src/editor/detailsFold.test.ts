@@ -775,4 +775,73 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       cleanup();
     }
   });
+
+  test("partial deletion from surrounding prose into an expanded single-line <details> preserves its line boundaries", () => {
+    const doc = [
+      "Before",
+      "",
+      "<details open><summary>T</summary>Body</details>",
+      "",
+      "After",
+    ].join("\n");
+
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const bodyStart = doc.indexOf("Body");
+      // Delete from `Before` into `Body`: preserves the newline before `<details>`.
+      view.dispatch({ selection: EditorSelection.range(3, bodyStart + 2) });
+      deleteCharBackward(view);
+      const afterLeading = view.state.doc.toString();
+      expect(afterLeading).toContain("Bef\n<details open><summary>T</summary>dy</details>");
+      expect(view.state.field(detailsFoldField).blocks).toHaveLength(1);
+
+      // Delete from `dy` across `</details>` into `After`: preserves the newline after `</details>`.
+      const dyStart = afterLeading.indexOf("dy</details>");
+      const afterStart = afterLeading.indexOf("After");
+      view.dispatch({ selection: EditorSelection.range(dyStart + 1, afterStart + 2) });
+      deleteCharBackward(view);
+      const afterTrailing = view.state.doc.toString();
+      expect(afterTrailing).toContain("<details open><summary>T</summary>d</details>\nter");
+      expect(view.state.field(detailsFoldField).blocks).toHaveLength(1);
+
+      // Whole-document selection still deletes everything cleanly.
+      selectAll(view);
+      deleteCharBackward(view);
+      expect(view.state.doc.toString()).toBe("");
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("toolbar formatting on nested single-line <details> targets only the body holding the caret", () => {
+    const doc =
+      "<details open><summary>Outer</summary>Outer text <details open><summary>Inner</summary>Inner text</details></details>";
+
+    // 1. Caret in Outer text -> formats Outer text, preserves Inner untouched.
+    const { view: outerView, cleanup: cleanupOuter } = mountEditor(doc);
+    try {
+      outerView.dispatch({ selection: EditorSelection.cursor(doc.indexOf("Outer text") + 3) });
+      setBlockStyle(outerView, 1);
+      const out = outerView.state.doc.toString();
+      expect(out).toContain("# Outer text");
+      expect(out).toContain("<details open><summary>Inner</summary>Inner text</details>");
+      expect(out).not.toContain("# Inner text");
+      expect(outerView.state.field(detailsFoldField).blocks).toHaveLength(2);
+    } finally {
+      cleanupOuter();
+    }
+
+    // 2. Caret in Inner text -> formats Inner text, preserves Outer text untouched.
+    const { view: innerView, cleanup: cleanupInner } = mountEditor(doc);
+    try {
+      innerView.dispatch({ selection: EditorSelection.cursor(doc.indexOf("Inner text") + 3) });
+      toggleList(innerView, "bullet");
+      const out = innerView.state.doc.toString();
+      expect(out).toContain("- Inner text");
+      expect(out).not.toContain("- Outer text");
+      expect(innerView.state.field(detailsFoldField).blocks).toHaveLength(2);
+    } finally {
+      cleanupInner();
+    }
+  });
 });
