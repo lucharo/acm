@@ -846,10 +846,23 @@ export const DetailsMarkup: MarkdownConfig = {
         }
 
         const closeMatch = DETAILS_CLOSE_RE.exec(rest);
-        if (closeMatch && onlyHorizontalSpace(rest.slice(closeMatch[0].length))) {
-          cx.addElement(cx.elt("HTMLBlock", lineStart, lineEnd));
-          cx.nextLine();
-          return true;
+        if (closeMatch) {
+          const afterClose = rest.slice(closeMatch[0].length);
+          if (onlyHorizontalSpace(afterClose)) {
+            cx.addElement(cx.elt("HTMLBlock", lineStart, lineEnd));
+            cx.nextLine();
+            return true;
+          }
+          const wsAfter = /^[ \t]*/.exec(afterClose)?.[0].length ?? 0;
+          const restAfterClose = afterClose.slice(wsAfter);
+          if (
+            matchDetailsHeaderLength(restAfterClose) > 0 ||
+            DETAILS_CLOSE_RE.test(restAfterClose)
+          ) {
+            cx.addElement(cx.elt("HTMLBlock", lineStart, lineStart + closeMatch[0].length));
+            line.moveBase(line.pos + closeMatch[0].length);
+            return null;
+          }
         }
 
         return false;

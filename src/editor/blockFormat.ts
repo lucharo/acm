@@ -352,11 +352,13 @@ const PARSE_BUDGET_MS = 1000;
 
 /** The style of the line holding the main cursor. */
 export function currentBlockStyle(state: EditorState): BlockStyle {
-  const line = state.doc.lineAt(state.selection.main.head);
+  const head = state.selection.main.head;
+  const line = state.doc.lineAt(head);
   const tree = ensureSyntaxTree(state, line.to, PARSE_BUDGET_MS);
-  const setext = tree && setextHeadingOn(state, tree, line.from);
+  const setext = tree && setextHeadingOn(state, tree, head);
   if (setext) return setext.level;
-  const level = HEADING.exec(line.text)?.[1].length ?? 0;
+  const bodySlice = classifyDetailsLine(state, line, true, head, head)[0]?.text ?? line.text;
+  const level = HEADING.exec(bodySlice)?.[1].length ?? 0;
   return (level > 3 ? 3 : level) as BlockStyle;
 }
 

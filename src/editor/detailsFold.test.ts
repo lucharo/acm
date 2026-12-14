@@ -13,7 +13,7 @@ import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 
 import { DetailsMarkup } from "../lib/detailsBlocks";
-import { setBlockStyle, toggleList } from "./blockFormat";
+import { currentBlockStyle, setBlockStyle, toggleList } from "./blockFormat";
 import { CriticMarkup } from "./criticMarkupParser";
 import {
   detailsBlocksInState,
@@ -1162,6 +1162,12 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       expect(h2).not.toBeNull();
       expect(h2?.textContent).toContain("Subheading");
       expect(headingView.dom.textContent).not.toContain("## ");
+      // Paragraph-style dropdown reports level 2 and can reset back to normal text.
+      headingView.dispatch({ selection: EditorSelection.cursor(headingDoc.indexOf("Subheading") + 2) });
+      expect(currentBlockStyle(headingView.state)).toBe(2);
+      setBlockStyle(headingView, 0);
+      expect(headingView.state.doc.toString()).not.toContain("## ");
+      expect(currentBlockStyle(headingView.state)).toBe(0);
     } finally {
       cleanupHeading();
     }
@@ -1238,6 +1244,41 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       expect(state.blocks[0]!.openTagFrom).toBe(0);
       expect(state.blocks[0]!.closeTagTo).toBe(doc.length);
       expect(view.dom.querySelectorAll(".cm-md-details-toggle")).toHaveLength(1);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("Enter on a single-line <details> task in Raw mode does not duplicate wrapper tags", () => {
+    const doc = "<details open><summary>T</summary>- [ ] Check</details>";
+    const { view, cleanup } = mountEditor(doc, false);
+    try {
+      expect(view.state.field(detailsFoldField, false)).toBeUndefined();
+      view.dispatch({ selection: EditorSelection.cursor(doc.indexOf("</details>")) });
+      expect(continueOrExitTask(view)).toBe(true);
+      const out = view.state.doc.toString();
+      expect(out).toBe("<details open><summary>T</summary>- [ ] Check\n- [ ] \n</details>");
+      expect(view.state.selection.main.head).toBe(out.indexOf("\n</details>"));
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("parses a sibling <details> starting directly after a multiline section's </details>", () => {
+    const doc = [
+      "<details open><summary>A</summary>",
+      "",
+      "- First",
+      "",
+      "</details><details open><summary>B</summary>**Second**</details>",
+    ].join("\n");
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      expect(view.dom.querySelector(".cm-rich-unsupported")).toBeNull();
+      const strongs = Array.from(view.dom.querySelectorAll(".cm-md-strong")).map((el) => el.textContent);
+      expect(strongs).toContain("Second");
+      expect(view.dom.textContent).not.toContain("**Second**");
+      expect(view.state.field(detailsFoldField).blocks).toHaveLength(2);
     } finally {
       cleanup();
     }

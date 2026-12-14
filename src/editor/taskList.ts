@@ -14,7 +14,8 @@ import type { ChangeSpec, EditorState, Extension, RangeSet, Text } from "@codemi
 import { Decoration, EditorView, keymap } from "@codemirror/view";
 import type { Command } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
-import { detailsBlocksInState } from "./detailsFold";
+import { findDetailsBlocks } from "../lib/detailsBlocks";
+import { detailsFoldField } from "./detailsFold";
 import { standaloneInsertionTokensField } from "./standaloneInsertion";
 
 export interface TaskItemInfo {
@@ -98,16 +99,22 @@ export function taskInfoForMarker(doc: Text, markerNode: SyntaxNode): TaskItemIn
 /** Clamp a physical line to the deepest enclosing `<details>` body around `pos`
  *  (when `pos` sits inside an inline `<details>` body), so task lookup and Enter
  *  continuation never copy hidden `<details>`/`<summary>` tags or jump across
- *  adjacent same-line sections. */
+ *  adjacent same-line sections — in both visual mode and Raw mode. */
 function detailsBodyBoundsOnLine(
   state: EditorState,
-  line: { from: number; to: number },
+  line: { from: number; to: number; text: string },
   pos: number,
 ): { from: number; to: number } {
   let from = line.from;
   let to = line.to;
   let deepest = -1;
-  for (const block of detailsBlocksInState(state)) {
+  const foldState = state.field(detailsFoldField, false);
+  const blocks =
+    foldState?.blocks ??
+    (/<\/?(?:details|summary)\b/i.test(line.text)
+      ? findDetailsBlocks(state.doc.toString(), { tree: syntaxTree(state) })
+      : []);
+  for (const block of blocks) {
     if (block.bodyFrom <= pos && pos <= block.bodyTo && block.depth >= deepest) {
       deepest = block.depth;
       from = Math.max(line.from, block.bodyFrom);
@@ -464,8 +471,16 @@ export const continueOrExitTask: Command = (view) => {
       insertFrom -= 1;
     }
 
+    const hasFoldGuard = Boolean(state.field(detailsFoldField, false));
+    const needsCloseSplit = !hasFoldGuard && bounds.to < line.to;
     const insert = `${state.lineBreak}${nextPrefix}`;
-    const changes: ChangeSpec[] = [{ from: insertFrom, to: pos, insert }];
+    const changes: ChangeSpec[] =
+      needsCloseSplit && pos === bounds.to
+        ? [{ from: insertFrom, to: pos, insert: `${insert}${state.lineBreak}` }]
+        : [
+            { from: insertFrom, to: pos, insert },
+            ...(needsCloseSplit ? [{ from: bounds.to, to: bounds.to, insert: state.lineBreak }] : []),
+          ];
     maybeRenumber(1, changes);
     return {
       changes,
