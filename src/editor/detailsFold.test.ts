@@ -1336,6 +1336,35 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
     }
   });
 
+  test("collapsing a nested <details> and typing at its opener preserves its fold and parent prose", () => {
+    const doc =
+      "<details open><summary>Outer</summary><details open><summary>Inner</summary>Secret</details></details>";
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      view.dispatch({ selection: EditorSelection.cursor(doc.indexOf("Secret") + 2) });
+      const toggles = view.dom.querySelectorAll<HTMLButtonElement>(".cm-md-details-toggle");
+      expect(toggles).toHaveLength(2);
+      toggles[1]!.click();
+      expect(view.state.doc.toString()).toBe(doc);
+
+      view.dispatch({
+        ...view.state.replaceSelection("X"),
+        userEvent: "input.paste",
+      });
+      const out = view.state.doc.toString();
+      expect(out).toBe(
+        "<details open><summary>Outer</summary>X\n<details open><summary>Inner</summary>Secret</details></details>",
+      );
+      const state = view.state.field(detailsFoldField);
+      expect(state.blocks).toHaveLength(2);
+      expect(isDetailsBlockOpen(state, state.blocks[0]!)).toBe(true);
+      expect(isDetailsBlockOpen(state, state.blocks[1]!)).toBe(false);
+      expect(view.dom.textContent).not.toContain("Secret");
+    } finally {
+      cleanup();
+    }
+  });
+
   test("parses a sibling <details> starting directly after a multiline section's </details>", () => {
     const doc = [
       "<details open><summary>A</summary>",

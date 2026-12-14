@@ -1137,23 +1137,28 @@ export function guardDetailsEdit(
     return null;
   }
 
-  // Top-level `<details>` openers and `</details>` closers must stay on their
-  // own line boundaries; if a pure insertion lands right on `block.from` (e.g.
-  // offset 0 after collapsing a full-document section) or right on `closeTagTo`,
-  // separate it with a newline so raw markup is never exposed.
-  const topOpenBoundaries = new Set<number>();
+  // `<details>` openers (both top-level and nested) and top-level `</details>`
+  // closers must stay on their own block boundaries; if a pure insertion lands
+  // right on an opener (e.g. offset 0 or a nested opener after collapsing it)
+  // or right on a top-level `closeTagTo`, separate it with a newline so every
+  // section stays recognized and folded/open as intended.
+  const openBoundaries = new Set<number>();
   const topCloseBoundaries = new Set<number>();
   for (const layout of foldState.layouts) {
-    if (layout.block.depth !== 0) continue;
-    topOpenBoundaries.add(layout.block.from);
-    topCloseBoundaries.add(layout.block.closeTagTo);
+    openBoundaries.add(layout.block.openTagFrom);
+    if (layout.block.from !== layout.block.openTagFrom) {
+      openBoundaries.add(layout.block.from);
+    }
+    if (layout.block.depth === 0) {
+      topCloseBoundaries.add(layout.block.closeTagTo);
+    }
   }
 
   const hasBoundaryInsertion = edits.some(
     (e) =>
       e.del.from === e.del.to &&
       e.insert.length > 0 &&
-      ((topOpenBoundaries.has(e.del.from) && !e.insert.endsWith("\n")) ||
+      ((openBoundaries.has(e.del.from) && !e.insert.endsWith("\n")) ||
         (topCloseBoundaries.has(e.del.from) && !e.insert.startsWith("\n"))),
   );
 
@@ -1225,7 +1230,7 @@ export function guardDetailsEdit(
         const needsLeadingNl =
           topCloseBoundaries.has(edit.del.from) && !edit.insert.startsWith("\n");
         const needsTrailingNl =
-          topOpenBoundaries.has(edit.del.from) && !edit.insert.endsWith("\n");
+          openBoundaries.has(edit.del.from) && !edit.insert.endsWith("\n");
         const needsCloseSplit = closeSplits.delete(edit.del.from);
         if (needsLeadingNl || needsTrailingNl || needsCloseSplit) {
           changedShape = true;

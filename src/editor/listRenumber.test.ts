@@ -588,5 +588,20 @@ describe("ordered list renumbering (#80)", () => {
       "2. Third",
       "</details>",
     ].join("\n"));
+
+    // Same when only one item remains after deleting the first (precheck must
+    // still detect the marker sharing the header line).
+    const twoItem = [
+      "<details open><summary>T</summary>1. First",
+      "2. Second",
+      "</details>",
+    ].join("\n");
+    const editedTwo = editor(twoItem).update({
+      changes: { from: twoItem.indexOf("1. First"), to: twoItem.indexOf("2. Second") },
+    });
+    expect(editedTwo.state.doc.toString()).toBe([
+      "<details open><summary>T</summary>1. Second",
+      "</details>",
+    ].join("\n"));
   });
 });

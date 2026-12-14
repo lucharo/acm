@@ -331,7 +331,14 @@ export function planListRenumber(tr: Transaction): ChangeSpec[] {
       touched.add(number);
     }
   });
-  if (![...touched].some((number) => MARKER.test(doc.line(number).text))) return [];
+  if (
+    ![...touched].some((number) => {
+      const text = doc.line(number).text;
+      return MARKER.test(text) || /<\/?(?:details|summary)\b/i.test(text);
+    })
+  ) {
+    return [];
+  }
 
   const crit = critRanges(doc);
   const runs = scanRuns(doc, crit.comments).filter((run) => {
