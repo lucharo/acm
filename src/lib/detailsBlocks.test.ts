@@ -246,4 +246,68 @@ describe("findDetailsBlocks", () => {
     expect(htmlBlockOwnedByDetails(tableFrom, tableTo, blocks)).toBe(false);
     expect(htmlBlockOwnedByDetails(closeFrom, doc.length, blocks)).toBe(true);
   });
+
+  test("preserves literal </details> inside a fenced code block with blank lines in a compact section", () => {
+    const doc = [
+      "<details>",
+      "<summary>Fence with blank line</summary>",
+      "```html",
+      "line 1",
+      "",
+      "</details>",
+      "```",
+      "After fence.",
+      "</details>",
+    ].join("\n");
+
+    const blocks = findDetailsBlocks(doc);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]!.to).toBe(doc.length);
+    const body = doc.slice(blocks[0]!.bodyFrom, blocks[0]!.bodyTo);
+    expect(body).toContain("```html\nline 1\n\n</details>\n```");
+    expect(body).toContain("After fence.");
+  });
+
+  test("does not split <details> nested inside enclosing HTML tables or Markdown list items", () => {
+    const inTable = [
+      "<table>",
+      "<tr><td>",
+      "<details>",
+      "<summary>Cell</summary>",
+      "Hi",
+      "</details>",
+      "</td></tr>",
+      "</table>",
+    ].join("\n");
+    expect(findDetailsBlocks(inTable)).toHaveLength(0);
+
+    const tableInOuter = [
+      "<details>",
+      "<summary>Outer</summary>",
+      "",
+      inTable,
+      "",
+      "After table.",
+      "",
+      "</details>",
+    ].join("\n");
+    const outerBlocks = findDetailsBlocks(tableInOuter);
+    expect(outerBlocks).toHaveLength(1);
+    expect(outerBlocks[0]!.to).toBe(tableInOuter.length);
+    expect(tableInOuter.slice(outerBlocks[0]!.bodyFrom, outerBlocks[0]!.bodyTo)).toContain("After table.");
+
+    const inList = [
+      "- First item",
+      "",
+      "  <details>",
+      "  <summary>Nested in list</summary>",
+      "",
+      "  Inside list",
+      "",
+      "  </details>",
+      "",
+      "- Second item",
+    ].join("\n");
+    expect(findDetailsBlocks(inList)).toHaveLength(0);
+  });
 });

@@ -347,4 +347,39 @@ describe("safe rich Markdown rendering", () => {
       '</details></addition>',
     );
   });
+
+  test("preserves literal </details> inside a fenced code block with blank lines in a compact section", () => {
+    const rendered = renderBlocks([
+      "<details>",
+      "<summary>Fence</summary>",
+      "```html",
+      "line 1",
+      "",
+      "</details>",
+      "```",
+      "After fence.",
+      "</details>",
+    ].join("\n"));
+
+    expect(rendered).not.toContain("cm-rich-unsupported");
+    expect(rendered).toContain('<pre><code data-language="html">line 1\n\n&lt;/details&gt;</code></pre>');
+    expect(rendered).toContain("<p>After fence.</p>");
+  });
+
+  test("keeps <details> nested inside an HTML table cell inside its enclosing table", () => {
+    const rendered = renderBlocks([
+      "<table>",
+      "<tr><td>",
+      "<details>",
+      "<summary>Cell</summary>",
+      "Hi",
+      "</details>",
+      "</td></tr>",
+      "</table>",
+    ].join("\n"));
+
+    expect(rendered).not.toContain("cm-rich-unsupported");
+    expect(rendered).toContain('<table class="cm-rich-html-table">');
+    expect(rendered).toContain("<td><details><summary>Cell</summary>\nHi\n</details></td>");
+  });
 });

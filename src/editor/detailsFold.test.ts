@@ -641,4 +641,32 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       cleanup();
     }
   });
+
+  test("expanding an empty single-line <details><summary>Empty</summary></details> offers an inline add control", () => {
+    const doc = "<details><summary>Empty</summary></details>";
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      // Initially folded.
+      const toggle = view.dom.querySelector<HTMLButtonElement>(".cm-md-details-toggle");
+      expect(toggle).not.toBeNull();
+      toggle!.click();
+
+      // Expanded inline empty block exposes the empty-section button.
+      const addBtn = view.dom.querySelector<HTMLButtonElement>(".cm-md-details-empty-add");
+      expect(addBtn).not.toBeNull();
+      addBtn!.click();
+
+      // Clicking creates an editable body line, keeps the section open, and allows typing.
+      expect(view.state.selection.main.empty).toBe(true);
+      view.dispatch({
+        ...view.state.replaceSelection("Hello"),
+        userEvent: "input.type",
+      });
+      const after = view.state.doc.toString();
+      expect(after).toBe("<details><summary>Empty</summary>\n\nHello\n</details>");
+      expect(isDetailsBlockOpen(view.state.field(detailsFoldField), view.state.field(detailsFoldField).blocks[0]!)).toBe(true);
+    } finally {
+      cleanup();
+    }
+  });
 });

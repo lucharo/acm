@@ -694,6 +694,12 @@ export const acmTheme: Extension = EditorView.theme(
       height: "auto",
       padding: "0.42em 0.95rem 0.5em",
     },
+    ".cm-md-details-inline-empty": {
+      display: "inline-flex",
+      alignItems: "center",
+      marginLeft: "6px",
+      verticalAlign: "middle",
+    },
     ".cm-md-details-empty-add": {
       appearance: "none",
       border: "0",

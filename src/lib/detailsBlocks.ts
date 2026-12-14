@@ -60,8 +60,6 @@ export interface FindDetailsOptions {
   skipRanges?: readonly SourceSpan[];
 }
 
-const markdownParser = baseMarkdownParser.configure(GFM);
-
 const TREE_SKIP_NODES = new Set([
   "FencedCode",
   "CodeBlock",
@@ -69,6 +67,14 @@ const TREE_SKIP_NODES = new Set([
   "CommentBlock",
   "Comment",
   "CMComment",
+]);
+
+/** Enclosing Markdown containers whose inner `<details>` tags stay owned by
+ *  their container rather than splitting out as top-level `<details>` blocks. */
+const ENCLOSING_CONTAINER_NODES = new Set([
+  "Blockquote",
+  "BulletList",
+  "OrderedList",
 ]);
 
 const DETAILS_OPEN_RE = /^<details(?=\s|>)((?:\s+(?:[^>"'/]|"[^"]*"|'[^']*'|\/(?!>))*)?)\s*>/i;
@@ -152,24 +158,46 @@ function collectCriticCommentSpans(
   return out;
 }
 
-function collectSkipSpans(source: string, options?: FindDetailsOptions): SourceSpan[] {
-  const tree = options?.tree ?? markdownParser.parse(source);
-  const raw: SourceSpan[] = [];
+interface SkipAnalysis {
+  /** Opaque spans (code, comments, raw literal HTML) skipped for both openers and closers. */
+  opaque: SourceSpan[];
+  /** Enclosing HTML / Markdown containers whose inner `<details>` openers stay owned by the container. */
+  containers: SourceSpan[];
+}
+
+function collectSkipSpans(source: string, options?: FindDetailsOptions): SkipAnalysis {
+  const tree = options?.tree ?? getFallbackDetailsParser().parse(source);
+  const opaqueRaw: SourceSpan[] = [];
+  const containersRaw: SourceSpan[] = [];
   tree.iterate({
     enter(node) {
       if (TREE_SKIP_NODES.has(node.name)) {
-        raw.push({ from: node.from, to: node.to });
+        opaqueRaw.push({ from: node.from, to: node.to });
         return false;
+      }
+      if (ENCLOSING_CONTAINER_NODES.has(node.name)) {
+        containersRaw.push({ from: node.from, to: node.to });
+        return;
+      }
+      if (node.name === "HTMLBlock") {
+        const head = source.slice(node.from, node.to).trimStart();
+        if (
+          !DETAILS_OPEN_RE.test(head) &&
+          !SUMMARY_OPEN_RE.test(head) &&
+          !DETAILS_CLOSE_RE.test(head)
+        ) {
+          containersRaw.push({ from: node.from, to: node.to });
+        }
       }
       return;
     },
   });
   if (options?.skipRanges) {
     for (const span of options.skipRanges) {
-      if (span.to > span.from) raw.push({ from: span.from, to: span.to });
+      if (span.to > span.from) opaqueRaw.push({ from: span.from, to: span.to });
     }
   }
-  const treeAndCallerSkips = mergeSpans(raw);
+  const treeAndCallerSkips = mergeSpans(opaqueRaw);
   const extraSkips: SourceSpan[] = [];
 
   for (const match of source.matchAll(RAW_LITERAL_HTML_RE)) {
@@ -197,12 +225,13 @@ function collectSkipSpans(source: string, options?: FindDetailsOptions): SourceS
   }
 
   const baseMerged = extraSkips.length > 0 ? mergeSpans([...treeAndCallerSkips, ...extraSkips]) : treeAndCallerSkips;
+  const containers = mergeSpans(containersRaw);
   // If caller did not pass a CriticMarkup-aware tree, also skip `{>>…<<}`.
   if (!options?.tree) {
     const cm = collectCriticCommentSpans(source, baseMerged);
-    if (cm.length > 0) return mergeSpans([...baseMerged, ...cm]);
+    if (cm.length > 0) return { opaque: mergeSpans([...baseMerged, ...cm]), containers };
   }
-  return baseMerged;
+  return { opaque: baseMerged, containers };
 }
 
 /** Find closing run of `tickCount` backticks matching a CommonMark inline code
@@ -241,8 +270,11 @@ export function findDetailsBlocks(
 ): DetailsBlock[] {
   if (!/<details\b/i.test(source)) return [];
 
-  const skips = collectSkipSpans(source, options);
+  const { opaque: skips, containers } = collectSkipSpans(source, options);
   const stack: OpenFrame[] = [];
+  /** Enclosing-container spans for `<details>` openers we skipped so their
+   *  matching `</details>` inside the same container never closes an outer block. */
+  const ignoredOpenContainers: SourceSpan[] = [];
   const matched: Omit<DetailsBlock, "depth" | "parentIndex">[] = [];
 
   let i = 0;
@@ -254,6 +286,11 @@ export function findDetailsBlocks(
     if (skip) {
       i = skip.to;
       continue;
+    }
+
+    // Expire any skipped-opener container records we have already moved past.
+    while (ignoredOpenContainers.length > 0 && ignoredOpenContainers.at(-1)!.to <= i) {
+      ignoredOpenContainers.pop();
     }
 
     // Respect inline backtick code spans even inside compact HTMLBlocks where
@@ -281,6 +318,12 @@ export function findDetailsBlocks(
     if (tail.length >= 9 && (tail[1] === "d" || tail[1] === "D")) {
       const openMatch = DETAILS_OPEN_RE.exec(tail);
       if (openMatch) {
+        const container = findContainingSpan(i, containers);
+        if (container) {
+          ignoredOpenContainers.push(container);
+          i += openMatch[0].length;
+          continue;
+        }
         const lineStart = lineStartOf(source, i);
         const prefix = source.slice(lineStart, i);
         const atLineStart = onlyHorizontalSpace(prefix);
@@ -306,37 +349,44 @@ export function findDetailsBlocks(
     }
 
     // 2. Closing `</details>`
-    if (stack.length > 0 && tail.length >= 10 && tail[1] === "/" && (tail[2] === "d" || tail[2] === "D")) {
+    if (tail.length >= 10 && tail[1] === "/" && (tail[2] === "d" || tail[2] === "D")) {
       const closeMatch = DETAILS_CLOSE_RE.exec(tail);
       if (closeMatch) {
         const closeTagFrom = i;
         const closeTagTo = i + closeMatch[0].length;
-        const lineEnd = lineEndOf(source, closeTagTo);
-        const trailing = source.slice(closeTagTo, lineEnd);
-        const validTopClose =
-          stack.length > 1 ||
-          onlyHorizontalSpace(trailing) ||
-          /^[ \t]*<\/?details(?=\s|>)/i.test(trailing);
-        if (validTopClose) {
-          const frame = stack.pop()!;
-          const headerTo = frame.summary ? frame.summary.closeTo : frame.openTagTo;
-          const singleLine = !source.slice(frame.openTagFrom, closeTagTo).includes("\n");
-          matched.push({
-            from: frame.from,
-            to: closeTagTo,
-            openTagFrom: frame.openTagFrom,
-            openTagTo: frame.openTagTo,
-            closeTagFrom,
-            closeTagTo,
-            defaultOpen: frame.defaultOpen,
-            summary: frame.summary,
-            headerTo,
-            bodyFrom: headerTo,
-            bodyTo: closeTagFrom,
-            singleLine,
-          });
+        if (ignoredOpenContainers.length > 0) {
+          ignoredOpenContainers.pop();
           i = closeTagTo;
           continue;
+        }
+        if (stack.length > 0) {
+          const lineEnd = lineEndOf(source, closeTagTo);
+          const trailing = source.slice(closeTagTo, lineEnd);
+          const validTopClose =
+            stack.length > 1 ||
+            onlyHorizontalSpace(trailing) ||
+            /^[ \t]*<\/?details(?=\s|>)/i.test(trailing);
+          if (validTopClose) {
+            const frame = stack.pop()!;
+            const headerTo = frame.summary ? frame.summary.closeTo : frame.openTagTo;
+            const singleLine = !source.slice(frame.openTagFrom, closeTagTo).includes("\n");
+            matched.push({
+              from: frame.from,
+              to: closeTagTo,
+              openTagFrom: frame.openTagFrom,
+              openTagTo: frame.openTagTo,
+              closeTagFrom,
+              closeTagTo,
+              defaultOpen: frame.defaultOpen,
+              summary: frame.summary,
+              headerTo,
+              bodyFrom: headerTo,
+              bodyTo: closeTagFrom,
+              singleLine,
+            });
+            i = closeTagTo;
+            continue;
+          }
         }
       }
     }
@@ -604,3 +654,12 @@ export const DetailsMarkup: MarkdownConfig = {
     },
   ],
 };
+
+let fallbackDetailsParser: ReturnType<typeof baseMarkdownParser.configure> | null = null;
+
+function getFallbackDetailsParser() {
+  if (!fallbackDetailsParser) {
+    fallbackDetailsParser = baseMarkdownParser.configure([GFM, DetailsMarkup]);
+  }
+  return fallbackDetailsParser;
+}

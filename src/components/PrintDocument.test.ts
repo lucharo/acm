@@ -335,4 +335,30 @@ describe("print document DOM", () => {
       expect(rendered).toContain("Source recording.");
     }
   });
+
+  test("print output keeps <details> inside an HTML table cell inside its table", () => {
+    const root = rootElement();
+    const model = preparePrintDocument(
+      [
+        "<table>",
+        "<tr><td>",
+        "<details>",
+        "<summary>Cell</summary>",
+        "Hi",
+        "</details>",
+        "</td></tr>",
+        "</table>",
+      ].join("\n"),
+      "simple",
+      true,
+    );
+
+    expect(model.rows).toHaveLength(1);
+    renderPrintDocument(root, { ok: true, model });
+    const rendered = new XMLSerializer().serializeToString(root as never);
+
+    expect(rendered).not.toContain("cm-rich-unsupported");
+    expect(rendered).toContain('<table class="cm-rich-html-table">');
+    expect(rendered).toContain("<td><details><summary>Cell</summary>\nHi\n</details></td>");
+  });
 });

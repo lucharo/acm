@@ -570,6 +570,54 @@ class DetailsFooterWidget extends WidgetType {
   }
 }
 
+class DetailsInlineEmptyWidget extends WidgetType {
+  constructor(readonly openTagFrom: number) {
+    super();
+  }
+  eq(other: DetailsInlineEmptyWidget): boolean {
+    return other.openTagFrom === this.openTagFrom;
+  }
+  toDOM(view: EditorView): HTMLElement {
+    const wrap = document.createElement("span");
+    wrap.className = "cm-md-details-inline-empty";
+    wrap.dataset.detailsFooterFrom = String(this.openTagFrom);
+    wrap.setAttribute("contenteditable", "false");
+
+    if (!view.state.readOnly) {
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "cm-md-details-empty-add";
+      addBtn.textContent = "Empty section — click to write";
+      addBtn.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      });
+      addBtn.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const block = resolveLiveBlock(view, wrap, this.openTagFrom, "footer");
+        if (!block) return;
+        const insertPos = block.headerTo;
+        view.dispatch({
+          changes: { from: insertPos, to: block.bodyTo, insert: "\n\n\n" },
+          selection: EditorSelection.cursor(insertPos + 2),
+          effects: setDetailsOpen.of({ openTagFrom: block.openTagFrom, open: true }),
+          annotations: detailsSummaryEdit.of(true),
+          userEvent: "input.details",
+          scrollIntoView: true,
+        });
+        view.focus();
+      });
+      wrap.appendChild(addBtn);
+    }
+
+    return wrap;
+  }
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
 // ── Decoration & atomic-range builder ─────────────────────────────────────────
 
 const hiddenCloseTag = Decoration.replace({ inclusive: false });
@@ -689,9 +737,18 @@ function buildDetailsFoldState(
       );
       markReplacedLines(layout.footerRange.from, layout.footerRange.to);
     } else if (layout.footerRange.to > layout.footerRange.from) {
-      decoRanges.push(
-        hiddenCloseTag.range(layout.footerRange.from, layout.footerRange.to),
-      );
+      if (block.bodyFrom === block.bodyTo) {
+        decoRanges.push(
+          Decoration.replace({
+            widget: new DetailsInlineEmptyWidget(block.openTagFrom),
+            inclusive: false,
+          }).range(layout.footerRange.from, layout.footerRange.to),
+        );
+      } else {
+        decoRanges.push(
+          hiddenCloseTag.range(layout.footerRange.from, layout.footerRange.to),
+        );
+      }
     }
     atomicSpans.push(layout.footerAtomic);
 
