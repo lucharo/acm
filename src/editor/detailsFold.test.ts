@@ -1425,6 +1425,69 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
     }
   });
 
+  test("splits </details> and adjacent sibling <details> after a multiline compact-body continuation", () => {
+    const doc = [
+      "<details open><summary>A</summary>First",
+      "continued</details><details open><summary>B</summary>- [ ] Check</details>",
+    ].join("\n");
+    const { view, cleanup } = mountEditor(doc, true);
+    try {
+      const cb = view.dom.querySelector<HTMLInputElement>(".cm-md-task-checkbox");
+      expect(cb).not.toBeNull();
+      expect(cb!.checked).toBe(false);
+      cb!.click();
+      expect(view.state.doc.toString()).toContain("<summary>B</summary>- [x] Check</details>");
+
+      const endOfCheck = view.state.doc.toString().lastIndexOf("</details>");
+      view.dispatch({ selection: EditorSelection.cursor(endOfCheck) });
+      expect(pressKey(view, "Enter")).toBe(true);
+      expect(view.state.doc.toString()).toContain("- [x] Check\n- [ ] \n</details>");
+    } finally {
+      cleanup();
+    }
+
+    // Multiline emphasis ending right before `</details>` stays styled across both lines.
+    const emphDoc = [
+      "<details open><summary>A</summary>**First",
+      "continued**</details><details open><summary>B</summary>- [ ] Check</details>",
+    ].join("\n");
+    const { view: emphView, cleanup: emphCleanup } = mountEditor(emphDoc, true);
+    try {
+      expect(emphView.dom.querySelectorAll(".cm-md-strong").length).toBeGreaterThanOrEqual(2);
+      expect(emphView.dom.querySelector(".cm-md-task-checkbox")).not.toBeNull();
+      expect(emphView.dom.textContent).not.toContain("**");
+    } finally {
+      emphCleanup();
+    }
+  });
+
+  test("keeps caret inside nested <details> when toolbar list formatting triggers an outer footer newline split", () => {
+    const doc =
+      "<details open><summary>Outer</summary><details open><summary>Inner</summary>Inner text</details> Outer tail</details>";
+    const { view, cleanup } = mountEditor(doc, true);
+    try {
+      const caretInInner = doc.indexOf("Inner text") + "Inner".length;
+      view.dispatch({ selection: EditorSelection.cursor(caretInInner) });
+
+      toggleList(view, "bullet");
+      const afterToggle = view.state.doc.toString();
+      expect(afterToggle).toContain("<summary>Inner</summary>\n\n- Inner text\n\n</details>");
+
+      // Typing immediately after formatting must land inside Inner, not in Outer before Inner.
+      const head = view.state.selection.main.head;
+      view.dispatch({
+        changes: { from: head, to: head, insert: "!" },
+        selection: EditorSelection.cursor(head + 1),
+        userEvent: "input.type",
+      });
+      const finalDoc = view.state.doc.toString();
+      expect(finalDoc).toContain("<summary>Inner</summary>\n\n- Inner! text\n\n</details>");
+      expect(finalDoc).not.toContain("<summary>Outer</summary>\n\n!<details");
+    } finally {
+      cleanup();
+    }
+  });
+
   test("parses tasks after a multiline <summary> containing blank lines while keeping unclosed <summary> bounded", () => {
     const blankLineSummary = [
       "<details open>",

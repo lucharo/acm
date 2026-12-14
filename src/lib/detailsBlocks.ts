@@ -1103,6 +1103,158 @@ function parseNonDetailsHtmlBlock(
   return true;
 }
 
+/** Count open block `<details>` frames preceding `pos` in the current Lezer
+ *  input, matching `findDetailsBlocks`'s block-boundary and skip rules so
+ *  mid-line `</details>` is split only when it genuinely closes an open block. */
+function openDetailsDepthBefore(
+  cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
+  pos: number,
+): number {
+  const raw = cx as unknown as {
+    input?: { length: number; read(from: number, to: number): string };
+  };
+  if (!raw.input || typeof raw.input.read !== "function" || pos <= 0) return 0;
+  const prefix = raw.input.read(0, Math.min(pos, raw.input.length));
+  if (!/<details\b/i.test(prefix)) return 0;
+
+  let depth = 0;
+  let ignoredInline = 0;
+  let lastCloseEnd = -1;
+  let lastHeaderEnd = -1;
+  let fenceChar = "";
+  let fenceLen = 0;
+  let i = 0;
+
+  while (i < prefix.length) {
+    if (i === 0 || prefix[i - 1] === "\n") {
+      const lineEnd = lineEndOf(prefix, i);
+      const lineText = prefix.slice(i, lineEnd);
+      if (fenceChar) {
+        const closeRe =
+          fenceChar === "`" ? /^[ ]{0,3}(`{3,})[ \t]*\r?$/ : /^[ ]{0,3}(~{3,})[ \t]*\r?$/;
+        const cm = closeRe.exec(lineText);
+        if (cm && cm[1]!.length >= fenceLen) {
+          fenceChar = "";
+          fenceLen = 0;
+        }
+        i = lineEnd < prefix.length ? lineEnd + 1 : lineEnd;
+        continue;
+      }
+      const openFence = /^[ ]{0,3}(`{3,}|~{3,})/.exec(lineText);
+      if (
+        openFence &&
+        !(openFence[1]![0] === "`" && lineText.slice(openFence[0].length).includes("`"))
+      ) {
+        fenceChar = openFence[1]![0]!;
+        fenceLen = openFence[1]!.length;
+        i = lineEnd < prefix.length ? lineEnd + 1 : lineEnd;
+        continue;
+      }
+      if (/^(?: {4}|\t)/.test(lineText)) {
+        i = lineEnd < prefix.length ? lineEnd + 1 : lineEnd;
+        continue;
+      }
+    }
+
+    const ch = prefix[i]!;
+    if (ch === "\\" && i + 1 < prefix.length && prefix[i + 1] !== "\n" && prefix[i + 1] !== "\r") {
+      i += 2;
+      continue;
+    }
+    if (ch === "{" && prefix.slice(i, i + 3) === "{>>") {
+      const end = prefix.indexOf("<<}", i + 3);
+      if (end >= 0) {
+        i = end + 3;
+        continue;
+      }
+    }
+    if (ch === "`") {
+      let run = 0;
+      while (prefix[i + run] === "`") run += 1;
+      const close = findMatchingBackticks(prefix, i + run, run);
+      if (close > 0) {
+        i = close;
+        continue;
+      }
+      i += run;
+      continue;
+    }
+    if (ch === "<") {
+      if (prefix.slice(i, i + 4) === "<!--") {
+        const end = prefix.indexOf("-->", i + 4);
+        if (end >= 0) {
+          i = end + 3;
+          continue;
+        }
+      }
+      const tail = prefix.slice(i);
+      const openM = DETAILS_OPEN_RE.exec(tail);
+      if (openM) {
+        const ls = lineStartOf(prefix, i);
+        const atLineStart = onlyHorizontalSpace(prefix.slice(ls, i));
+        const afterSibling =
+          lastCloseEnd >= ls && onlyHorizontalSpace(prefix.slice(lastCloseEnd, i));
+        const afterParentHeader =
+          depth > 0 && lastHeaderEnd >= ls && onlyHorizontalSpace(prefix.slice(lastHeaderEnd, i));
+        if (atLineStart || afterSibling || afterParentHeader) {
+          depth += 1;
+          const hLen = matchDetailsHeaderLength(tail);
+          lastHeaderEnd = i + (hLen > 0 ? hLen : openM[0].length);
+          i = lastHeaderEnd;
+          continue;
+        }
+        ignoredInline += 1;
+        i += openM[0].length;
+        continue;
+      }
+      const closeM = DETAILS_CLOSE_RE.exec(tail);
+      if (closeM) {
+        if (ignoredInline > 0) {
+          ignoredInline -= 1;
+          i += closeM[0].length;
+          continue;
+        }
+        if (depth > 0) {
+          const closeTo = i + closeM[0].length;
+          const le = lineEndOf(prefix, closeTo);
+          const trailing = prefix.slice(closeTo, le);
+          const validClose =
+            depth > 1 ||
+            onlyHorizontalSpace(trailing) ||
+            /^[ \t]*<\/?details(?=\s|>)/i.test(trailing);
+          if (validClose) {
+            depth -= 1;
+            lastCloseEnd = closeTo;
+            i = closeTo;
+            continue;
+          }
+        }
+      }
+      const tagEnd = skipHtmlTagEnd(prefix, i);
+      if (tagEnd > i) {
+        i = tagEnd;
+        continue;
+      }
+    }
+    i += 1;
+  }
+  return depth;
+}
+
+function isRecognizedMidLineDetailsClose(
+  cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
+  pos: number,
+  afterClose: string,
+): boolean {
+  const depth = openDetailsDepthBefore(cx, pos);
+  if (depth <= 0) return false;
+  return (
+    depth > 1 ||
+    onlyHorizontalSpace(afterClose) ||
+    /^[ \t]*<\/?details(?=\s|>)/i.test(afterClose)
+  );
+}
+
 export const DetailsMarkup: MarkdownConfig = {
   parseBlock: [
     {
@@ -1115,8 +1267,50 @@ export const DetailsMarkup: MarkdownConfig = {
         return (
           DETAILS_OPEN_RE.test(rest) ||
           DETAILS_CLOSE_RE.test(rest) ||
-          SUMMARY_OPEN_RE.test(rest)
+          SUMMARY_OPEN_RE.test(rest) ||
+          SUMMARY_CLOSE_RE.test(rest)
         );
+      },
+      leaf(cx) {
+        if (insideBlockquote(cx) || cx.depth > 1) return null;
+        return {
+          nextLine(cx, line, leaf) {
+            if (insideBlockquote(cx) || cx.depth > 1) return false;
+            if (line.indent >= line.baseIndent + 4) return false;
+            const rest = line.text.slice(line.pos);
+            if (!/<\/details\b/i.test(rest)) return false;
+            const closeMatch = findBalancedDetailsClose(rest, 0);
+            if (!closeMatch || closeMatch.index === 0) return false;
+            const afterClose = rest.slice(closeMatch.index + closeMatch.length);
+            if (!isRecognizedMidLineDetailsClose(cx, cx.lineStart + line.pos, afterClose)) {
+              return false;
+            }
+            const prefixBeforeClose = line.text.slice(0, line.pos + closeMatch.index);
+            const scrubbed = line.baseIndent
+              ? " ".repeat(line.basePos) + prefixBeforeClose.slice(line.basePos)
+              : prefixBeforeClose;
+            leaf.content += "\n" + scrubbed;
+            const paraTo = cx.lineStart + line.pos + closeMatch.index;
+            cx.addLeafElement(
+              leaf,
+              cx.elt(
+                "Paragraph",
+                leaf.start,
+                paraTo,
+                cx.parser.parseInline(leaf.content, leaf.start),
+              ),
+            );
+            const target = line.pos + closeMatch.index;
+            line.moveBase(target);
+            line.pos = target;
+            line.indent = line.baseIndent;
+            line.next = line.text.charCodeAt(target);
+            return true;
+          },
+          finish() {
+            return false;
+          },
+        };
       },
       parse(cx, line) {
         if (insideBlockquote(cx)) return false;
@@ -1179,6 +1373,19 @@ export const DetailsMarkup: MarkdownConfig = {
             return true;
           }
           return emitInlineTagRemainder(cx, line, lineStart, closeMatch[0].length, lineEnd, rest);
+        }
+
+        if (/<\/details\b/i.test(rest)) {
+          const midClose = findBalancedDetailsClose(rest, 0);
+          if (midClose && midClose.index > 0) {
+            const afterMid = rest.slice(midClose.index + midClose.length);
+            if (
+              isRecognizedMidLineDetailsClose(cx, lineStart, afterMid) &&
+              (cx.depth <= 1 || onlyHorizontalSpace(afterMid))
+            ) {
+              return emitInlineTagRemainder(cx, line, lineStart, 0, lineEnd, rest, false);
+            }
+          }
         }
 
         if (parseNonDetailsHtmlBlock(cx, line, rest, lineStart)) return true;

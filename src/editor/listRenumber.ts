@@ -148,38 +148,16 @@ function scanRuns(doc: Text, comments: Span[]): Run[] {
   const runs: Run[] = [];
   let open: Run[] = []; // innermost last
   let previousBlank = true;
-  for (let number = 1; number <= doc.lines; number++) {
-    const line = doc.line(number);
-    // Advance past any leading single-line `<details>` / `<summary>` / `</details>`
-    // HTMLBlock tags sharing this line with an editable body item (e.g.
-    // `<details open><summary>T</summary>1. First`), closing any list opened
-    // before the section boundary.
-    let segFrom = line.from;
-    while (segFrom < line.to) {
-      const ws = /^[ \t]*/.exec(doc.sliceString(segFrom, line.to))?.[0].length ?? 0;
-      const probe = segFrom + ws;
-      const hit = htmlBlocks.find(
-        (b) => b.from <= probe && probe < b.to && b.to <= line.to,
-      );
-      if (!hit) break;
-      segFrom = hit.to;
-    }
-    if (segFrom > line.from) {
-      open = [];
-      if (segFrom >= line.to) {
-        previousBlank = false;
-        continue;
-      }
-    }
-    const segText = segFrom === line.from ? line.text : doc.sliceString(segFrom, line.to);
+  const processSegment = (number: number, segFrom: number, segTo: number) => {
+    const segText = doc.sliceString(segFrom, segTo);
     const indent = indentColumn(segText);
     if (indent < 0) {
       previousBlank = true;
-      continue;
+      return;
     }
     // A comment body is not document text: skip its lines without ending or
     // extending any list.
-    if (comments.some((range) => segFrom >= range.from && segFrom < range.to)) continue;
+    if (comments.some((range) => segFrom >= range.from && segFrom < range.to)) return;
     for (const run of open) if (run.indent < indent) run.nested = true;
     const match = markerAt(segText);
     const literal = inLiteral(segFrom + (match ? match[1].length : 0));
@@ -220,6 +198,35 @@ function scanRuns(doc: Text, comments: Span[]): Run[] {
       open = open.filter((run) => run.indent < indent);
     }
     previousBlank = false;
+  };
+
+  for (let number = 1; number <= doc.lines; number++) {
+    const line = doc.line(number);
+    // Partition this line around any `<details>` / `<summary>` / `</details>`
+    // (or other) HTMLBlock nodes intersecting it, closing active ordered runs
+    // at every section boundary so lists inside a `<details>` never merge with
+    // sibling or outside lists.
+    const lineHtml = htmlBlocks.filter((b) => b.to > line.from && b.from < line.to);
+    if (lineHtml.length === 0) {
+      processSegment(number, line.from, line.to);
+      continue;
+    }
+    let cursor = line.from;
+    for (const block of lineHtml) {
+      const skipFrom = Math.max(line.from, block.from);
+      const skipTo = Math.min(line.to, block.to);
+      if (skipFrom > cursor) {
+        const before = doc.sliceString(cursor, skipFrom);
+        if (indentColumn(before) >= 0) processSegment(number, cursor, skipFrom);
+      }
+      open = [];
+      previousBlank = false;
+      cursor = Math.max(cursor, skipTo);
+    }
+    if (cursor < line.to) {
+      const tail = doc.sliceString(cursor, line.to);
+      if (indentColumn(tail) >= 0) processSegment(number, cursor, line.to);
+    }
   }
   return runs;
 }

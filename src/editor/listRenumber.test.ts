@@ -603,5 +603,46 @@ describe("ordered list renumbering (#80)", () => {
       "<details open><summary>T</summary>1. Second",
       "</details>",
     ].join("\n"));
+
+    // A single-line `<details>` containing an ordered item must close its run
+    // at `</details>` so editing inside does not renumber an outside list below.
+    const singleClosed = [
+      "<details open><summary>T</summary>1. Inside</details>",
+      "1. Outside",
+      "2. Next",
+    ].join("\n");
+    const insideEnd = singleClosed.indexOf("</details>");
+    const editedInside = editor(singleClosed).update({
+      changes: { from: insideEnd, to: insideEnd, insert: " edit" },
+      userEvent: "input.type",
+    });
+    expect(editedInside.state.doc.toString()).toBe([
+      "<details open><summary>T</summary>1. Inside edit</details>",
+      "1. Outside",
+      "2. Next",
+    ].join("\n"));
+
+    // Same when a multiline `<details>` closes on the last item's line.
+    const trailingClose = [
+      "<details open>",
+      "<summary>T</summary>",
+      "1. First",
+      "2. Second</details>",
+      "1. Outside",
+      "2. Next",
+    ].join("\n");
+    const secondEnd = trailingClose.indexOf("</details>");
+    const editedSecond = editor(trailingClose).update({
+      changes: { from: secondEnd, to: secondEnd, insert: " edit" },
+      userEvent: "input.type",
+    });
+    expect(editedSecond.state.doc.toString()).toBe([
+      "<details open>",
+      "<summary>T</summary>",
+      "1. First",
+      "2. Second edit</details>",
+      "1. Outside",
+      "2. Next",
+    ].join("\n"));
   });
 });

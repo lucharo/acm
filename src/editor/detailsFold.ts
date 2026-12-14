@@ -13,6 +13,7 @@
 import { syntaxTree } from "@codemirror/language";
 import {
   Annotation,
+  ChangeSet,
   EditorSelection,
   EditorState,
   MapMode,
@@ -1223,13 +1224,16 @@ export function guardDetailsEdit(
     auxiliary?: boolean;
   }
   const retained: RetainedEdit[] = [];
+  const extraSpecs: ChangeSpec[] = [];
   let changedShape = false;
+  let clippedEdit = false;
 
   for (const edit of edits) {
     if (edit.del.to === edit.del.from) {
       if (edit.insert) {
         if (foldedSpans.some((s) => edit.del.from > s.from && edit.del.from < s.to)) {
           changedShape = true;
+          clippedEdit = true;
           continue;
         }
         const needsLeadingNl =
@@ -1241,6 +1245,12 @@ export function guardDetailsEdit(
           changedShape = true;
           const prefix = needsLeadingNl ? "\n" : "";
           const suffix = needsTrailingNl || needsCloseSplit ? "\n" : "";
+          if (needsLeadingNl) {
+            extraSpecs.push({ from: tr.changes.mapPos(edit.del.from, -1), insert: "\n" });
+          }
+          if (needsTrailingNl || needsCloseSplit) {
+            extraSpecs.push({ from: tr.changes.mapPos(edit.del.from, 1), insert: "\n" });
+          }
           retained.push({
             from: edit.del.from,
             to: edit.del.to,
@@ -1265,6 +1275,7 @@ export function guardDetailsEdit(
       pieces[0]!.to !== edit.del.to
     ) {
       changedShape = true;
+      clippedEdit = true;
     }
     if (pieces.length === 0) {
       // Deletion was entirely inside a protected wrapper (e.g. Backspace at
@@ -1276,7 +1287,10 @@ export function guardDetailsEdit(
       const piece = pieces[p]!;
       const insert = p === 0 ? edit.insert : "";
       const needsCloseSplit = p === pieces.length - 1 && closeSplits.delete(piece.to);
-      if (needsCloseSplit) changedShape = true;
+      if (needsCloseSplit) {
+        changedShape = true;
+        extraSpecs.push({ from: tr.changes.mapPos(piece.to, 1), insert: "\n" });
+      }
       retained.push({
         from: piece.from,
         to: piece.to,
@@ -1288,6 +1302,7 @@ export function guardDetailsEdit(
 
   for (const splitPos of closeSplits) {
     changedShape = true;
+    extraSpecs.push({ from: tr.changes.mapPos(splitPos, 1), insert: "\n" });
     retained.push({
       from: splitPos,
       to: splitPos,
@@ -1310,7 +1325,11 @@ export function guardDetailsEdit(
   }));
   const nextChanges = start.changes(keptChanges);
   let selection: EditorSelection;
-  if (start.selection.ranges.length === 1) {
+  if (!clippedEdit && !tr.isUserEvent("move.drop")) {
+    const baseSelection = tr.selection ?? start.selection.map(tr.changes);
+    const extraChanges = ChangeSet.of(extraSpecs, tr.changes.newLength);
+    selection = baseSelection.map(extraChanges, -1);
+  } else if (start.selection.ranges.length === 1) {
     const firstInsert = retained.find((r) => !r.auxiliary && r.insert.length > 0);
     if (tr.isUserEvent("move.drop") && firstInsert) {
       const at = nextChanges.mapPos(firstInsert.from, -1);
