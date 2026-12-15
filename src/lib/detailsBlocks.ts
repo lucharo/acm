@@ -765,13 +765,14 @@ function findBalancedDetailsClose(
 
 /** Scan a single line starting at `from` inside an open `<summary>`, skipping
  *  escapes, inline code, CriticMarkup/HTML comments, and non-details HTML tags.
- *  Returns `"summaryClose"` on a closing `</summary>`, or `"stop"` when an
- *  unclosed `<summary>` runs into an enclosing `</details>` or a leading
- *  structural `<details>` / `<summary>` opener. */
+ *  Returns `"summaryClose"` on a single-line closing `</summary>`,
+ *  `"summaryCloseStart"` when a multiline `</summary\n>` begins on this line, or
+ *  `"stop"` when an unclosed `<summary>` runs into an enclosing `</details>` or
+ *  a leading structural `<details>` / `<summary>` opener. */
 function findSummaryBoundaryInLine(
   text: string,
   from: number,
-): { kind: "summaryClose" | "stop"; index: number; length: number } | null {
+): { kind: "summaryClose" | "summaryCloseStart" | "stop"; index: number; length: number } | null {
   let i = from;
   while (i < text.length) {
     if (text[i] === "\\" && i + 1 < text.length) {
@@ -809,6 +810,12 @@ function findSummaryBoundaryInLine(
       if (sumClose) {
         return { kind: "summaryClose", index: i, length: sumClose[0].length };
       }
+      if (
+        SUMMARY_CLOSE_START_RE.test(slice) &&
+        onlyHorizontalSpace(slice.slice("</summary".length))
+      ) {
+        return { kind: "summaryCloseStart", index: i, length: slice.length };
+      }
       const atLeading = onlyHorizontalSpace(text.slice(from, i));
       const detailsClose = DETAILS_CLOSE_RE.exec(slice);
       if (detailsClose) {
@@ -821,6 +828,13 @@ function findSummaryBoundaryInLine(
         ) {
           return { kind: "stop", index: i, length: detailsClose[0].length };
         }
+      }
+      if (
+        atLeading &&
+        DETAILS_CLOSE_START_RE.test(slice) &&
+        onlyHorizontalSpace(slice.slice("</details".length))
+      ) {
+        return { kind: "stop", index: i, length: slice.length };
       }
       if (atLeading) {
         const opener = DETAILS_OPEN_RE.exec(slice) ?? SUMMARY_OPEN_RE.exec(slice);
@@ -1142,6 +1156,22 @@ function hasMatchingSummaryCloseAhead(
   return false;
 }
 
+function matchMultilineSummaryCloseDocEnd(
+  cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
+  docOffset: number,
+): number | null {
+  const raw = cx as unknown as {
+    input?: { length: number; read(from: number, to: number): string };
+    to?: number;
+  };
+  if (!raw.input || typeof raw.input.read !== "function") return null;
+  const limit = Math.min(raw.to ?? raw.input.length, raw.input.length);
+  if (docOffset >= limit) return null;
+  const ahead = raw.input.read(docOffset, limit);
+  const m = SUMMARY_CLOSE_RE.exec(ahead);
+  return m ? docOffset + m[0].length : null;
+}
+
 function consumeMultilineSummary(
   cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
   line: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[1],
@@ -1149,16 +1179,56 @@ function consumeMultilineSummary(
   initialEnd: number,
   scanFromInLine: number,
 ): true | null {
-  // Check the opening line itself for an unclosed `<summary>` terminated on the
-  // same line by `</details>` or a direct structural opener.
+  const finishMultilineSummaryClose = (tagStartDoc: number): true | null | false => {
+    const tagEndDoc = matchMultilineSummaryCloseDocEnd(cx, tagStartDoc);
+    if (tagEndDoc === null) return false;
+    while (cx.lineStart + line.text.length < tagEndDoc) {
+      if (!cx.nextLine()) {
+        cx.addElement(cx.elt("HTMLBlock", start, cx.lineStart + line.text.length));
+        return true;
+      }
+      const lineDepth = (line as unknown as { depth: number }).depth;
+      if (lineDepth < cx.depth) {
+        cx.addElement(cx.elt("HTMLBlock", start, cx.prevLineEnd()));
+        return true;
+      }
+    }
+    const closeEndInLine = tagEndDoc - cx.lineStart;
+    const closeLineStart = cx.lineStart + line.pos;
+    const closeLineEnd = cx.lineStart + line.text.length;
+    const tail = line.text.slice(closeEndInLine);
+    if (onlyHorizontalSpace(tail)) {
+      cx.addElement(cx.elt("HTMLBlock", start, closeLineEnd));
+      cx.nextLine();
+      return true;
+    }
+    cx.addElement(cx.elt("HTMLBlock", start, tagEndDoc));
+    return emitInlineTagRemainder(
+      cx,
+      line,
+      closeLineStart,
+      closeEndInLine - line.pos,
+      closeLineEnd,
+      line.text.slice(line.pos),
+      false,
+    );
+  };
+
+  // Check the opening line itself for a multiline `</summary\n>` or an unclosed
+  // `<summary>` terminated on the same line by `</details>` / structural opener.
   const initialHit = findSummaryBoundaryInLine(line.text, scanFromInLine);
-  if (initialHit && initialHit.kind === "stop") {
-    cx.addElement(cx.elt("HTMLBlock", start, cx.lineStart + initialHit.index));
-    line.moveBase(initialHit.index);
-    line.pos = initialHit.index;
-    line.indent = line.baseIndent;
-    line.next = line.text.charCodeAt(initialHit.index);
-    return true;
+  if (initialHit) {
+    if (initialHit.kind === "summaryCloseStart") {
+      const done = finishMultilineSummaryClose(cx.lineStart + initialHit.index);
+      if (done !== false) return done;
+    } else if (initialHit.kind === "stop") {
+      cx.addElement(cx.elt("HTMLBlock", start, cx.lineStart + initialHit.index));
+      line.moveBase(initialHit.index);
+      line.pos = initialHit.index;
+      line.indent = line.baseIndent;
+      line.next = line.text.charCodeAt(initialHit.index);
+      return true;
+    }
   }
 
   let end = initialEnd;
@@ -1190,10 +1260,13 @@ function consumeMultilineSummary(
         cx.addElement(cx.elt("HTMLBlock", start, closeLineStart + closeEndOffset));
         return emitInlineTagRemainder(cx, line, closeLineStart, closeEndOffset, closeLineEnd, cur, false);
       }
-      // Unclosed `<summary>` reached an enclosing `</details>` footer or a new
-      // structural `<details>`/`<summary>` opener: bound the HTMLBlock before
-      // that tag so the footer and following content parse independently.
-      if (line.indent < line.baseIndent + 4) {
+      if (hit.kind === "summaryCloseStart") {
+        const done = finishMultilineSummaryClose(cx.lineStart + line.pos + hit.index);
+        if (done !== false) return done;
+      } else if (line.indent < line.baseIndent + 4) {
+        // Unclosed `<summary>` reached an enclosing `</details>` footer or a new
+        // structural `<details>`/`<summary>` opener: bound the HTMLBlock before
+        // that tag so the footer and following content parse independently.
         if (onlyHorizontalSpace(cur.slice(0, hit.index))) break;
         const target = line.pos + hit.index;
         cx.addElement(cx.elt("HTMLBlock", start, cx.lineStart + target));
@@ -1229,33 +1302,85 @@ const TYPE6_HTML_BLOCK_RE =
 const TYPE7_HTML_BLOCK_RE =
   /^(?:<\/([a-z][\w-]*)\s*>|<([a-z][\w-]*)(\s+[a-z:_][\w-.]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>)[ \t]*\r?$/i;
 
-/** Track balanced open/close depth for `tagName` across one HTML line,
- *  ignoring HTML comments and quoted attribute values. When `depth` reaches 0
- *  after a closing/void tag and a structural `</details>` or `<details>` tag
- *  follows on the same line, returns `splitAt` (offset of that tag in
- *  `lineText`) so `parseNonDetailsHtmlBlock` can close the HTMLBlock before
- *  the `<details>` boundary and hand the remainder back to `DetailsTag`. */
+interface HtmlContainerState {
+  openStack: string[];
+  inComment: boolean;
+  pendingOpenTag: string | null;
+}
+
+/** Track balanced open/close state for ALL non-void HTML container elements
+ *  across one HTML line, ignoring HTML comments and quoted attribute values.
+ *  When `openStack` is empty (every enclosing HTML container has closed) and a
+ *  structural `</details>` or `<details>` tag follows on the same line, returns
+ *  `splitAt` (offset of that tag in `lineText`) so `parseNonDetailsHtmlBlock`
+ *  can close the HTMLBlock before the `<details>` boundary and hand the
+ *  remainder back to `DetailsTag`. */
 function scanHtmlContainerLine(
   lineText: string,
-  tagName: string,
-  depth: number,
-): { depth: number; splitAt: number } {
-  const isVoid = VOID_HTML_TAGS.has(tagName);
-  let d = isVoid ? 0 : depth;
+  state: HtmlContainerState,
+): { state: HtmlContainerState; splitAt: number } {
+  const openStack = state.openStack.slice();
+  let inComment = state.inComment;
+  let pendingOpenTag = state.pendingOpenTag;
   let i = 0;
   let sawTag = false;
   let lastTagEnd = 0;
+
   while (i < lineText.length) {
+    if (inComment) {
+      const end = lineText.indexOf("-->", i);
+      if (end < 0) {
+        return { state: { openStack, inComment: true, pendingOpenTag }, splitAt: -1 };
+      }
+      inComment = false;
+      sawTag = true;
+      lastTagEnd = end + 3;
+      i = end + 3;
+      continue;
+    }
+    if (pendingOpenTag !== null) {
+      let quote: string | null = null;
+      let closedAt = -1;
+      for (let j = i; j < lineText.length; j += 1) {
+        const ch = lineText[j]!;
+        if (quote) {
+          if (ch === quote) quote = null;
+        } else if (ch === '"' || ch === "'") {
+          quote = ch;
+        } else if (ch === ">") {
+          closedAt = j;
+          break;
+        }
+      }
+      if (closedAt < 0) {
+        return { state: { openStack, inComment: false, pendingOpenTag }, splitAt: -1 };
+      }
+      const selfClosing = closedAt > i && lineText[closedAt - 1] === "/";
+      if (!selfClosing && !VOID_HTML_TAGS.has(pendingOpenTag)) {
+        openStack.push(pendingOpenTag);
+      }
+      pendingOpenTag = null;
+      sawTag = true;
+      lastTagEnd = closedAt + 1;
+      i = closedAt + 1;
+      continue;
+    }
+
     if (lineText[i] !== "<") {
       i += 1;
       continue;
     }
     if (lineText.slice(i, i + 4) === "<!--") {
       const end = lineText.indexOf("-->", i + 4);
-      i = end >= 0 ? end + 3 : lineText.length;
+      if (end < 0) {
+        return { state: { openStack, inComment: true, pendingOpenTag: null }, splitAt: -1 };
+      }
+      sawTag = true;
+      lastTagEnd = end + 3;
+      i = end + 3;
       continue;
     }
-    if (d === 0 && (sawTag || i === 0)) {
+    if (openStack.length === 0 && (sawTag || i === 0)) {
       const tail = lineText.slice(i);
       const closeM = DETAILS_CLOSE_RE.exec(tail);
       if (closeM) {
@@ -1265,30 +1390,38 @@ function scanHtmlContainerLine(
           DETAILS_OPEN_RE.test(after.trimStart()) ||
           DETAILS_CLOSE_RE.test(after.trimStart())
         ) {
-          return { depth: 0, splitAt: i };
+          return { state: { openStack, inComment: false, pendingOpenTag: null }, splitAt: i };
         }
       }
       if (
         onlyHorizontalSpace(lineText.slice(lastTagEnd, i)) &&
         DETAILS_OPEN_RE.test(tail)
       ) {
-        return { depth: 0, splitAt: i };
+        return { state: { openStack, inComment: false, pendingOpenTag: null }, splitAt: i };
       }
     }
     const end = skipHtmlTagEnd(lineText, i);
     if (end <= i) {
+      const openStart = /^<([a-zA-Z][a-zA-Z0-9:-]*)(?=\s|$)/.exec(lineText.slice(i));
+      if (openStart) {
+        pendingOpenTag = openStart[1]!.toLowerCase();
+        return { state: { openStack, inComment: false, pendingOpenTag }, splitAt: -1 };
+      }
       i += 1;
       continue;
     }
     const raw = lineText.slice(i, end);
-    if (!isVoid) {
-      const closeM = /^<\/([a-zA-Z][a-zA-Z0-9:-]*)\s*>$/.exec(raw);
-      if (closeM) {
-        if (closeM[1]!.toLowerCase() === tagName) d = Math.max(0, d - 1);
-      } else {
-        const openM = /^<([a-zA-Z][a-zA-Z0-9:-]*)(?=[\s/>])/.exec(raw);
-        if (openM && openM[1]!.toLowerCase() === tagName && !raw.endsWith("/>")) {
-          d += 1;
+    const closeM = /^<\/([a-zA-Z][a-zA-Z0-9:-]*)\s*>$/.exec(raw);
+    if (closeM) {
+      const closedName = closeM[1]!.toLowerCase();
+      const idx = openStack.lastIndexOf(closedName);
+      if (idx >= 0) openStack.length = idx;
+    } else {
+      const openM = /^<([a-zA-Z][a-zA-Z0-9:-]*)(?=[\s/>])/.exec(raw);
+      if (openM && !raw.endsWith("/>")) {
+        const openedName = openM[1]!.toLowerCase();
+        if (!VOID_HTML_TAGS.has(openedName)) {
+          openStack.push(openedName);
         }
       }
     }
@@ -1296,14 +1429,15 @@ function scanHtmlContainerLine(
     lastTagEnd = end;
     i = end;
   }
-  return { depth: d, splitAt: -1 };
+  return { state: { openStack, inComment, pendingOpenTag }, splitAt: -1 };
 }
 
 /** Parse a top-level CommonMark Type 6/7 non-details HTML block (`<table>`,
  *  `<div>`, `<hr>`, etc.) like Lezer's built-in `HTMLBlock`, except stopping
  *  before a `</details>` or `<details>` boundary (on the same line or the next
- *  line) once the opening HTML element has closed (`depth === 0`). Keeps
- *  `<details>` genuinely inside table cells or open `<div>`s owned by their
+ *  line) once every enclosing HTML container element has closed. Keeps
+ *  `<details>` genuinely inside table cells or open `<div>`s (including
+ *  consecutive containers like `<div>…</div>\n<table>…`) owned by their
  *  container, while letting a following `</details>` and adjacent `<details>`
  *  section parse normally without a blank line. */
 function parseNonDetailsHtmlBlock(
@@ -1322,7 +1456,12 @@ function parseNonDetailsHtmlBlock(
   const tagName = (m6?.[1] ?? m7?.[1] ?? m7?.[2] ?? "").toLowerCase();
   if (!tagName || tagName === "details" || tagName === "summary") return false;
 
-  const firstScan = scanHtmlContainerLine(rest, tagName, 0);
+  const initialState: HtmlContainerState = {
+    openStack: [],
+    inComment: false,
+    pendingOpenTag: null,
+  };
+  const firstScan = scanHtmlContainerLine(rest, initialState);
   if (firstScan.splitAt > 0) {
     let blockEnd = firstScan.splitAt;
     while (blockEnd > 0 && (rest[blockEnd - 1] === " " || rest[blockEnd - 1] === "\t")) {
@@ -1337,19 +1476,26 @@ function parseNonDetailsHtmlBlock(
     return true;
   }
 
-  let depth = firstScan.depth;
+  let containerState = firstScan.state;
   let end = cx.lineStart + line.text.length;
   while (cx.nextLine()) {
     const cur = line.text.slice(line.pos);
     if (onlyHorizontalSpace(cur)) break;
+    const canSplitAtDetails =
+      containerState.openStack.length === 0 &&
+      !containerState.inComment &&
+      containerState.pendingOpenTag === null;
     if (
-      depth === 0 &&
+      canSplitAtDetails &&
       line.indent < line.baseIndent + 4 &&
-      (DETAILS_CLOSE_RE.test(cur) || DETAILS_OPEN_RE.test(cur))
+      (DETAILS_CLOSE_RE.test(cur) ||
+        DETAILS_OPEN_RE.test(cur) ||
+        DETAILS_CLOSE_START_RE.test(cur) ||
+        DETAILS_OPEN_START_RE.test(cur))
     ) {
       break;
     }
-    const scan = scanHtmlContainerLine(cur, tagName, depth);
+    const scan = scanHtmlContainerLine(cur, containerState);
     if (scan.splitAt >= 0 && line.indent < line.baseIndent + 4) {
       if (scan.splitAt === 0) break;
       let blockEnd = scan.splitAt;
@@ -1364,7 +1510,7 @@ function parseNonDetailsHtmlBlock(
       line.next = line.text.charCodeAt(target);
       return true;
     }
-    depth = scan.depth;
+    containerState = scan.state;
     end = cx.lineStart + line.text.length;
   }
   cx.addElement(cx.elt("HTMLBlock", lineStart, end));
@@ -1691,7 +1837,11 @@ function consumeMultilineDetailsTag(
   }
 
   cx.addElement(cx.elt("HTMLBlock", lineStart, tagEndDoc));
-  if (openM && SUMMARY_OPEN_RE.test(afterTag.trimStart())) {
+  if (
+    openM &&
+    (SUMMARY_OPEN_RE.test(afterTag.trimStart()) ||
+      SUMMARY_OPEN_START_RE.test(afterTag.trimStart()))
+  ) {
     const ws = afterTag.length - afterTag.trimStart().length;
     const target = closeOffsetInLine + ws;
     line.moveBase(target);
@@ -1848,13 +1998,24 @@ export const DetailsMarkup: MarkdownConfig = {
             cx.nextLine();
             return true;
           }
-          // `<details><summary>` whose `</summary>` sits on a later line (or is missing).
+          // `<details><summary>` whose `</summary>` sits on a later line (or is missing),
+          // or a multiline `<summary\n>` opening right after `<details>`.
           const trimmedTail = tail.trimStart();
           const tailSumOpen = SUMMARY_OPEN_RE.exec(trimmedTail);
           if (tailSumOpen) {
             const leadingWs = tail.length - trimmedTail.length;
             const scanFrom = line.pos + headerLen + leadingWs + tailSumOpen[0].length;
             return consumeMultilineSummary(cx, line, lineStart, lineEnd, scanFrom);
+          }
+          if (SUMMARY_OPEN_START_RE.test(trimmedTail)) {
+            const leadingWs = tail.length - trimmedTail.length;
+            const target = line.pos + headerLen + leadingWs;
+            cx.addElement(cx.elt("HTMLBlock", lineStart, cx.lineStart + line.pos + headerLen));
+            line.moveBase(target);
+            line.pos = target;
+            line.indent = line.baseIndent;
+            line.next = line.text.charCodeAt(target);
+            return true;
           }
           // Split inline tail (handling same-line closes, adjacent siblings, and
           // multiline compact bodies via Lezer's native block/leaf parsers).

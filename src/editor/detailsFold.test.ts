@@ -2349,4 +2349,94 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       }
     }
   });
+
+  test("Raw-mode Enter on tasks following a multiline <details\\n open> tag preserves the opening tag", () => {
+    const emptyDoc = "<details\n open>- [ ] \n</details>";
+    {
+      const { view, cleanup } = mountEditor(emptyDoc, false);
+      try {
+        const endOfTask = emptyDoc.indexOf("\n</details>");
+        view.dispatch({ selection: EditorSelection.cursor(endOfTask) });
+        expect(continueOrExitTask(view)).toBe(true);
+        expect(view.state.doc.toString()).toBe("<details\n open>\n</details>");
+      } finally {
+        cleanup();
+      }
+    }
+
+    const nonEmptyDoc = "<details\n open>- [ ] Task\n</details>";
+    {
+      const { view, cleanup } = mountEditor(nonEmptyDoc, false);
+      try {
+        const afterTask = nonEmptyDoc.indexOf("Task") + "Task".length;
+        view.dispatch({ selection: EditorSelection.cursor(afterTask) });
+        expect(continueOrExitTask(view)).toBe(true);
+        expect(view.state.doc.toString()).toBe("<details\n open>- [ ] Task\n- [ ] \n</details>");
+      } finally {
+        cleanup();
+      }
+    }
+  });
+
+  test("recognizes multiline </summary\\n> closing tags and renders following bold and interactive tasks", () => {
+    for (const doc of [
+      "<details open>\n<summary>T</summary\n>**Body**\n- [ ] Check\n</details>",
+      "<details open><summary>T</summary\n>**Body**\n- [ ] Check\n</details>",
+      "<details open><summary\n>T</summary\n>**Body**\n- [ ] Check\n</details>",
+    ]) {
+      const { view, cleanup } = mountEditor(doc);
+      try {
+        expect(view.state.field(detailsFoldField).blocks).toHaveLength(1);
+        const strongs = Array.from(view.dom.querySelectorAll(".cm-md-strong")).map(
+          (el) => el.textContent,
+        );
+        expect(strongs).toEqual(["Body"]);
+        expect(view.dom.textContent).not.toContain("**Body**");
+        const checkbox = view.dom.querySelector<HTMLInputElement>("input.cm-md-task-checkbox");
+        expect(checkbox).not.toBeNull();
+        checkbox!.click();
+        expect(view.state.doc.toString()).toBe(doc.replace("- [ ] Check", "- [x] Check"));
+      } finally {
+        cleanup();
+      }
+    }
+  });
+
+  test("keeps <details> inside consecutive HTML containers owned by their container while splitting after all containers close", () => {
+    const nestedInTableDoc = [
+      "<div>Intro</div>",
+      "<table>",
+      "<tr><td>",
+      "<details><summary>Cell</summary>Body</details>",
+      "</td></tr>",
+      "</table>",
+    ].join("\n");
+    {
+      const { view, cleanup } = mountEditor(nestedInTableDoc);
+      try {
+        expect(view.state.field(detailsFoldField).blocks).toHaveLength(0);
+        expect(view.dom.querySelectorAll(".cm-md-details-toggle").length).toBe(0);
+        expect(view.dom.querySelectorAll(".cm-md-html-block table").length).toBe(1);
+      } finally {
+        cleanup();
+      }
+    }
+
+    const closedContainersBeforeSibling = [
+      "<details open><summary>A</summary>",
+      "<div>Intro</div>",
+      "<table><tr><td>Cell</td></tr></table>",
+      "</details><details open><summary>B</summary>- [ ] Check</details>",
+    ].join("\n");
+    {
+      const { view, cleanup } = mountEditor(closedContainersBeforeSibling);
+      try {
+        expect(view.state.field(detailsFoldField).blocks).toHaveLength(2);
+        expect(view.dom.querySelectorAll(".cm-md-details-toggle").length).toBe(2);
+        expect(view.dom.querySelectorAll("input.cm-md-task-checkbox").length).toBe(1);
+      } finally {
+        cleanup();
+      }
+    }
+  });
 });

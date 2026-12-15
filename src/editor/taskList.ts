@@ -103,8 +103,10 @@ export function taskInfoForMarker(doc: Text, markerNode: SyntaxNode): TaskItemIn
 function detailsBlocksForLine(state: EditorState, lineText: string) {
   const foldState = state.field(detailsFoldField, false);
   if (foldState) return foldState.blocks;
-  return /<\/?(?:details|summary)\b/i.test(lineText)
-    ? findDetailsBlocks(state.doc.toString(), { tree: syntaxTree(state) })
+  if (!lineText.includes("<") && !lineText.includes(">")) return [];
+  const docText = state.doc.toString();
+  return /<details\b/i.test(docText)
+    ? findDetailsBlocks(docText, { tree: syntaxTree(state) })
     : [];
 }
 

@@ -356,7 +356,7 @@ export function planListRenumber(tr: Transaction): ChangeSpec[] {
   if (
     ![...touched].some((number) => {
       const text = doc.line(number).text;
-      return MARKER.test(text) || /<\/?(?:details|summary)\b/i.test(text);
+      return MARKER.test(text) || /<\/?(?:details|summary)\b/i.test(text) || text.includes(">");
     })
   ) {
     return [];

@@ -439,4 +439,19 @@ describe("safe rich Markdown rendering", () => {
       '</details></addition>',
     );
   });
+
+  test("keeps <details> inside consecutive HTML containers intact in rich and print rendering", () => {
+    const rendered = renderBlocks([
+      "<div>Intro</div>",
+      "<table>",
+      "<tr><td>",
+      "<details><summary>Cell</summary>Body</details>",
+      "</td></tr>",
+      "</table>",
+    ].join("\n"));
+
+    expect(rendered).toBe(
+      '<addition><div>Intro</div><table class="cm-rich-html-table"><tr><td><details><summary>Cell</summary>Body</details></td></tr></table></addition>',
+    );
+  });
 });
