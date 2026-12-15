@@ -739,9 +739,9 @@ function stripOuterBlankLines(text: string): string {
   return text.replace(/^(?:[ \t]*\r?\n)+/, "").replace(/(?:\r?\n[ \t]*)+$/, "");
 }
 
-function appendBodySlice(parent: HTMLElement, slice: string, singleLine: boolean) {
+function appendBodySlice(parent: HTMLElement, slice: string) {
   if (!slice.trim()) return;
-  const normalized = singleLine ? slice.trim() : stripOuterBlankLines(slice);
+  const normalized = stripOuterBlankLines(slice).replace(/[ \t]+$/, "");
   if (normalized.trim()) appendParsedBlocks(parent, normalized);
 }
 
@@ -772,21 +772,21 @@ function appendDetailsBlock(
     }
 
     if (directChildrenIndices.length === 0) {
-      appendBodySlice(body, rawBody, block.singleLine);
+      appendBodySlice(body, rawBody);
     } else {
       let cursor = block.bodyFrom;
       for (const childIdx of directChildrenIndices) {
         const child = allBlocks[childIdx]!;
         if (child.openTagFrom > cursor) {
           const gap = source.slice(cursor, child.openTagFrom);
-          appendBodySlice(body, gap, !gap.includes("\n"));
+          appendBodySlice(body, gap);
         }
         appendDetailsBlock(body, source, allBlocks, childIdx);
         cursor = child.closeTagTo;
       }
       if (cursor < block.bodyTo) {
         const tail = source.slice(cursor, block.bodyTo);
-        appendBodySlice(body, tail, !tail.includes("\n"));
+        appendBodySlice(body, tail);
       }
     }
 

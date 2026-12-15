@@ -1069,6 +1069,12 @@ function hasMatchingSummaryCloseAhead(
           continue;
         }
       }
+      RAW_LITERAL_HTML_RE.lastIndex = i;
+      const rawHtml = RAW_LITERAL_HTML_RE.exec(slice);
+      if (rawHtml) {
+        i += rawHtml[0].length;
+        continue;
+      }
       const tail = slice.slice(i);
       if (SUMMARY_CLOSE_RE.test(tail)) return true;
       if (
@@ -1421,6 +1427,12 @@ function openDetailsDepthBefore(
           i = end + 3;
           continue;
         }
+      }
+      RAW_LITERAL_HTML_RE.lastIndex = i;
+      const rawHtml = RAW_LITERAL_HTML_RE.exec(prefix);
+      if (rawHtml) {
+        i += rawHtml[0].length;
+        continue;
       }
       const tail = prefix.slice(i);
       const openM = DETAILS_OPEN_RE.exec(tail);

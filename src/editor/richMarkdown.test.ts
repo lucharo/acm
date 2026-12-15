@@ -421,4 +421,22 @@ describe("safe rich Markdown rendering", () => {
       '</addition>',
     );
   });
+
+  test("preserves 4-space indented code inside single-line compact <details> while rendering normal compact prose", () => {
+    const codeRendered = renderBlocks("<details><summary>Code</summary>    **literal** code</details>");
+    expect(codeRendered).toBe(
+      '<addition><details class="cm-rich-details" open="">' +
+        '<summary>Code</summary>' +
+        '<div class="cm-rich-details-body"><pre><code>**literal** code</code></pre></div>' +
+      '</details></addition>',
+    );
+
+    const proseRendered = renderBlocks("<details><summary>Note</summary> **bold** prose </details>");
+    expect(proseRendered).toBe(
+      '<addition><details class="cm-rich-details" open="">' +
+        '<summary>Note</summary>' +
+        '<div class="cm-rich-details-body"><p><strong>bold</strong> prose</p></div>' +
+      '</details></addition>',
+    );
+  });
 });

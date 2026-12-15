@@ -2077,4 +2077,26 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       nestedCleanup();
     }
   });
+
+  test("ignores literal </details> inside <pre> when tracking open depth for list continuations and sibling sections", () => {
+    const doc = [
+      "<details open>",
+      "<summary>A</summary>",
+      "",
+      "<pre>",
+      "</details>",
+      "</pre>",
+      "",
+      "- First",
+      "continued</details><details open><summary>B</summary>- [ ] Check</details>",
+    ].join("\n");
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      expect(view.state.field(detailsFoldField).blocks).toHaveLength(2);
+      expect(view.dom.querySelectorAll(".cm-md-details-toggle").length).toBe(2);
+      expect(view.dom.querySelectorAll("input.cm-md-task-checkbox").length).toBe(1);
+    } finally {
+      cleanup();
+    }
+  });
 });
