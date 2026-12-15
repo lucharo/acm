@@ -546,8 +546,40 @@ export const continueOrExitDetailsMarkup: Command = (view) => {
     }
 
     const tree = ensureSyntaxTree(state, line.to, PARSE_BUDGET_MS) ?? syntaxTree(state);
-    let listItem: SyntaxNode | null = null;
-    let blockquote: SyntaxNode | null = null;
+    const quoteMarkForOnLine = (quoteNode: SyntaxNode): { from: number; to: number } | null => {
+      let found: { from: number; to: number } | null = null;
+      const scanFrom = Math.max(bounds.from, quoteNode.from);
+      const scanTo = Math.min(bounds.to, pos, quoteNode.to);
+      if (scanFrom >= scanTo) return null;
+      tree.iterate({
+        from: scanFrom,
+        to: scanTo,
+        enter: (node) => {
+          if (
+            node.name === "QuoteMark" &&
+            node.node.parent?.from === quoteNode.from &&
+            node.node.parent?.to === quoteNode.to &&
+            node.from >= bounds.from &&
+            node.to <= bounds.to
+          ) {
+            if (!found || node.to > found.to) {
+              found = { from: node.from, to: node.to };
+            }
+            return false;
+          }
+          return undefined;
+        },
+      });
+      return found;
+    };
+
+    // Walk innermost → outermost so nested markup (e.g. `- > Quote` or `> - Item`)
+    // continues the innermost active container while preserving enclosing contexts.
+    let innermost:
+      | { kind: "list"; node: SyntaxNode; mark: SyntaxNode }
+      | { kind: "quote"; node: SyntaxNode; mark: { from: number; to: number } }
+      | null = null;
+    let sawContinuedListItem = false;
     for (let cur: SyntaxNode | null = tree.resolveInner(pos, -1); cur; cur = cur.parent) {
       if (
         cur.name === "FencedCode" ||
@@ -558,11 +590,19 @@ export const continueOrExitDetailsMarkup: Command = (view) => {
         dont = true;
         return { range };
       }
-      if (!listItem && cur.name === "ListItem" && cur.from >= bounds.from && cur.from <= pos) {
-        listItem = cur;
-      }
-      if (!blockquote && cur.name === "Blockquote" && cur.from >= bounds.from && cur.from <= pos) {
-        blockquote = cur;
+      if (innermost) continue;
+      if (cur.name === "ListItem") {
+        const mark = cur.getChild("ListMark");
+        if (mark && mark.from >= bounds.from && mark.to <= bounds.to && mark.from <= pos) {
+          innermost = { kind: "list", node: cur, mark };
+        } else if (cur.from < bounds.from) {
+          sawContinuedListItem = true;
+        }
+      } else if (cur.name === "Blockquote" && !sawContinuedListItem) {
+        const mark = quoteMarkForOnLine(cur);
+        if (mark) {
+          innermost = { kind: "quote", node: cur, mark };
+        }
       }
     }
 
@@ -570,12 +610,9 @@ export const continueOrExitDetailsMarkup: Command = (view) => {
     const hasFoldGuard = Boolean(state.field(detailsFoldField, false));
     const needsCloseSplit = !hasFoldGuard && bounds.to < line.to;
 
-    if (listItem) {
-      const listMark = listItem.getChild("ListMark");
-      if (!listMark || listMark.from < bounds.from || listMark.to > bounds.to) {
-        dont = true;
-        return { range };
-      }
+    if (innermost?.kind === "list") {
+      const listItem = innermost.node;
+      const listMark = innermost.mark;
       if (taskInfoForListItem(state.doc, listItem)) {
         dont = true;
         return { range };
@@ -608,12 +645,12 @@ export const continueOrExitDetailsMarkup: Command = (view) => {
         const fullTree = ensureSyntaxTree(state, state.doc.length, PARSE_BUDGET_MS) ?? syntaxTree(state);
         let fullItem: SyntaxNode | null = null;
         for (let cur: SyntaxNode | null = fullTree.resolveInner(pos, -1); cur; cur = cur.parent) {
-          if (cur.name === "ListItem" && cur.from === listItem!.from) {
+          if (cur.name === "ListItem" && cur.from === listItem.from) {
             fullItem = cur;
             break;
           }
         }
-        const target = fullItem ?? listItem!;
+        const target = fullItem ?? listItem;
         const list = target.parent;
         const hasLaterCursorInList =
           list !== null &&
@@ -668,40 +705,32 @@ export const continueOrExitDetailsMarkup: Command = (view) => {
       };
     }
 
-    if (blockquote) {
-      let lastQuoteMarkTo = -1;
-      tree.iterate({
-        from: bounds.from,
-        to: Math.min(bounds.to, pos),
-        enter: (node) => {
-          if (node.name === "QuoteMark" && node.from >= bounds.from && node.to <= bounds.to) {
-            lastQuoteMarkTo = Math.max(lastQuoteMarkTo, node.to);
-            return false;
-          }
-          return undefined;
-        },
-      });
-      if (lastQuoteMarkTo < 0) {
-        dont = true;
-        return { range };
-      }
+    if (innermost?.kind === "quote") {
+      const { from: quoteMarkFrom, to: quoteMarkTo } = innermost.mark;
       const nextChar =
-        lastQuoteMarkTo < bounds.to
-          ? state.doc.sliceString(lastQuoteMarkTo, lastQuoteMarkTo + 1)
+        quoteMarkTo < bounds.to
+          ? state.doc.sliceString(quoteMarkTo, quoteMarkTo + 1)
           : "";
-      const prefixEnd = nextChar === " " ? lastQuoteMarkTo + 1 : lastQuoteMarkTo;
-      const restAfterQuote = state.doc.sliceString(lastQuoteMarkTo, bounds.to);
-      if (restAfterQuote.trim() !== "" && pos < prefixEnd) {
+      const prefixEnd = nextChar === " " ? quoteMarkTo + 1 : quoteMarkTo;
+      const restAfterQuote = state.doc.sliceString(quoteMarkTo, bounds.to);
+      if (pos < quoteMarkTo || (restAfterQuote.trim() !== "" && pos < prefixEnd)) {
         dont = true;
         return { range };
       }
       if (restAfterQuote.trim() === "") {
+        const clearFrom = emptyTaskClearFrom(state, bounds.from, bodyText, quoteMarkFrom);
         return {
-          changes: [{ from: bounds.from, to: bounds.to, insert: "" }],
-          range: EditorSelection.cursor(bounds.from),
+          changes: [{ from: clearFrom, to: bounds.to, insert: "" }],
+          range: EditorSelection.cursor(clearFrom),
         };
       }
-      const quotePrefix = state.doc.sliceString(bounds.from, prefixEnd);
+      const prefixBeforeQuote = continuationPrefixBeforeMark(
+        state,
+        bounds.from,
+        bodyText,
+        quoteMarkFrom,
+      );
+      const quotePrefix = `${prefixBeforeQuote}${state.doc.sliceString(quoteMarkFrom, prefixEnd)}`;
       let insertFrom = pos;
       while (
         insertFrom > prefixEnd &&

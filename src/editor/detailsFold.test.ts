@@ -31,7 +31,7 @@ import {
   unfoldDetailsEffects,
 } from "./detailsFold";
 import { documentPreviewExtension } from "./previewMode";
-import { continueOrExitTask, taskListKeymap } from "./taskList";
+import { continueOrExitDetailsMarkup, continueOrExitTask, taskListKeymap } from "./taskList";
 
 let registeredDom = false;
 beforeAll(() => {
@@ -2282,6 +2282,70 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
         expect(eofView.state.field(detailsFoldField).blocks).toHaveLength(1);
       } finally {
         eofCleanup();
+      }
+    }
+  });
+
+  test("Enter on nested list+blockquote inside inline <details> continues the innermost context in Visual and Raw modes", () => {
+    // `- > Quote` inside inline `<details>` continues with `  > ` inside the existing list item.
+    for (const richPreview of [true, false]) {
+      const doc = "<details open><summary>T</summary>- > Quote</details>";
+      const { view, cleanup } = mountEditor(doc, richPreview);
+      try {
+        const afterQuote = doc.indexOf("Quote") + "Quote".length;
+        view.dispatch({ selection: EditorSelection.cursor(afterQuote) });
+        expect(continueOrExitDetailsMarkup(view)).toBe(true);
+        expect(view.state.doc.toString()).toBe(
+          "<details open><summary>T</summary>- > Quote\n  > \n</details>",
+        );
+        expect(view.state.selection.main.head).toBe(
+          "<details open><summary>T</summary>- > Quote\n  > ".length,
+        );
+      } finally {
+        cleanup();
+      }
+    }
+
+    // Ordered list + blockquote (`1. > Quote`) continues with `   > `, and empty `- > ` exits only the inner quote.
+    {
+      const doc = "<details open><summary>T</summary>1. > Quote</details>";
+      const { view, cleanup } = mountEditor(doc);
+      try {
+        const afterQuote = doc.indexOf("Quote") + "Quote".length;
+        view.dispatch({ selection: EditorSelection.cursor(afterQuote) });
+        expect(continueOrExitDetailsMarkup(view)).toBe(true);
+        expect(view.state.doc.toString()).toBe(
+          "<details open><summary>T</summary>1. > Quote\n   > \n</details>",
+        );
+      } finally {
+        cleanup();
+      }
+    }
+    {
+      const doc = "<details open><summary>T</summary>- > </details>";
+      const { view, cleanup } = mountEditor(doc);
+      try {
+        const endOfQuote = doc.indexOf("</details>");
+        view.dispatch({ selection: EditorSelection.cursor(endOfQuote) });
+        expect(continueOrExitDetailsMarkup(view)).toBe(true);
+        expect(view.state.doc.toString()).toBe("<details open><summary>T</summary>- </details>");
+      } finally {
+        cleanup();
+      }
+    }
+    // Blockquote containing a list item (`> - Item`) continues the inner list inside the blockquote.
+    {
+      const doc = "<details open><summary>T</summary>> - Item</details>";
+      const { view, cleanup } = mountEditor(doc, false);
+      try {
+        const afterItem = doc.indexOf("Item") + "Item".length;
+        view.dispatch({ selection: EditorSelection.cursor(afterItem) });
+        expect(continueOrExitDetailsMarkup(view)).toBe(true);
+        expect(view.state.doc.toString()).toBe(
+          "<details open><summary>T</summary>> - Item\n> - \n</details>",
+        );
+      } finally {
+        cleanup();
       }
     }
   });

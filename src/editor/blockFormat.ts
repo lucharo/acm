@@ -3,7 +3,7 @@
 // CodeMirror commands, like editor/formatting.ts for bold and italic.
 import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorSelection } from "@codemirror/state";
-import type { ChangeSpec, EditorState, Line } from "@codemirror/state";
+import type { ChangeSpec, EditorState, Line, Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { SyntaxNode, Tree } from "@lezer/common";
 import { scanTokens } from "../lib/criticmarkup";
@@ -320,6 +320,34 @@ interface SetextHeading {
   underlineTo: number;
 }
 
+/** Whether `[from, to]` on one line holds only whitespace and parsed block-container
+ *  markers (`ListMark` / `QuoteMark`), rejecting sibling `<details>` tags or prose. */
+function isOnlyBlockContainerPrefix(doc: Text, tree: Tree, from: number, to: number): boolean {
+  const marks: Array<{ from: number; to: number }> = [];
+  tree.iterate({
+    from,
+    to,
+    enter: (node) => {
+      if (node.name === "QuoteMark" || node.name === "ListMark") {
+        const mFrom = Math.max(from, node.from);
+        const mTo = Math.min(to, node.to);
+        if (mFrom < mTo) marks.push({ from: mFrom, to: mTo });
+        return false;
+      }
+      return undefined;
+    },
+  });
+  marks.sort((a, b) => a.from - b.from);
+  let cursor = from;
+  for (const m of marks) {
+    if (m.from > cursor && !/^[ \t]*$/.test(doc.sliceString(cursor, m.from))) {
+      return false;
+    }
+    cursor = Math.max(cursor, m.to);
+  }
+  return cursor >= to || /^[ \t]*$/.test(doc.sliceString(cursor, to));
+}
+
 /** The Setext heading whose title or underline contains `pos`. One that begins
  * or ends inside a multi-line comment is the comment's text, so it is not one. */
 function setextHeadingOn(state: EditorState, tree: Tree, pos: number): SetextHeading | null {
@@ -336,7 +364,7 @@ function setextHeadingOn(state: EditorState, tree: Tree, pos: number): SetextHea
   const heading = found.find((node) => {
     if (pos >= node.from && pos <= node.to) return true;
     if (pos < node.from && doc.lineAt(node.from).number === line.number) {
-      return /^[ \t>*-]*$/.test(doc.sliceString(pos, node.from));
+      return isOnlyBlockContainerPrefix(doc, tree, pos, node.from);
     }
     if (pos > node.to && doc.lineAt(node.to).number === line.number) {
       return /^[ \t]*$/.test(doc.sliceString(node.to, pos));

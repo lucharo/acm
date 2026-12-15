@@ -289,4 +289,21 @@ describe("Setext headings in the paragraph-style menu (#6)", () => {
     expect(currentBlockStyle(state)).toBe(1);
     expect(afterMenuPick(state, 0)).toBe("Title\nBody");
   });
+
+  test("Setext headings inside ordered and + list items preserve list markers", () => {
+    const ordered = select("1. Heading\n   ---", "Heading");
+    expect(currentBlockStyle(ordered)).toBe(2);
+    expect(afterMenuPick(ordered, 0)).toBe("1. Heading");
+    expect(afterMenuPick(ordered, 1)).toBe("1. # Heading");
+
+    const plus = select("+ Heading\n  ---", "Heading");
+    expect(currentBlockStyle(plus)).toBe(2);
+    expect(afterMenuPick(plus, 0)).toBe("+ Heading");
+    expect(afterMenuPick(plus, 1)).toBe("+ # Heading");
+
+    const quotedOrdered = select("> 1. Heading\n>    ---", "Heading");
+    expect(currentBlockStyle(quotedOrdered)).toBe(2);
+    expect(afterMenuPick(quotedOrdered, 0)).toBe("> 1. Heading");
+    expect(afterMenuPick(quotedOrdered, 1)).toBe("> 1. # Heading");
+  });
 });
