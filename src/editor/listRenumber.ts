@@ -12,7 +12,7 @@
 // (Transaction.remote) are never renumbered; undo/redo bypass filters.
 
 import { GFM, parser as baseMarkdownParser } from "@lezer/markdown";
-import { DetailsMarkup } from "../lib/detailsBlocks";
+import { DetailsMarkup, findDetailsBlocks } from "../lib/detailsBlocks";
 import { history } from "@codemirror/commands";
 import { Annotation, EditorState, Transaction } from "@codemirror/state";
 import type { ChangeSpec, Extension, Text } from "@codemirror/state";
@@ -121,7 +121,6 @@ function family(label: string): Run["family"] {
 }
 
 const markdownParser = baseMarkdownParser.configure([GFM, DetailsMarkup]);
-const DETAILS_HTML_BLOCK_RE = /^<\/?(?:details|summary)(?=[\s/>]|$)/i;
 
 /** Code (fenced, indented, inline), tables, HTML, HTML-comment and
  * processing-instruction regions, from a full
@@ -129,21 +128,23 @@ const DETAILS_HTML_BLOCK_RE = /^<\/?(?:details|summary)(?=[\s/>]|$)/i;
  * the viewport), so it cannot say whether a far line sits in a code block. */
 function literalBlocks(text: string): { literals: Span[]; detailsTags: Span[] } {
   const literals: Span[] = [];
-  const detailsTags: Span[] = [];
-  markdownParser.parse(text).iterate({
+  const tree = markdownParser.parse(text);
+  tree.iterate({
     enter(node) {
       if (!LITERAL_BLOCKS.has(node.name)) return undefined;
-      const span = { from: node.from, to: node.to };
-      literals.push(span);
-      if (
-        node.name === "HTMLBlock" &&
-        DETAILS_HTML_BLOCK_RE.test(text.slice(node.from, Math.min(node.to, node.from + 16)).trimStart())
-      ) {
-        detailsTags.push(span);
-      }
+      literals.push({ from: node.from, to: node.to });
       return false;
     },
   });
+  // Only split ordered runs at recognized `<details>` section headers/footers;
+  // `<details>` nested inside a Markdown list item is ignored by
+  // `findDetailsBlocks` and keeps standard indentation-aware literal handling.
+  const detailsTags: Span[] = [];
+  for (const block of findDetailsBlocks(text, { tree })) {
+    detailsTags.push({ from: block.openTagFrom, to: block.headerTo });
+    detailsTags.push({ from: block.closeTagFrom, to: block.closeTagTo });
+  }
+  detailsTags.sort((a, b) => a.from - b.from || a.to - b.to);
   return { literals, detailsTags };
 }
 

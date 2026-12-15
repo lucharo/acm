@@ -1425,6 +1425,38 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
     }
   });
 
+  test("inline summary editing encodes literal <details>/</summary> tags so the section stays balanced and foldable", () => {
+    const doc = "<details open>\n<summary>Original</summary>\n\nBody paragraph.\n\n</details>";
+    const { view, cleanup } = mountEditor(doc, true);
+    try {
+      const editBtn = view.dom.querySelector<HTMLButtonElement>(".cm-md-details-edit");
+      expect(editBtn).not.toBeNull();
+      editBtn!.click();
+
+      const input = view.dom.querySelector<HTMLInputElement>(".cm-md-details-summary-input");
+      expect(input).not.toBeNull();
+      input!.value = "Using **bold** and <details> and </summary> tags";
+      input!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+
+      expect(view.state.doc.toString()).toContain(
+        "<summary>Using **bold** and \\<details> and \\</summary> tags</summary>",
+      );
+      expect(detailsBlocksInState(view.state)).toHaveLength(1);
+      const toggle = view.dom.querySelector<HTMLButtonElement>(".cm-md-details-toggle");
+      expect(toggle).not.toBeNull();
+      expect(toggle!.textContent).toContain("Using bold and <details> and </summary> tags");
+      expect(toggle!.querySelector("strong")?.textContent).toBe("bold");
+
+      // Section must still collapse and re-expand cleanly after the edit.
+      toggle!.click();
+      expect(view.dom.textContent).not.toContain("Body paragraph.");
+      view.dom.querySelector<HTMLButtonElement>(".cm-md-details-toggle")!.click();
+      expect(view.dom.textContent).toContain("Body paragraph.");
+    } finally {
+      cleanup();
+    }
+  });
+
   test("splits </details> and adjacent sibling <details> after a multiline compact-body continuation", () => {
     const doc = [
       "<details open><summary>A</summary>First",

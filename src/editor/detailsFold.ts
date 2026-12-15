@@ -339,6 +339,92 @@ class DetailsFoldedWidget extends WidgetType {
   }
 }
 
+const SUMMARY_STRUCTURAL_TAG_RE = /^<\/?(?:details|summary)(?=[\s/>]|$)/i;
+
+/** Encode literal structural tags (`<details>`, `</details>`, `<summary>`,
+ *  `</summary>`), unclosed comments (`<!--`, `{>>`), and a trailing odd
+ *  backslash in inline summary input so editing a summary never unbalances its
+ *  enclosing `<details>` / `<summary>` markup while preserving Markdown
+ *  formatting and inline code spans. */
+function encodeSummaryInput(raw: string): string {
+  const text = raw.replace(/[\r\n]+/g, " ").trim();
+  if (!text) return "";
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch === "\\" && i + 1 < text.length) {
+      out += text.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (ch === "`") {
+      let run = 0;
+      while (text[i + run] === "`") run += 1;
+      const ticks = text.slice(i, i + run);
+      let close = -1;
+      let j = i + run;
+      while (j < text.length) {
+        if (text[j] === "`") {
+          let r = 0;
+          while (text[j + r] === "`") r += 1;
+          if (r === run) {
+            close = j + r;
+            break;
+          }
+          j += r;
+          continue;
+        }
+        j += 1;
+      }
+      if (close > 0) {
+        out += text.slice(i, close);
+        i = close;
+        continue;
+      }
+      out += ticks;
+      i += run;
+      continue;
+    }
+    if (ch === "<") {
+      const tail = text.slice(i);
+      if (SUMMARY_STRUCTURAL_TAG_RE.test(tail)) {
+        out += "\\<";
+        i += 1;
+        continue;
+      }
+      if (tail.startsWith("<!--")) {
+        const end = text.indexOf("-->", i + 4);
+        if (end >= 0) {
+          out += text.slice(i, end + 3);
+          i = end + 3;
+          continue;
+        }
+        out += "\\<";
+        i += 1;
+        continue;
+      }
+    }
+    if (ch === "{" && text.slice(i, i + 3) === "{>>") {
+      const end = text.indexOf("<<}", i + 3);
+      if (end >= 0) {
+        out += text.slice(i, end + 3);
+        i = end + 3;
+        continue;
+      }
+      out += "\\{";
+      i += 1;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  let trailingSlashes = 0;
+  for (let k = out.length - 1; k >= 0 && out[k] === "\\"; k -= 1) trailingSlashes += 1;
+  if (trailingSlashes % 2 === 1) out += "\\";
+  return out;
+}
+
 class DetailsHeaderWidget extends WidgetType {
   constructor(
     readonly label: string,
@@ -445,7 +531,7 @@ class DetailsHeaderWidget extends WidgetType {
       const commit = (focusToggleAfter: boolean) => {
         if (finished) return;
         finished = true;
-        const nextTitle = input.value.trim();
+        const nextTitle = encodeSummaryInput(input.value);
         const block = resolveLiveBlock(view, wrap, this.openTagFrom);
         if (!block || !nextTitle) {
           renderReadMode();

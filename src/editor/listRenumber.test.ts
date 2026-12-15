@@ -670,5 +670,31 @@ describe("ordered list renumbering (#80)", () => {
       "2. Third",
       "3. Fourth",
     ].join("\n"));
+
+    // `<details>` genuinely nested inside an ordered list item is excluded from
+    // folding and must NOT split the enclosing ordered list run either.
+    const nestedDetailsList = [
+      "1. First",
+      "2. Second",
+      "",
+      "   <details><summary>Note</summary>Body</details>",
+      "",
+      "3. Third",
+      "4. Fourth",
+    ].join("\n");
+    const dSecondFrom = nestedDetailsList.indexOf("2. Second");
+    const dSecondTo = nestedDetailsList.indexOf("\n\n   <details>");
+    const afterDeleteNestedDetails = editor(nestedDetailsList).update({
+      changes: { from: dSecondFrom, to: dSecondTo + 1 },
+      userEvent: "delete",
+    });
+    expect(afterDeleteNestedDetails.state.doc.toString()).toBe([
+      "1. First",
+      "",
+      "   <details><summary>Note</summary>Body</details>",
+      "",
+      "2. Third",
+      "3. Fourth",
+    ].join("\n"));
   });
 });
