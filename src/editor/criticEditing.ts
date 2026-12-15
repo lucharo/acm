@@ -38,6 +38,7 @@ import { EditorView, keymap } from "@codemirror/view";
 import type { Command } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { standaloneInsertionTokens } from "./standaloneInsertion";
+import { detailsProtectedWrapperSpans } from "./detailsFold";
 import { deleteTaskPrefixBackward } from "./taskList";
 import {
   deleteBlockPrefixBackward,
@@ -451,8 +452,15 @@ const criticClipboardFilter = EditorView.clipboardOutputFilter.of((text, state) 
   if (state.selection.ranges.length !== 1) return text;
   const range = main.empty ? state.doc.lineAt(main.head) : main;
   if (state.sliceDoc(range.from, range.to) !== text) return text;
+  const detailsHoles = detailsProtectedWrapperSpans(
+    state,
+    [{ from: range.from, to: range.to }],
+    main.empty,
+  );
   const { removed } = planEdit(state, [{ from: range.from, to: range.to }], []);
-  return removed.map((r) => state.sliceDoc(r.from, r.to)).join("");
+  const finalPieces =
+    detailsHoles.length > 0 ? removed.flatMap((r) => subtract(r, detailsHoles)) : removed;
+  return finalPieces.map((r) => state.sliceDoc(r.from, r.to)).join("");
 });
 
 /** Keymap, guard and clipboard filter; rich view only, so source mode edits raw text. */

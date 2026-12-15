@@ -550,4 +550,187 @@ describe("ordered list renumbering (#80)", () => {
     const prose = "Intro.\n\n2. two\n\nMore prose.\n";
     expect(deleteLine(prose, "Intro.")).toBe("\n2. two\n\nMore prose.\n");
   });
+
+  test("numbered lists inside compact <details> sections renumber cleanly", () => {
+    const doc = [
+      "<details open>",
+      "<summary>Steps</summary>",
+      "1. First",
+      "2. Second",
+      "3. Third",
+      "</details>",
+      "",
+    ].join("\n");
+
+    expect(deleteLine(doc, "2. Second")).toBe([
+      "<details open>",
+      "<summary>Steps</summary>",
+      "1. First",
+      "2. Third",
+      "</details>",
+      "",
+    ].join("\n"));
+
+    // Deleting the first item on the same line as `<details open><summary>T</summary>`
+    // moves `2. Second` onto the header line; renumbering must scan the body slice
+    // after the header tag and produce `1. Second` / `2. Third` without duplicates.
+    const inlineHead = [
+      "<details open><summary>T</summary>1. First",
+      "2. Second",
+      "3. Third",
+      "</details>",
+    ].join("\n");
+    const firstFrom = inlineHead.indexOf("1. First");
+    const firstTo = inlineHead.indexOf("2. Second");
+    const edited = editor(inlineHead).update({ changes: { from: firstFrom, to: firstTo } });
+    expect(edited.state.doc.toString()).toBe([
+      "<details open><summary>T</summary>1. Second",
+      "2. Third",
+      "</details>",
+    ].join("\n"));
+
+    // Same when only one item remains after deleting the first (precheck must
+    // still detect the marker sharing the header line).
+    const twoItem = [
+      "<details open><summary>T</summary>1. First",
+      "2. Second",
+      "</details>",
+    ].join("\n");
+    const editedTwo = editor(twoItem).update({
+      changes: { from: twoItem.indexOf("1. First"), to: twoItem.indexOf("2. Second") },
+    });
+    expect(editedTwo.state.doc.toString()).toBe([
+      "<details open><summary>T</summary>1. Second",
+      "</details>",
+    ].join("\n"));
+
+    // A single-line `<details>` containing an ordered item must close its run
+    // at `</details>` so editing inside does not renumber an outside list below.
+    const singleClosed = [
+      "<details open><summary>T</summary>1. Inside</details>",
+      "1. Outside",
+      "2. Next",
+    ].join("\n");
+    const insideEnd = singleClosed.indexOf("</details>");
+    const editedInside = editor(singleClosed).update({
+      changes: { from: insideEnd, to: insideEnd, insert: " edit" },
+      userEvent: "input.type",
+    });
+    expect(editedInside.state.doc.toString()).toBe([
+      "<details open><summary>T</summary>1. Inside edit</details>",
+      "1. Outside",
+      "2. Next",
+    ].join("\n"));
+
+    // Same when a multiline `<details>` closes on the last item's line.
+    const trailingClose = [
+      "<details open>",
+      "<summary>T</summary>",
+      "1. First",
+      "2. Second</details>",
+      "1. Outside",
+      "2. Next",
+    ].join("\n");
+    const secondEnd = trailingClose.indexOf("</details>");
+    const editedSecond = editor(trailingClose).update({
+      changes: { from: secondEnd, to: secondEnd, insert: " edit" },
+      userEvent: "input.type",
+    });
+    expect(editedSecond.state.doc.toString()).toBe([
+      "<details open>",
+      "<summary>T</summary>",
+      "1. First",
+      "2. Second edit</details>",
+      "1. Outside",
+      "2. Next",
+    ].join("\n"));
+
+    // Indented non-details HTML blocks inside an ordered list must NOT split
+    // the enclosing run when an earlier item is deleted.
+    const nestedHtmlList = [
+      "1. First",
+      "2. Second",
+      "",
+      "   <div>Note</div>",
+      "",
+      "3. Third",
+      "4. Fourth",
+    ].join("\n");
+    const secondFrom = nestedHtmlList.indexOf("2. Second");
+    const secondTo = nestedHtmlList.indexOf("\n\n   <div>Note</div>");
+    const afterDeleteSecond = editor(nestedHtmlList).update({
+      changes: { from: secondFrom, to: secondTo + 1 },
+      userEvent: "delete",
+    });
+    expect(afterDeleteSecond.state.doc.toString()).toBe([
+      "1. First",
+      "",
+      "   <div>Note</div>",
+      "",
+      "2. Third",
+      "3. Fourth",
+    ].join("\n"));
+
+    // `<details>` genuinely nested inside an ordered list item is excluded from
+    // folding and must NOT split the enclosing ordered list run either.
+    const nestedDetailsList = [
+      "1. First",
+      "2. Second",
+      "",
+      "   <details><summary>Note</summary>Body</details>",
+      "",
+      "3. Third",
+      "4. Fourth",
+    ].join("\n");
+    const dSecondFrom = nestedDetailsList.indexOf("2. Second");
+    const dSecondTo = nestedDetailsList.indexOf("\n\n   <details>");
+    const afterDeleteNestedDetails = editor(nestedDetailsList).update({
+      changes: { from: dSecondFrom, to: dSecondTo + 1 },
+      userEvent: "delete",
+    });
+    expect(afterDeleteNestedDetails.state.doc.toString()).toBe([
+      "1. First",
+      "",
+      "   <details><summary>Note</summary>Body</details>",
+      "",
+      "2. Third",
+      "3. Fourth",
+    ].join("\n"));
+
+    // Adjacent same-line `<details>` sections with independent starting numbers
+    // must match their own previous run by marker position/segment, not line number.
+    const sameLineSiblings =
+      "<details open><summary>A</summary>1. First</details><details open><summary>B</summary>7. Seventh</details>";
+    const seventhEnd = sameLineSiblings.indexOf("Seventh") + "Seventh".length;
+    const afterTypingInB = editor(sameLineSiblings).update({
+      changes: { from: seventhEnd, to: seventhEnd, insert: "!" },
+      userEvent: "input.type",
+    });
+    expect(afterTypingInB.state.doc.toString()).toBe(
+      "<details open><summary>A</summary>1. First</details><details open><summary>B</summary>7. Seventh!</details>",
+    );
+
+    const firstEnd = sameLineSiblings.indexOf("First") + "First".length;
+    const afterTypingInA = editor(sameLineSiblings).update({
+      changes: { from: firstEnd, to: firstEnd, insert: "!" },
+      userEvent: "input.type",
+    });
+    expect(afterTypingInA.state.doc.toString()).toBe(
+      "<details open><summary>A</summary>1. First!</details><details open><summary>B</summary>7. Seventh</details>",
+    );
+
+    // Deleting the first item of a multiline list in the second same-line section
+    // keeps its own starting number (7) without inheriting section A's start (1).
+    const sameLineMultiB =
+      "<details open><summary>A</summary>1. First</details><details open><summary>B</summary>7. Seventh\n8. Eighth</details>";
+    const delFrom = sameLineMultiB.indexOf("7. Seventh");
+    const delTo = sameLineMultiB.indexOf("8. Eighth");
+    const afterDelFirstB = editor(sameLineMultiB).update({
+      changes: { from: delFrom, to: delTo },
+      userEvent: "delete",
+    });
+    expect(afterDelFirstB.state.doc.toString()).toBe(
+      "<details open><summary>A</summary>1. First</details><details open><summary>B</summary>7. Eighth</details>",
+    );
+  });
 });

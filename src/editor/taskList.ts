@@ -14,6 +14,8 @@ import type { ChangeSpec, EditorState, Extension, RangeSet, Text } from "@codemi
 import { Decoration, EditorView, keymap } from "@codemirror/view";
 import type { Command } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
+import { findDetailsBlocks } from "../lib/detailsBlocks";
+import { detailsFoldField } from "./detailsFold";
 import { standaloneInsertionTokensField } from "./standaloneInsertion";
 
 export interface TaskItemInfo {
@@ -94,6 +96,55 @@ export function taskInfoForMarker(doc: Text, markerNode: SyntaxNode): TaskItemIn
   return taskInfoForListItem(doc, taskNode.parent);
 }
 
+/** Clamp a physical line to the deepest enclosing `<details>` body around `pos`
+ *  (when `pos` sits inside an inline `<details>` body), so task lookup and Enter
+ *  continuation never copy hidden `<details>`/`<summary>` tags or jump across
+ *  adjacent same-line sections — in both visual mode and Raw mode. */
+function detailsBlocksForLine(state: EditorState, lineText: string) {
+  const foldState = state.field(detailsFoldField, false);
+  if (foldState) return foldState.blocks;
+  if (!lineText.includes("<") && !lineText.includes(">")) return [];
+  const docText = state.doc.toString();
+  return /<details\b/i.test(docText)
+    ? findDetailsBlocks(docText, { tree: syntaxTree(state) })
+    : [];
+}
+
+function detailsBodyBoundsOnLine(
+  state: EditorState,
+  line: { from: number; to: number; text: string },
+  pos: number,
+  blocks = detailsBlocksForLine(state, line.text),
+): { from: number; to: number; insideDetails: boolean } {
+  let from = line.from;
+  let to = line.to;
+  let ownerIdx: number | null = null;
+  let deepest = -1;
+  for (let i = 0; i < blocks.length; i += 1) {
+    const block = blocks[i]!;
+    if (block.bodyFrom <= pos && pos <= block.bodyTo && block.depth >= deepest) {
+      deepest = block.depth;
+      ownerIdx = i;
+      from = Math.max(line.from, block.bodyFrom);
+      to = Math.min(line.to, block.bodyTo);
+    }
+  }
+  // Clamp to the contiguous segment around `pos`, excluding any `<details>`
+  // blocks at the same level (child blocks inside a parent body, or top-level
+  // blocks preceding/following top-level prose on the same line) so task
+  // exit/continuation never deletes or copies an adjacent section.
+  for (const child of blocks) {
+    if (child.parentIndex !== ownerIdx) continue;
+    if (child.closeTagTo > from && child.closeTagTo <= pos) {
+      from = Math.max(from, child.closeTagTo);
+    }
+    if (child.openTagFrom < to && child.openTagFrom >= pos) {
+      to = Math.min(to, child.openTagFrom);
+    }
+  }
+  return { from, to, insideDetails: ownerIdx !== null };
+}
+
 /** Find the GFM task item (and its owning ListItem node) on the line at `pos`. */
 function taskNodeAtLine(
   state: EditorState,
@@ -102,25 +153,45 @@ function taskNodeAtLine(
 ): { info: TaskItemInfo; listItem: SyntaxNode } | null {
   const clamped = Math.max(0, Math.min(pos, state.doc.length));
   const line = state.doc.lineAt(clamped);
+  const blocks = detailsBlocksForLine(state, line.text);
+  const bounds = detailsBodyBoundsOnLine(state, line, clamped, blocks);
   const tree = ensureSyntaxTree(state, parseTo ?? line.to, PARSE_BUDGET_MS) ?? syntaxTree(state);
-  let found: { info: TaskItemInfo; listItem: SyntaxNode } | null = null;
+  let exact: { info: TaskItemInfo; listItem: SyntaxNode } | null = null;
+  let fallback: { info: TaskItemInfo; listItem: SyntaxNode } | null = null;
   tree.iterate({
-    from: line.from,
-    to: line.to,
+    from: bounds.from,
+    to: bounds.to,
     enter: (node) => {
+      if (exact) return false;
       if (node.name === "FencedCode" || node.name === "CodeBlock" || node.name === "Table" || node.name === "CMComment") {
         return false;
       }
-      if (node.name === "TaskMarker" && node.from >= line.from && node.to <= line.to) {
+      if (node.name === "TaskMarker" && node.from >= bounds.from && node.to <= bounds.to) {
+        // Never match a task sitting inside an inline `<details>` body when
+        // `pos` lies outside that body (e.g. Raw mode caret after `</details>`).
+        const markerBounds = detailsBodyBoundsOnLine(state, line, node.from, blocks);
+        if (markerBounds.insideDetails && (clamped < markerBounds.from || clamped > markerBounds.to)) {
+          return false;
+        }
         const info = taskInfoForMarker(state.doc, node.node);
         const listItem = node.node.parent?.parent ?? null;
-        if (info && listItem?.name === "ListItem") found = { info, listItem };
+        if (info && listItem?.name === "ListItem") {
+          const hit = { info, listItem };
+          if (
+            (listItem.from <= clamped && clamped <= listItem.to) ||
+            (info.replaceFrom <= clamped && clamped <= info.replaceTo)
+          ) {
+            exact = hit;
+          } else if (!fallback) {
+            fallback = hit;
+          }
+        }
         return false;
       }
       return undefined;
     },
   });
-  return found;
+  return exact ?? fallback;
 }
 
 /** Find the GFM task item whose marker sits on the line containing `pos`. */
@@ -374,7 +445,9 @@ export const continueOrExitTask: Command = (view) => {
     const { info } = found;
 
     const line = state.doc.lineAt(pos);
-    const restOfLine = line.text.slice(info.replaceTo - line.from);
+    const bounds = detailsBodyBoundsOnLine(state, line, pos);
+    const bodyText = state.doc.sliceString(bounds.from, bounds.to);
+    const restOfLine = state.doc.sliceString(info.replaceTo, bounds.to);
     const listMarkText = state.doc.sliceString(info.listMarkFrom, info.listMarkTo);
     const ord = ORDERED_MARK.exec(listMarkText);
 
@@ -395,8 +468,8 @@ export const continueOrExitTask: Command = (view) => {
     };
 
     if (restOfLine.trim() === "") {
-      const clearFrom = emptyTaskClearFrom(state, line.from, line.text, info.listMarkFrom);
-      const changes: ChangeSpec[] = [{ from: clearFrom, to: line.to, insert: "" }];
+      const clearFrom = emptyTaskClearFrom(state, bounds.from, bodyText, info.listMarkFrom);
+      const changes: ChangeSpec[] = [{ from: clearFrom, to: bounds.to, insert: "" }];
       maybeRenumber(-1, changes);
       return {
         changes,
@@ -406,8 +479,8 @@ export const continueOrExitTask: Command = (view) => {
 
     const prefixBeforeMark = continuationPrefixBeforeMark(
       state,
-      line.from,
-      line.text,
+      bounds.from,
+      bodyText,
       info.listMarkFrom,
     );
     const betweenMarkAndTask = state.doc.sliceString(info.listMarkTo, info.markerFrom);
@@ -426,8 +499,16 @@ export const continueOrExitTask: Command = (view) => {
       insertFrom -= 1;
     }
 
+    const hasFoldGuard = Boolean(state.field(detailsFoldField, false));
+    const needsCloseSplit = !hasFoldGuard && bounds.to < line.to;
     const insert = `${state.lineBreak}${nextPrefix}`;
-    const changes: ChangeSpec[] = [{ from: insertFrom, to: pos, insert }];
+    const changes: ChangeSpec[] =
+      needsCloseSplit && pos === bounds.to
+        ? [{ from: insertFrom, to: pos, insert: `${insert}${state.lineBreak}` }]
+        : [
+            { from: insertFrom, to: pos, insert },
+            ...(needsCloseSplit ? [{ from: bounds.to, to: bounds.to, insert: state.lineBreak }] : []),
+          ];
     maybeRenumber(1, changes);
     return {
       changes,
@@ -440,11 +521,258 @@ export const continueOrExitTask: Command = (view) => {
   return true;
 };
 
-/** Installed ahead of `markdown()` so task Enter/Backspace take precedence over
- *  `@codemirror/lang-markdown`'s `Prec.high` bindings on task items only. */
+/** Enter on an ordinary Markdown list (`- `, `* `, `+ `, `1. `) or blockquote
+ *  (`> `) inside an inline `<details>` body segment (sharing its physical line
+ *  with `<details>`/`<summary>`, a preceding nested `<details>`, or an inline
+ *  `</details>`). `@codemirror/lang-markdown`'s `insertNewlineContinueMarkup`
+ *  assumes list/quote markup owns `[line.from, line.to]`, so exiting an empty
+ *  bullet there would delete preceding nested sections and continuing before an
+ *  inline `</details>` would mis-detect empty items or skip splitting the close
+ *  tag in Raw mode. */
+export const continueOrExitDetailsMarkup: Command = (view) => {
+  const { state } = view;
+  if (state.readOnly) return false;
+  let dont = false;
+  const result = state.changeByRange((range) => {
+    if (!range.empty) {
+      dont = true;
+      return { range };
+    }
+    const pos = range.head;
+    const line = state.doc.lineAt(pos);
+    const blocks = detailsBlocksForLine(state, line.text);
+    const bounds = detailsBodyBoundsOnLine(state, line, pos, blocks);
+    if (!bounds.insideDetails || (bounds.from === line.from && bounds.to === line.to)) {
+      dont = true;
+      return { range };
+    }
+
+    const tree = ensureSyntaxTree(state, line.to, PARSE_BUDGET_MS) ?? syntaxTree(state);
+    const quoteMarkForOnLine = (quoteNode: SyntaxNode): { from: number; to: number } | null => {
+      let found: { from: number; to: number } | null = null;
+      const scanFrom = Math.max(bounds.from, quoteNode.from);
+      const scanTo = Math.min(bounds.to, pos, quoteNode.to);
+      if (scanFrom >= scanTo) return null;
+      tree.iterate({
+        from: scanFrom,
+        to: scanTo,
+        enter: (node) => {
+          if (
+            node.name === "QuoteMark" &&
+            node.node.parent?.from === quoteNode.from &&
+            node.node.parent?.to === quoteNode.to &&
+            node.from >= bounds.from &&
+            node.to <= bounds.to
+          ) {
+            if (!found || node.to > found.to) {
+              found = { from: node.from, to: node.to };
+            }
+            return false;
+          }
+          return undefined;
+        },
+      });
+      return found;
+    };
+
+    // Walk innermost → outermost so nested markup (e.g. `- > Quote` or `> - Item`)
+    // continues the innermost active container while preserving enclosing contexts.
+    let innermost:
+      | { kind: "list"; node: SyntaxNode; mark: SyntaxNode }
+      | { kind: "quote"; node: SyntaxNode; mark: { from: number; to: number } }
+      | null = null;
+    let sawContinuedListItem = false;
+    for (let cur: SyntaxNode | null = tree.resolveInner(pos, -1); cur; cur = cur.parent) {
+      if (
+        cur.name === "FencedCode" ||
+        cur.name === "CodeBlock" ||
+        cur.name === "CMComment" ||
+        cur.name === "HTMLBlock"
+      ) {
+        dont = true;
+        return { range };
+      }
+      if (innermost) continue;
+      if (cur.name === "ListItem") {
+        const mark = cur.getChild("ListMark");
+        if (mark && mark.from >= bounds.from && mark.to <= bounds.to && mark.from <= pos) {
+          innermost = { kind: "list", node: cur, mark };
+        } else if (cur.from < bounds.from) {
+          sawContinuedListItem = true;
+        }
+      } else if (cur.name === "Blockquote" && !sawContinuedListItem) {
+        const mark = quoteMarkForOnLine(cur);
+        if (mark) {
+          innermost = { kind: "quote", node: cur, mark };
+        }
+      }
+    }
+
+    const bodyText = state.doc.sliceString(bounds.from, bounds.to);
+    const hasFoldGuard = Boolean(state.field(detailsFoldField, false));
+    const needsCloseSplit = !hasFoldGuard && bounds.to < line.to;
+
+    if (innermost?.kind === "list") {
+      const listItem = innermost.node;
+      const listMark = innermost.mark;
+      if (taskInfoForListItem(state.doc, listItem)) {
+        dont = true;
+        return { range };
+      }
+
+      const listMarkText = state.doc.sliceString(listMark.from, listMark.to);
+      const ord = ORDERED_MARK.exec(listMarkText);
+      const isUnordered = !ord && UNORDERED_MARK.test(listMarkText);
+      if (!ord && !isUnordered) {
+        dont = true;
+        return { range };
+      }
+
+      let prefixEnd = listMark.to;
+      let spaces = 0;
+      while (prefixEnd < bounds.to && spaces < 4) {
+        const ch = state.doc.sliceString(prefixEnd, prefixEnd + 1);
+        if (ch !== " " && ch !== "\t") break;
+        prefixEnd += 1;
+        spaces += 1;
+      }
+      const restAfterMark = state.doc.sliceString(listMark.to, bounds.to);
+      if (pos < listMark.to || (restAfterMark.trim() !== "" && pos < prefixEnd)) {
+        dont = true;
+        return { range };
+      }
+
+      const maybeRenumber = (delta: 1 | -1, changes: ChangeSpec[]) => {
+        if (!ord) return;
+        const fullTree = ensureSyntaxTree(state, state.doc.length, PARSE_BUDGET_MS) ?? syntaxTree(state);
+        let fullItem: SyntaxNode | null = null;
+        for (let cur: SyntaxNode | null = fullTree.resolveInner(pos, -1); cur; cur = cur.parent) {
+          if (cur.name === "ListItem" && cur.from === listItem.from) {
+            fullItem = cur;
+            break;
+          }
+        }
+        const target = fullItem ?? listItem;
+        const list = target.parent;
+        const hasLaterCursorInList =
+          list !== null &&
+          state.selection.ranges.some(
+            (other) => other.head > target.to && other.head <= list.to,
+          );
+        if (!hasLaterCursorInList) {
+          renumberFollowingOrderedSiblings(state, target, delta, changes);
+        }
+      };
+
+      if (restAfterMark.trim() === "") {
+        const clearFrom = emptyTaskClearFrom(state, bounds.from, bodyText, listMark.from);
+        const changes: ChangeSpec[] = [{ from: clearFrom, to: bounds.to, insert: "" }];
+        maybeRenumber(-1, changes);
+        return {
+          changes,
+          range: EditorSelection.cursor(clearFrom),
+        };
+      }
+
+      const prefixBeforeMark = continuationPrefixBeforeMark(
+        state,
+        bounds.from,
+        bodyText,
+        listMark.from,
+      );
+      const afterMark = state.doc.sliceString(listMark.to, prefixEnd) || " ";
+      const nextMark = ord ? `${Number(ord[1]) + 1}${ord[2]}` : listMarkText;
+      const nextPrefix = `${prefixBeforeMark}${nextMark}${afterMark}`;
+      let insertFrom = pos;
+      while (
+        insertFrom > prefixEnd &&
+        (line.text[insertFrom - line.from - 1] === " " ||
+          line.text[insertFrom - line.from - 1] === "\t")
+      ) {
+        insertFrom -= 1;
+      }
+
+      const insert = `${state.lineBreak}${nextPrefix}`;
+      const changes: ChangeSpec[] =
+        needsCloseSplit && pos === bounds.to
+          ? [{ from: insertFrom, to: pos, insert: `${insert}${state.lineBreak}` }]
+          : [
+              { from: insertFrom, to: pos, insert },
+              ...(needsCloseSplit ? [{ from: bounds.to, to: bounds.to, insert: state.lineBreak }] : []),
+            ];
+      maybeRenumber(1, changes);
+      return {
+        changes,
+        range: EditorSelection.cursor(insertFrom + insert.length),
+      };
+    }
+
+    if (innermost?.kind === "quote") {
+      const { from: quoteMarkFrom, to: quoteMarkTo } = innermost.mark;
+      const nextChar =
+        quoteMarkTo < bounds.to
+          ? state.doc.sliceString(quoteMarkTo, quoteMarkTo + 1)
+          : "";
+      const prefixEnd = nextChar === " " ? quoteMarkTo + 1 : quoteMarkTo;
+      const restAfterQuote = state.doc.sliceString(quoteMarkTo, bounds.to);
+      if (pos < quoteMarkTo || (restAfterQuote.trim() !== "" && pos < prefixEnd)) {
+        dont = true;
+        return { range };
+      }
+      if (restAfterQuote.trim() === "") {
+        const clearFrom = emptyTaskClearFrom(state, bounds.from, bodyText, quoteMarkFrom);
+        return {
+          changes: [{ from: clearFrom, to: bounds.to, insert: "" }],
+          range: EditorSelection.cursor(clearFrom),
+        };
+      }
+      const prefixBeforeQuote = continuationPrefixBeforeMark(
+        state,
+        bounds.from,
+        bodyText,
+        quoteMarkFrom,
+      );
+      const quotePrefix = `${prefixBeforeQuote}${state.doc.sliceString(quoteMarkFrom, prefixEnd)}`;
+      let insertFrom = pos;
+      while (
+        insertFrom > prefixEnd &&
+        (line.text[insertFrom - line.from - 1] === " " ||
+          line.text[insertFrom - line.from - 1] === "\t")
+      ) {
+        insertFrom -= 1;
+      }
+      const insert = `${state.lineBreak}${quotePrefix}`;
+      const changes: ChangeSpec[] =
+        needsCloseSplit && pos === bounds.to
+          ? [{ from: insertFrom, to: pos, insert: `${insert}${state.lineBreak}` }]
+          : [
+              { from: insertFrom, to: pos, insert },
+              ...(needsCloseSplit ? [{ from: bounds.to, to: bounds.to, insert: state.lineBreak }] : []),
+            ];
+      return {
+        changes,
+        range: EditorSelection.cursor(insertFrom + insert.length),
+      };
+    }
+
+    dont = true;
+    return { range };
+  });
+
+  if (dont) return false;
+  view.dispatch(state.update(result, { scrollIntoView: true, userEvent: "input" }));
+  return true;
+};
+
+/** Installed ahead of `markdown()` so task and inline-`<details>` list/quote
+ *  Enter/Backspace take precedence over `@codemirror/lang-markdown`'s
+ *  `Prec.high` bindings. */
 export const taskListKeymap: Extension = Prec.high(
   keymap.of([
-    { key: "Enter", run: continueOrExitTask },
+    {
+      key: "Enter",
+      run: (view) => continueOrExitTask(view) || continueOrExitDetailsMarkup(view),
+    },
     { key: "Backspace", run: deleteTaskPrefixBackward },
     { mac: "Ctrl-h", run: deleteTaskPrefixBackward },
   ]),

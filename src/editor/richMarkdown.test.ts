@@ -267,4 +267,206 @@ describe("safe rich Markdown rendering", () => {
       '</ul></blockquote></addition>',
     );
   });
+
+  test("renders multi-block, compact, nested, and no-summary <details> blocks cleanly without unsupported dumps", () => {
+    const rendered = renderBlocks([
+      "<details>",
+      "<summary>Voice memo **notes**</summary>",
+      "",
+      "First paragraph with [link](https://example.com).",
+      "",
+      "- [x] Done item",
+      "",
+      "<details>",
+      "",
+      "Nested **detail**.",
+      "",
+      "</details>",
+      "",
+      "</details>",
+      "",
+      "<details><summary>Quick</summary> Compact *body* </details>",
+    ].join("\n"));
+
+    expect(rendered).not.toContain("cm-rich-unsupported");
+    expect(rendered).toBe(
+      '<addition>' +
+        '<details class="cm-rich-details" open="">' +
+          '<summary>Voice memo <strong>notes</strong></summary>' +
+          '<div class="cm-rich-details-body">' +
+            '<p>First paragraph with <a href="https://example.com" target="_blank" rel="noopener noreferrer">link</a>.</p>' +
+            '<ul><li class="cm-rich-task-item"><p class="cm-rich-task cm-rich-task--done"><input type="checkbox" disabled="" class="cm-rich-task-checkbox" checked=""/><span class="cm-rich-task-text cm-rich-task-text--done">Done item</span></p></li></ul>' +
+            '<details class="cm-rich-details" open="">' +
+              '<summary>Details</summary>' +
+              '<div class="cm-rich-details-body"><p>Nested <strong>detail</strong>.</p></div>' +
+            '</details>' +
+          '</div>' +
+        '</details>' +
+        '<details class="cm-rich-details" open="">' +
+          '<summary>Quick</summary>' +
+          '<div class="cm-rich-details-body"><p>Compact <em>body</em></p></div>' +
+        '</details>' +
+      '</addition>',
+    );
+  });
+
+  test("keeps <details> inside fenced code literal and sanitizes unsafe tags inside <details>", () => {
+    const rendered = renderBlocks([
+      "```html",
+      "<details><summary>Literal</summary>Body</details>",
+      "```",
+      "",
+      "<details>",
+      "<summary>Safe <script>alert(1)</script></summary>",
+      "",
+      '<a href="javascript:alert(1)">bad</a> <script>boom()</script>',
+      "",
+      "</details>",
+    ].join("\n"));
+
+    expect(rendered).toContain('<pre><code data-language="html">&lt;details&gt;&lt;summary&gt;Literal&lt;/summary&gt;Body&lt;/details&gt;</code></pre>');
+    expect(rendered).toContain('<details class="cm-rich-details" open="">');
+    expect(rendered).not.toContain("<script>");
+    expect(rendered).not.toContain("javascript:");
+  });
+
+  test("preserves leading 4-space indentation for indented code blocks inside <details>", () => {
+    const rendered = renderBlocks([
+      "<details>",
+      "<summary>Indented code</summary>",
+      "",
+      "    **literal** code",
+      "",
+      "</details>",
+    ].join("\n"));
+
+    expect(rendered).toBe(
+      '<addition><details class="cm-rich-details" open="">' +
+        '<summary>Indented code</summary>' +
+        '<div class="cm-rich-details-body"><pre><code>**literal** code</code></pre></div>' +
+      '</details></addition>',
+    );
+  });
+
+  test("preserves literal </details> inside a fenced code block with blank lines in a compact section", () => {
+    const rendered = renderBlocks([
+      "<details>",
+      "<summary>Fence</summary>",
+      "```html",
+      "line 1",
+      "",
+      "</details>",
+      "```",
+      "After fence.",
+      "</details>",
+    ].join("\n"));
+
+    expect(rendered).not.toContain("cm-rich-unsupported");
+    expect(rendered).toContain('<pre><code data-language="html">line 1\n\n&lt;/details&gt;</code></pre>');
+    expect(rendered).toContain("<p>After fence.</p>");
+  });
+
+  test("keeps <details> nested inside an HTML table cell inside its enclosing table", () => {
+    const rendered = renderBlocks([
+      "<table>",
+      "<tr><td>",
+      "<details>",
+      "<summary>Cell</summary>",
+      "Hi",
+      "</details>",
+      "</td></tr>",
+      "</table>",
+    ].join("\n"));
+
+    expect(rendered).not.toContain("cm-rich-unsupported");
+    expect(rendered).toContain('<table class="cm-rich-html-table">');
+    expect(rendered).toContain("<td><details><summary>Cell</summary>\nHi\n</details></td>");
+  });
+
+  test("keeps escaped \\</details> literal inside rich <details> bodies", () => {
+    const rendered = renderBlocks([
+      "<details>",
+      "<summary>Escaped</summary>",
+      "",
+      "Literal \\</details>",
+      "",
+      "Still inside.",
+      "",
+      "</details>",
+    ].join("\n"));
+
+    expect(rendered).not.toContain("cm-rich-unsupported");
+    expect(rendered).toContain("<p>Literal &lt;/details&gt;</p>");
+    expect(rendered).toContain("<p>Still inside.</p>");
+  });
+
+  test("expands nested compact <details> directly after outer header in rich and print rendering", () => {
+    const rendered = renderBlocks(
+      "<details><summary>Outer</summary><details><summary>Inner</summary>**Body**</details> After</details>",
+    );
+
+    expect(rendered).not.toContain("cm-rich-unsupported");
+    expect(rendered).toBe(
+      '<addition>' +
+        '<details class="cm-rich-details" open="">' +
+          '<summary>Outer</summary>' +
+          '<div class="cm-rich-details-body">' +
+            '<details class="cm-rich-details" open="">' +
+              '<summary>Inner</summary>' +
+              '<div class="cm-rich-details-body"><p><strong>Body</strong></p></div>' +
+            '</details>' +
+            '<p>After</p>' +
+          '</div>' +
+        '</details>' +
+      '</addition>',
+    );
+  });
+
+  test("preserves 4-space indented code inside single-line compact <details> while rendering normal compact prose", () => {
+    const codeRendered = renderBlocks("<details><summary>Code</summary>    **literal** code</details>");
+    expect(codeRendered).toBe(
+      '<addition><details class="cm-rich-details" open="">' +
+        '<summary>Code</summary>' +
+        '<div class="cm-rich-details-body"><pre><code>**literal** code</code></pre></div>' +
+      '</details></addition>',
+    );
+
+    const proseRendered = renderBlocks("<details><summary>Note</summary> **bold** prose </details>");
+    expect(proseRendered).toBe(
+      '<addition><details class="cm-rich-details" open="">' +
+        '<summary>Note</summary>' +
+        '<div class="cm-rich-details-body"><p><strong>bold</strong> prose</p></div>' +
+      '</details></addition>',
+    );
+  });
+
+  test("keeps <details> inside consecutive HTML containers intact in rich and print rendering", () => {
+    const rendered = renderBlocks([
+      "<div>Intro</div>",
+      "<table>",
+      "<tr><td>",
+      "<details><summary>Cell</summary>Body</details>",
+      "</td></tr>",
+      "</table>",
+    ].join("\n"));
+
+    expect(rendered).toBe(
+      '<addition><div>Intro</div><table class="cm-rich-html-table"><tr><td><details><summary>Cell</summary>Body</details></td></tr></table></addition>',
+    );
+  });
+
+  test("preserves every CodeText line in multi-line indented CodeBlocks inside compact <details>", () => {
+    const rendered = renderBlocks([
+      "<details open><summary>T</summary>    **first**",
+      "    **second**",
+      "</details>",
+    ].join("\n"));
+
+    expect(rendered).toBe(
+      '<addition><details class="cm-rich-details" open="">' +
+        '<summary>T</summary>' +
+        '<div class="cm-rich-details-body"><pre><code>**first**\n**second**</code></pre></div>' +
+      '</details></addition>',
+    );
+  });
 });

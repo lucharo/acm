@@ -96,4 +96,15 @@ describe("rich block preview cursor boundaries", () => {
     expect(rich).toContainEqual({ from: 29, to: 33 }); // "[ ] "
     expect(raw).toEqual([]);
   });
+
+  test("<details> folded blocks and open wrappers are atomic in rich preview and raw in global raw mode", () => {
+    const doc = "Before\n\n<details>\n<summary>Folded</summary>\n\nBody\n\n</details>\n\nAfter";
+    const rich = atomicSpans(editorState(doc, true));
+    const raw = atomicSpans(editorState(doc, false));
+
+    const from = doc.indexOf("<details>") - 1;
+    const to = doc.indexOf("</details>") + "</details>".length + 1;
+    expect(rich).toContainEqual({ from, to });
+    expect(raw).toEqual([]);
+  });
 });

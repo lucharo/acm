@@ -1,5 +1,6 @@
 import { GFM, parser as baseMarkdownParser } from "@lezer/markdown";
 
+import { findDetailsBlocks } from "./detailsBlocks";
 import { markdownLiteralRanges, positionInRanges } from "./markdownLiteralRanges";
 import type { PrintStyle } from "./viewSettings";
 
@@ -208,39 +209,63 @@ export function preparePrintDocument(
 
   const rows: InternalRow[] = [];
   let quoteCount = 0;
-  const documentNode = markdownParser.parse(body).topNode;
-  for (let block = documentNode.firstChild; block; block = block.nextSibling) {
-    const blockMarkdown = body.slice(block.from, block.to);
-    if (style === "tufte" && block.name === "Blockquote" && quoteIsShort(blockMarkdown)) {
-      quoteCount += 1;
-      const reference: InternalReference = {
-        id: `quote-${quoteCount}`,
-        kind: "quote",
-        label: "Quote",
-        markdown: stripQuoteMarkers(blockMarkdown),
-        side: null,
-        sourcePosition: block.from,
-      };
-      const previous = rows.at(-1);
-      if (previous) {
-        previous.to = block.to;
-        previous.references.push(reference);
-      } else {
-        rows.push({
-          from: block.from,
-          to: block.to,
-          markdown: "",
-          references: [reference],
-        });
+  const appendNonDetailsRows = (sliceFrom: number, sliceTo: number) => {
+    const slice = body.slice(sliceFrom, sliceTo);
+    if (!slice.trim()) return;
+    const documentNode = markdownParser.parse(slice).topNode;
+    for (let block = documentNode.firstChild; block; block = block.nextSibling) {
+      const absFrom = sliceFrom + block.from;
+      const absTo = sliceFrom + block.to;
+      const blockMarkdown = body.slice(absFrom, absTo);
+      if (style === "tufte" && block.name === "Blockquote" && quoteIsShort(blockMarkdown)) {
+        quoteCount += 1;
+        const reference: InternalReference = {
+          id: `quote-${quoteCount}`,
+          kind: "quote",
+          label: "Quote",
+          markdown: stripQuoteMarkers(blockMarkdown),
+          side: null,
+          sourcePosition: absFrom,
+        };
+        const previous = rows.at(-1);
+        if (previous) {
+          previous.to = absTo;
+          previous.references.push(reference);
+        } else {
+          rows.push({
+            from: absFrom,
+            to: absTo,
+            markdown: "",
+            references: [reference],
+          });
+        }
+        continue;
       }
-      continue;
+      rows.push({
+        from: absFrom,
+        to: absTo,
+        markdown: blockMarkdown,
+        references: [],
+      });
     }
-    rows.push({
-      from: block.from,
-      to: block.to,
-      markdown: blockMarkdown,
-      references: [],
-    });
+  };
+
+  const topDetails = findDetailsBlocks(body).filter((block) => block.depth === 0);
+  if (topDetails.length === 0) {
+    appendNonDetailsRows(0, body.length);
+  } else {
+    let cursor = 0;
+    for (const details of topDetails) {
+      if (details.from > cursor) appendNonDetailsRows(cursor, details.from);
+      rows.push({
+        from: details.from,
+        to: details.to,
+        markdown: body.slice(details.from, details.to),
+        references: [],
+      });
+      cursor = details.to;
+    }
+    if (cursor < body.length) appendNonDetailsRows(cursor, body.length);
   }
 
   const endnotes: InternalReference[] = [];

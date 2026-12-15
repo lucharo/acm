@@ -330,6 +330,10 @@ export const acmTheme: Extension = EditorView.theme(
       ".cm-md-table th:hover, .cm-md-table td:hover": {
         boxShadow: "inset 0 0 0 1px var(--accent)",
       },
+      ".cm-md-details-bar--folded:hover, .cm-md-details-bar--open:hover, .cm-md-details-bar--inline-open:hover": {
+        backgroundColor: "color-mix(in srgb, var(--ink) 4.6%, var(--panel))",
+        borderColor: "color-mix(in srgb, var(--ink) 20%, var(--line-strong))",
+      },
     },
     ".cm-md-table th": {
       backgroundColor: "var(--line)",
@@ -472,6 +476,271 @@ export const acmTheme: Extension = EditorView.theme(
     },
     ".cm-rich-html-table li + li": {
       marginTop: "0.25em",
+    },
+
+    // ── Collapsible <details> / <summary> blocks (detailsFold.ts) ──────────────
+    // Outer block widget wrappers use padding, never margin, so CodeMirror's
+    // height map stays exact (#70). Sober hairline container matching ACM's
+    // editorial page in both light and dark themes; chevron orientation carries
+    // open/closed state without relying on colour.
+    ".cm-md-details-folded": {
+      boxSizing: "border-box",
+      width: "100%",
+      padding: "0.35em 0",
+      userSelect: "none",
+    },
+    ".cm-md-details-folded--inline": {
+      display: "inline-flex",
+      width: "auto",
+      padding: "0",
+      verticalAlign: "baseline",
+    },
+    ".cm-md-details-header": {
+      boxSizing: "border-box",
+      width: "100%",
+      padding: "0.35em 0 0 0",
+      userSelect: "none",
+    },
+    ".cm-md-details-footer": {
+      boxSizing: "border-box",
+      width: "100%",
+      padding: "0 0 0.35em 0",
+      userSelect: "none",
+    },
+    ".cm-md-details-nested": {
+      borderLeft: "1px solid var(--line-strong)",
+      borderRight: "1px solid var(--line-strong)",
+      backgroundColor: "color-mix(in srgb, var(--ink) 1.2%, var(--panel))",
+      paddingLeft: "1rem",
+      paddingRight: "1rem",
+    },
+    ".cm-md-details-bar": {
+      boxSizing: "border-box",
+      display: "flex",
+      alignItems: "center",
+      gap: "0.45em",
+      width: "100%",
+      padding: "0.46em 0.72em",
+      border: "1px solid var(--line-strong)",
+      backgroundColor: "color-mix(in srgb, var(--ink) 2.6%, var(--panel))",
+      color: "var(--ink)",
+      fontFamily: "var(--editor-font)",
+      fontSize: "0.96em",
+      lineHeight: "1.45",
+      textAlign: "left",
+      transition: "background-color 110ms ease, border-color 110ms ease",
+    },
+    ".cm-md-details-bar--folded": {
+      appearance: "none",
+      borderRadius: "6px",
+      cursor: "pointer",
+    },
+    ".cm-md-details-bar--open": {
+      justifyContent: "space-between",
+      borderRadius: "6px 6px 0 0",
+      borderBottom: "1px solid var(--line)",
+      padding: "0.42em 0.55em 0.42em 0.72em",
+    },
+    ".cm-md-details-inline-header": {
+      display: "inline-flex",
+      alignItems: "center",
+      marginRight: "0.48em",
+      verticalAlign: "baseline",
+      userSelect: "none",
+    },
+    ".cm-md-details-bar--inline-open": {
+      display: "inline-flex",
+      width: "auto",
+      padding: "0.08em 0.42em",
+      borderRadius: "4px",
+      gap: "0.35em",
+    },
+    ".cm-md-details-bar--open .cm-md-details-toggle, .cm-md-details-bar--inline-open .cm-md-details-toggle": {
+      appearance: "none",
+      border: "0",
+      background: "transparent",
+      padding: "0",
+      margin: "0",
+      display: "flex",
+      alignItems: "center",
+      gap: "0.45em",
+      flex: "1 1 auto",
+      minWidth: "0",
+      color: "inherit",
+      font: "inherit",
+      textAlign: "left",
+      cursor: "pointer",
+      borderRadius: "4px",
+    },
+    ".cm-md-details-toggle:focus-visible": {
+      outline: "2px solid var(--accent)",
+      outlineOffset: "2px",
+    },
+    ".cm-md-details-chevron": {
+      display: "inline-block",
+      flex: "0 0 auto",
+      width: "11px",
+      height: "11px",
+      color: "var(--muted)",
+    },
+    ".cm-md-details-summary": {
+      fontWeight: "600",
+      color: "var(--ink)",
+      overflowWrap: "break-word",
+      minWidth: "0",
+    },
+    ".cm-md-details-summary code": {
+      fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+      fontSize: "0.86em",
+      backgroundColor: "color-mix(in srgb, var(--ink) 6%, transparent)",
+      borderRadius: "3px",
+      padding: "0.05em 0.24em",
+    },
+    ".cm-md-details-edit": {
+      appearance: "none",
+      flex: "0 0 auto",
+      display: "inline-flex",
+      alignItems: "center",
+      justifyContent: "center",
+      width: "1.45rem",
+      height: "1.45rem",
+      border: "0",
+      borderRadius: "999px",
+      backgroundColor: "transparent",
+      color: "var(--muted)",
+      fontFamily: "ui-sans-serif, system-ui, sans-serif",
+      fontSize: "0.82em",
+      cursor: "pointer",
+      opacity: "0",
+      transition: "opacity 100ms ease, background-color 100ms ease, color 100ms ease",
+    },
+    ".cm-md-details-edit:hover": {
+      backgroundColor: "var(--line)",
+      color: "var(--ink)",
+    },
+    ".cm-md-details-bar:hover .cm-md-details-edit, .cm-md-details-bar:focus-within .cm-md-details-edit": {
+      opacity: "1",
+    },
+    ".cm-md-details-edit:focus-visible": {
+      outline: "2px solid var(--accent)",
+      outlineOffset: "2px",
+      opacity: "1",
+    },
+    // Touch-safe 16px default prevents iOS focus zoom; fine-pointer desktop matches header font.
+    ".cm-md-details-summary-input": {
+      boxSizing: "border-box",
+      flex: "1 1 auto",
+      minWidth: "0",
+      border: "1px solid var(--line-strong)",
+      borderRadius: "4px",
+      backgroundColor: "var(--panel)",
+      color: "var(--ink)",
+      fontFamily: "var(--editor-font)",
+      fontSize: "16px",
+      fontWeight: "600",
+      lineHeight: "1.35",
+      padding: "0.1em 0.4em",
+      outline: "2px solid var(--accent)",
+      outlineOffset: "1px",
+    },
+    "@media (pointer: fine)": {
+      ".cm-md-details-summary-input": {
+        fontSize: "inherit",
+      },
+    },
+    ".cm-line.cm-md-details-body-line": {
+      borderLeft: "1px solid var(--line-strong)",
+      borderRight: "1px solid var(--line-strong)",
+      backgroundColor: "color-mix(in srgb, var(--ink) 1.2%, var(--panel))",
+      paddingLeft: "1.1rem",
+      paddingRight: "1rem",
+      "--cm-ln-inset": "calc(1.1rem + 1px)",
+    },
+    ".cm-line.cm-md-details-body-line.cm-md-details-body-first": {
+      paddingTop: "0.5em",
+    },
+    ".cm-line.cm-md-details-body-line.cm-md-details-body-last": {
+      paddingBottom: "0.22em",
+    },
+    ".cm-line.cm-md-details-body-line.cm-md-quote-line": {
+      borderLeft: "1px solid var(--line-strong)",
+      boxShadow: "inset 3px 0 0 var(--line-strong)",
+      paddingLeft: "1.75rem",
+      "--cm-ln-inset": "calc(1.75rem + 1px)",
+    },
+    ".cm-line.cm-md-details-body-line.cm-md-details-body-nested": {
+      boxShadow:
+        "inset 1rem 0 0 color-mix(in srgb, var(--ink) 1.2%, var(--panel)), inset -1rem 0 0 color-mix(in srgb, var(--ink) 1.2%, var(--panel)), inset calc(1rem + 1px) 0 0 var(--line-strong), inset calc(-1rem - 1px) 0 0 var(--line-strong)",
+      paddingLeft: "2.1rem",
+      paddingRight: "2rem",
+      "--cm-ln-inset": "calc(2.1rem + 1px)",
+    },
+    ".cm-md-details-inner-block": {
+      borderLeft: "1px solid var(--line-strong)",
+      borderRight: "1px solid var(--line-strong)",
+      backgroundColor: "color-mix(in srgb, var(--ink) 1.2%, var(--panel))",
+      paddingLeft: "1.1rem",
+      paddingRight: "1rem",
+    },
+    ".cm-md-details-cap": {
+      boxSizing: "border-box",
+      height: "6px",
+      border: "1px solid var(--line-strong)",
+      borderTop: "0",
+      borderRadius: "0 0 6px 6px",
+      backgroundColor: "color-mix(in srgb, var(--ink) 1.2%, var(--panel))",
+    },
+    ".cm-md-details-cap--empty": {
+      height: "auto",
+      padding: "0.42em 0.95rem 0.5em",
+    },
+    ".cm-md-details-inline-empty": {
+      display: "inline-flex",
+      alignItems: "center",
+      marginLeft: "6px",
+      verticalAlign: "middle",
+    },
+    ".cm-md-details-empty-add": {
+      appearance: "none",
+      border: "0",
+      background: "transparent",
+      padding: "0",
+      color: "var(--muted)",
+      fontFamily: "var(--editor-font)",
+      fontSize: "0.9em",
+      fontStyle: "italic",
+      cursor: "pointer",
+    },
+    ".cm-md-details-empty-add:hover": {
+      color: "var(--ink)",
+    },
+    ".cm-line.cm-md-details-singleline": {
+      border: "1px solid var(--line-strong)",
+      borderRadius: "6px",
+      backgroundColor: "color-mix(in srgb, var(--ink) 1.2%, var(--panel))",
+      padding: "0.42em 0.72em",
+      "--cm-ln-inset": "calc(0.72em + 1px)",
+    },
+    ".cm-rich-details": {
+      border: "1px solid var(--line-strong)",
+      borderRadius: "6px",
+      padding: "0.45em 0.75em",
+      margin: "0.45em 0",
+      backgroundColor: "color-mix(in srgb, var(--ink) 1.5%, var(--panel))",
+    },
+    ".cm-rich-details > summary": {
+      fontWeight: "600",
+      color: "var(--ink)",
+      cursor: "pointer",
+    },
+    ".cm-rich-details-body": {
+      marginTop: "0.4em",
+    },
+    ".cm-rich-details-body > :first-child": {
+      marginTop: "0",
+    },
+    ".cm-rich-details-body > :last-child": {
+      marginBottom: "0",
     },
     // Substitution arrow rendered in place of `~>`.
     ".cm-md-sub-arrow": {
@@ -876,7 +1145,7 @@ export const acmTheme: Extension = EditorView.theme(
       },
     },
     "@media (hover: none)": {
-      ".cm-md-table-comment-add, .cm-md-image-edit": {
+      ".cm-md-table-comment-add, .cm-md-image-edit, .cm-md-details-edit": {
         opacity: "1",
       },
       ".cm-crit-controls": {

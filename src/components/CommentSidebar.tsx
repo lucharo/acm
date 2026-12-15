@@ -36,6 +36,7 @@ import {
 } from "../lib/commentRail";
 import type { CardLayout, VisualLineRect, WheelBox } from "../lib/commentRail";
 import { composerAnchorField } from "../editor/composerAnchor";
+import { foldedDetailsBlockAt } from "../editor/detailsFold";
 import { EDIT_REQUEST_TEXT, noteGroupId, noteText, threadEditRequested, withNoteGroup } from "../lib/commentGroups";
 import type { GroupNoteMember, ReviewGroupInfo } from "../lib/commentGroups";
 import { commentSegments } from "../lib/commentLinks";
@@ -466,6 +467,28 @@ export default function CommentSidebar(props: CommentSidebarProps) {
 
           const aFrom = clampPos(item.anchorFrom);
           const aTo = clampPos(item.anchorTo);
+          const foldedDetails = foldedDetailsBlockAt(view0.state, aFrom);
+          if (foldedDetails) {
+            const bar = view0.dom.querySelector<HTMLElement>(
+              `[data-details-folded-from="${foldedDetails.openTagFrom}"] .cm-md-details-bar`,
+            );
+            const barRect = bar?.getBoundingClientRect();
+            if (barRect && barRect.height > 0) {
+              return {
+                id: item.id,
+                anchorY: (barRect.top + barRect.bottom) / 2 - cRect.top + scrollTop,
+                startX: Math.min(contentRect.right, barRect.right + CONNECTOR_TEXT_GAP) - cRect.left,
+                height,
+              };
+            }
+            const block = view0.lineBlockAt(clampPos(foldedDetails.from));
+            return {
+              id: item.id,
+              anchorY: docTop + block.top + Math.min(18, block.height / 2),
+              startX: fallbackStartX,
+              height,
+            };
+          }
           if (item.standalone) {
             const block = view0.lineBlockAt(aFrom);
             return {

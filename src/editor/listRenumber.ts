@@ -12,6 +12,7 @@
 // (Transaction.remote) are never renumbered; undo/redo bypass filters.
 
 import { GFM, parser as baseMarkdownParser } from "@lezer/markdown";
+import { DetailsMarkup, findDetailsBlocks } from "../lib/detailsBlocks";
 import { history } from "@codemirror/commands";
 import { Annotation, EditorState, Transaction } from "@codemirror/state";
 import type { ChangeSpec, Extension, Text } from "@codemirror/state";
@@ -22,6 +23,8 @@ type Style = "decimal" | "lower-alpha" | "upper-alpha" | "lower-roman" | "upper-
 
 interface Item {
   line: number;
+  segFrom: number;
+  segTo: number;
   labelFrom: number;
   labelTo: number;
   label: string;
@@ -119,44 +122,54 @@ function family(label: string): Run["family"] {
   return label === label.toLowerCase() ? "lower" : "upper";
 }
 
-const markdownParser = baseMarkdownParser.configure(GFM);
+const markdownParser = baseMarkdownParser.configure([GFM, DetailsMarkup]);
 
 /** Code (fenced, indented, inline), tables, HTML, HTML-comment and
  * processing-instruction regions, from a full
  * parse of the text. CodeMirror's own tree may be partial (it parses toward
  * the viewport), so it cannot say whether a far line sits in a code block. */
-function literalBlocks(text: string): Span[] {
-  const blocks: Span[] = [];
-  markdownParser.parse(text).iterate({
+function literalBlocks(text: string): { literals: Span[]; detailsTags: Span[] } {
+  const literals: Span[] = [];
+  const tree = markdownParser.parse(text);
+  tree.iterate({
     enter(node) {
       if (!LITERAL_BLOCKS.has(node.name)) return undefined;
-      blocks.push({ from: node.from, to: node.to });
+      literals.push({ from: node.from, to: node.to });
       return false;
     },
   });
-  return blocks;
+  // Only split ordered runs at recognized `<details>` section headers/footers;
+  // `<details>` nested inside a Markdown list item is ignored by
+  // `findDetailsBlocks` and keeps standard indentation-aware literal handling.
+  const detailsTags: Span[] = [];
+  for (const block of findDetailsBlocks(text, { tree })) {
+    detailsTags.push({ from: block.openTagFrom, to: block.headerTo });
+    detailsTags.push({ from: block.closeTagFrom, to: block.closeTagTo });
+  }
+  detailsTags.sort((a, b) => a.from - b.from || a.to - b.to);
+  return { literals, detailsTags };
 }
 
 /** Every ordered run in the document, one per list per nesting level. */
 function scanRuns(doc: Text, comments: Span[]): Run[] {
-  const literals = literalBlocks(doc.toString());
+  const { literals, detailsTags } = literalBlocks(doc.toString());
   const inLiteral = (pos: number) => literals.some((block) => pos >= block.from && pos < block.to);
   const runs: Run[] = [];
   let open: Run[] = []; // innermost last
   let previousBlank = true;
-  for (let number = 1; number <= doc.lines; number++) {
-    const line = doc.line(number);
-    const indent = indentColumn(line.text);
+  const processSegment = (number: number, segFrom: number, segTo: number) => {
+    const segText = doc.sliceString(segFrom, segTo);
+    const indent = indentColumn(segText);
     if (indent < 0) {
       previousBlank = true;
-      continue;
+      return;
     }
     // A comment body is not document text: skip its lines without ending or
     // extending any list.
-    if (comments.some((range) => line.from >= range.from && line.from < range.to)) continue;
+    if (comments.some((range) => segFrom >= range.from && segFrom < range.to)) return;
     for (const run of open) if (run.indent < indent) run.nested = true;
-    const match = markerAt(line.text);
-    const literal = inLiteral(line.from + (match ? match[1].length : 0));
+    const match = markerAt(segText);
+    const literal = inLiteral(segFrom + (match ? match[1].length : 0));
     if (match && !literal) {
       const label = match[2];
       const delimiter = match[3];
@@ -164,8 +177,10 @@ function scanRuns(doc: Text, comments: Span[]): Run[] {
       const current = open.at(-1);
       const item: Item = {
         line: number,
-        labelFrom: line.from + match[1].length,
-        labelTo: line.from + match[1].length + label.length,
+        segFrom,
+        segTo,
+        labelFrom: segFrom + match[1].length,
+        labelTo: segFrom + match[1].length + label.length,
         label,
       };
       if (
@@ -187,13 +202,42 @@ function scanRuns(doc: Text, comments: Span[]): Run[] {
         runs.push(run);
         open.push(run);
       }
-    } else if (previousBlank || literal || BLOCK_START.test(line.text)) {
+    } else if (previousBlank || literal || BLOCK_START.test(segText)) {
       // A paragraph after a blank line, or any other block, ends every list it
       // is not nested in; a plain line straight after an item is a lazy
       // continuation and ends nothing.
       open = open.filter((run) => run.indent < indent);
     }
     previousBlank = false;
+  };
+
+  for (let number = 1; number <= doc.lines; number++) {
+    const line = doc.line(number);
+    // Partition this line around any `<details>` / `<summary>` / `</details>`
+    // wrapper tags intersecting it, closing active ordered runs at every
+    // section boundary while keeping indentation-aware handling for nested
+    // non-details HTML blocks (e.g. an indented `<div>Note</div>` inside a list).
+    const lineDetails = detailsTags.filter((b) => b.to > line.from && b.from < line.to);
+    if (lineDetails.length === 0) {
+      processSegment(number, line.from, line.to);
+      continue;
+    }
+    let cursor = line.from;
+    for (const block of lineDetails) {
+      const skipFrom = Math.max(line.from, block.from);
+      const skipTo = Math.min(line.to, block.to);
+      if (skipFrom > cursor) {
+        const before = doc.sliceString(cursor, skipFrom);
+        if (indentColumn(before) >= 0) processSegment(number, cursor, skipFrom);
+      }
+      open = [];
+      previousBlank = false;
+      cursor = Math.max(cursor, skipTo);
+    }
+    if (cursor < line.to) {
+      const tail = doc.sliceString(cursor, line.to);
+      if (indentColumn(tail) >= 0) processSegment(number, cursor, line.to);
+    }
   }
   return runs;
 }
@@ -267,8 +311,12 @@ function labelFor(value: number, style: Style): string {
   return style.startsWith("upper") ? lower.toUpperCase() : lower;
 }
 
-function runAtLine(runs: Run[], line: number, indent: number): Run | undefined {
-  return runs.find((run) => run.indent === indent && run.items.some((item) => item.line === line));
+function runAtPosition(runs: Run[], line: number, pos: number, indent: number): Run | undefined {
+  return runs.find(
+    (run) =>
+      run.indent === indent &&
+      run.items.some((item) => item.line === line && pos >= item.segFrom && pos <= item.segTo),
+  );
 }
 
 /** True when the user typed or deleted INSIDE the first item's label: that
@@ -305,7 +353,14 @@ export function planListRenumber(tr: Transaction): ChangeSpec[] {
       touched.add(number);
     }
   });
-  if (![...touched].some((number) => MARKER.test(doc.line(number).text))) return [];
+  if (
+    ![...touched].some((number) => {
+      const text = doc.line(number).text;
+      return MARKER.test(text) || /<\/?(?:details|summary)\b/i.test(text) || text.includes(">");
+    })
+  ) {
+    return [];
+  }
 
   const crit = critRanges(doc);
   const runs = scanRuns(doc, crit.comments).filter((run) => {
@@ -328,7 +383,7 @@ export function planListRenumber(tr: Transaction): ChangeSpec[] {
     if (toB > fromB) inserted.push({ from: fromB, to: toB });
   });
   const isInserted = (item: Item) =>
-    inserted.some((range) => doc.line(item.line).from >= range.from && item.labelTo <= range.to);
+    inserted.some((range) => item.segFrom >= range.from && item.labelTo <= range.to);
   let oldRuns: Run[] | null = null;
   const changes: ChangeSpec[] = [];
   for (const run of runs) {
@@ -337,12 +392,12 @@ export function planListRenumber(tr: Transaction): ChangeSpec[] {
     let start = valueOf(first.label, style);
     // A list that arrived whole (pasted, accepted) keeps the labels it came with.
     if (!editedFirstLabel(tr, first) && !run.items.every(isInserted)) {
-      // Keep the list's original start and style: map its first line back to
-      // the document before this edit and read the list that was there.
+      // Keep the list's original start and style: map its first marker back to
+      // the document before this edit and read the run in that same segment.
       oldRuns ??= scanRuns(tr.startState.doc, critRanges(tr.startState.doc).comments);
-      const oldPos = back.mapPos(doc.line(first.line).from, 1);
+      const oldPos = back.mapPos(first.labelFrom, 1);
       const oldLine = tr.startState.doc.lineAt(oldPos).number;
-      const before = runAtLine(oldRuns, oldLine, run.indent);
+      const before = runAtPosition(oldRuns, oldLine, oldPos, run.indent);
       if (before && before.delimiter === run.delimiter && before.family === run.family) {
         style = styleOf(before);
         start = valueOf(before.items[0].label, style);

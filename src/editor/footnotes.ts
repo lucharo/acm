@@ -14,6 +14,7 @@
 
 import { Decoration, EditorView, ViewPlugin } from "@codemirror/view";
 import type { DecorationSet, ViewUpdate } from "@codemirror/view";
+import { unfoldDetailsEffects } from "./detailsFold";
 import { RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
 import type { Extension, Range } from "@codemirror/state";
 
@@ -106,7 +107,11 @@ let flashToken = 0;
  *  is never disturbed and a definition label stays clickable for the jump back). */
 function navigateTo(view: EditorView, target: { from: number; to: number }): void {
   view.dispatch({
-    effects: [EditorView.scrollIntoView(target.from, { y: "center" }), setFootnoteFlash.of(target)],
+    effects: [
+      ...unfoldDetailsEffects(view.state, target.from),
+      EditorView.scrollIntoView(target.from, { y: "center" }),
+      setFootnoteFlash.of(target),
+    ],
   });
   const token = ++flashToken;
   window.setTimeout(() => {
@@ -199,7 +204,12 @@ export function flashRange(view: EditorView, from: number, to: number): void {
   if (from >= to) {
     // Zero-width span (e.g. an empty {====} anchor): a zero-length mark decoration
     // is invalid in CM6 — just scroll there, no flash.
-    view.dispatch({ effects: EditorView.scrollIntoView(from, { y: "center" }) });
+    view.dispatch({
+      effects: [
+        ...unfoldDetailsEffects(view.state, from),
+        EditorView.scrollIntoView(from, { y: "center" }),
+      ],
+    });
     return;
   }
   navigateTo(view, { from, to });

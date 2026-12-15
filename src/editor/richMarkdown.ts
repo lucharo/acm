@@ -7,6 +7,8 @@ import type {
   Node as XmlNode,
 } from "@xmldom/xmldom";
 
+import { detailsSummaryLabel, findDetailsBlocks } from "../lib/detailsBlocks";
+import type { DetailsBlock } from "../lib/detailsBlocks";
 import { extractMarkdownTable } from "./markdownTable";
 import { appendMath, findMathRanges } from "./math";
 
@@ -631,13 +633,17 @@ function appendBlockquote(parent: HTMLElement, source: string, node: SyntaxNode)
 function appendCodeBlock(parent: HTMLElement, source: string, node: SyntaxNode) {
   const pre = parent.ownerDocument.createElement("pre") as unknown as HTMLElement;
   const code = parent.ownerDocument.createElement("code") as unknown as HTMLElement;
-  const codeText = node.getChild("CodeText");
+  const codeTexts = node.getChildren("CodeText");
   const codeInfo = node.getChild("CodeInfo");
   if (codeInfo) {
     const language = source.slice(codeInfo.from, codeInfo.to).trim().split(/\s+/, 1)[0];
     if (language) code.setAttribute("data-language", language);
   }
-  appendText(code, codeText ? source.slice(codeText.from, codeText.to) : source.slice(node.from, node.to));
+  const text =
+    codeTexts.length > 0
+      ? codeTexts.map((c) => source.slice(c.from, c.to)).join("")
+      : source.slice(node.from, node.to);
+  appendText(code, text);
   pre.appendChild(code);
   parent.appendChild(pre);
 }
@@ -721,9 +727,7 @@ function appendBlockNode(parent: HTMLElement, source: string, node: SyntaxNode) 
   parent.appendChild(unsupported);
 }
 
-/** Render a conservative block Markdown subset for rich tracked additions. Every
- * node is built through DOM APIs; unsupported blocks stay inspectable as text. */
-export function appendRichBlocks(parent: HTMLElement, source: string) {
+function appendParsedBlocks(parent: HTMLElement, source: string) {
   const documentNode = markdownParser.parse(source).topNode;
   const blocks = directChildren(documentNode);
   if (blocks.length === 0) {
@@ -731,4 +735,96 @@ export function appendRichBlocks(parent: HTMLElement, source: string) {
     return;
   }
   for (const block of blocks) appendBlockNode(parent, source, block);
+}
+
+function stripOuterBlankLines(text: string): string {
+  // Strip only wrapper-adjacent blank lines so leading indentation on the first
+  // real line (such as a 4-space indented code block) is preserved verbatim.
+  return text.replace(/^(?:[ \t]*\r?\n)+/, "").replace(/(?:\r?\n[ \t]*)+$/, "");
+}
+
+function appendBodySlice(parent: HTMLElement, slice: string) {
+  if (!slice.trim()) return;
+  const normalized = stripOuterBlankLines(slice).replace(/[ \t]+$/, "");
+  if (normalized.trim()) appendParsedBlocks(parent, normalized);
+}
+
+function appendDetailsBlock(
+  parent: HTMLElement,
+  source: string,
+  allBlocks: readonly DetailsBlock[],
+  blockIndex: number,
+) {
+  const block = allBlocks[blockIndex]!;
+  const details = parent.ownerDocument.createElement("details") as unknown as HTMLElement;
+  details.setAttribute("class", "cm-rich-details");
+  details.setAttribute("open", "");
+
+  const summary = parent.ownerDocument.createElement("summary") as unknown as HTMLElement;
+  appendRichInline(summary, detailsSummaryLabel(block), { html: true });
+  details.appendChild(summary);
+
+  const rawBody = source.slice(block.bodyFrom, block.bodyTo);
+  if (rawBody.trim()) {
+    const body = parent.ownerDocument.createElement("div") as unknown as HTMLElement;
+    body.setAttribute("class", "cm-rich-details-body");
+
+    const directChildrenIndices: number[] = [];
+    for (let i = blockIndex + 1; i < allBlocks.length; i += 1) {
+      if (allBlocks[i]!.openTagFrom >= block.closeTagFrom) break;
+      if (allBlocks[i]!.parentIndex === blockIndex) directChildrenIndices.push(i);
+    }
+
+    if (directChildrenIndices.length === 0) {
+      appendBodySlice(body, rawBody);
+    } else {
+      let cursor = block.bodyFrom;
+      for (const childIdx of directChildrenIndices) {
+        const child = allBlocks[childIdx]!;
+        if (child.openTagFrom > cursor) {
+          const gap = source.slice(cursor, child.openTagFrom);
+          appendBodySlice(body, gap);
+        }
+        appendDetailsBlock(body, source, allBlocks, childIdx);
+        cursor = child.closeTagTo;
+      }
+      if (cursor < block.bodyTo) {
+        const tail = source.slice(cursor, block.bodyTo);
+        appendBodySlice(body, tail);
+      }
+    }
+
+    details.appendChild(body);
+  }
+
+  parent.appendChild(details);
+}
+
+/** Render a conservative block Markdown subset for rich tracked additions. Every
+ * node is built through DOM APIs; unsupported blocks stay inspectable as text. */
+export function appendRichBlocks(parent: HTMLElement, source: string) {
+  const allDetails = findDetailsBlocks(source);
+  const topIndices: number[] = [];
+  for (let i = 0; i < allDetails.length; i += 1) {
+    if (allDetails[i]!.depth === 0) topIndices.push(i);
+  }
+  if (topIndices.length === 0) {
+    appendParsedBlocks(parent, source);
+    return;
+  }
+
+  let cursor = 0;
+  for (const idx of topIndices) {
+    const block = allDetails[idx]!;
+    if (block.from > cursor) {
+      const before = source.slice(cursor, block.from);
+      if (before.trim()) appendParsedBlocks(parent, before);
+    }
+    appendDetailsBlock(parent, source, allDetails, idx);
+    cursor = block.to;
+  }
+  if (cursor < source.length) {
+    const after = source.slice(cursor);
+    if (after.trim()) appendParsedBlocks(parent, after);
+  }
 }

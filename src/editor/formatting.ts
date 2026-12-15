@@ -21,6 +21,7 @@ import { EditorSelection, EditorState, StateEffect, StateField } from "@codemirr
 import type { Extension } from "@codemirror/state";
 import type { Command, KeyBinding } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
+import { clipRangesToEditableDetailsBodies } from "./detailsFold";
 import { escapeLinkLabel, formatMarkdownDestination, validateLinkUrl } from "./inlineEditModels";
 import { underlineSpansInRanges } from "./markdownHiddenRanges";
 import {
@@ -1315,15 +1316,18 @@ function toggleCommand(marker: ToggleMarker): Command {
       return true;
     }
 
+    const targetRanges = clipRangesToEditableDetailsBodies(state, state.selection.ranges);
+    if (targetRanges === null) return true;
+
     // In rich preview, formatting a sub-range of a bare URL or any inner range
     // of an autolink converts it to an explicit `[label](dest)` Markdown link
     // so formatting never mutates the destination URL.
     if (
       pending !== undefined &&
-      state.selection.ranges.length === 1 &&
-      !state.selection.main.empty
+      targetRanges.length === 1 &&
+      targetRanges[0]!.from < targetRanges[0]!.to
     ) {
-      const sel = state.selection.main;
+      const sel = targetRanges[0]!;
       const bareLink = bareOrAutolinkCovering(state, sel.from, sel.to);
       if (
         bareLink &&
@@ -1348,12 +1352,12 @@ function toggleCommand(marker: ToggleMarker): Command {
       }
     }
 
-    const { edits, sel } = planMultiToggle(state.doc.toString(), state.selection.ranges, marker, editorTagCheck(state));
+    const { edits, sel } = planMultiToggle(state.doc.toString(), targetRanges, marker, editorTagCheck(state));
     view.dispatch({
       changes: edits,
       selection: EditorSelection.create(
         sel.map((s) => EditorSelection.range(s.anchor, s.head)),
-        state.selection.mainIndex,
+        Math.min(state.selection.mainIndex, Math.max(0, sel.length - 1)),
       ),
       effects: pending !== undefined ? setPendingFormats.of(null) : undefined,
       scrollIntoView: true,
