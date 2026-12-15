@@ -2262,5 +2262,27 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
     } finally {
       cleanup();
     }
+
+    // Document ending with `</details>  ` (trailing whitespace at EOF): typing or
+    // pasting at EOF after switching from Raw to Visual inserts a separating newline
+    // so the section remains recognized and protected in both expanded and folded states.
+    for (const trailingDoc of [
+      "<details open>\n<summary>Title</summary>\n\nBody\n</details>  ",
+      "<details>\n<summary>Title</summary>\n\nBody\n</details>  ",
+    ]) {
+      const { view: eofView, cleanup: eofCleanup } = mountEditor(trailingDoc);
+      try {
+        eofView.dispatch({ selection: EditorSelection.cursor(trailingDoc.length) });
+        expect(relocateSelectionOutsideDetailsWrappers(eofView.state)).toBeNull();
+        eofView.dispatch({
+          changes: { from: trailingDoc.length, to: trailingDoc.length, insert: "X" },
+          userEvent: "input.paste",
+        });
+        expect(eofView.state.doc.toString()).toBe(`${trailingDoc}\nX`);
+        expect(eofView.state.field(detailsFoldField).blocks).toHaveLength(1);
+      } finally {
+        eofCleanup();
+      }
+    }
   });
 });

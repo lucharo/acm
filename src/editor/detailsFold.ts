@@ -1255,6 +1255,12 @@ export function guardDetailsEdit(
     }
     if (layout.block.depth === 0) {
       topCloseBoundaries.add(layout.block.closeTagTo);
+      if (layout.footerRange.to > layout.block.closeTagTo) {
+        topCloseBoundaries.add(layout.footerRange.to);
+      }
+      if (layout.foldedRange.to > layout.block.closeTagTo) {
+        topCloseBoundaries.add(layout.foldedRange.to);
+      }
     }
   }
 
