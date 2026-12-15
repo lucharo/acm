@@ -1305,11 +1305,15 @@ const TYPE7_HTML_BLOCK_RE =
 interface HtmlContainerState {
   openStack: string[];
   inComment: boolean;
-  pendingOpenTag: string | null;
+  pendingTag:
+    | { kind: "open"; name: string; quote: string | null }
+    | { kind: "close"; name: string }
+    | null;
 }
 
 /** Track balanced open/close state for ALL non-void HTML container elements
- *  across one HTML line, ignoring HTML comments and quoted attribute values.
+ *  across one HTML line, ignoring HTML comments and quoted attribute values,
+ *  and retaining incomplete multiline opening or closing tags across lines.
  *  When `openStack` is empty (every enclosing HTML container has closed) and a
  *  structural `</details>` or `<details>` tag follows on the same line, returns
  *  `splitAt` (offset of that tag in `lineText`) so `parseNonDetailsHtmlBlock`
@@ -1321,7 +1325,7 @@ function scanHtmlContainerLine(
 ): { state: HtmlContainerState; splitAt: number } {
   const openStack = state.openStack.slice();
   let inComment = state.inComment;
-  let pendingOpenTag = state.pendingOpenTag;
+  let pendingTag = state.pendingTag ? { ...state.pendingTag } : null;
   let i = 0;
   let sawTag = false;
   let lastTagEnd = 0;
@@ -1330,7 +1334,7 @@ function scanHtmlContainerLine(
     if (inComment) {
       const end = lineText.indexOf("-->", i);
       if (end < 0) {
-        return { state: { openStack, inComment: true, pendingOpenTag }, splitAt: -1 };
+        return { state: { openStack, inComment: true, pendingTag }, splitAt: -1 };
       }
       inComment = false;
       sawTag = true;
@@ -1338,8 +1342,31 @@ function scanHtmlContainerLine(
       i = end + 3;
       continue;
     }
-    if (pendingOpenTag !== null) {
-      let quote: string | null = null;
+    if (pendingTag !== null) {
+      if (pendingTag.kind === "close") {
+        let j = i;
+        while (j < lineText.length && (lineText[j] === " " || lineText[j] === "\t" || lineText[j] === "\r")) {
+          j += 1;
+        }
+        if (j >= lineText.length) {
+          return { state: { openStack, inComment: false, pendingTag }, splitAt: -1 };
+        }
+        if (lineText[j] === ">") {
+          const idx = openStack.lastIndexOf(pendingTag.name);
+          if (idx >= 0) openStack.length = idx;
+          pendingTag = null;
+          sawTag = true;
+          lastTagEnd = j + 1;
+          i = j + 1;
+          continue;
+        }
+        // Not a valid multiline closing tag; abandon pending state and resume scanning.
+        pendingTag = null;
+        i = j;
+        continue;
+      }
+
+      let quote = pendingTag.quote;
       let closedAt = -1;
       for (let j = i; j < lineText.length; j += 1) {
         const ch = lineText[j]!;
@@ -1353,13 +1380,20 @@ function scanHtmlContainerLine(
         }
       }
       if (closedAt < 0) {
-        return { state: { openStack, inComment: false, pendingOpenTag }, splitAt: -1 };
+        return {
+          state: {
+            openStack,
+            inComment: false,
+            pendingTag: { kind: "open", name: pendingTag.name, quote },
+          },
+          splitAt: -1,
+        };
       }
       const selfClosing = closedAt > i && lineText[closedAt - 1] === "/";
-      if (!selfClosing && !VOID_HTML_TAGS.has(pendingOpenTag)) {
-        openStack.push(pendingOpenTag);
+      if (!selfClosing && !VOID_HTML_TAGS.has(pendingTag.name)) {
+        openStack.push(pendingTag.name);
       }
-      pendingOpenTag = null;
+      pendingTag = null;
       sawTag = true;
       lastTagEnd = closedAt + 1;
       i = closedAt + 1;
@@ -1373,7 +1407,7 @@ function scanHtmlContainerLine(
     if (lineText.slice(i, i + 4) === "<!--") {
       const end = lineText.indexOf("-->", i + 4);
       if (end < 0) {
-        return { state: { openStack, inComment: true, pendingOpenTag: null }, splitAt: -1 };
+        return { state: { openStack, inComment: true, pendingTag: null }, splitAt: -1 };
       }
       sawTag = true;
       lastTagEnd = end + 3;
@@ -1390,22 +1424,49 @@ function scanHtmlContainerLine(
           DETAILS_OPEN_RE.test(after.trimStart()) ||
           DETAILS_CLOSE_RE.test(after.trimStart())
         ) {
-          return { state: { openStack, inComment: false, pendingOpenTag: null }, splitAt: i };
+          return { state: { openStack, inComment: false, pendingTag: null }, splitAt: i };
         }
       }
       if (
         onlyHorizontalSpace(lineText.slice(lastTagEnd, i)) &&
         DETAILS_OPEN_RE.test(tail)
       ) {
-        return { state: { openStack, inComment: false, pendingOpenTag: null }, splitAt: i };
+        return { state: { openStack, inComment: false, pendingTag: null }, splitAt: i };
       }
     }
     const end = skipHtmlTagEnd(lineText, i);
     if (end <= i) {
-      const openStart = /^<([a-zA-Z][a-zA-Z0-9:-]*)(?=\s|$)/.exec(lineText.slice(i));
+      const tail = lineText.slice(i);
+      const closeStart = /^<\/([a-zA-Z][a-zA-Z0-9:-]*)(?=\s|$)/.exec(tail);
+      if (closeStart && onlyHorizontalSpace(tail.slice(closeStart[0].length))) {
+        return {
+          state: {
+            openStack,
+            inComment: false,
+            pendingTag: { kind: "close", name: closeStart[1]!.toLowerCase() },
+          },
+          splitAt: -1,
+        };
+      }
+      const openStart = /^<([a-zA-Z][a-zA-Z0-9:-]*)(?=\s|$)/.exec(tail);
       if (openStart) {
-        pendingOpenTag = openStart[1]!.toLowerCase();
-        return { state: { openStack, inComment: false, pendingOpenTag }, splitAt: -1 };
+        let quote: string | null = null;
+        for (let j = i + openStart[0].length; j < lineText.length; j += 1) {
+          const ch = lineText[j]!;
+          if (quote) {
+            if (ch === quote) quote = null;
+          } else if (ch === '"' || ch === "'") {
+            quote = ch;
+          }
+        }
+        return {
+          state: {
+            openStack,
+            inComment: false,
+            pendingTag: { kind: "open", name: openStart[1]!.toLowerCase(), quote },
+          },
+          splitAt: -1,
+        };
       }
       i += 1;
       continue;
@@ -1429,7 +1490,7 @@ function scanHtmlContainerLine(
     lastTagEnd = end;
     i = end;
   }
-  return { state: { openStack, inComment, pendingOpenTag }, splitAt: -1 };
+  return { state: { openStack, inComment, pendingTag }, splitAt: -1 };
 }
 
 /** Parse a top-level CommonMark Type 6/7 non-details HTML block (`<table>`,
@@ -1459,7 +1520,7 @@ function parseNonDetailsHtmlBlock(
   const initialState: HtmlContainerState = {
     openStack: [],
     inComment: false,
-    pendingOpenTag: null,
+    pendingTag: null,
   };
   const firstScan = scanHtmlContainerLine(rest, initialState);
   if (firstScan.splitAt > 0) {
@@ -1484,7 +1545,7 @@ function parseNonDetailsHtmlBlock(
     const canSplitAtDetails =
       containerState.openStack.length === 0 &&
       !containerState.inComment &&
-      containerState.pendingOpenTag === null;
+      containerState.pendingTag === null;
     if (
       canSplitAtDetails &&
       line.indent < line.baseIndent + 4 &&

@@ -16,6 +16,7 @@ import { EditorView, keymap } from "@codemirror/view";
 import { DetailsMarkup } from "../lib/detailsBlocks";
 import { currentBlockStyle, setBlockStyle, toggleList } from "./blockFormat";
 import { CriticMarkup } from "./criticMarkupParser";
+import { toggleEmphasis, toggleStrong, toggleUnderline } from "./formatting";
 import { extractMarkdownTable } from "./markdownTable";
 import {
   detailsBlocksInState,
@@ -2434,6 +2435,118 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
         expect(view.state.field(detailsFoldField).blocks).toHaveLength(2);
         expect(view.dom.querySelectorAll(".cm-md-details-toggle").length).toBe(2);
         expect(view.dom.querySelectorAll("input.cm-md-task-checkbox").length).toBe(1);
+      } finally {
+        cleanup();
+      }
+    }
+  });
+
+  test("inline formatting (Cmd+B / Cmd+I / Cmd+U) crossing <details> wrappers formats editable body segments only", () => {
+    // Select All + Cmd+B on single-line expanded <details> wraps Body, not the wrapper tags.
+    {
+      const doc = "<details open><summary>T</summary>Body</details>";
+      const { view, cleanup } = mountEditor(doc);
+      try {
+        selectAll(view);
+        expect(toggleStrong(view)).toBe(true);
+        expect(view.state.doc.toString()).toBe("<details open><summary>T</summary>**Body**</details>");
+        expect(view.state.field(detailsFoldField).blocks).toHaveLength(1);
+        expect(Array.from(view.dom.querySelectorAll(".cm-md-strong")).map((el) => el.textContent)).toEqual(["Body"]);
+
+        // Select All + Cmd+B again unwraps cleanly.
+        selectAll(view);
+        expect(toggleStrong(view)).toBe(true);
+        expect(view.state.doc.toString()).toBe(doc);
+
+        // Cmd+I and Cmd+U also wrap Body inside the wrapper.
+        selectAll(view);
+        expect(toggleEmphasis(view)).toBe(true);
+        expect(view.state.doc.toString()).toBe("<details open><summary>T</summary>*Body*</details>");
+        selectAll(view);
+        expect(toggleEmphasis(view)).toBe(true);
+        selectAll(view);
+        expect(toggleUnderline(view)).toBe(true);
+        expect(view.state.doc.toString()).toBe("<details open><summary>T</summary><u>Body</u></details>");
+      } finally {
+        cleanup();
+      }
+    }
+
+    // Cross-wrapper selection formats surrounding prose and open body while skipping folded sections.
+    {
+      const doc = [
+        "Intro",
+        "<details open><summary>Open</summary>Inside</details>",
+        "<details><summary>Folded</summary>Hidden</details>",
+      ].join("\n");
+      const { view, cleanup } = mountEditor(doc);
+      try {
+        selectAll(view);
+        expect(toggleStrong(view)).toBe(true);
+        expect(view.state.doc.toString()).toBe(
+          [
+            "**Intro**",
+            "<details open><summary>Open</summary>**Inside**</details>",
+            "<details><summary>Folded</summary>Hidden</details>",
+          ].join("\n"),
+        );
+      } finally {
+        cleanup();
+      }
+    }
+
+    // Select All + Cmd+B on a sole folded <details> leaves it untouched.
+    {
+      const doc = "<details><summary>Folded</summary>Hidden</details>";
+      const { view, cleanup } = mountEditor(doc);
+      try {
+        selectAll(view);
+        expect(toggleStrong(view)).toBe(true);
+        expect(view.state.doc.toString()).toBe(doc);
+      } finally {
+        cleanup();
+      }
+    }
+  });
+
+  test("multiline HTML closing tags (</div\\n>) close their container so following </details> and sibling <details> parse", () => {
+    for (const doc of [
+      [
+        "<details open><summary>A</summary>",
+        "<div>Text</div",
+        ">",
+        "</details><details open><summary>B</summary>- [ ] Check</details>",
+      ].join("\n"),
+      [
+        "<details open><summary>A</summary>",
+        "<div>Text</div",
+        "></details><details open><summary>B</summary>- [ ] Check</details>",
+      ].join("\n"),
+    ]) {
+      const { view, cleanup } = mountEditor(doc);
+      try {
+        expect(view.state.field(detailsFoldField).blocks).toHaveLength(2);
+        expect(view.dom.querySelectorAll(".cm-md-details-toggle").length).toBe(2);
+        const checkbox = view.dom.querySelector<HTMLInputElement>("input.cm-md-task-checkbox");
+        expect(checkbox).not.toBeNull();
+        checkbox!.click();
+        expect(view.state.doc.toString()).toBe(doc.replace("- [ ] Check", "- [x] Check"));
+      } finally {
+        cleanup();
+      }
+    }
+
+    // A genuinely open multiline HTML container still owns a nested <details>.
+    const openMultilineContainer = [
+      '<div title="a > b',
+      'still attr">',
+      "<details><summary>Inner</summary>Body</details>",
+      "</div>",
+    ].join("\n");
+    {
+      const { view, cleanup } = mountEditor(openMultilineContainer);
+      try {
+        expect(view.state.field(detailsFoldField).blocks).toHaveLength(0);
       } finally {
         cleanup();
       }

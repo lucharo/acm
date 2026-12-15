@@ -1042,6 +1042,92 @@ function subtractSpans(range: SourceSpan, holes: readonly SourceSpan[]): SourceS
   return pieces.filter((p) => p.to > p.from);
 }
 
+/** Subtract hidden `<details>` spans (folded sections and expanded hidden
+ *  `<details>`/`<summary>`/`</details>` wrappers) from non-empty selection
+ *  ranges so inline formatting commands (`Cmd+B`, `Cmd+I`, `Cmd+U`) wrap only
+ *  visible editable body segments instead of inserting markers outside wrappers.
+ *  Ranges that do not intersect any hidden `<details>` span are returned
+ *  unchanged. Returns `null` if every range lay wholly inside hidden spans. */
+export function clipRangesToEditableDetailsBodies(
+  state: EditorState,
+  ranges: readonly { from: number; to: number }[],
+): { from: number; to: number }[] | null {
+  const foldState = state.field(detailsFoldField, false);
+  if (!foldState || foldState.layouts.length === 0) {
+    return ranges.map((r) => ({ from: r.from, to: r.to }));
+  }
+
+  const hiddenRaw: SourceSpan[] = [];
+  const hiddenByFoldedAncestor = new Set<number>();
+  for (let idx = 0; idx < foldState.layouts.length; idx += 1) {
+    const layout = foldState.layouts[idx]!;
+    const { block } = layout;
+    if (block.parentIndex !== null && hiddenByFoldedAncestor.has(block.parentIndex)) {
+      hiddenByFoldedAncestor.add(idx);
+      continue;
+    }
+    if (!isDetailsBlockOpen(foldState, block)) {
+      hiddenByFoldedAncestor.add(idx);
+      hiddenRaw.push(layout.foldedRange);
+      continue;
+    }
+    if (layout.headerRange.to > layout.headerRange.from) {
+      hiddenRaw.push(layout.headerRange);
+    }
+    if (layout.footerRange.to > layout.footerRange.from) {
+      hiddenRaw.push(layout.footerRange);
+    }
+  }
+  if (hiddenRaw.length === 0) {
+    return ranges.map((r) => ({ from: r.from, to: r.to }));
+  }
+  hiddenRaw.sort((a, b) => a.from - b.from || b.to - a.to);
+  const hidden: SourceSpan[] = [];
+  for (const span of hiddenRaw) {
+    const prev = hidden.at(-1);
+    if (prev && span.from <= prev.to) {
+      prev.to = Math.max(prev.to, span.to);
+    } else {
+      hidden.push({ from: span.from, to: span.to });
+    }
+  }
+
+  const out: { from: number; to: number }[] = [];
+  let touchedHidden = false;
+  for (const r of ranges) {
+    if (r.from === r.to) {
+      out.push({ from: r.from, to: r.to });
+      continue;
+    }
+    const intersects = hidden.some((h) => h.from < r.to && h.to > r.from);
+    if (!intersects) {
+      out.push({ from: r.from, to: r.to });
+      continue;
+    }
+    touchedHidden = true;
+    let cursor = r.from;
+    for (const h of hidden) {
+      if (h.to <= cursor) continue;
+      if (h.from >= r.to) break;
+      if (h.from > cursor) {
+        const seg = { from: cursor, to: Math.min(h.from, r.to) };
+        if (state.doc.sliceString(seg.from, seg.to).trim() !== "") {
+          out.push(seg);
+        }
+      }
+      cursor = Math.max(cursor, h.to);
+    }
+    if (cursor < r.to) {
+      const seg = { from: cursor, to: r.to };
+      if (state.doc.sliceString(seg.from, seg.to).trim() !== "") {
+        out.push(seg);
+      }
+    }
+  }
+  if (touchedHidden && out.length === 0) return null;
+  return out;
+}
+
 /** Protected wrapper spans for a partial deletion/copy spanning `ranges`. */
 export function detailsProtectedWrapperSpans(
   state: EditorState,
