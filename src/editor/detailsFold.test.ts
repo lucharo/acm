@@ -2552,4 +2552,83 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       }
     }
   });
+
+  test("ignores comment openers quoted inside HTML tag attributes while still skipping real comments", () => {
+    const htmlCommentAttr = [
+      '<details open data-note="<!--">',
+      "<summary>T</summary>",
+      "Body",
+      "</details>",
+      "<!-- <details><summary>Commented</summary>Hidden</details> -->",
+    ].join("\n");
+    {
+      const { view, cleanup } = mountEditor(htmlCommentAttr);
+      try {
+        const blocks = view.state.field(detailsFoldField).blocks;
+        expect(blocks).toHaveLength(1);
+        expect(blocks[0]!.summary?.text).toBe("T");
+        expect(view.dom.querySelectorAll(".cm-md-details-toggle").length).toBe(1);
+      } finally {
+        cleanup();
+      }
+    }
+
+    const criticAttr = [
+      '<details open data-note="{>>">',
+      "<summary>T</summary>",
+      "Body",
+      "</details>",
+      "{>> <details><summary>Commented</summary>Hidden</details> <<}",
+    ].join("\n");
+    {
+      const { view, cleanup } = mountEditor(criticAttr);
+      try {
+        const blocks = view.state.field(detailsFoldField).blocks;
+        expect(blocks).toHaveLength(1);
+        expect(blocks[0]!.summary?.text).toBe("T");
+      } finally {
+        cleanup();
+      }
+    }
+  });
+
+  test("keeps literal </details> inside raw HTML text elements (<textarea>) intact in parser and fold layout", () => {
+    const cases = [
+      "<details open><summary>T</summary><textarea>one </details> two</textarea></details>",
+      [
+        "<details open><summary>T</summary><textarea>one",
+        "</details> two</textarea>",
+        "</details>",
+      ].join("\n"),
+      [
+        "<details open><summary>T</summary><textarea>one",
+        "</details> two</textarea></details>",
+      ].join("\n"),
+    ];
+    for (const doc of cases) {
+      const { view, cleanup } = mountEditor(doc);
+      try {
+        const foldState = view.state.field(detailsFoldField);
+        expect(foldState.blocks).toHaveLength(1);
+        const block = foldState.blocks[0]!;
+        expect(block.closeTagFrom).toBe(doc.lastIndexOf("</details>"));
+        expect(view.dom.querySelectorAll(".cm-md-details-toggle").length).toBe(1);
+        // Verify Lezer never splits the <textarea> body into a spurious </details> HTMLBlock.
+        const tree = ensureSyntaxTree(view.state, doc.length, 1000)!;
+        const htmlBlocks: Array<{ from: number; to: number }> = [];
+        tree.iterate({
+          enter: (node) => {
+            if (node.name === "HTMLBlock") htmlBlocks.push({ from: node.from, to: node.to });
+          },
+        });
+        expect(htmlBlocks).toEqual([
+          { from: 0, to: block.headerTo },
+          { from: block.bodyFrom, to: doc.indexOf("</textarea>") + "</textarea>".length },
+          { from: block.closeTagFrom, to: doc.length },
+        ]);
+      } finally {
+        cleanup();
+      }
+    }
+  });
 });

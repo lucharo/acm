@@ -87,7 +87,8 @@ const DETAILS_CLOSE_START_RE = /^<\/details(?=\s|>|$)/i;
 const SUMMARY_OPEN_START_RE = /^<summary(?=\s|>|$)/i;
 const SUMMARY_CLOSE_START_RE = /^<\/summary(?=\s|>|$)/i;
 const ATTR_RE = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?/g;
-const RAW_LITERAL_HTML_RE = /<(code|pre|script|style|textarea)(?=\s|>)[^>]*>[\s\S]*?<\/\1\s*>/yi;
+const RAW_LITERAL_HTML_RE =
+  /<(code|pre|script|style|textarea)(?=\s|>)(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?<\/\1\s*>/yi;
 
 function mergeSpans(spans: readonly SourceSpan[]): SourceSpan[] {
   if (spans.length === 0) return [];
@@ -170,6 +171,13 @@ function collectCriticCommentSpans(
       }
       i += run;
       continue;
+    }
+    if (ch === "<") {
+      const tagEnd = skipHtmlTagEnd(source, i);
+      if (tagEnd > i) {
+        i = tagEnd;
+        continue;
+      }
     }
     if (ch === "{" && source.slice(i, i + 3) === "{>>") {
       const close = source.indexOf("<<}", i + 3);
@@ -280,6 +288,14 @@ function collectSkipSpans(source: string, options?: FindDetailsOptions): SkipAna
       if (rawMatch) {
         extraSkips.push({ from: scanPos, to: scanPos + rawMatch[0].length });
         scanPos += rawMatch[0].length;
+        continue;
+      }
+      // Skip complete HTML tags (including quoted attributes such as
+      // `data-note="<!--"`) so comment openers inside attribute values never
+      // mask real closing tags ahead of a later comment.
+      const tagEnd = skipHtmlTagEnd(source, scanPos);
+      if (tagEnd > scanPos) {
+        scanPos = tagEnd;
         continue;
       }
     }
@@ -738,6 +754,12 @@ function findBalancedDetailsClose(
           continue;
         }
       }
+      RAW_LITERAL_HTML_RE.lastIndex = i;
+      const rawHtml = RAW_LITERAL_HTML_RE.exec(text);
+      if (rawHtml) {
+        i += rawHtml[0].length;
+        continue;
+      }
       const slice = text.slice(i);
       const openM = DETAILS_OPEN_RE.exec(slice);
       if (openM) {
@@ -804,6 +826,12 @@ function findSummaryBoundaryInLine(
           i = end + 3;
           continue;
         }
+      }
+      RAW_LITERAL_HTML_RE.lastIndex = i;
+      const rawHtml = RAW_LITERAL_HTML_RE.exec(text);
+      if (rawHtml) {
+        i += rawHtml[0].length;
+        continue;
       }
       const slice = text.slice(i);
       const sumClose = SUMMARY_CLOSE_RE.exec(slice);
@@ -952,6 +980,12 @@ function findBalancedDetailsCloseWithLookahead(
           continue;
         }
       }
+      RAW_LITERAL_HTML_RE.lastIndex = i;
+      const rawHtml = RAW_LITERAL_HTML_RE.exec(window);
+      if (rawHtml) {
+        i += rawHtml[0].length;
+        continue;
+      }
       const slice = window.slice(i);
       const openM = DETAILS_OPEN_RE.exec(slice);
       if (openM) {
@@ -962,7 +996,7 @@ function findBalancedDetailsCloseWithLookahead(
       const closeM = DETAILS_CLOSE_RE.exec(slice);
       if (closeM) {
         if (inlineDepth === 0) {
-          if (i >= curStartRel && i + closeM[0].length <= curEndRel) {
+          if (i >= curStartRel && (i + closeM[0].length <= curEndRel || i === curStartRel)) {
             return { index: i - curStartRel, length: closeM[0].length };
           }
           i += closeM[0].length;
@@ -1511,6 +1545,44 @@ function parseNonDetailsHtmlBlock(
   if (/^<(?:script|pre|style)(?=[\s>]|$)|^<!--|^<\?|^<![A-Z]|^<!\[CDATA\[/i.test(rest)) {
     return false;
   }
+  // CommonMark 0.30 Type 1 `<textarea>` block (not in `@lezer/markdown`'s 0.29
+  // Type 1 list): consume until `</textarea>` so literal `</details>` lines
+  // inside `<textarea>` are never split into spurious `HTMLBlock` footers.
+  if (/^<textarea(?=[\s>]|$)/i.test(rest)) {
+    const closeRe = /<\/textarea\s*>/i;
+    const handleTextareaLine = (curText: string, curPos: number): boolean => {
+      const m = closeRe.exec(curText);
+      if (!m) return false;
+      const afterOffset = m.index + m[0].length;
+      const tail = curText.slice(afterOffset);
+      if (
+        onlyHorizontalSpace(tail) ||
+        (!DETAILS_CLOSE_RE.test(tail.trimStart()) && !DETAILS_OPEN_RE.test(tail.trimStart()))
+      ) {
+        cx.addElement(cx.elt("HTMLBlock", lineStart, cx.lineStart + line.text.length));
+        cx.nextLine();
+        return true;
+      }
+      const ws = tail.length - tail.trimStart().length;
+      const splitOffset = afterOffset + ws;
+      cx.addElement(cx.elt("HTMLBlock", lineStart, cx.lineStart + curPos + afterOffset));
+      const target = curPos + splitOffset;
+      line.moveBase(target);
+      line.pos = target;
+      line.indent = line.baseIndent;
+      line.next = line.text.charCodeAt(target);
+      return true;
+    };
+    if (handleTextareaLine(rest, line.pos)) return true;
+    let end = cx.lineStart + line.text.length;
+    while (cx.nextLine()) {
+      const cur = line.text.slice(line.pos);
+      if (handleTextareaLine(cur, line.pos)) return true;
+      end = cx.lineStart + line.text.length;
+    }
+    cx.addElement(cx.elt("HTMLBlock", lineStart, end));
+    return true;
+  }
   const m6 = TYPE6_HTML_BLOCK_RE.exec(rest);
   const m7 = m6 ? null : TYPE7_HTML_BLOCK_RE.exec(rest);
   if (!m6 && !m7) return false;
@@ -2033,13 +2105,22 @@ export const DetailsMarkup: MarkdownConfig = {
     {
       name: "DetailsTag",
       before: "HTMLBlock",
-      endLeaf: (cx, line) => {
+      endLeaf: (cx, line, leaf) => {
         if (insideBlockquote(cx)) return false;
         if (line.indent >= line.baseIndent + 4) return false;
         const rest = line.text.slice(line.pos);
+        if (DETAILS_CLOSE_START_RE.test(rest)) {
+          const hit = findBalancedDetailsCloseWithLookahead(
+            cx,
+            leaf.start,
+            cx.lineStart + line.pos,
+            cx.lineStart + line.text.length,
+            rest,
+          );
+          return hit !== null && hit.index === 0;
+        }
         return (
           DETAILS_OPEN_START_RE.test(rest) ||
-          DETAILS_CLOSE_START_RE.test(rest) ||
           SUMMARY_OPEN_START_RE.test(rest) ||
           SUMMARY_CLOSE_START_RE.test(rest)
         );
