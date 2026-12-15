@@ -2135,4 +2135,59 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       }
     }
   });
+
+  test("hides and protects complete multiline </details\\n> closing tags in expanded and folded views", () => {
+    const doc = "<details open>\n<summary>T</summary>\nBody\n</details\n>";
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const layout = view.state.field(detailsFoldField).layouts[0]!;
+      expect(layout.footerRange).toEqual({ from: doc.indexOf("</details"), to: doc.length });
+      expect(layout.foldedRange).toEqual({ from: 0, to: doc.length });
+      expect(view.dom.textContent).not.toContain(">");
+
+      // Attempting Backspace right after the multiline closing `>` must not corrupt the tag.
+      view.dispatch({ selection: EditorSelection.cursor(doc.length) });
+      deleteCharBackward(view);
+      expect(view.state.doc.toString()).toBe(doc);
+
+      // Folding hides the entire multiline closing tag as well.
+      view.dispatch({ effects: toggleDetailsFold.of(0) });
+      expect(view.dom.textContent).not.toContain(">");
+      expect(view.dom.textContent).not.toContain("Body");
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("preserves multiline inline code spans containing literal </details> while still splitting real section footers", () => {
+    const doc = "<details open>\n<summary>A</summary>\n\nText `foo\nbar </details>\nbaz`\n\nAfter\n</details>";
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const tree = ensureSyntaxTree(view.state, doc.length, 1000)!;
+      const codeSpans: string[] = [];
+      tree.iterate({
+        enter(n) {
+          if (n.name === "InlineCode") codeSpans.push(doc.slice(n.from, n.to));
+        },
+      });
+      expect(codeSpans).toEqual(["`foo\nbar </details>\nbaz`"]);
+      expect(view.state.field(detailsFoldField).blocks).toHaveLength(1);
+      const renderedCode = Array.from(view.dom.querySelectorAll(".cm-md-code")).map((el) => el.textContent);
+      expect(renderedCode).toEqual(["foo", "bar </details>", "baz"]);
+    } finally {
+      cleanup();
+    }
+
+    // A multiline code span closing BEFORE a genuine mid-line `</details>` still splits the footer cleanly.
+    const closedBeforeFooter =
+      "<details open>\n<summary>A</summary>\n\nText `foo\nbar`</details><details open><summary>B</summary>**Ok**</details>";
+    const { view: splitView, cleanup: splitCleanup } = mountEditor(closedBeforeFooter);
+    try {
+      expect(splitView.state.field(detailsFoldField).blocks).toHaveLength(2);
+      const strongs = Array.from(splitView.dom.querySelectorAll(".cm-md-strong")).map((el) => el.textContent);
+      expect(strongs).toContain("Ok");
+    } finally {
+      splitCleanup();
+    }
+  });
 });

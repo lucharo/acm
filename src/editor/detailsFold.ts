@@ -81,16 +81,17 @@ export function computeDetailsLayout(
 ): DetailsBlockLayout {
   const openLine = doc.lineAt(block.openTagFrom);
   const headerEndLine = doc.lineAt(block.headerTo);
-  const closeLine = doc.lineAt(block.closeTagFrom);
+  const closeStartLine = doc.lineAt(block.closeTagFrom);
+  const closeEndLine = doc.lineAt(block.closeTagTo);
 
   const openStartsOwnLine = onlyHorizontalSpace(doc.sliceString(openLine.from, block.openTagFrom));
   const headerEndsOwnLine = onlyHorizontalSpace(doc.sliceString(block.headerTo, headerEndLine.to));
-  const closeStartsOwnLine = onlyHorizontalSpace(doc.sliceString(closeLine.from, block.closeTagFrom));
-  const closeEndsOwnLine = onlyHorizontalSpace(doc.sliceString(block.closeTagTo, closeLine.to));
+  const closeStartsOwnLine = onlyHorizontalSpace(doc.sliceString(closeStartLine.from, block.closeTagFrom));
+  const closeEndsOwnLine = onlyHorizontalSpace(doc.sliceString(block.closeTagTo, closeEndLine.to));
 
   const foldedIsBlock = openStartsOwnLine && closeEndsOwnLine;
   const foldedRange: SourceSpan = foldedIsBlock
-    ? { from: openLine.from, to: closeLine.to }
+    ? { from: openLine.from, to: closeEndLine.to }
     : { from: block.openTagFrom, to: block.closeTagTo };
   const foldedAtomic: SourceSpan = foldedIsBlock
     ? {
@@ -101,12 +102,12 @@ export function computeDetailsLayout(
 
   const headerIsBlock =
     !block.singleLine &&
-    headerEndLine.number < closeLine.number &&
+    headerEndLine.number < closeStartLine.number &&
     openStartsOwnLine &&
     headerEndsOwnLine;
 
   let effectiveHeaderEndLine = headerEndLine;
-  if (headerIsBlock && headerEndLine.number + 2 < closeLine.number) {
+  if (headerIsBlock && headerEndLine.number + 2 < closeStartLine.number) {
     const nextLine = doc.line(headerEndLine.number + 1);
     if (nextLine.text.trim() === "") effectiveHeaderEndLine = nextLine;
   }
@@ -123,18 +124,18 @@ export function computeDetailsLayout(
 
   const footerIsBlock =
     !block.singleLine &&
-    headerEndLine.number < closeLine.number &&
+    headerEndLine.number < closeStartLine.number &&
     closeStartsOwnLine &&
     closeEndsOwnLine;
 
-  let effectiveFooterStartLine = closeLine;
-  if (footerIsBlock && closeLine.number - 1 > effectiveHeaderEndLine.number + 1) {
-    const prevLine = doc.line(closeLine.number - 1);
+  let effectiveFooterStartLine = closeStartLine;
+  if (footerIsBlock && closeStartLine.number - 1 > effectiveHeaderEndLine.number + 1) {
+    const prevLine = doc.line(closeStartLine.number - 1);
     if (prevLine.text.trim() === "") effectiveFooterStartLine = prevLine;
   }
 
   const footerRange: SourceSpan = footerIsBlock
-    ? { from: effectiveFooterStartLine.from, to: closeLine.to }
+    ? { from: effectiveFooterStartLine.from, to: closeEndLine.to }
     : { from: block.closeTagFrom, to: block.closeTagTo };
   const footerAtomic: SourceSpan = footerIsBlock
     ? {
@@ -152,14 +153,14 @@ export function computeDetailsLayout(
     else hasNoBodyLines = true;
   } else if (headerIsBlock && !footerIsBlock) {
     const first = effectiveHeaderEndLine.number + 1;
-    const last = closeLine.number;
+    const last = closeStartLine.number;
     if (first <= last) bodyLines = { first, last };
   } else if (!headerIsBlock && footerIsBlock) {
     const first = headerEndLine.number;
     const last = effectiveFooterStartLine.number - 1;
     if (first <= last) bodyLines = { first, last };
   } else {
-    bodyLines = { first: openLine.number, last: closeLine.number };
+    bodyLines = { first: openLine.number, last: closeStartLine.number };
   }
 
   return {
