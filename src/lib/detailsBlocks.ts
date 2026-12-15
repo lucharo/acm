@@ -83,7 +83,7 @@ const DETAILS_CLOSE_RE = /^<\/details\s*>/i;
 const SUMMARY_OPEN_RE = /^<summary(?=\s|>)(?:\s+(?:[^>"'/]|"[^"]*"|'[^']*'|\/(?!>))*)?\s*>/i;
 const SUMMARY_CLOSE_RE = /^<\/summary\s*>/i;
 const ATTR_RE = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?/g;
-const RAW_LITERAL_HTML_RE = /<(code|pre|script|style|textarea)(?=\s|>)[^>]*>[\s\S]*?<\/\1\s*>/gi;
+const RAW_LITERAL_HTML_RE = /<(code|pre|script|style|textarea)(?=\s|>)[^>]*>[\s\S]*?<\/\1\s*>/yi;
 
 function mergeSpans(spans: readonly SourceSpan[]): SourceSpan[] {
   if (spans.length === 0) return [];
@@ -137,25 +137,44 @@ function onlyHorizontalSpace(text: string): boolean {
 }
 
 /** Collect CriticMarkup `{>>…<<}` comment spans outside already-skipped ranges
- *  for pure-string callers that did not pass a CriticMarkup-aware syntax tree. */
+ *  for pure-string callers that did not pass a CriticMarkup-aware syntax tree,
+ *  respecting backslash escapes and backtick code spans inside opaque blocks. */
 function collectCriticCommentSpans(
   source: string,
   baseSkips: readonly SourceSpan[],
 ): SourceSpan[] {
   const out: SourceSpan[] = [];
-  let pos = 0;
-  while (pos < source.length) {
-    const open = source.indexOf("{>>", pos);
-    if (open < 0) break;
-    const skip = findContainingSpan(open, baseSkips);
+  let i = 0;
+  while (i < source.length) {
+    const skip = findContainingSpan(i, baseSkips);
     if (skip) {
-      pos = skip.to;
+      i = skip.to;
       continue;
     }
-    const close = source.indexOf("<<}", open + 3);
-    if (close < 0) break;
-    out.push({ from: open, to: close + 3 });
-    pos = close + 3;
+    const ch = source[i]!;
+    if (ch === "\\" && i + 1 < source.length && source[i + 1] !== "\n" && source[i + 1] !== "\r") {
+      i += 2;
+      continue;
+    }
+    if (ch === "`") {
+      let run = 0;
+      while (source[i + run] === "`") run += 1;
+      const close = findMatchingBackticks(source, i + run, run);
+      if (close > 0) {
+        i = close;
+        continue;
+      }
+      i += run;
+      continue;
+    }
+    if (ch === "{" && source.slice(i, i + 3) === "{>>") {
+      const close = source.indexOf("<<}", i + 3);
+      if (close < 0) break;
+      out.push({ from: i, to: close + 3 });
+      i = close + 3;
+      continue;
+    }
+    i += 1;
   }
   return out;
 }
@@ -214,28 +233,53 @@ function collectSkipSpans(source: string, options?: FindDetailsOptions): SkipAna
   const treeAndCallerSkips = mergeSpans(opaqueRaw);
   const extraSkips: SourceSpan[] = [];
 
-  for (const match of source.matchAll(RAW_LITERAL_HTML_RE)) {
-    const from = match.index;
-    if (findContainingSpan(from, treeAndCallerSkips)) continue;
-    extraSkips.push({ from, to: from + match[0].length });
-  }
-  // HTML comments inside HTMLBlocks aren't always separate tree nodes. Skip any
-  // `<!--` sitting inside already-identified code/comment tree ranges so an
-  // unclosed `<!--` inside a fenced code block or inline code can never swallow
-  // a real `<details>` block later in the document.
-  let commentPos = 0;
-  while (commentPos < source.length) {
-    const start = source.indexOf("<!--", commentPos);
-    if (start < 0) break;
-    const inside = findContainingSpan(start, treeAndCallerSkips);
+  // Collect raw literal HTML (`<pre>`, `<code>`, `<script>`, `<style>`,
+  // `<textarea>`) and HTML comments (`<!--…-->`) outside already-skipped tree
+  // ranges, while respecting backslash escapes and backtick code spans (e.g.
+  // inside opaque `<summary>` HTMLBlocks which emit no Escape/InlineCode nodes).
+  let scanPos = 0;
+  while (scanPos < source.length) {
+    const inside = findContainingSpan(scanPos, treeAndCallerSkips);
     if (inside) {
-      commentPos = inside.to;
+      scanPos = inside.to;
       continue;
     }
-    const end = source.indexOf("-->", start + 4);
-    if (end < 0) break;
-    extraSkips.push({ from: start, to: end + 3 });
-    commentPos = end + 3;
+    const ch = source[scanPos]!;
+    if (ch === "\\" && scanPos + 1 < source.length && source[scanPos + 1] !== "\n" && source[scanPos + 1] !== "\r") {
+      scanPos += 2;
+      continue;
+    }
+    if (ch === "`") {
+      let run = 0;
+      while (source[scanPos + run] === "`") run += 1;
+      const close = findMatchingBackticks(source, scanPos + run, run);
+      if (close > 0) {
+        scanPos = close;
+        continue;
+      }
+      scanPos += run;
+      continue;
+    }
+    if (ch === "<") {
+      if (source.slice(scanPos, scanPos + 4) === "<!--") {
+        const end = source.indexOf("-->", scanPos + 4);
+        if (end < 0) {
+          scanPos += 4;
+          continue;
+        }
+        extraSkips.push({ from: scanPos, to: end + 3 });
+        scanPos = end + 3;
+        continue;
+      }
+      RAW_LITERAL_HTML_RE.lastIndex = scanPos;
+      const rawMatch = RAW_LITERAL_HTML_RE.exec(source);
+      if (rawMatch) {
+        extraSkips.push({ from: scanPos, to: scanPos + rawMatch[0].length });
+        scanPos += rawMatch[0].length;
+        continue;
+      }
+    }
+    scanPos += 1;
   }
 
   const baseMerged = extraSkips.length > 0 ? mergeSpans([...treeAndCallerSkips, ...extraSkips]) : treeAndCallerSkips;
@@ -1133,11 +1177,21 @@ const TYPE7_HTML_BLOCK_RE =
   /^(?:<\/([a-z][\w-]*)\s*>|<([a-z][\w-]*)(\s+[a-z:_][\w-.]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>)[ \t]*\r?$/i;
 
 /** Track balanced open/close depth for `tagName` across one HTML line,
- *  ignoring HTML comments and quoted attribute values. */
-function updateHtmlContainerDepth(lineText: string, tagName: string, depth: number): number {
-  if (VOID_HTML_TAGS.has(tagName)) return 0;
-  let d = depth;
+ *  ignoring HTML comments and quoted attribute values. When `depth` reaches 0
+ *  after a closing/void tag and a structural `</details>` or `<details>` tag
+ *  follows on the same line, returns `splitAt` (offset of that tag in
+ *  `lineText`) so `parseNonDetailsHtmlBlock` can close the HTMLBlock before
+ *  the `<details>` boundary and hand the remainder back to `DetailsTag`. */
+function scanHtmlContainerLine(
+  lineText: string,
+  tagName: string,
+  depth: number,
+): { depth: number; splitAt: number } {
+  const isVoid = VOID_HTML_TAGS.has(tagName);
+  let d = isVoid ? 0 : depth;
   let i = 0;
+  let sawTag = false;
+  let lastTagEnd = 0;
   while (i < lineText.length) {
     if (lineText[i] !== "<") {
       i += 1;
@@ -1148,32 +1202,57 @@ function updateHtmlContainerDepth(lineText: string, tagName: string, depth: numb
       i = end >= 0 ? end + 3 : lineText.length;
       continue;
     }
+    if (d === 0 && (sawTag || i === 0)) {
+      const tail = lineText.slice(i);
+      const closeM = DETAILS_CLOSE_RE.exec(tail);
+      if (closeM) {
+        const after = tail.slice(closeM[0].length);
+        if (
+          onlyHorizontalSpace(after) ||
+          DETAILS_OPEN_RE.test(after.trimStart()) ||
+          DETAILS_CLOSE_RE.test(after.trimStart())
+        ) {
+          return { depth: 0, splitAt: i };
+        }
+      }
+      if (
+        onlyHorizontalSpace(lineText.slice(lastTagEnd, i)) &&
+        DETAILS_OPEN_RE.test(tail)
+      ) {
+        return { depth: 0, splitAt: i };
+      }
+    }
     const end = skipHtmlTagEnd(lineText, i);
     if (end <= i) {
       i += 1;
       continue;
     }
     const raw = lineText.slice(i, end);
-    const closeM = /^<\/([a-zA-Z][a-zA-Z0-9:-]*)\s*>$/.exec(raw);
-    if (closeM) {
-      if (closeM[1]!.toLowerCase() === tagName) d = Math.max(0, d - 1);
-    } else {
-      const openM = /^<([a-zA-Z][a-zA-Z0-9:-]*)(?=[\s/>])/.exec(raw);
-      if (openM && openM[1]!.toLowerCase() === tagName && !raw.endsWith("/>")) {
-        d += 1;
+    if (!isVoid) {
+      const closeM = /^<\/([a-zA-Z][a-zA-Z0-9:-]*)\s*>$/.exec(raw);
+      if (closeM) {
+        if (closeM[1]!.toLowerCase() === tagName) d = Math.max(0, d - 1);
+      } else {
+        const openM = /^<([a-zA-Z][a-zA-Z0-9:-]*)(?=[\s/>])/.exec(raw);
+        if (openM && openM[1]!.toLowerCase() === tagName && !raw.endsWith("/>")) {
+          d += 1;
+        }
       }
     }
+    sawTag = true;
+    lastTagEnd = end;
     i = end;
   }
-  return d;
+  return { depth: d, splitAt: -1 };
 }
 
 /** Parse a top-level CommonMark Type 6/7 non-details HTML block (`<table>`,
  *  `<div>`, `<hr>`, etc.) like Lezer's built-in `HTMLBlock`, except stopping
- *  before a `</details>` or `<details>` line once the opening HTML element has
- *  closed (`depth === 0`). Keeps `<details>` genuinely inside table cells or
- *  open `<div>`s owned by their container, while letting a following `</details>`
- *  and adjacent `<details>` section parse normally without a blank line. */
+ *  before a `</details>` or `<details>` boundary (on the same line or the next
+ *  line) once the opening HTML element has closed (`depth === 0`). Keeps
+ *  `<details>` genuinely inside table cells or open `<div>`s owned by their
+ *  container, while letting a following `</details>` and adjacent `<details>`
+ *  section parse normally without a blank line. */
 function parseNonDetailsHtmlBlock(
   cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
   line: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[1],
@@ -1190,7 +1269,22 @@ function parseNonDetailsHtmlBlock(
   const tagName = (m6?.[1] ?? m7?.[1] ?? m7?.[2] ?? "").toLowerCase();
   if (!tagName || tagName === "details" || tagName === "summary") return false;
 
-  let depth = updateHtmlContainerDepth(rest, tagName, 0);
+  const firstScan = scanHtmlContainerLine(rest, tagName, 0);
+  if (firstScan.splitAt > 0) {
+    let blockEnd = firstScan.splitAt;
+    while (blockEnd > 0 && (rest[blockEnd - 1] === " " || rest[blockEnd - 1] === "\t")) {
+      blockEnd -= 1;
+    }
+    cx.addElement(cx.elt("HTMLBlock", lineStart, cx.lineStart + line.pos + blockEnd));
+    const target = line.pos + firstScan.splitAt;
+    line.moveBase(target);
+    line.pos = target;
+    line.indent = line.baseIndent;
+    line.next = line.text.charCodeAt(target);
+    return true;
+  }
+
+  let depth = firstScan.depth;
   let end = cx.lineStart + line.text.length;
   while (cx.nextLine()) {
     const cur = line.text.slice(line.pos);
@@ -1202,7 +1296,22 @@ function parseNonDetailsHtmlBlock(
     ) {
       break;
     }
-    depth = updateHtmlContainerDepth(cur, tagName, depth);
+    const scan = scanHtmlContainerLine(cur, tagName, depth);
+    if (scan.splitAt >= 0 && line.indent < line.baseIndent + 4) {
+      if (scan.splitAt === 0) break;
+      let blockEnd = scan.splitAt;
+      while (blockEnd > 0 && (cur[blockEnd - 1] === " " || cur[blockEnd - 1] === "\t")) {
+        blockEnd -= 1;
+      }
+      cx.addElement(cx.elt("HTMLBlock", lineStart, cx.lineStart + line.pos + blockEnd));
+      const target = line.pos + scan.splitAt;
+      line.moveBase(target);
+      line.pos = target;
+      line.indent = line.baseIndent;
+      line.next = line.text.charCodeAt(target);
+      return true;
+    }
+    depth = scan.depth;
     end = cx.lineStart + line.text.length;
   }
   cx.addElement(cx.elt("HTMLBlock", lineStart, end));

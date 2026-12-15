@@ -2007,4 +2007,74 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       bCleanup();
     }
   });
+
+  test("escaped or code-quoted <!-- and {>> inside <summary> never swallow sections before later real comments", () => {
+    const doc = "<details open>\n<summary>Old</summary>\n\nBody\n</details>\n\n<!-- later -->\n{>>note<<}";
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const editBtn = view.dom.querySelector<HTMLButtonElement>(".cm-md-details-edit")!;
+      editBtn.click();
+      const input = view.dom.querySelector<HTMLInputElement>(".cm-md-details-summary-input")!;
+      input.value = "Use <!-- and {>>";
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+
+      expect(view.state.doc.toString()).toBe(
+        "<details open>\n<summary>Use \\<!-- and \\{>></summary>\n\nBody\n</details>\n\n<!-- later -->\n{>>note<<}",
+      );
+      expect(view.state.field(detailsFoldField).blocks).toHaveLength(1);
+      expect(view.dom.querySelector(".cm-md-details-summary")?.textContent).toBe("Use <!-- and {>>");
+      expect(view.dom.querySelectorAll(".cm-md-details-toggle").length).toBe(1);
+    } finally {
+      cleanup();
+    }
+
+    // Inline code backticks quoting `<!--` inside <summary> are also ignored by the comment collector.
+    const codeDoc = "<details open>\n<summary>Use `<!--`</summary>\n\nBody\n</details>\n\n<!-- real -->";
+    const { view: codeView, cleanup: codeCleanup } = mountEditor(codeDoc);
+    try {
+      expect(codeView.state.field(detailsFoldField).blocks).toHaveLength(1);
+      expect(codeView.dom.querySelectorAll(".cm-md-details-toggle").length).toBe(1);
+    } finally {
+      codeCleanup();
+    }
+  });
+
+  test("closed HTML containers ending directly before </details><details> preserve both sections while keeping nested <details> inside open containers", () => {
+    const multiLineDivDoc =
+      "<details open>\n<summary>A</summary>\n\n<div>\nNote\n</div></details><details open><summary>B</summary>**Body**</details>";
+    const { view, cleanup } = mountEditor(multiLineDivDoc);
+    try {
+      expect(view.state.field(detailsFoldField).blocks).toHaveLength(2);
+      expect(view.dom.querySelectorAll(".cm-md-details-toggle").length).toBe(2);
+      const strongs = Array.from(view.dom.querySelectorAll(".cm-md-strong")).map((el) => el.textContent);
+      expect(strongs).toContain("Body");
+      expect(view.dom.textContent).not.toContain("**Body**");
+    } finally {
+      cleanup();
+    }
+
+    // Same-line closed container and void element ending before </details><details>.
+    for (const inlineHtmlDoc of [
+      "<details open>\n<summary>A</summary>\n\n<div>Note</div></details><details open><summary>B</summary>**Body**</details>",
+      "<details open>\n<summary>A</summary>\n\n<hr></details><details open><summary>B</summary>**Body**</details>",
+    ]) {
+      const { view: inlineView, cleanup: inlineCleanup } = mountEditor(inlineHtmlDoc);
+      try {
+        expect(inlineView.state.field(detailsFoldField).blocks).toHaveLength(2);
+        const strongs = Array.from(inlineView.dom.querySelectorAll(".cm-md-strong")).map((el) => el.textContent);
+        expect(strongs).toContain("Body");
+      } finally {
+        inlineCleanup();
+      }
+    }
+
+    // A <details> genuinely nested inside an open HTML container stays owned by the container.
+    const nestedInDivDoc = "<div>\n<details open><summary>Inside</summary>Keep inside</details>\n</div>";
+    const { view: nestedView, cleanup: nestedCleanup } = mountEditor(nestedInDivDoc);
+    try {
+      expect(nestedView.state.field(detailsFoldField).blocks).toHaveLength(0);
+    } finally {
+      nestedCleanup();
+    }
+  });
 });
