@@ -8,6 +8,7 @@ import {
   selectAll,
   transposeChars,
 } from "@codemirror/commands";
+import { ensureSyntaxTree } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
@@ -15,6 +16,7 @@ import { EditorView, keymap } from "@codemirror/view";
 import { DetailsMarkup } from "../lib/detailsBlocks";
 import { currentBlockStyle, setBlockStyle, toggleList } from "./blockFormat";
 import { CriticMarkup } from "./criticMarkupParser";
+import { extractMarkdownTable } from "./markdownTable";
 import {
   detailsBlocksInState,
   detailsDepthAt,
@@ -1809,6 +1811,148 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       expect(view.state.field(detailsFoldField).blocks).toHaveLength(2);
     } finally {
       cleanup();
+    }
+  });
+
+  test("bounds unclosed <summary> at enclosing </details> or structural openers while preserving closed multiline summaries", () => {
+    // Unclosed multiline <summary> bounded by enclosing </details> — outside task stays interactive.
+    const unclosedDoc = "<details open>\n<summary>\nTitle\n</details>\n- [ ] Outside";
+    const { view, cleanup } = mountEditor(unclosedDoc);
+    try {
+      const checkboxes = view.dom.querySelectorAll<HTMLInputElement>("input.cm-md-task-checkbox");
+      expect(checkboxes.length).toBe(1);
+      view.dispatch({ selection: EditorSelection.cursor(unclosedDoc.length) });
+      expect(continueOrExitTask(view)).toBe(true);
+      expect(view.state.doc.toString()).toBe(`${unclosedDoc}\n- [ ] `);
+    } finally {
+      cleanup();
+    }
+
+    // Same-line unclosed <summary> terminated by </details> and followed by a sibling section.
+    const inlineUnclosedDoc =
+      "<details open><summary>Title</details><details open><summary>Next</summary>- [ ] Task</details>";
+    const { view: inlineView, cleanup: inlineCleanup } = mountEditor(inlineUnclosedDoc);
+    try {
+      expect(inlineView.state.field(detailsFoldField).blocks).toHaveLength(2);
+      expect(inlineView.dom.querySelectorAll("input.cm-md-task-checkbox").length).toBe(1);
+    } finally {
+      inlineCleanup();
+    }
+
+    // Unclosed <summary> bounded by a subsequent nested <details> opener.
+    const openerBoundedDoc =
+      "<details open>\n<summary>\nTitle\n<details open><summary>Inner</summary>\n- [ ] Inner task\n</details>\n</details>";
+    const { view: openerView, cleanup: openerCleanup } = mountEditor(openerBoundedDoc);
+    try {
+      expect(openerView.state.field(detailsFoldField).blocks).toHaveLength(2);
+      expect(openerView.dom.querySelectorAll("input.cm-md-task-checkbox").length).toBe(1);
+    } finally {
+      openerCleanup();
+    }
+
+    // Genuinely closed multiline summary (with blank line and code-quoted </details>) stays intact.
+    const closedDoc = [
+      "<details open>",
+      "<summary>",
+      "Title mentioning `</details>`",
+      "",
+      "Second paragraph",
+      "</summary>",
+      "- [ ] Inside",
+      "</details>",
+    ].join("\n");
+    const { view: closedView, cleanup: closedCleanup } = mountEditor(closedDoc);
+    try {
+      expect(closedView.state.field(detailsFoldField).blocks).toHaveLength(1);
+      expect(closedView.state.field(detailsFoldField).blocks[0]!.summary).not.toBeNull();
+      expect(closedView.dom.querySelectorAll("input.cm-md-task-checkbox").length).toBe(1);
+    } finally {
+      closedCleanup();
+    }
+  });
+
+  test("renders editable GFM tables, Setext headings, and link references whose final line ends with </details>", () => {
+    const tableDoc = "<details open><summary>T</summary>\n\n| H |\n| --- |\n| V |</details>";
+    const { view, cleanup } = mountEditor(tableDoc);
+    try {
+      const tree = ensureSyntaxTree(view.state, tableDoc.length, 1000)!;
+      let tableFrom = -1;
+      let tableTo = -1;
+      let extracted: ReturnType<typeof extractMarkdownTable> = null;
+      tree.iterate({
+        enter(n) {
+          if (n.name === "Table") {
+            tableFrom = n.from;
+            tableTo = n.to;
+            extracted = extractMarkdownTable(view.state.doc, n.node);
+          }
+        },
+      });
+      expect(tableFrom).toBe(tableDoc.indexOf("| H |"));
+      expect(tableTo).toBe(tableDoc.indexOf("</details>"));
+      expect(extracted).not.toBeNull();
+      expect(extracted!.header).toEqual(["H"]);
+      expect(extracted!.rows).toEqual([["V"]]);
+
+      // Visual editor renders the editable table with both header and body row and hides </details>.
+      expect(view.dom.querySelectorAll(".cm-md-table").length).toBe(1);
+      const headerText = view.dom.querySelector(".cm-md-table th")?.textContent ?? "";
+      const cellText = view.dom.querySelector(".cm-md-table td")?.textContent ?? "";
+      expect(headerText).toContain("H");
+      expect(cellText).toContain("V");
+      expect(view.dom.textContent).not.toContain("</details>");
+    } finally {
+      cleanup();
+    }
+
+    // Header-only 2-line table and compact table starting directly after </summary>.
+    const twoLineTableDoc = "<details open><summary>T</summary>\n\n| H |\n| --- |</details>";
+    const { view: twoLineView, cleanup: twoLineCleanup } = mountEditor(twoLineTableDoc);
+    try {
+      expect(twoLineView.dom.querySelectorAll(".cm-md-table").length).toBe(1);
+      expect(twoLineView.dom.textContent).not.toContain("</details>");
+    } finally {
+      twoLineCleanup();
+    }
+
+    const compactTableDoc = "<details open><summary>T</summary>| H |\n| --- |\n| V |</details>";
+    const { view: compactView, cleanup: compactCleanup } = mountEditor(compactTableDoc);
+    try {
+      expect(compactView.dom.querySelectorAll(".cm-md-table").length).toBe(1);
+      expect(compactView.dom.querySelector(".cm-md-table td")?.textContent ?? "").toContain("V");
+    } finally {
+      compactCleanup();
+    }
+
+    // Setext heading and multiline LinkReference ending directly before </details>.
+    const setextDoc = "<details open><summary>T</summary>\n\nHeading\n---</details>";
+    const { view: setextView, cleanup: setextCleanup } = mountEditor(setextDoc);
+    try {
+      const tree = ensureSyntaxTree(setextView.state, setextDoc.length, 1000)!;
+      const names: string[] = [];
+      tree.iterate({
+        enter(n) {
+          if (n.name === "SetextHeading2") names.push(`${n.name}:${n.from}-${n.to}`);
+        },
+      });
+      expect(names).toEqual([`SetextHeading2:${setextDoc.indexOf("Heading")}-${setextDoc.indexOf("</details>")}`]);
+    } finally {
+      setextCleanup();
+    }
+
+    const linkRefDoc = "<details open><summary>T</summary>\n\n[a]:\nhttps://example.com</details>";
+    const { view: refView, cleanup: refCleanup } = mountEditor(linkRefDoc);
+    try {
+      const tree = ensureSyntaxTree(refView.state, linkRefDoc.length, 1000)!;
+      const names: string[] = [];
+      tree.iterate({
+        enter(n) {
+          if (n.name === "LinkReference") names.push(`${n.name}:${n.from}-${n.to}`);
+        },
+      });
+      expect(names).toEqual([`LinkReference:${linkRefDoc.indexOf("[a]:")}-${linkRefDoc.indexOf("</details>")}`]);
+    } finally {
+      refCleanup();
     }
   });
 });
