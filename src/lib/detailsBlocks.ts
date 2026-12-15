@@ -131,6 +131,19 @@ function lineStartOf(source: string, pos: number): number {
   return nl < 0 ? 0 : nl + 1;
 }
 
+/** Check whether text following a top-level `</details>` permits it to close
+ *  its block: either only horizontal whitespace remains on the closing line, or
+ *  a complete sibling `<details…>` / `</details>` tag (including multiline
+ *  `<details\n open>`) begins immediately after optional horizontal whitespace. */
+function isValidTopLevelDetailsCloseTrailing(source: string, closeTagTo: number): boolean {
+  const lineEnd = lineEndOf(source, closeTagTo);
+  const trailing = source.slice(closeTagTo, lineEnd);
+  if (onlyHorizontalSpace(trailing)) return true;
+  const ws = /^[ \t]*/.exec(trailing)?.[0].length ?? 0;
+  const ahead = source.slice(closeTagTo + ws);
+  return DETAILS_OPEN_RE.test(ahead) || DETAILS_CLOSE_RE.test(ahead);
+}
+
 function lineEndOf(source: string, pos: number): number {
   const nl = source.indexOf("\n", pos);
   const end = nl < 0 ? source.length : nl;
@@ -499,12 +512,8 @@ export function findDetailsBlocks(
           continue;
         }
         if (stack.length > 0) {
-          const lineEnd = lineEndOf(source, closeTagTo);
-          const trailing = source.slice(closeTagTo, lineEnd);
           const validTopClose =
-            stack.length > 1 ||
-            onlyHorizontalSpace(trailing) ||
-            /^[ \t]*<\/?details(?=\s|>)/i.test(trailing);
+            stack.length > 1 || isValidTopLevelDetailsCloseTrailing(source, closeTagTo);
           if (validTopClose) {
             const frame = stack.pop()!;
             const headerTo = frame.summary ? frame.summary.closeTo : frame.openTagTo;
@@ -1050,8 +1059,30 @@ function emitInlineTagRemainder(
     // horizontal whitespace), hand off to `DetailsMarkup` at the nested opener
     // so both sections parse independently through the same block rules.
     const leadingWs = /^[ \t]*/.exec(tail)?.[0].length ?? 0;
-    if (matchDetailsHeaderLength(tail.slice(leadingWs)) > 0) {
+    const afterLeadingWs = tail.slice(leadingWs);
+    if (matchDetailsHeaderLength(afterLeadingWs) > 0) {
       line.moveBase(line.pos + bodyOffset + leadingWs);
+      return null;
+    }
+    if (DETAILS_OPEN_START_RE.test(afterLeadingWs)) {
+      const raw = cx as unknown as {
+        input?: { length: number; read(from: number, to: number): string };
+        to?: number;
+      };
+      const nestedStartDoc = lineStart + bodyOffset + leadingWs;
+      const limit = Math.min(raw.to ?? raw.input?.length ?? 0, raw.input?.length ?? 0);
+      if (raw.input && nestedStartDoc < limit && DETAILS_OPEN_RE.test(raw.input.read(nestedStartDoc, limit))) {
+        line.moveBase(line.pos + bodyOffset + leadingWs);
+        return null;
+      }
+    }
+
+    // A valid CommonMark fenced code opener (` ``` ` or `~~~`) at the body
+    // boundary owns the entire rest of its opening line (including any literal
+    // `</details>` in its info string) and subsequent lines until its closing
+    // fence — delegate directly to Lezer's native `FencedCode` parser.
+    if (tryOpenFenceAt(tail, 0)) {
+      line.moveBase(line.pos + bodyOffset);
       return null;
     }
 
@@ -1826,12 +1857,8 @@ function openDetailsDepthBefore(
         }
         if (depth > 0) {
           const closeTo = i + closeM[0].length;
-          const le = lineEndOf(prefix, closeTo);
-          const trailing = prefix.slice(closeTo, le);
           const validClose =
-            depth > 1 ||
-            onlyHorizontalSpace(trailing) ||
-            /^[ \t]*<\/?details(?=\s|>)/i.test(trailing);
+            depth > 1 || isValidTopLevelDetailsCloseTrailing(prefix, closeTo);
           if (validClose) {
             depth -= 1;
             lastCloseEnd = closeTo;
@@ -1893,6 +1920,7 @@ function afterDetailsCloseOnLine(
 function isRecognizedMidLineDetailsClose(
   cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
   pos: number,
+  closeEndDoc: number,
   afterClose: string,
 ): boolean {
   const compositeStart = outermostCompositeStart(cx);
@@ -1901,11 +1929,22 @@ function isRecognizedMidLineDetailsClose(
   // keeping `<details>` genuinely nested inside list items owned by those items.
   const depth = openDetailsDepthBefore(cx, compositeStart ?? pos);
   if (depth <= 0) return false;
-  return (
-    depth > 1 ||
-    onlyHorizontalSpace(afterClose) ||
-    /^[ \t]*<\/?details(?=\s|>)/i.test(afterClose)
-  );
+  if (depth > 1 || onlyHorizontalSpace(afterClose)) return true;
+  if (/^[ \t]*<\/?details(?=\s|>)/i.test(afterClose)) return true;
+  const ws = /^[ \t]*/.exec(afterClose)?.[0].length ?? 0;
+  const raw = cx as unknown as {
+    input?: { length: number; read(from: number, to: number): string };
+    to?: number;
+  };
+  if (raw.input && typeof raw.input.read === "function") {
+    const limit = Math.min(raw.to ?? raw.input.length, raw.input.length);
+    const startDoc = closeEndDoc + ws;
+    if (startDoc < limit) {
+      const ahead = raw.input.read(startDoc, limit);
+      return DETAILS_OPEN_RE.test(ahead) || DETAILS_CLOSE_RE.test(ahead);
+    }
+  }
+  return false;
 }
 
 /** Position `line` directly at `target` (the `</details>` boundary) and close
@@ -2066,13 +2105,14 @@ export const DetailsMarkup: MarkdownConfig = {
             );
             if (!closeMatch || closeMatch.index === 0) return false;
             const localEnd = closeMatch.index + closeMatch.length;
+            const closeEndDoc = cx.lineStart + line.pos + localEnd;
             const afterClose = afterDetailsCloseOnLine(
               cx,
-              cx.lineStart + line.pos + localEnd,
+              closeEndDoc,
               rest,
               localEnd,
             );
-            if (!isRecognizedMidLineDetailsClose(cx, cx.lineStart + line.pos, afterClose)) {
+            if (!isRecognizedMidLineDetailsClose(cx, cx.lineStart + line.pos, closeEndDoc, afterClose)) {
               return false;
             }
             const target = line.pos + closeMatch.index;
@@ -2264,13 +2304,14 @@ export const DetailsMarkup: MarkdownConfig = {
           );
           if (midClose && midClose.index > 0) {
             const localEnd = midClose.index + midClose.length;
+            const closeEndDoc = lineStart + localEnd;
             const afterMid = afterDetailsCloseOnLine(
               cx,
-              lineStart + localEnd,
+              closeEndDoc,
               rest,
               localEnd,
             );
-            if (isRecognizedMidLineDetailsClose(cx, lineStart, afterMid)) {
+            if (isRecognizedMidLineDetailsClose(cx, lineStart, closeEndDoc, afterMid)) {
               if (cx.depth <= 1) {
                 return emitInlineTagRemainder(cx, line, lineStart, 0, lineEnd, rest, false);
               }

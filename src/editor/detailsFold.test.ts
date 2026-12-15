@@ -2677,4 +2677,76 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       }
     }
   });
+
+  test("delegates fenced code openers with </details> in their info string before scanning for closing tags", () => {
+    for (const fence of ["~~~", "```"]) {
+      const doc = [
+        `<details open><summary>T</summary>${fence}html </details>`,
+        "code",
+        fence,
+        "</details>",
+      ].join("\n");
+      const { view, cleanup } = mountEditor(doc);
+      try {
+        const blocks = view.state.field(detailsFoldField).blocks;
+        expect(blocks).toHaveLength(1);
+        expect(blocks[0]!.closeTagFrom).toBe(doc.lastIndexOf("</details>"));
+        expect(view.dom.querySelectorAll(".cm-md-details-toggle").length).toBe(1);
+        const tree = ensureSyntaxTree(view.state, doc.length, 1000)!;
+        const fenced: Array<{ from: number; to: number }> = [];
+        tree.iterate({
+          enter: (node) => {
+            if (node.name === "FencedCode") fenced.push({ from: node.from, to: node.to });
+          },
+        });
+        expect(fenced).toEqual([
+          { from: doc.indexOf(fence), to: doc.lastIndexOf(fence) + fence.length },
+        ]);
+      } finally {
+        cleanup();
+      }
+    }
+
+    // Inline 3-backtick code (contains closing backticks on the same line) is NOT a fence opener.
+    const inlineThreeBackticks = "<details open><summary>T</summary>```code```</details>";
+    {
+      const { view, cleanup } = mountEditor(inlineThreeBackticks);
+      try {
+        const blocks = view.state.field(detailsFoldField).blocks;
+        expect(blocks).toHaveLength(1);
+        expect(blocks[0]!.closeTagFrom).toBe(inlineThreeBackticks.lastIndexOf("</details>"));
+      } finally {
+        cleanup();
+      }
+    }
+  });
+
+  test("recognizes adjacent sibling starting with a multiline <details\\n open> tag while excluding trailing prose", () => {
+    const doc = "<details open><summary>A</summary>One</details><details\n open><summary>B</summary>Two</details>";
+    {
+      const { view, cleanup } = mountEditor(doc);
+      try {
+        const blocks = view.state.field(detailsFoldField).blocks;
+        expect(blocks).toHaveLength(2);
+        expect(blocks[0]!.summary?.text).toBe("A");
+        expect(blocks[1]!.summary?.text).toBe("B");
+        expect(view.dom.querySelectorAll(".cm-md-details-toggle").length).toBe(2);
+      } finally {
+        cleanup();
+      }
+    }
+
+    // Arbitrary trailing prose or an unclosed multiline tag after </details> stays excluded.
+    for (const invalid of [
+      "<details open><summary>A</summary>One</details> trailing prose",
+      "<details open><summary>A</summary>One</details><details\n unclosed",
+    ]) {
+      const { view, cleanup } = mountEditor(invalid);
+      try {
+        expect(view.state.field(detailsFoldField).blocks).toHaveLength(0);
+      } finally {
+        cleanup();
+      }
+    }
+  });
 });
