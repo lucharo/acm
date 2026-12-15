@@ -698,56 +698,6 @@ function skipHtmlTagEnd(text: string, from: number): number {
   return -1;
 }
 
-function findClosingTagSkippingBackticks(
-  text: string,
-  from: number,
-  tagRe: RegExp,
-): { index: number; length: number } | null {
-  let i = from;
-  while (i < text.length) {
-    if (text[i] === "\\" && i + 1 < text.length) {
-      i += 2;
-      continue;
-    }
-    if (text[i] === "{" && text.slice(i, i + 3) === "{>>") {
-      const end = text.indexOf("<<}", i + 3);
-      if (end >= 0) {
-        i = end + 3;
-        continue;
-      }
-    }
-    if (text[i] === "`") {
-      let run = 0;
-      while (text[i + run] === "`") run += 1;
-      const close = findMatchingBackticks(text, i + run, run);
-      if (close > 0) {
-        i = close;
-        continue;
-      }
-      i += run;
-      continue;
-    }
-    if (text[i] === "<") {
-      if (text.slice(i, i + 4) === "<!--") {
-        const end = text.indexOf("-->", i + 4);
-        if (end >= 0) {
-          i = end + 3;
-          continue;
-        }
-      }
-      const m = tagRe.exec(text.slice(i));
-      if (m) return { index: i, length: m[0].length };
-      const tagEnd = skipHtmlTagEnd(text, i);
-      if (tagEnd > i) {
-        i = tagEnd;
-        continue;
-      }
-    }
-    i += 1;
-  }
-  return null;
-}
-
 /** Find the closing `</details>` matching the current `<details>` frame on `text`,
  *  skipping escaped tags, inline code, CriticMarkup/HTML comments, non-details
  *  HTML tags, and balanced inline `<details>…</details>` pairs in prose. */
@@ -927,6 +877,98 @@ function emitInlineBodySlice(
   }
 }
 
+/** Find a balanced `</details>` inside `[curStartDoc, curEndDoc)` (returning an
+ *  index relative to `curStartDoc`) while scanning from `scanFromDoc` with input
+ *  look-ahead past `curEndDoc` so multiline inline code spans, HTML comments,
+ *  CriticMarkup comments, escapes, and inline `<details>…</details>` pairs
+ *  never split at a literal `</details>` on either initial or continuation lines. */
+function findBalancedDetailsCloseWithLookahead(
+  cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
+  scanFromDoc: number,
+  curStartDoc: number,
+  curEndDoc: number,
+  fallbackText: string,
+): { index: number; length: number } | null {
+  const raw = cx as unknown as {
+    input?: { length: number; read(from: number, to: number): string };
+    to?: number;
+  };
+  if (!raw.input || typeof raw.input.read !== "function") {
+    return findBalancedDetailsClose(fallbackText, 0);
+  }
+  const limit = Math.min(raw.to ?? raw.input.length, raw.input.length);
+  if (scanFromDoc > curStartDoc || curEndDoc > limit) {
+    return findBalancedDetailsClose(fallbackText, 0);
+  }
+  const window = raw.input.read(scanFromDoc, limit);
+  const curStartRel = curStartDoc - scanFromDoc;
+  const curEndRel = curEndDoc - scanFromDoc;
+
+  let i = 0;
+  let inlineDepth = 0;
+  while (i < curEndRel) {
+    const ch = window[i]!;
+    if (ch === "\\" && i + 1 < window.length && window[i + 1] !== "\n" && window[i + 1] !== "\r") {
+      i += 2;
+      continue;
+    }
+    if (ch === "{" && window.slice(i, i + 3) === "{>>") {
+      const end = window.indexOf("<<}", i + 3);
+      if (end >= 0) {
+        i = end + 3;
+        continue;
+      }
+    }
+    if (ch === "`") {
+      let run = 0;
+      while (window[i + run] === "`") run += 1;
+      const close = findMatchingBackticks(window, i + run, run);
+      if (close > 0) {
+        i = close;
+        continue;
+      }
+      i += run;
+      continue;
+    }
+    if (ch === "<") {
+      if (window.slice(i, i + 4) === "<!--") {
+        const end = window.indexOf("-->", i + 4);
+        if (end >= 0) {
+          i = end + 3;
+          continue;
+        }
+      }
+      const slice = window.slice(i);
+      const openM = DETAILS_OPEN_RE.exec(slice);
+      if (openM) {
+        inlineDepth += 1;
+        i += openM[0].length;
+        continue;
+      }
+      const closeM = DETAILS_CLOSE_RE.exec(slice);
+      if (closeM) {
+        if (inlineDepth === 0) {
+          if (i >= curStartRel && i + closeM[0].length <= curEndRel) {
+            return { index: i - curStartRel, length: closeM[0].length };
+          }
+          i += closeM[0].length;
+          continue;
+        }
+        inlineDepth -= 1;
+        i += closeM[0].length;
+        continue;
+      }
+      const tagEnd = skipHtmlTagEnd(window, i);
+      if (tagEnd > i) {
+        i = tagEnd;
+        continue;
+      }
+    }
+    i += 1;
+  }
+  return null;
+}
+
 /** Emit the tag header plus any inline body on the same line, handling nested
  *  inline `<details>`, adjacent same-line compact siblings, and multiline
  *  compact bodies (advancing `line.moveBase` and returning `null` so Lezer's
@@ -965,11 +1007,11 @@ function emitInlineTagRemainder(
       return null;
     }
 
-    const closeMatch = findBalancedDetailsClose(tail, 0);
+    const bodyStart = lineStart + bodyOffset;
+    const closeMatch = findBalancedDetailsCloseWithLookahead(cx, bodyStart, bodyStart, lineEnd, tail);
     if (closeMatch) {
       const afterCloseOffset = closeMatch.index + closeMatch.length;
       const afterClose = tail.slice(afterCloseOffset);
-      const bodyStart = lineStart + bodyOffset;
       const bodyEnd = bodyStart + closeMatch.index;
       emitInlineBodySlice(cx, bodyStart, bodyEnd, tail.slice(0, closeMatch.index));
 
@@ -999,7 +1041,8 @@ function emitInlineTagRemainder(
           tagLen = nextSiblingLen;
           break;
         }
-        if (findBalancedDetailsClose(remText, 0) !== null) {
+        const remStartDoc = lineStart + remOffset;
+        if (findBalancedDetailsCloseWithLookahead(cx, remStartDoc, remStartDoc, lineEnd, remText) !== null) {
           pos = remOffset;
           tagLen = 0;
           emitHeader = false;
@@ -1668,100 +1711,6 @@ function consumeMultilineDetailsTag(
   );
 }
 
-/** Find a balanced `</details>` on `line` (relative to `line.pos`) while
- *  scanning from `leaf.start` across accumulated leaf content and input
- *  look-ahead so multiline backtick code spans, HTML comments, CriticMarkup
- *  comments, escapes, and inline `<details>…</details>` pairs spanning earlier
- *  leaf lines never get clipped at a literal `</details>`. */
-function findMidLineDetailsCloseInLeaf(
-  cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
-  line: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[1],
-  leaf: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["leaf"]>>[1],
-  rest: string,
-): { index: number; length: number } | null {
-  const raw = cx as unknown as {
-    input?: { length: number; read(from: number, to: number): string };
-    to?: number;
-  };
-  if (!raw.input || typeof raw.input.read !== "function") {
-    return findBalancedDetailsClose(rest, 0);
-  }
-  const limit = Math.min(raw.to ?? raw.input.length, raw.input.length);
-  const start = leaf.start;
-  const curLineStart = cx.lineStart + line.pos;
-  const curLineEnd = cx.lineStart + line.text.length;
-  if (start > curLineStart || curLineEnd > limit) {
-    return findBalancedDetailsClose(rest, 0);
-  }
-  const window = raw.input.read(start, limit);
-  const curStartRel = curLineStart - start;
-  const curEndRel = curLineEnd - start;
-
-  let i = 0;
-  let inlineDepth = 0;
-  while (i < curEndRel) {
-    const ch = window[i]!;
-    if (ch === "\\" && i + 1 < window.length && window[i + 1] !== "\n" && window[i + 1] !== "\r") {
-      i += 2;
-      continue;
-    }
-    if (ch === "{" && window.slice(i, i + 3) === "{>>") {
-      const end = window.indexOf("<<}", i + 3);
-      if (end >= 0) {
-        i = end + 3;
-        continue;
-      }
-    }
-    if (ch === "`") {
-      let run = 0;
-      while (window[i + run] === "`") run += 1;
-      const close = findMatchingBackticks(window, i + run, run);
-      if (close > 0) {
-        i = close;
-        continue;
-      }
-      i += run;
-      continue;
-    }
-    if (ch === "<") {
-      if (window.slice(i, i + 4) === "<!--") {
-        const end = window.indexOf("-->", i + 4);
-        if (end >= 0) {
-          i = end + 3;
-          continue;
-        }
-      }
-      const slice = window.slice(i);
-      const openM = DETAILS_OPEN_RE.exec(slice);
-      if (openM) {
-        inlineDepth += 1;
-        i += openM[0].length;
-        continue;
-      }
-      const closeM = DETAILS_CLOSE_RE.exec(slice);
-      if (closeM) {
-        if (inlineDepth === 0) {
-          if (i >= curStartRel && i + closeM[0].length <= curEndRel) {
-            return { index: i - curStartRel, length: closeM[0].length };
-          }
-          i += closeM[0].length;
-          continue;
-        }
-        inlineDepth -= 1;
-        i += closeM[0].length;
-        continue;
-      }
-      const tagEnd = skipHtmlTagEnd(window, i);
-      if (tagEnd > i) {
-        i = tagEnd;
-        continue;
-      }
-    }
-    i += 1;
-  }
-  return null;
-}
-
 export const DetailsMarkup: MarkdownConfig = {
   parseBlock: [
     {
@@ -1783,7 +1732,13 @@ export const DetailsMarkup: MarkdownConfig = {
             if (line.indent >= line.baseIndent + 4) return false;
             const rest = line.text.slice(line.pos);
             if (!/<\/details\b/i.test(rest)) return false;
-            const closeMatch = findMidLineDetailsCloseInLeaf(cx, line, leaf, rest);
+            const closeMatch = findBalancedDetailsCloseWithLookahead(
+              cx,
+              leaf.start,
+              cx.lineStart + line.pos,
+              cx.lineStart + line.text.length,
+              rest,
+            );
             if (!closeMatch || closeMatch.index === 0) return false;
             const afterClose = rest.slice(closeMatch.index + closeMatch.length);
             if (!isRecognizedMidLineDetailsClose(cx, cx.lineStart + line.pos, afterClose)) {
@@ -1949,7 +1904,13 @@ export const DetailsMarkup: MarkdownConfig = {
         if (multilineTag !== false) return multilineTag;
 
         if (/<\/details\b/i.test(rest)) {
-          const midClose = findBalancedDetailsClose(rest, 0);
+          const midClose = findBalancedDetailsCloseWithLookahead(
+            cx,
+            lineStart,
+            lineStart,
+            lineEnd,
+            rest,
+          );
           if (midClose && midClose.index > 0) {
             const afterMid = rest.slice(midClose.index + midClose.length);
             if (isRecognizedMidLineDetailsClose(cx, lineStart, afterMid)) {

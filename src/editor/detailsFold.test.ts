@@ -2178,6 +2178,32 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       cleanup();
     }
 
+    // Initial body line, inline-header remainder, and post-sibling remainder opening
+    // a multiline code span across literal `</details>` must preserve the code span too.
+    for (const [docCase, expectedBlocks] of [
+      ["<details open>\n<summary>A</summary>\n\nText `foo </details>\nbar`\n\nAfter\n</details>", 1],
+      ["<details open><summary>A</summary>Text `foo </details>\nbar`\n</details>", 1],
+      [
+        "<details open><summary>Outer</summary><details open><summary>Inner</summary>X</details>Text `foo </details>\nbar`\n</details>",
+        2,
+      ],
+    ] as const) {
+      const { view: initView, cleanup: initCleanup } = mountEditor(docCase);
+      try {
+        const tree = ensureSyntaxTree(initView.state, docCase.length, 1000)!;
+        const codeSpans: string[] = [];
+        tree.iterate({
+          enter(n) {
+            if (n.name === "InlineCode") codeSpans.push(docCase.slice(n.from, n.to));
+          },
+        });
+        expect(codeSpans).toEqual(["`foo </details>\nbar`"]);
+        expect(initView.state.field(detailsFoldField).blocks).toHaveLength(expectedBlocks);
+      } finally {
+        initCleanup();
+      }
+    }
+
     // A multiline code span closing BEFORE a genuine mid-line `</details>` still splits the footer cleanly.
     const closedBeforeFooter =
       "<details open>\n<summary>A</summary>\n\nText `foo\nbar`</details><details open><summary>B</summary>**Ok**</details>";
