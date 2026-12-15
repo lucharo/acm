@@ -24,6 +24,7 @@ import {
   detailsProtectedWrapperSpans,
   foldedDetailsBlockAt,
   isDetailsBlockOpen,
+  relocateSelectionOutsideDetailsWrappers,
   setDetailsOpen,
   toggleDetailsFold,
   unfoldDetailsAt,
@@ -2214,6 +2215,52 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       expect(strongs).toContain("Ok");
     } finally {
       splitCleanup();
+    }
+  });
+
+  test("blocks pure insertions inside expanded hidden header/footer wrappers and relocates Raw-mode carets on Visual mode entry", () => {
+    const doc = "<details open>\n<summary>Title</summary>\n\nBody\n</details>";
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      // Simulate caret left right after `<` in `<details open>` (e.g. switched from Raw mode).
+      view.dispatch({ selection: EditorSelection.cursor(1) });
+      view.dispatch({
+        changes: { from: 1, to: 1, insert: "X" },
+        userEvent: "input.paste",
+      });
+      expect(view.state.doc.toString()).toBe(doc);
+      expect(view.state.field(detailsFoldField).blocks).toHaveLength(1);
+
+      // Pure insertion inside hidden `</details>` footer is also blocked.
+      const insideClose = doc.lastIndexOf("</details>") + 2;
+      view.dispatch({ selection: EditorSelection.cursor(insideClose) });
+      view.dispatch({
+        changes: { from: insideClose, to: insideClose, insert: "Y" },
+        userEvent: "input.type",
+      });
+      expect(view.state.doc.toString()).toBe(doc);
+
+      // Relocating a caret inside `<details open>` moves it to the visible body start.
+      view.dispatch({ selection: EditorSelection.cursor(1) });
+      const relocatedHeader = relocateSelectionOutsideDetailsWrappers(view.state);
+      expect(relocatedHeader).not.toBeNull();
+      expect(relocatedHeader!.main.head).toBe(doc.indexOf("Body"));
+
+      // Relocating a caret inside `</details>` moves it to the visible body end.
+      view.dispatch({ selection: EditorSelection.cursor(insideClose) });
+      const relocatedFooter = relocateSelectionOutsideDetailsWrappers(view.state);
+      expect(relocatedFooter).not.toBeNull();
+      expect(relocatedFooter!.main.head).toBe(doc.indexOf("Body") + "Body".length);
+
+      // Ordinary body edits and valid boundary pastes at offset 0 and EOF remain allowed.
+      const bodyEnd = doc.indexOf("Body") + "Body".length;
+      view.dispatch({
+        changes: { from: bodyEnd, to: bodyEnd, insert: "!" },
+        userEvent: "input.type",
+      });
+      expect(view.state.doc.toString()).toBe(doc.replace("Body", "Body!"));
+    } finally {
+      cleanup();
     }
   });
 });

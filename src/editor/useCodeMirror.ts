@@ -28,6 +28,7 @@ import { CriticMarkup } from "./criticMarkupParser";
 import { DetailsMarkup } from "../lib/detailsBlocks";
 import { critCallbacksFacet, setCritHighlights } from "./criticMarkupView";
 import type { CritCallbacks } from "./criticMarkupView";
+import { relocateSelectionOutsideDetailsWrappers } from "./detailsFold";
 import { documentPreviewExtension } from "./previewMode";
 import { imageInsert } from "./imageInsert";
 import type { ToastFn } from "./imageInsert";
@@ -351,7 +352,11 @@ export function useCodeMirror(opts: UseCodeMirrorOptions): UseCodeMirrorResult {
       ),
     });
     if (enabled) {
-      view.dispatch({ effects: setCritHighlights.of(highlightStateRef.current) });
+      const relocated = relocateSelectionOutsideDetailsWrappers(view.state);
+      view.dispatch({
+        effects: setCritHighlights.of(highlightStateRef.current),
+        ...(relocated ? { selection: relocated } : {}),
+      });
     }
   }, [opts.richPreview]);
 

@@ -1190,9 +1190,12 @@ export function guardDetailsEdit(
     edits.push({ del: { from: fromA, to: toA }, insert: inserted.toString() });
   });
 
-  // Collect strictly-folded spans so pure insertions (typing, Enter, paste)
-  // cannot silently mutate a hidden folded body if a selection ever sits inside.
+  // Collect strictly-folded spans AND expanded hidden header/footer wrapper
+  // spans so pure insertions (typing, Enter, paste) cannot silently corrupt
+  // hidden `<details>` / `<summary>` / `</details>` syntax or folded bodies if
+  // a selection ever lands inside (e.g. carried over from Raw mode).
   const foldedSpans: SourceSpan[] = [];
+  const wrapperInsertSpans: SourceSpan[] = [];
   const hiddenByFolded = new Set<number>();
   for (let idx = 0; idx < foldState.layouts.length; idx += 1) {
     const layout = foldState.layouts[idx]!;
@@ -1203,6 +1206,13 @@ export function guardDetailsEdit(
     if (!isDetailsBlockOpen(foldState, layout.block)) {
       hiddenByFolded.add(idx);
       foldedSpans.push(layout.foldedAtomic);
+    } else {
+      if (layout.headerRange.to > layout.headerRange.from) {
+        wrapperInsertSpans.push(layout.headerRange);
+      }
+      if (layout.footerRange.to > layout.footerRange.from) {
+        wrapperInsertSpans.push(layout.footerRange);
+      }
     }
   }
 
@@ -1217,16 +1227,17 @@ export function guardDetailsEdit(
   // that would cross a hidden `<details>` wrapper or move lines into a folded body.
   if (isAtomicMove) {
     if (holes.length > 0) return [];
-    const crossesFolded =
-      foldedSpans.length > 0 &&
+    const hiddenAtomicTargets = [...foldedSpans, ...wrapperInsertSpans];
+    const crossesHidden =
+      hiddenAtomicTargets.length > 0 &&
       edits.some((e) =>
-        foldedSpans.some(
+        hiddenAtomicTargets.some(
           (s) =>
             (e.del.from > s.from && e.del.from < s.to) ||
             (e.del.to > s.from && e.del.to < s.to),
         ),
       );
-    if (crossesFolded) return [];
+    if (crossesHidden) return [];
     return null;
   }
 
@@ -1247,6 +1258,12 @@ export function guardDetailsEdit(
     }
   }
 
+  const isBlockedHiddenInsertion = (pos: number) =>
+    foldedSpans.some((s) => pos > s.from && pos < s.to) ||
+    (!openBoundaries.has(pos) &&
+      !topCloseBoundaries.has(pos) &&
+      wrapperInsertSpans.some((s) => pos > s.from && pos < s.to));
+
   const hasBoundaryInsertion = edits.some(
     (e) =>
       e.del.from === e.del.to &&
@@ -1255,11 +1272,8 @@ export function guardDetailsEdit(
         (topCloseBoundaries.has(e.del.from) && !e.insert.startsWith("\n"))),
   );
 
-  const hasHiddenInsertion = foldedSpans.length > 0 && edits.some(
-    (e) =>
-      e.del.from === e.del.to &&
-      e.insert.length > 0 &&
-      foldedSpans.some((s) => e.del.from > s.from && e.del.from < s.to),
+  const hasHiddenInsertion = edits.some(
+    (e) => e.del.from === e.del.to && e.insert.length > 0 && isBlockedHiddenInsertion(e.del.from),
   );
 
   // When a newline splits a single-line `<details>…</details>` body across lines
@@ -1318,7 +1332,7 @@ export function guardDetailsEdit(
   for (const edit of edits) {
     if (edit.del.to === edit.del.from) {
       if (edit.insert) {
-        if (foldedSpans.some((s) => edit.del.from > s.from && edit.del.from < s.to)) {
+        if (isBlockedHiddenInsertion(edit.del.from)) {
           changedShape = true;
           clippedEdit = true;
           continue;
@@ -1504,6 +1518,64 @@ const detailsDeleteKeymap: Extension = Prec.highest(
     { mac: "Ctrl-d", run: guardBoundaryDelete(true) },
   ]),
 );
+
+/** If the current selection rests strictly inside a hidden `<details>` wrapper
+ *  or folded section (for example right after switching from Raw mode back to
+ *  Visual mode), return a replacement selection at the nearest visible editable
+ *  position, or `null` when the selection is already visible. */
+export function relocateSelectionOutsideDetailsWrappers(
+  state: EditorState,
+): EditorSelection | null {
+  const foldState = state.field(detailsFoldField, false);
+  if (!foldState || foldState.layouts.length === 0) return null;
+
+  const hiddenByFolded = new Set<number>();
+  const hiddenSpans: Array<{ span: SourceSpan; target: number }> = [];
+  for (let idx = 0; idx < foldState.layouts.length; idx += 1) {
+    const layout = foldState.layouts[idx]!;
+    const { block } = layout;
+    if (block.parentIndex !== null && hiddenByFolded.has(block.parentIndex)) {
+      hiddenByFolded.add(idx);
+      continue;
+    }
+    if (!isDetailsBlockOpen(foldState, block)) {
+      hiddenByFolded.add(idx);
+      hiddenSpans.push({
+        span: layout.foldedAtomic,
+        target: visibleBoundaryOutside(state.doc.length, layout.foldedAtomic),
+      });
+    } else {
+      const bodyStart = layout.bodyLines
+        ? Math.max(block.bodyFrom, state.doc.line(layout.bodyLines.first).from)
+        : visibleBoundaryOutside(state.doc.length, layout.headerRange);
+      const bodyEnd = layout.bodyLines
+        ? Math.min(block.bodyTo, state.doc.line(layout.bodyLines.last).to)
+        : visibleBoundaryOutside(state.doc.length, layout.footerRange);
+      if (layout.headerRange.to > layout.headerRange.from) {
+        hiddenSpans.push({ span: layout.headerRange, target: bodyStart });
+      }
+      if (layout.footerRange.to > layout.footerRange.from) {
+        hiddenSpans.push({ span: layout.footerRange, target: bodyEnd });
+      }
+    }
+  }
+
+  let changed = false;
+  const ranges = state.selection.ranges.map((range) => {
+    for (const { span, target } of hiddenSpans) {
+      if (range.empty && range.head > span.from && range.head < span.to) {
+        changed = true;
+        return EditorSelection.cursor(target);
+      }
+      if (!range.empty && range.from > span.from && range.to < span.to) {
+        changed = true;
+        return EditorSelection.cursor(target);
+      }
+    }
+    return range;
+  });
+  return changed ? EditorSelection.create(ranges, state.selection.mainIndex) : null;
+}
 
 /** Complete collapsible `<details>` / `<summary>` visual-mode extension. */
 export const detailsFoldExtension: Extension = [
