@@ -996,7 +996,7 @@ function findBalancedDetailsCloseWithLookahead(
       const closeM = DETAILS_CLOSE_RE.exec(slice);
       if (closeM) {
         if (inlineDepth === 0) {
-          if (i >= curStartRel && (i + closeM[0].length <= curEndRel || i === curStartRel)) {
+          if (i >= curStartRel && i < curEndRel) {
             return { index: i - curStartRel, length: closeM[0].length };
           }
           i += closeM[0].length;
@@ -1059,9 +1059,22 @@ function emitInlineTagRemainder(
     const closeMatch = findBalancedDetailsCloseWithLookahead(cx, bodyStart, bodyStart, lineEnd, tail);
     if (closeMatch) {
       const afterCloseOffset = closeMatch.index + closeMatch.length;
-      const afterClose = tail.slice(afterCloseOffset);
       const bodyEnd = bodyStart + closeMatch.index;
       emitInlineBodySlice(cx, bodyStart, bodyEnd, tail.slice(0, closeMatch.index));
+
+      // Multiline `</details\n>` starting after inline body text: hand the
+      // `</details` opener directly to `DetailsTag` -> `consumeMultilineDetailsTag`
+      // so the full closing tag is consumed and any trailing sibling parses cleanly.
+      if (afterCloseOffset > tail.length) {
+        const target = line.pos + bodyOffset + closeMatch.index;
+        line.moveBase(target);
+        line.pos = target;
+        line.indent = line.baseIndent;
+        line.next = line.text.charCodeAt(target);
+        return true;
+      }
+
+      const afterClose = tail.slice(afterCloseOffset);
 
       let closeFrom = bodyEnd;
       let closeEnd = closeFrom + closeMatch.length;
@@ -1542,28 +1555,35 @@ function parseNonDetailsHtmlBlock(
   lineStart: number,
 ): boolean {
   if (cx.depth > 1 || line.next !== 60 /* '<' */) return false;
-  if (/^<(?:script|pre|style)(?=[\s>]|$)|^<!--|^<\?|^<![A-Z]|^<!\[CDATA\[/i.test(rest)) {
+  if (/^<!--|^<\?|^<![A-Z]|^<!\[CDATA\[/i.test(rest)) {
     return false;
   }
-  // CommonMark 0.30 Type 1 `<textarea>` block (not in `@lezer/markdown`'s 0.29
-  // Type 1 list): consume until `</textarea>` so literal `</details>` lines
-  // inside `<textarea>` are never split into spurious `HTMLBlock` footers.
-  if (/^<textarea(?=[\s>]|$)/i.test(rest)) {
-    const closeRe = /<\/textarea\s*>/i;
-    const handleTextareaLine = (curText: string, curPos: number): boolean => {
+  // CommonMark Type 1 raw-text blocks (`<script>`, `<pre>`, `<style>`,
+  // `<textarea>`): consume all raw content until the matching closing tag, then
+  // hand any trailing `</details>` or `<details>` boundary on the closing line
+  // back to `DetailsTag` instead of letting Lezer's built-in `HTMLBlock` swallow
+  // adjacent sections on the closing line.
+  const type1Match = /^<(script|pre|style|textarea)(?=[\s>]|$)/i.exec(rest);
+  if (type1Match) {
+    const closeRe = new RegExp(`</${type1Match[1]!}\\s*>`, "i");
+    const handleType1Line = (curText: string, curPos: number): boolean => {
       const m = closeRe.exec(curText);
       if (!m) return false;
       const afterOffset = m.index + m[0].length;
       const tail = curText.slice(afterOffset);
+      const trimmedTail = tail.trimStart();
       if (
         onlyHorizontalSpace(tail) ||
-        (!DETAILS_CLOSE_RE.test(tail.trimStart()) && !DETAILS_OPEN_RE.test(tail.trimStart()))
+        (!DETAILS_CLOSE_RE.test(trimmedTail) &&
+          !DETAILS_OPEN_RE.test(trimmedTail) &&
+          !DETAILS_CLOSE_START_RE.test(trimmedTail) &&
+          !DETAILS_OPEN_START_RE.test(trimmedTail))
       ) {
         cx.addElement(cx.elt("HTMLBlock", lineStart, cx.lineStart + line.text.length));
         cx.nextLine();
         return true;
       }
-      const ws = tail.length - tail.trimStart().length;
+      const ws = tail.length - trimmedTail.length;
       const splitOffset = afterOffset + ws;
       cx.addElement(cx.elt("HTMLBlock", lineStart, cx.lineStart + curPos + afterOffset));
       const target = curPos + splitOffset;
@@ -1573,11 +1593,11 @@ function parseNonDetailsHtmlBlock(
       line.next = line.text.charCodeAt(target);
       return true;
     };
-    if (handleTextareaLine(rest, line.pos)) return true;
+    if (handleType1Line(rest, line.pos)) return true;
     let end = cx.lineStart + line.text.length;
     while (cx.nextLine()) {
       const cur = line.text.slice(line.pos);
-      if (handleTextareaLine(cur, line.pos)) return true;
+      if (handleType1Line(cur, line.pos)) return true;
       end = cx.lineStart + line.text.length;
     }
     cx.addElement(cx.elt("HTMLBlock", lineStart, end));
@@ -1848,6 +1868,28 @@ function outermostCompositeStart(
   return outer ? outer.from : null;
 }
 
+/** Read the trailing text on the closing line immediately after a single-line
+ *  or multiline `</details>` match so `isRecognizedMidLineDetailsClose` can see
+ *  sibling `<details>` tags following `</details\n>`. */
+function afterDetailsCloseOnLine(
+  cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
+  closeEndDoc: number,
+  rest: string,
+  localEndOffset: number,
+): string {
+  if (localEndOffset <= rest.length) return rest.slice(localEndOffset);
+  const raw = cx as unknown as {
+    input?: { length: number; read(from: number, to: number): string };
+    to?: number;
+  };
+  if (!raw.input || typeof raw.input.read !== "function") return "";
+  const limit = Math.min(raw.to ?? raw.input.length, raw.input.length);
+  if (closeEndDoc >= limit) return "";
+  const ahead = raw.input.read(closeEndDoc, limit);
+  const nl = ahead.indexOf("\n");
+  return nl >= 0 ? ahead.slice(0, nl) : ahead;
+}
+
 function isRecognizedMidLineDetailsClose(
   cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
   pos: number,
@@ -2023,7 +2065,13 @@ export const DetailsMarkup: MarkdownConfig = {
               rest,
             );
             if (!closeMatch || closeMatch.index === 0) return false;
-            const afterClose = rest.slice(closeMatch.index + closeMatch.length);
+            const localEnd = closeMatch.index + closeMatch.length;
+            const afterClose = afterDetailsCloseOnLine(
+              cx,
+              cx.lineStart + line.pos + localEnd,
+              rest,
+              localEnd,
+            );
             if (!isRecognizedMidLineDetailsClose(cx, cx.lineStart + line.pos, afterClose)) {
               return false;
             }
@@ -2215,7 +2263,13 @@ export const DetailsMarkup: MarkdownConfig = {
             rest,
           );
           if (midClose && midClose.index > 0) {
-            const afterMid = rest.slice(midClose.index + midClose.length);
+            const localEnd = midClose.index + midClose.length;
+            const afterMid = afterDetailsCloseOnLine(
+              cx,
+              lineStart + localEnd,
+              rest,
+              localEnd,
+            );
             if (isRecognizedMidLineDetailsClose(cx, lineStart, afterMid)) {
               if (cx.depth <= 1) {
                 return emitInlineTagRemainder(cx, line, lineStart, 0, lineEnd, rest, false);

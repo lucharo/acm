@@ -2631,4 +2631,50 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       }
     }
   });
+
+  test("splits multiline </details\\n> after inline body text and after multiline leaf continuations", () => {
+    for (const doc of [
+      "<details open><summary>A</summary>Body</details\n><details open><summary>B</summary>- [ ] Check</details>",
+      [
+        "<details open><summary>A</summary>",
+        "Line 1",
+        "Line 2</details",
+        "><details open><summary>B</summary>- [ ] Check</details>",
+      ].join("\n"),
+    ]) {
+      const { view, cleanup } = mountEditor(doc);
+      try {
+        expect(view.state.field(detailsFoldField).blocks).toHaveLength(2);
+        expect(view.dom.querySelectorAll(".cm-md-details-toggle").length).toBe(2);
+        const checkbox = view.dom.querySelector<HTMLInputElement>("input.cm-md-task-checkbox");
+        expect(checkbox).not.toBeNull();
+        checkbox!.click();
+        expect(view.state.doc.toString()).toBe(doc.replace("- [ ] Check", "- [x] Check"));
+      } finally {
+        cleanup();
+      }
+    }
+  });
+
+  test("hands trailing </details><details> boundaries back after <pre>, <script>, and <style> close", () => {
+    for (const tag of ["pre", "script", "style"]) {
+      const doc = [
+        "<details open><summary>A</summary>",
+        `<${tag}>`,
+        "Text",
+        `</${tag}></details><details open><summary>B</summary>- [ ] Check</details>`,
+      ].join("\n");
+      const { view, cleanup } = mountEditor(doc);
+      try {
+        expect(view.state.field(detailsFoldField).blocks).toHaveLength(2);
+        expect(view.dom.querySelectorAll(".cm-md-details-toggle").length).toBe(2);
+        const checkbox = view.dom.querySelector<HTMLInputElement>("input.cm-md-task-checkbox");
+        expect(checkbox).not.toBeNull();
+        checkbox!.click();
+        expect(view.state.doc.toString()).toBe(doc.replace("- [ ] Check", "- [x] Check"));
+      } finally {
+        cleanup();
+      }
+    }
+  });
 });
