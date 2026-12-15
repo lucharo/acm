@@ -454,4 +454,19 @@ describe("safe rich Markdown rendering", () => {
       '<addition><div>Intro</div><table class="cm-rich-html-table"><tr><td><details><summary>Cell</summary>Body</details></td></tr></table></addition>',
     );
   });
+
+  test("preserves every CodeText line in multi-line indented CodeBlocks inside compact <details>", () => {
+    const rendered = renderBlocks([
+      "<details open><summary>T</summary>    **first**",
+      "    **second**",
+      "</details>",
+    ].join("\n"));
+
+    expect(rendered).toBe(
+      '<addition><details class="cm-rich-details" open="">' +
+        '<summary>T</summary>' +
+        '<div class="cm-rich-details-body"><pre><code>**first**\n**second**</code></pre></div>' +
+      '</details></addition>',
+    );
+  });
 });

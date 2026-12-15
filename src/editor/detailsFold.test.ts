@@ -2870,11 +2870,15 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
     }
   });
 
-  test("parses consecutive 4-space indented lines after a compact <details><summary> header as one CodeBlock", () => {
+  test("parses and renders consecutive 4-space indented lines after a compact <details><summary> header as one literal CodeBlock", () => {
     const doc = [
-      "<details open><summary>T</summary>    first",
-      "    second",
+      "<details open><summary>T</summary>    **first**",
+      "    **second**",
       "</details>",
+      "",
+      "```ts",
+      "const ok = 1;",
+      "```",
     ].join("\n");
     const { view, cleanup } = mountEditor(doc);
     try {
@@ -2891,8 +2895,20 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
         },
       });
       expect(codeBlocks).toHaveLength(1);
-      expect(codeBlocks[0]!.text).toBe("first\n    second");
+      expect(codeBlocks[0]!.text).toBe("**first**\n    **second**");
       expect(view.state.field(detailsFoldField).blocks).toHaveLength(1);
+
+      const widgets = Array.from(view.dom.querySelectorAll<HTMLElement>(".cm-md-code-block"));
+      expect(widgets).toHaveLength(2);
+      const indentedCode = widgets[0]!.querySelector("pre > code");
+      expect(indentedCode).not.toBeNull();
+      expect(indentedCode!.textContent).toBe("**first**\n**second**");
+      expect(widgets[0]!.querySelector("strong")).toBeNull();
+
+      const fencedCode = widgets[1]!.querySelector("pre > code");
+      expect(fencedCode).not.toBeNull();
+      expect(fencedCode!.getAttribute("data-language")).toBe("ts");
+      expect(fencedCode!.textContent).toBe("const ok = 1;");
     } finally {
       cleanup();
     }

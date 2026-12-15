@@ -633,13 +633,17 @@ function appendBlockquote(parent: HTMLElement, source: string, node: SyntaxNode)
 function appendCodeBlock(parent: HTMLElement, source: string, node: SyntaxNode) {
   const pre = parent.ownerDocument.createElement("pre") as unknown as HTMLElement;
   const code = parent.ownerDocument.createElement("code") as unknown as HTMLElement;
-  const codeText = node.getChild("CodeText");
+  const codeTexts = node.getChildren("CodeText");
   const codeInfo = node.getChild("CodeInfo");
   if (codeInfo) {
     const language = source.slice(codeInfo.from, codeInfo.to).trim().split(/\s+/, 1)[0];
     if (language) code.setAttribute("data-language", language);
   }
-  appendText(code, codeText ? source.slice(codeText.from, codeText.to) : source.slice(node.from, node.to));
+  const text =
+    codeTexts.length > 0
+      ? codeTexts.map((c) => source.slice(c.from, c.to)).join("")
+      : source.slice(node.from, node.to);
+  appendText(code, text);
   pre.appendChild(code);
   parent.appendChild(pre);
 }

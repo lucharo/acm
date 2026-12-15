@@ -564,11 +564,16 @@ class CodeBlockWidget extends WidgetType {
   constructor(
     readonly source: string,
     readonly detailsDepth = 0,
+    readonly literalCode = false,
   ) {
     super();
   }
   eq(other: CodeBlockWidget) {
-    return other.source === this.source && other.detailsDepth === this.detailsDepth;
+    return (
+      other.source === this.source &&
+      other.detailsDepth === this.detailsDepth &&
+      other.literalCode === this.literalCode
+    );
   }
   toDOM() {
     const wrap = document.createElement("div");
@@ -576,7 +581,15 @@ class CodeBlockWidget extends WidgetType {
       this.detailsDepth > 0 ? "cm-md-code-block cm-md-details-inner-block" : "cm-md-code-block";
     if (this.detailsDepth > 0) wrap.dataset.detailsDepth = String(this.detailsDepth);
     wrap.setAttribute("contenteditable", "false");
-    appendRichBlocks(wrap, this.source);
+    if (this.literalCode) {
+      const pre = document.createElement("pre");
+      const code = document.createElement("code");
+      code.textContent = this.source;
+      pre.append(code);
+      wrap.append(pre);
+    } else {
+      appendRichBlocks(wrap, this.source);
+    }
     return wrap;
   }
 }
@@ -1301,12 +1314,20 @@ function buildBlockPreviews(state: EditorState): DecorationSet {
         (node.name === "FencedCode" || node.name === "CodeBlock") &&
         node.node.parent?.name === "Document"
       ) {
+        const isIndented = node.name === "CodeBlock";
+        let payload: string;
+        if (isIndented) {
+          const codeTexts = node.node.getChildren("CodeText");
+          payload =
+            codeTexts.length > 0
+              ? codeTexts.map((c) => state.doc.sliceString(c.from, c.to)).join("")
+              : state.doc.sliceString(node.from, node.to);
+        } else {
+          payload = state.doc.sliceString(node.from, node.to);
+        }
         ranges.push(
           Decoration.replace({
-            widget: new CodeBlockWidget(
-              state.doc.sliceString(node.from, node.to),
-              detailsDepthAt(state, node.from),
-            ),
+            widget: new CodeBlockWidget(payload, detailsDepthAt(state, node.from), isIndented),
             block: true,
             inclusive: false,
           }).range(node.from, node.to),
