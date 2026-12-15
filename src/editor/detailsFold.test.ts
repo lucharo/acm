@@ -2749,4 +2749,56 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       }
     }
   });
+
+  test("ignores literal </summary> inside multiline comments, code spans, and HTML attributes within <summary>", () => {
+    const cases = [
+      [
+        "<details open>",
+        "<summary>Title <!--",
+        "</summary>",
+        "--></summary>- [ ] Task",
+        "</details>",
+      ].join("\n"),
+      [
+        "<details open><summary>Title <!-- </summary>",
+        "--></summary>- [ ] Task",
+        "</details>",
+      ].join("\n"),
+      [
+        "<details open>",
+        "<summary>Title `",
+        "</summary>",
+        "`</summary>- [ ] Task",
+        "</details>",
+      ].join("\n"),
+      [
+        "<details open>",
+        "<summary>Title {>>",
+        "</summary>",
+        "<<}</summary>- [ ] Task",
+        "</details>",
+      ].join("\n"),
+      [
+        "<details open>",
+        '<summary>Title <span title="',
+        "</summary>",
+        '">x</span></summary>- [ ] Task',
+        "</details>",
+      ].join("\n"),
+    ];
+    for (const doc of cases) {
+      const { view, cleanup } = mountEditor(doc);
+      try {
+        const blocks = view.state.field(detailsFoldField).blocks;
+        expect(blocks).toHaveLength(1);
+        expect(blocks[0]!.summary?.closeTo).toBe(doc.lastIndexOf("</summary>") + "</summary>".length);
+        const checkbox = view.dom.querySelector<HTMLInputElement>("input.cm-md-task-checkbox");
+        expect(checkbox).not.toBeNull();
+        checkbox!.click();
+        expect(view.state.doc.toString()).toBe(doc.replace("- [ ] Task", "- [x] Task"));
+      } finally {
+        cleanup();
+      }
+    }
+  });
 });
