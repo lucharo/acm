@@ -1955,4 +1955,56 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       refCleanup();
     }
   });
+
+  test("Setext block formatting preserves trailing </details> and adjacent sibling sections", () => {
+    const doc =
+      "<details open><summary>A</summary>Heading\n---</details><details open><summary>B</summary>Keep</details>";
+
+    // Clearing Setext Heading in A to Normal text keeps B and its body intact.
+    const { view: clearView, cleanup: clearCleanup } = mountEditor(doc);
+    try {
+      const headingFrom = doc.indexOf("Heading");
+      clearView.dispatch({
+        selection: EditorSelection.range(headingFrom, headingFrom + "Heading".length),
+      });
+      expect(currentBlockStyle(clearView.state)).toBe(2);
+      setBlockStyle(clearView, 0);
+      expect(clearView.state.doc.toString()).toBe(
+        "<details open><summary>A</summary>Heading\n</details><details open><summary>B</summary>Keep</details>",
+      );
+      expect(clearView.state.field(detailsFoldField).blocks).toHaveLength(2);
+    } finally {
+      clearCleanup();
+    }
+
+    // Switching Setext Heading in A to Heading 1 preserves </details> and section B.
+    const { view: h1View, cleanup: h1Cleanup } = mountEditor(doc);
+    try {
+      const headingFrom = doc.indexOf("Heading");
+      h1View.dispatch({
+        selection: EditorSelection.cursor(headingFrom),
+      });
+      setBlockStyle(h1View, 1);
+      expect(h1View.state.doc.toString()).toBe(
+        "<details open><summary>A</summary># Heading\n</details><details open><summary>B</summary>Keep</details>",
+      );
+      expect(h1View.state.field(detailsFoldField).blocks).toHaveLength(2);
+    } finally {
+      h1Cleanup();
+    }
+
+    // Caret in sibling section B on the underline's physical line is Normal text,
+    // never misread as section A's Setext heading.
+    const { view: bView, cleanup: bCleanup } = mountEditor(doc);
+    try {
+      const keepFrom = doc.indexOf("Keep");
+      bView.dispatch({ selection: EditorSelection.cursor(keepFrom) });
+      expect(currentBlockStyle(bView.state)).toBe(0);
+      setBlockStyle(bView, 1);
+      expect(bView.state.doc.toString()).toContain("<details open><summary>A</summary>Heading\n---</details>");
+      expect(bView.state.doc.toString()).toContain("# Keep");
+    } finally {
+      bCleanup();
+    }
+  });
 });

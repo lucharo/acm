@@ -696,5 +696,41 @@ describe("ordered list renumbering (#80)", () => {
       "2. Third",
       "3. Fourth",
     ].join("\n"));
+
+    // Adjacent same-line `<details>` sections with independent starting numbers
+    // must match their own previous run by marker position/segment, not line number.
+    const sameLineSiblings =
+      "<details open><summary>A</summary>1. First</details><details open><summary>B</summary>7. Seventh</details>";
+    const seventhEnd = sameLineSiblings.indexOf("Seventh") + "Seventh".length;
+    const afterTypingInB = editor(sameLineSiblings).update({
+      changes: { from: seventhEnd, to: seventhEnd, insert: "!" },
+      userEvent: "input.type",
+    });
+    expect(afterTypingInB.state.doc.toString()).toBe(
+      "<details open><summary>A</summary>1. First</details><details open><summary>B</summary>7. Seventh!</details>",
+    );
+
+    const firstEnd = sameLineSiblings.indexOf("First") + "First".length;
+    const afterTypingInA = editor(sameLineSiblings).update({
+      changes: { from: firstEnd, to: firstEnd, insert: "!" },
+      userEvent: "input.type",
+    });
+    expect(afterTypingInA.state.doc.toString()).toBe(
+      "<details open><summary>A</summary>1. First!</details><details open><summary>B</summary>7. Seventh</details>",
+    );
+
+    // Deleting the first item of a multiline list in the second same-line section
+    // keeps its own starting number (7) without inheriting section A's start (1).
+    const sameLineMultiB =
+      "<details open><summary>A</summary>1. First</details><details open><summary>B</summary>7. Seventh\n8. Eighth</details>";
+    const delFrom = sameLineMultiB.indexOf("7. Seventh");
+    const delTo = sameLineMultiB.indexOf("8. Eighth");
+    const afterDelFirstB = editor(sameLineMultiB).update({
+      changes: { from: delFrom, to: delTo },
+      userEvent: "delete",
+    });
+    expect(afterDelFirstB.state.doc.toString()).toBe(
+      "<details open><summary>A</summary>1. First</details><details open><summary>B</summary>7. Eighth</details>",
+    );
   });
 });

@@ -23,6 +23,8 @@ type Style = "decimal" | "lower-alpha" | "upper-alpha" | "lower-roman" | "upper-
 
 interface Item {
   line: number;
+  segFrom: number;
+  segTo: number;
   labelFrom: number;
   labelTo: number;
   label: string;
@@ -175,6 +177,8 @@ function scanRuns(doc: Text, comments: Span[]): Run[] {
       const current = open.at(-1);
       const item: Item = {
         line: number,
+        segFrom,
+        segTo,
         labelFrom: segFrom + match[1].length,
         labelTo: segFrom + match[1].length + label.length,
         label,
@@ -307,8 +311,12 @@ function labelFor(value: number, style: Style): string {
   return style.startsWith("upper") ? lower.toUpperCase() : lower;
 }
 
-function runAtLine(runs: Run[], line: number, indent: number): Run | undefined {
-  return runs.find((run) => run.indent === indent && run.items.some((item) => item.line === line));
+function runAtPosition(runs: Run[], line: number, pos: number, indent: number): Run | undefined {
+  return runs.find(
+    (run) =>
+      run.indent === indent &&
+      run.items.some((item) => item.line === line && pos >= item.segFrom && pos <= item.segTo),
+  );
 }
 
 /** True when the user typed or deleted INSIDE the first item's label: that
@@ -375,7 +383,7 @@ export function planListRenumber(tr: Transaction): ChangeSpec[] {
     if (toB > fromB) inserted.push({ from: fromB, to: toB });
   });
   const isInserted = (item: Item) =>
-    inserted.some((range) => doc.line(item.line).from >= range.from && item.labelTo <= range.to);
+    inserted.some((range) => item.segFrom >= range.from && item.labelTo <= range.to);
   let oldRuns: Run[] | null = null;
   const changes: ChangeSpec[] = [];
   for (const run of runs) {
@@ -384,12 +392,12 @@ export function planListRenumber(tr: Transaction): ChangeSpec[] {
     let start = valueOf(first.label, style);
     // A list that arrived whole (pasted, accepted) keeps the labels it came with.
     if (!editedFirstLabel(tr, first) && !run.items.every(isInserted)) {
-      // Keep the list's original start and style: map its first line back to
-      // the document before this edit and read the list that was there.
+      // Keep the list's original start and style: map its first marker back to
+      // the document before this edit and read the run in that same segment.
       oldRuns ??= scanRuns(tr.startState.doc, critRanges(tr.startState.doc).comments);
-      const oldPos = back.mapPos(doc.line(first.line).from, 1);
+      const oldPos = back.mapPos(first.labelFrom, 1);
       const oldLine = tr.startState.doc.lineAt(oldPos).number;
-      const before = runAtLine(oldRuns, oldLine, run.indent);
+      const before = runAtPosition(oldRuns, oldLine, oldPos, run.indent);
       if (before && before.delimiter === run.delimiter && before.family === run.family) {
         style = styleOf(before);
         start = valueOf(before.items[0].label, style);

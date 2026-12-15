@@ -312,13 +312,16 @@ interface SetextHeading {
   level: 1 | 2;
   /** Where the title text starts, after any quote or list marker. */
   from: number;
+  /** Where the parsed Setext heading ends (`heading.to`), never past trailing tags on the underline line. */
+  to: number;
   firstLine: number;
   underlineLine: number;
   underlineFrom: number;
+  underlineTo: number;
 }
 
-/** The Setext heading whose title or underline is on the line at `pos`. One that
- * begins or ends inside a multi-line comment is the comment's text, so it is not one. */
+/** The Setext heading whose title or underline contains `pos`. One that begins
+ * or ends inside a multi-line comment is the comment's text, so it is not one. */
 function setextHeadingOn(state: EditorState, tree: Tree, pos: number): SetextHeading | null {
   const { doc } = state;
   const line = doc.lineAt(pos);
@@ -330,7 +333,16 @@ function setextHeadingOn(state: EditorState, tree: Tree, pos: number): SetextHea
       if (node.name === "SetextHeading1" || node.name === "SetextHeading2") found.push(node.node);
     },
   });
-  const [heading] = found;
+  const heading = found.find((node) => {
+    if (pos >= node.from && pos <= node.to) return true;
+    if (pos < node.from && doc.lineAt(node.from).number === line.number) {
+      return /^[ \t>*-]*$/.test(doc.sliceString(pos, node.from));
+    }
+    if (pos > node.to && doc.lineAt(node.to).number === line.number) {
+      return /^[ \t]*$/.test(doc.sliceString(node.to, pos));
+    }
+    return false;
+  });
   const underline = heading?.getChild("HeaderMark");
   if (!heading || !underline) return null;
   const firstLine = doc.lineAt(heading.from).number;
@@ -340,9 +352,11 @@ function setextHeadingOn(state: EditorState, tree: Tree, pos: number): SetextHea
   return {
     level: heading.name === "SetextHeading1" ? 1 : 2,
     from: heading.from,
+    to: heading.to,
     firstLine,
     underlineLine,
     underlineFrom: underline.from,
+    underlineTo: underline.to,
   };
 }
 
@@ -398,7 +412,20 @@ function setextChanges(state: EditorState, tree: Tree, heading: SetextHeading, s
   const { doc } = state;
   const underline = doc.line(heading.underlineLine);
   const lastTitleLine = doc.line(heading.underlineLine - 1);
+  // Keep any non-whitespace content that shares the underline's physical line
+  // after the parsed HeaderMark (such as a compact `</details>` footer and any
+  // adjacent sibling `<details>` section) intact.
+  const underlineEnd = Math.min(underline.to, Math.max(heading.to, heading.underlineTo));
+  const hasTrailingOnUnderline = underline.text.slice(underlineEnd - underline.from).trim() !== "";
+  const leadingOnUnderline = underline.text.slice(0, heading.underlineFrom - underline.from);
+  const inlineUnderlineDeleteFrom = /^[ \t]*$/.test(leadingOnUnderline)
+    ? underline.from
+    : heading.underlineFrom;
+
   if (style === 0) {
+    if (hasTrailingOnUnderline) {
+      return [{ from: inlineUnderlineDeleteFrom, to: underlineEnd, insert: "" }];
+    }
     const next = heading.underlineLine < doc.lines ? doc.line(heading.underlineLine + 1) : null;
     // Plain text swallows or reinterprets whatever follows it directly (a rule, an
     // indented code block), so the emptied underline stays as the paragraph boundary.
@@ -406,7 +433,9 @@ function setextChanges(state: EditorState, tree: Tree, heading: SetextHeading, s
     return [{ from: needsBoundary ? heading.underlineFrom : lastTitleLine.to, to: underline.to, insert: "" }];
   }
   const changes: ChangeSpec[] = [
-    { from: lastTitleLine.to, to: underline.to, insert: "" },
+    hasTrailingOnUnderline
+      ? { from: inlineUnderlineDeleteFrom, to: underlineEnd, insert: "" }
+      : { from: lastTitleLine.to, to: underline.to, insert: "" },
     { from: heading.from, insert: `${"#".repeat(style)} ` },
   ];
   const tokens = multiLineTokens(state);
