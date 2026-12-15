@@ -326,16 +326,19 @@ function collectSkipSpans(source: string, options?: FindDetailsOptions): SkipAna
 }
 
 /** Find closing run of `tickCount` backticks matching a CommonMark inline code
- *  span starting at `afterOpen`, stopping at blank lines so stray backticks
- *  cannot swallow half a document. */
+ *  span starting at `afterOpen`, stopping at blank lines (including whitespace-
+ *  only and CRLF blank lines) so stray backticks cannot swallow across
+ *  paragraph boundaries. */
 function findMatchingBackticks(source: string, afterOpen: number, tickCount: number): number {
   let i = afterOpen;
   while (i < source.length) {
-    if (
-      source[i] === "\n" &&
-      (source[i + 1] === "\n" || (source[i + 1] === "\r" && source[i + 2] === "\n"))
-    ) {
-      return -1;
+    if (source[i] === "\n") {
+      const nextEnd = lineEndOf(source, i + 1);
+      if (onlyHorizontalSpace(source.slice(i + 1, nextEnd))) {
+        return -1;
+      }
+      i += 1;
+      continue;
     }
     if (source[i] === "`") {
       let run = 0;
@@ -1178,6 +1181,79 @@ function emitInlineTagRemainder(
         return null;
       }
       continue;
+    }
+
+    // Compact 4-column indented code (`<details open><summary>T</summary>    first`):
+    // `line.moveBase` would bake the header width into `line.baseIndent`, making
+    // Lezer's `IndentedCode` demand `headerWidth + 4` columns on continuation lines.
+    // Emit one `CodeBlock` using body-relative `line.baseIndent + 4` instead.
+    let indentCol = 0;
+    let indentIdx = 0;
+    while (indentIdx < tail.length && indentCol < 4) {
+      const ch = tail[indentIdx];
+      if (ch === " ") {
+        indentCol += 1;
+        indentIdx += 1;
+      } else if (ch === "\t") {
+        indentCol += 4 - (indentCol % 4);
+        indentIdx += 1;
+      } else {
+        break;
+      }
+    }
+    if (indentCol >= 4 && !onlyHorizontalSpace(tail.slice(indentIdx))) {
+      const codeFrom = lineStart + bodyOffset + indentIdx;
+      let codeTo = lineEnd;
+      const marks: ReturnType<typeof cx.elt>[] = [cx.elt("CodeText", codeFrom, codeTo)];
+      let pendingMarks: ReturnType<typeof cx.elt>[] = [];
+      const rawLine = line as unknown as {
+        depth: number;
+        markers?: ReturnType<typeof cx.elt>[];
+      };
+      const appendCodeText = (
+        target: ReturnType<typeof cx.elt>[],
+        fromPos: number,
+        toPos: number,
+      ) => {
+        const last = target[target.length - 1];
+        if (last && last.to === fromPos && last.type === marks[0]!.type) {
+          target[target.length - 1] = cx.elt("CodeText", last.from, toPos);
+        } else {
+          target.push(cx.elt("CodeText", fromPos, toPos));
+        }
+      };
+      while (cx.nextLine()) {
+        if (rawLine.depth < cx.depth) break;
+        if (line.pos === line.text.length) {
+          appendCodeText(pendingMarks, cx.lineStart - 1, cx.lineStart);
+          if (rawLine.markers) {
+            for (const m of rawLine.markers) pendingMarks.push(m);
+          }
+          continue;
+        }
+        if (line.indent < line.baseIndent + 4) {
+          break;
+        }
+        if (pendingMarks.length > 0) {
+          for (const m of pendingMarks) marks.push(m);
+          pendingMarks = [];
+        }
+        appendCodeText(marks, cx.lineStart - 1, cx.lineStart);
+        if (rawLine.markers) {
+          for (const m of rawLine.markers) marks.push(m);
+        }
+        codeTo = cx.lineStart + line.text.length;
+        const contStart = cx.lineStart + line.findColumn(line.baseIndent + 4);
+        if (contStart < codeTo) appendCodeText(marks, contStart, codeTo);
+      }
+      if (pendingMarks.length > 0) {
+        const nonCode = pendingMarks.filter((m) => m.type !== marks[0]!.type);
+        if (nonCode.length > 0 && rawLine.markers) {
+          rawLine.markers = nonCode.concat(rawLine.markers);
+        }
+      }
+      cx.addElement(cx.elt("CodeBlock", codeFrom, codeTo, marks));
+      return true;
     }
 
     // No closing `</details>` ending this section on the same line: advance the

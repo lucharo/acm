@@ -8,7 +8,7 @@ import {
   selectAll,
   transposeChars,
 } from "@codemirror/commands";
-import { ensureSyntaxTree } from "@codemirror/language";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
@@ -2799,6 +2799,102 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       } finally {
         cleanup();
       }
+    }
+  });
+
+  test("rejects move.drop onto a folded section atomically without deleting source prose, while allowing valid drops", () => {
+    const doc = [
+      "Drag me.",
+      "",
+      "<details>",
+      "<summary>Hidden</summary>",
+      "",
+      "Inside.",
+      "</details>",
+      "",
+      "After.",
+    ].join("\n");
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const foldState = view.state.field(detailsFoldField);
+      const layout = foldState.layouts[0]!;
+      expect(layout.block.defaultOpen).toBe(false);
+      expect(foldState.overrides.get(layout.block.openTagFrom)).toBeUndefined();
+      // Dropping at the folded widget's opening or closing boundary (inside
+      // foldedAtomic's ±1 span) must cancel the entire move.drop so "Drag me."
+      // is never deleted without being reinserted.
+      for (const dropPos of [layout.foldedRange.from, layout.foldedRange.to]) {
+        view.dispatch({
+          changes: [
+            { from: 0, to: 8, insert: "" },
+            { from: dropPos, to: dropPos, insert: "Drag me." },
+          ],
+          userEvent: "move.drop",
+        });
+        expect(view.state.doc.toString()).toBe(doc);
+      }
+
+      // Ordinary valid drop into visible prose after the folded section works.
+      const afterEnd = doc.length;
+      view.dispatch({
+        changes: [
+          { from: 0, to: 8, insert: "" },
+          { from: afterEnd, to: afterEnd, insert: " Drag me." },
+        ],
+        userEvent: "move.drop",
+      });
+      expect(view.state.doc.toString()).toBe(doc.slice(8) + " Drag me.");
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("stops backtick matching at whitespace-only blank lines (LF and CRLF) so balanced <details> stays recognized", () => {
+    for (const eol of ["\n", "\r\n"]) {
+      const doc = [
+        "<details open>",
+        "<summary>T</summary>",
+        "Text `unfinished",
+        "  \t",
+        "</details>",
+        "Outside `tail",
+      ].join(eol);
+      const { view, cleanup } = mountEditor(doc);
+      try {
+        const blocks = view.state.field(detailsFoldField).blocks;
+        expect(blocks).toHaveLength(1);
+        expect(blocks[0]!.summary?.text).toBe("T");
+      } finally {
+        cleanup();
+      }
+    }
+  });
+
+  test("parses consecutive 4-space indented lines after a compact <details><summary> header as one CodeBlock", () => {
+    const doc = [
+      "<details open><summary>T</summary>    first",
+      "    second",
+      "</details>",
+    ].join("\n");
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      const codeBlocks: Array<{ from: number; to: number; text: string }> = [];
+      syntaxTree(view.state).iterate({
+        enter: (node) => {
+          if (node.name === "CodeBlock") {
+            codeBlocks.push({
+              from: node.from,
+              to: node.to,
+              text: view.state.doc.sliceString(node.from, node.to),
+            });
+          }
+        },
+      });
+      expect(codeBlocks).toHaveLength(1);
+      expect(codeBlocks[0]!.text).toBe("first\n    second");
+      expect(view.state.field(detailsFoldField).blocks).toHaveLength(1);
+    } finally {
+      cleanup();
     }
   });
 });

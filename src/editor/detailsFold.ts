@@ -1368,6 +1368,14 @@ export function guardDetailsEdit(
     (e) => e.del.from === e.del.to && e.insert.length > 0 && isBlockedHiddenInsertion(e.del.from),
   );
 
+  // Drag-and-drop (`move.drop`) carries both a source deletion and a target
+  // insertion in one transaction; if the target lands in a folded/hidden span
+  // or the source crosses a protected wrapper, cancel the entire drop atomically
+  // so dragged prose is never silently deleted.
+  if (tr.isUserEvent("move.drop") && (hasHiddenInsertion || holes.length > 0)) {
+    return [];
+  }
+
   // When a newline splits a single-line `<details>…</details>` body across lines
   // (e.g. Enter mid-body, list/task continuation, or multiline paste), ensure
   // `</details>` starts its own line in the resulting document so it stays valid.
