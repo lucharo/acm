@@ -2099,4 +2099,40 @@ describe("collapsible <details>/<summary> visual fold layer", () => {
       cleanup();
     }
   });
+
+  test("parses compact Markdown and interactive tasks inside multiline <details>, <summary>, and </details> tags", () => {
+    const doc = "<details\n open>\n<summary>T</summary>\n**bold**\n- [ ] Task\n</details>";
+    const { view, cleanup } = mountEditor(doc);
+    try {
+      expect(view.state.field(detailsFoldField).blocks).toHaveLength(1);
+      const strongs = Array.from(view.dom.querySelectorAll(".cm-md-strong")).map((el) => el.textContent);
+      expect(strongs).toEqual(["bold"]);
+      expect(view.dom.textContent).not.toContain("**bold**");
+      const checkbox = view.dom.querySelector<HTMLInputElement>("input.cm-md-task-checkbox");
+      expect(checkbox).not.toBeNull();
+      checkbox!.click();
+      expect(view.state.doc.toString()).toBe(
+        "<details\n open>\n<summary>T</summary>\n**bold**\n- [x] Task\n</details>",
+      );
+    } finally {
+      cleanup();
+    }
+
+    // Multiline opening tag with quoted `>`, multiline <summary>, and trailing inline body.
+    const quotedAndInlineDocs = [
+      '<details\n data-label="a > b"\n open>\n<summary\n class="s">T</summary>\n**bold**\n- [ ] Task\n</details>',
+      "<details\n open><summary>T</summary>**bold**</details>",
+      "<details open>\n<summary>T</summary>\n**bold**\n</details\n><details open><summary>B</summary>- [ ] Second</details>",
+    ];
+    for (const d of quotedAndInlineDocs) {
+      const { view: v, cleanup: c } = mountEditor(d);
+      try {
+        const strongs = Array.from(v.dom.querySelectorAll(".cm-md-strong")).map((el) => el.textContent);
+        expect(strongs).toContain("bold");
+        expect(v.dom.textContent).not.toContain("**bold**");
+      } finally {
+        c();
+      }
+    }
+  });
 });

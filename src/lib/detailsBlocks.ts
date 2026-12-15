@@ -82,6 +82,10 @@ const DETAILS_OPEN_RE = /^<details(?=\s|>)((?:\s+(?:[^>"'/]|"[^"]*"|'[^']*'|\/(?
 const DETAILS_CLOSE_RE = /^<\/details\s*>/i;
 const SUMMARY_OPEN_RE = /^<summary(?=\s|>)(?:\s+(?:[^>"'/]|"[^"]*"|'[^']*'|\/(?!>))*)?\s*>/i;
 const SUMMARY_CLOSE_RE = /^<\/summary\s*>/i;
+const DETAILS_OPEN_START_RE = /^<details(?=\s|>|$)/i;
+const DETAILS_CLOSE_START_RE = /^<\/details(?=\s|>|$)/i;
+const SUMMARY_OPEN_START_RE = /^<summary(?=\s|>|$)/i;
+const SUMMARY_CLOSE_START_RE = /^<\/summary(?=\s|>|$)/i;
 const ATTR_RE = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?/g;
 const RAW_LITERAL_HTML_RE = /<(code|pre|script|style|textarea)(?=\s|>)[^>]*>[\s\S]*?<\/\1\s*>/yi;
 
@@ -1563,6 +1567,107 @@ function handoffLineAtDetailsClose(
   (line as unknown as { depth: number }).depth = 1;
 }
 
+/** Consume a `<details …>`, `<summary …>`, `</details>`, or `</summary>` tag
+ *  whose opening and closing `>` span multiple lines (e.g. `<details\n open>`),
+ *  then hand any trailing content on the closing `>` line to the same summary /
+ *  inline-body paths as single-line tags. */
+function consumeMultilineDetailsTag(
+  cx: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[0],
+  line: Parameters<NonNullable<NonNullable<MarkdownConfig["parseBlock"]>[number]["parse"]>>[1],
+  lineStart: number,
+  rest: string,
+): true | false | null {
+  if (
+    !DETAILS_OPEN_START_RE.test(rest) &&
+    !SUMMARY_OPEN_START_RE.test(rest) &&
+    !DETAILS_CLOSE_START_RE.test(rest) &&
+    !SUMMARY_CLOSE_START_RE.test(rest)
+  ) {
+    return false;
+  }
+  const raw = cx as unknown as {
+    input?: { length: number; read(from: number, to: number): string };
+    to?: number;
+  };
+  if (!raw.input || typeof raw.input.read !== "function") return false;
+  const limit = Math.min(raw.to ?? raw.input.length, raw.input.length);
+  if (lineStart >= limit) return false;
+  const ahead = raw.input.read(lineStart, limit);
+  const openM = DETAILS_OPEN_RE.exec(ahead);
+  const sumOpenM = openM ? null : SUMMARY_OPEN_RE.exec(ahead);
+  const closeM = openM || sumOpenM ? null : DETAILS_CLOSE_RE.exec(ahead);
+  const sumCloseM = openM || sumOpenM || closeM ? null : SUMMARY_CLOSE_RE.exec(ahead);
+  const match = openM ?? sumOpenM ?? closeM ?? sumCloseM;
+  if (!match) return false;
+
+  const tagEndDoc = lineStart + match[0].length;
+  while (cx.lineStart + line.text.length < tagEndDoc) {
+    if (!cx.nextLine()) {
+      cx.addElement(cx.elt("HTMLBlock", lineStart, cx.lineStart + line.text.length));
+      return true;
+    }
+    const lineDepth = (line as unknown as { depth: number }).depth;
+    if (lineDepth < cx.depth) {
+      cx.addElement(cx.elt("HTMLBlock", lineStart, cx.prevLineEnd()));
+      return true;
+    }
+  }
+
+  const closeOffsetInLine = tagEndDoc - cx.lineStart;
+  const closingLineEnd = cx.lineStart + line.text.length;
+  const afterTag = line.text.slice(closeOffsetInLine);
+
+  if (sumOpenM) {
+    const hit = findSummaryBoundaryInLine(line.text, closeOffsetInLine);
+    if (hit && hit.kind === "summaryClose") {
+      const sumCloseEnd = hit.index + hit.length;
+      const tail = line.text.slice(sumCloseEnd);
+      if (onlyHorizontalSpace(tail)) {
+        cx.addElement(cx.elt("HTMLBlock", lineStart, closingLineEnd));
+        cx.nextLine();
+        return true;
+      }
+      cx.addElement(cx.elt("HTMLBlock", lineStart, cx.lineStart + sumCloseEnd));
+      return emitInlineTagRemainder(
+        cx,
+        line,
+        cx.lineStart + line.pos,
+        sumCloseEnd - line.pos,
+        closingLineEnd,
+        line.text.slice(line.pos),
+        false,
+      );
+    }
+    return consumeMultilineSummary(cx, line, lineStart, closingLineEnd, closeOffsetInLine);
+  }
+
+  if (onlyHorizontalSpace(afterTag)) {
+    cx.addElement(cx.elt("HTMLBlock", lineStart, closingLineEnd));
+    cx.nextLine();
+    return true;
+  }
+
+  cx.addElement(cx.elt("HTMLBlock", lineStart, tagEndDoc));
+  if (openM && SUMMARY_OPEN_RE.test(afterTag.trimStart())) {
+    const ws = afterTag.length - afterTag.trimStart().length;
+    const target = closeOffsetInLine + ws;
+    line.moveBase(target);
+    line.pos = target;
+    line.indent = line.baseIndent;
+    line.next = line.text.charCodeAt(target);
+    return true;
+  }
+  return emitInlineTagRemainder(
+    cx,
+    line,
+    cx.lineStart + line.pos,
+    closeOffsetInLine - line.pos,
+    closingLineEnd,
+    line.text.slice(line.pos),
+    false,
+  );
+}
+
 export const DetailsMarkup: MarkdownConfig = {
   parseBlock: [
     {
@@ -1673,10 +1778,10 @@ export const DetailsMarkup: MarkdownConfig = {
         if (line.indent >= line.baseIndent + 4) return false;
         const rest = line.text.slice(line.pos);
         return (
-          DETAILS_OPEN_RE.test(rest) ||
-          DETAILS_CLOSE_RE.test(rest) ||
-          SUMMARY_OPEN_RE.test(rest) ||
-          SUMMARY_CLOSE_RE.test(rest)
+          DETAILS_OPEN_START_RE.test(rest) ||
+          DETAILS_CLOSE_START_RE.test(rest) ||
+          SUMMARY_OPEN_START_RE.test(rest) ||
+          SUMMARY_CLOSE_START_RE.test(rest)
         );
       },
       parse(cx, line) {
@@ -1745,6 +1850,9 @@ export const DetailsMarkup: MarkdownConfig = {
           }
           return emitInlineTagRemainder(cx, line, lineStart, closeMatch[0].length, lineEnd, rest);
         }
+
+        const multilineTag = consumeMultilineDetailsTag(cx, line, lineStart, rest);
+        if (multilineTag !== false) return multilineTag;
 
         if (/<\/details\b/i.test(rest)) {
           const midClose = findBalancedDetailsClose(rest, 0);
