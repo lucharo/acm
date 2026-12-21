@@ -1021,8 +1021,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
   // deafen a file-inode-bound watcher. Filter to our basename, debounce, re-read +
   // re-hash, and drop the event when the hash matches our own last write.
   let debounce: ReturnType<typeof setTimeout> | null = null;
-  const watcher: FSWatcher = watch(docDir, async (_event, filename) => {
-    if (filename !== docName) return;
+  const rereadSoon = (delayMs: number) => {
     if (debounce) clearTimeout(debounce);
     debounce = setTimeout(() => {
       void withLock(async () => {
@@ -1048,8 +1047,14 @@ export function startServer(opts: StartServerOptions): AcmServer {
         pushUpdate(content);
         recordHistorySoon("external edit");
       });
-    }, 100);
+    }, delayMs);
+  };
+  const watcher: FSWatcher = watch(docDir, (_event, filename) => {
+    if (filename === docName) rereadSoon(100);
   });
+  // On macOS watch() reports nothing for its first few milliseconds, so an edit made
+  // just after startup would go unseen until the next one: look at the file once.
+  rereadSoon(250);
 
   const boundPort = server.port ?? port;
   const shownHost = !opts.hostname || opts.hostname === "127.0.0.1" ? "localhost" : opts.hostname;
