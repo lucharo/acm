@@ -60,7 +60,7 @@ This installs only the `acm` binary, into Homebrew's `bin`. Add the `acm-review`
 
 ### From source
 
-To build ACM yourself or work on it, you need [Bun](https://bun.sh) 1.3.14 exactly (setup checks the version pinned in `package.json`; with any other, or none, run `npx --yes bun@1.3.14 run setup` instead) and Node 22.20 or newer for `npx skills add`. From a clone:
+To build ACM yourself or work on it, you need [Bun](https://bun.sh) 1.5.0 exactly (setup checks the version pinned in `package.json`; with any other, or none, run `npx --yes bun@1.5.0 run setup` instead) and Node 22.20 or newer for `npx skills add`. From a clone:
 
 ```bash
 bun run setup

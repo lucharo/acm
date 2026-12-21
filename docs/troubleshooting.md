@@ -37,16 +37,16 @@ Installing replaces the binary but leaves running editors alone. Stop the editor
 
 These come from `bun run setup` in a clone. The one-line installer needs neither Bun nor Node.
 
-### ACM requires Bun 1.3.14
+### ACM requires Bun 1.5.0
 
 ```text
-error: ACM requires Bun 1.3.14; current Bun is 1.4.4
+error: ACM requires Bun 1.5.0; current Bun is 1.4.4
 ```
 
 Setup builds with the exact Bun version pinned in `package.json`. Run it with that version through `npx`, which leaves your own Bun alone:
 
 ```bash
-npx --yes bun@1.3.14 run setup
+npx --yes bun@1.5.0 run setup
 ```
 
 ### Node is too old for the skills CLI
