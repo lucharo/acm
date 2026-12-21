@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer } from "../../server";
 import type { AcmServer, StartServerOptions } from "../../server";
+import { liveInstances } from "./instances";
 
 const SEED = "Para one.\n\nPara two is here.\n";
 const HUMAN = "Para one EDITED.\n\nPara two is here.\n"; // edits line 0
@@ -162,6 +163,11 @@ describe("#38 — CLI never fakes success against a non-agent-write server (vers
           return { appended: 0 };
         },
       });
+      // Registration is fire-and-forget; before it lands the CLI finds no open editor
+      // and writes the file itself.
+      for (let i = 0; i < 100 && !(await liveInstances()).some((inst) => inst.doc === docPath); i++) {
+        await Bun.sleep(20);
+      }
 
       const proc = Bun.spawn(
         ["bun", "cli.ts", "accept", "new words", "--author", "Reviewer", "--doc", docPath],
