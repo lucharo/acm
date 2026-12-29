@@ -373,7 +373,9 @@ thread, each comment when they turn on "Notify agent on each comment", and **Sen
 at the end of a round. You hear it by listening, which is the default when you run
 `acm edit <file.md>`: ACM sees your harness's variable (`PI_CODING_AGENT`, `CLAUDECODE` or
 `CODEX_THREAD_ID`) and behaves as `--notify`, so that command's stdout carries only wake lines
-and everything else goes to stderr. `--no-notify` (or `ACM_NOTIFY=0`) turns it off.
+and everything else goes to stderr. Always listen on a document you open for the person:
+`--no-notify` (or `ACM_NOTIFY=0`) turns it off, and is only for the two-step setup below. In
+another harness set `ACM_NOTIFY=1`; without an agent's variable `--notify` and `--wait` are refused.
 
 - **Claude Code:** start the editor once in the background (`acm edit <file.md> --no-open --no-notify`,
   so it does not listen itself and the header stops saying an agent listens when your Monitor ends),
@@ -382,6 +384,8 @@ and everything else goes to stderr. `--no-notify` (or `ACM_NOTIFY=0`) turns it o
   `acm: ask #id Luis "anchor"`, `acm: comment #id …`, `acm: review 3 threads waiting (…)`,
   and on attach `acm: pending #id …` for work sent while nobody listened. `acm: closed …`
   means the editor stopped. A Monitor ends after 30 minutes: re-arm it on expiry.
+- **Pi:** run `acm edit <file.md> --no-open` as a background process whose stdout lines
+  starting `acm: ` start a turn (the `process` tool: `notify.logMatches`, regex `^acm: `, `repeat: true`).
 - **Harnesses that wake only on a finished command:** run `acm edit <file.md> --wait` as a
   background job. It exits with the first line (at once if sent work is unanswered) and
   leaves the editor running; act, then run it again.

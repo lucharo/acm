@@ -14,7 +14,8 @@ Usage:
   acm edit <file.md> --notify Also print one stdout line each time the person hands
                               the agent work (a comment, Ask agent to edit, Send to
                               agent); attaches to an editor already open on the file.
-                              The default when an agent runs acm edit <file.md>
+                              The default when an agent runs acm edit <file.md>;
+                              refused, like --wait, when no agent runs it
   acm edit <file.md> --wait   Exit with the first such line (at once if work is
                               already pending); the editor keeps running
 

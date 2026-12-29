@@ -90,8 +90,8 @@ describe("parseInvocation", () => {
   });
 
   test("--notify and --wait listen for the agent on a named document (#31)", () => {
-    expect(parse(["edit", "notes.md", "--notify"])).toEqual({ kind: "edit", file: "notes.md", open: true, listen: "notify" });
-    expect(parse(["edit", "notes.md", "--wait", "--no-open"])).toEqual({
+    expect(parse(["edit", "notes.md", "--notify"], { CLAUDECODE: "1" })).toEqual({ kind: "edit", file: "notes.md", open: true, listen: "notify" });
+    expect(parse(["edit", "notes.md", "--wait", "--no-open"], { CLAUDECODE: "1" })).toEqual({
       kind: "edit",
       file: "notes.md",
       open: false,
@@ -169,8 +169,19 @@ describe("an agent that runs acm edit <file.md> listens by default", () => {
 
   test("an explicit --wait or --notify still wins over the environment", () => {
     expect(parse(["edit", "notes.md", "--wait"], { CLAUDECODE: "1" })).toEqual({ ...plain, listen: "wait" });
-    expect(parse(["edit", "notes.md", "--wait"], { ACM_NOTIFY: "0" })).toEqual({ ...plain, listen: "wait" });
-    expect(parse(["edit", "notes.md", "--notify"], { ACM_NOTIFY: "0" })).toEqual({ ...plain, listen: "notify" });
+    expect(parse(["edit", "notes.md", "--wait"], { CLAUDECODE: "1", ACM_NOTIFY: "0" })).toEqual({ ...plain, listen: "wait" });
+    expect(parse(["edit", "notes.md", "--notify"], { CLAUDECODE: "1", ACM_NOTIFY: "0" })).toEqual({ ...plain, listen: "notify" });
+  });
+
+  test("--notify and --wait are refused in a person's shell, unless ACM_NOTIFY=1 vouches for the agent", () => {
+    for (const mode of ["notify", "wait"] as const) {
+      for (const env of [{}, { ACM_NOTIFY: "0" }, { CLAUDECODE: "0" }]) {
+        const refused = parse(["edit", "notes.md", `--${mode}`], env);
+        expect(refused.kind).toBe("error");
+        expect((refused as { message: string }).message).toStartWith(`acm edit: --${mode} is for an agent, and no agent is running this command.`);
+      }
+      expect(parse(["edit", "notes.md", `--${mode}`], { ACM_NOTIFY: "1" })).toEqual({ ...plain, listen: mode });
+    }
   });
 
   test("the launcher and acm skill never listen, marker or not", () => {
