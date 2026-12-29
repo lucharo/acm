@@ -100,9 +100,18 @@ const post = (port: number | string, path: string, body: Record<string, unknown>
   });
 
 describe("acm edit --notify", () => {
+  test("in a person's shell, exits with the reason and starts no editor", async () => {
+    const ws = workspace();
+    const acm = run(["edit", ws.docPath, "--notify", "--no-open", "--port", "0"], ws.env, ws.home);
+    expect(await acm.proc.exited).not.toBe(0);
+    await acm.until("stderr", /no agent is running this command/);
+    expect(acm.out.stdout).toBe("");
+    expect(acm.out.stderr).not.toContain("ACM ready");
+  });
+
   test("starts the editor and prints one stdout line per wake, nothing else", async () => {
     const ws = workspace(true);
-    const acm = run(["edit", ws.docPath, "--notify", "--no-open", "--port", "0"], ws.env, ws.home);
+    const acm = run(["edit", ws.docPath, "--notify", "--no-open", "--port", "0"], { ...ws.env, CLAUDECODE: "1" }, ws.home);
     const [, port] = await acm.until("stderr", /ACM ready → http:\/\/localhost:(\d+)/);
 
     await post(port, "/api/comment", { documentPath: ws.docPath, author: "Luis", text: "Too wordy?", anchor: "conference hall" });
@@ -118,7 +127,7 @@ describe("acm edit --notify", () => {
     servers.push(editor);
     await Bun.sleep(200); // registration is fire-and-forget
 
-    const acm = run(["edit", ws.docPath, "--notify", "--no-open"], ws.env, ws.home);
+    const acm = run(["edit", ws.docPath, "--notify", "--no-open"], { ...ws.env, CLAUDECODE: "1" }, ws.home);
     await acm.until("stderr", new RegExp(`listening to the editor at http://localhost:${editor.port}`));
     await post(editor.port, "/api/comment", { documentPath: ws.docPath, author: "Luis", text: "Too wordy?", anchor: "conference hall" });
     await post(editor.port, "/api/agent/wake", { documentPath: ws.docPath });
@@ -180,7 +189,7 @@ describe("acm edit --wait", () => {
     await post(editor.port, "/api/agent/wake", { documentPath: ws.docPath });
     await Bun.sleep(200);
 
-    const acm = run(["edit", ws.docPath, "--wait", "--no-open"], ws.env, ws.home);
+    const acm = run(["edit", ws.docPath, "--wait", "--no-open"], { ...ws.env, CLAUDECODE: "1" }, ws.home);
 
     expect(await acm.proc.exited).toBe(0);
     expect(acm.out.stdout).toMatch(/^acm: pending #\S+ Luis "conference hall"\n$/);

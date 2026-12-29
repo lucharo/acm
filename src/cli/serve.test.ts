@@ -140,7 +140,8 @@ describe("a local verb on a document acm serve owns", () => {
         "1": { port: 1, doc, pid: process.pid, startedAt: new Date().toISOString(), proxied: true },
       }),
     );
-    const env = { ...process.env, XDG_CONFIG_HOME: join(dir, "config") };
+    // ACM_NOTIFY=1: the --wait below stands for an agent's, whoever runs the tests.
+    const env = { ...process.env, ACM_NOTIFY: "1", XDG_CONFIG_HOME: join(dir, "config") };
     const run = Bun.spawnSync(
       ["bun", resolve(import.meta.dir, "../../cli.ts"), "comment", "The hall was loud.", "cut", "--doc", doc],
       { cwd: resolve(import.meta.dir, "../.."), env, timeout: 15_000 },

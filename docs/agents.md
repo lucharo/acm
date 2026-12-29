@@ -51,7 +51,7 @@ When you click **Ask agent to edit** on a thread, `acm threads` marks it `[edit 
 
 ## Waking the agent from the editor
 
-An agent that opens the document with `acm edit <file.md>` is woken each time you hand it work, so you never switch to its chat to say "I left comments". Listening is the default when an agent runs the command: ACM recognises Pi (`PI_CODING_AGENT`), Claude Code (`CLAUDECODE`) and Codex (`CODEX_THREAD_ID`) from the variables each sets in its shell, and behaves as `acm edit <file.md> --notify`. In your own terminal nothing changes. `--no-notify` or `ACM_NOTIFY=0` turns the default off; `ACM_NOTIFY=1` turns it on for any caller. For as long as the editor runs, the command prints one line on stdout per hand-over and nothing else (the editor's own messages go to stderr):
+An agent that opens the document with `acm edit <file.md>` is woken each time you hand it work, so you never switch to its chat to say "I left comments". Listening is the default when an agent runs the command: ACM recognises Pi (`PI_CODING_AGENT`), Claude Code (`CLAUDECODE`) and Codex (`CODEX_THREAD_ID`) from the variables each sets in its shell, and behaves as `acm edit <file.md> --notify`. In your own terminal `acm edit` does not listen, and `--notify` or `--wait` there stops with an error, since no agent would read the lines. `--no-notify` or `ACM_NOTIFY=0` turns the default off; `ACM_NOTIFY=1` turns it on for any caller, such as an agent ACM does not recognise. For as long as the editor runs, the command prints one line on stdout per hand-over and nothing else (the editor's own messages go to stderr):
 
 ```text
 acm: ask #126zf67 Luis "systematic"

@@ -36,8 +36,15 @@ const isSet = (value: string | undefined) => {
 export function listensByDefault(env: Env): boolean {
   const notify = env.ACM_NOTIFY?.trim();
   if (notify) return notify !== "0";
-  return AGENT_ENV_MARKERS.some((name) => isSet(env[name]));
+  return runByAgent(env);
 }
+
+const runByAgent = (env: Env) => AGENT_ENV_MARKERS.some((name) => isSet(env[name]));
+
+/** Whether an explicit --notify or --wait is allowed: only an agent can act on the lines
+ *  they print. In a person's terminal the editor would say an agent listens when none does.
+ *  ACM_NOTIFY=1 vouches for a harness AGENT_ENV_MARKERS does not know. */
+const mayListen = (env: Env) => runByAgent(env) || isSet(env.ACM_NOTIFY);
 
 /** `acm serve <file.md>` (ADR-0007): one document behind an identity-aware proxy. */
 export interface ServeInvocation {
@@ -100,7 +107,8 @@ Usage:
   acm edit <file.md> --notify Also print one stdout line each time the person hands
                               the agent work (a comment, Ask agent to edit, Send to
                               agent); attaches to an editor already open on the file.
-                              The default when an agent runs acm edit <file.md>
+                              The default when an agent runs acm edit <file.md>;
+                              refused, like --wait, when no agent runs it
   acm edit <file.md> --wait   Exit with the first such line (at once if work is
                               already pending); the editor keeps running
 
@@ -282,6 +290,15 @@ export function parseInvocation(
     return {
       kind: "error",
       message: `acm ${verb}: --${edit.listen} needs a document: acm edit <file.md> --${edit.listen}`,
+    };
+  }
+  if (edit.listen && !mayListen(env)) {
+    return {
+      kind: "error",
+      message:
+        `acm edit: --${edit.listen} is for an agent, and no agent is running this command. ` +
+        `Run it without --${edit.listen}, or ask your agent to open the document. ` +
+        "If an agent ACM does not recognise is running it, set ACM_NOTIFY=1",
     };
   }
   return edit;
