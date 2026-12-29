@@ -1249,7 +1249,31 @@ function wrapsCleanly(span: string): boolean {
  *  (`a ==} b`): such a card is not applicable, since Apply would break the
  *  markup (#94). */
 export function replacementLeaks(replacement: string): boolean {
-  return delimiterDiagnostics(replacement).length > 0;
+  return leakCount(replacement) > 0;
+}
+
+// Judging a SUGGEST card parses its paragraph as Markdown several times, and every
+// card is judged again on every key press. A text always has the same leaks, so the
+// count is kept: a key press then parses only the paragraph it changed.
+const LEAK_CACHE_CHARS = 4_000_000;
+const leakCounts = new Map<string, number>(); // least recently used first
+let leakCacheChars = 0;
+
+/** How many raw delimiters `text` would show. */
+function leakCount(text: string): number {
+  let count = leakCounts.get(text);
+  if (count !== undefined) leakCounts.delete(text); // re-added below as the newest
+  else {
+    count = delimiterDiagnostics(text).length;
+    leakCacheChars += text.length;
+  }
+  leakCounts.set(text, count);
+  for (const oldest of leakCounts.keys()) {
+    if (leakCacheChars <= LEAK_CACHE_CHARS) break;
+    leakCounts.delete(oldest);
+    leakCacheChars -= oldest.length;
+  }
+  return count;
 }
 
 /** Whether accepting SUGGEST `comment` would leave raw delimiters, judged in the
@@ -1283,7 +1307,7 @@ export function unsafeSuggestion(
   const before = content.slice(paraStart, paraEnd);
   const insert = thread ? suggestionRunInsert(comment, thread, repl, "accept", discussion) : repl;
   const after = content.slice(paraStart, start) + insert + content.slice(end, paraEnd);
-  return delimiterDiagnostics(after).length > delimiterDiagnostics(before).length;
+  return leakCount(after) > leakCount(before);
 }
 
 // A `SUGGEST:` marker anywhere in a body (the structured form must START with it).
@@ -2392,6 +2416,22 @@ export function suggestCards(
   content: string,
   tokens?: CritToken[],
   options: { includeUnsafe?: boolean; discussion?: SuggestionDiscussion } = {},
+): readonly SuggestCard[] {
+  if (options.includeUnsafe || options.discussion) return findSuggestCards(content, tokens, options);
+  if (suggestCardsCache?.content !== content) {
+    suggestCardsCache = { content, cards: findSuggestCards(content, tokens, options) };
+  }
+  return suggestCardsCache.cards;
+}
+
+// One-entry cache: the inline layer, the comment dots, the sidebar, the markup check
+// and each group ask for the same document's cards on every key press.
+let suggestCardsCache: { content: string; cards: readonly SuggestCard[] } | null = null;
+
+function findSuggestCards(
+  content: string,
+  tokens: CritToken[] | undefined,
+  options: { includeUnsafe?: boolean; discussion?: SuggestionDiscussion },
 ): SuggestCard[] {
   // With no chosen mode, a card stays while either way of applying it is safe.
   const modes: SuggestionDiscussion[] = options.discussion
@@ -2560,7 +2600,7 @@ function suggestionAnchorReader(content: string, tokens: CritToken[]): (s: Sugge
 
 /** SUGGEST comment id → the anchored text it would replace, for every applicable
  *  SUGGEST card, so a card can show the edit as a word-level change (#32). */
-export function suggestionAnchorTexts(content: string, tokens?: CritToken[], cards?: SuggestCard[]): Map<string, string> {
+export function suggestionAnchorTexts(content: string, tokens?: CritToken[], cards?: readonly SuggestCard[]): Map<string, string> {
   const toks = tokens ?? scanTokens(content);
   const anchorTextOf = suggestionAnchorReader(content, toks);
   return new Map((cards ?? suggestCards(content, toks)).map((s) => [s.commentId, anchorTextOf(s)]));
