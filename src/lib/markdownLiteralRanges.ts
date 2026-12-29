@@ -1,3 +1,4 @@
+import type { Tree } from "@lezer/common";
 import { GFM, parser as baseMarkdownParser } from "@lezer/markdown";
 import { DetailsMarkup } from "./detailsBlocks";
 
@@ -28,6 +29,20 @@ const CRITIC_DELIMITER = /\{(?:\+\+|--|~~|==|>>)|(?:\+\+|--|~~|==|<<)\}/;
 const BLOCK_NODES = new Set(["FencedCode", "CodeBlock", "HTMLBlock"]);
 const RAW_CODE_ELEMENT = /<(code|pre|script|style|textarea)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
 
+// One key press asks for the literals of the same few texts several times: the
+// document, and the document with its comments blanked, each with and without
+// `wholeLinks`. Each text is parsed once.
+const KEPT_TREES = 4;
+const trees = new Map<string, Tree>(); // least recently used first
+
+function parseMarkdown(source: string): Tree {
+  const tree = trees.get(source) ?? markdownParser.parse(source);
+  trees.delete(source);
+  trees.set(source, tree);
+  if (trees.size > KEPT_TREES) trees.delete(trees.keys().next().value!);
+  return tree;
+}
+
 /** Markdown regions whose bytes are examples/transport rather than review prose.
  * CriticMarkup-shaped text inside these ranges must stay literal for export and
  * reference discovery. */
@@ -36,7 +51,7 @@ export function markdownLiteralRanges(
   options: { wholeLinks?: boolean } = {},
 ): SourceRange[] {
   const ranges: SourceRange[] = [];
-  markdownParser.parse(source).iterate({
+  parseMarkdown(source).iterate({
     enter(node) {
       // For annotation placement a link's destination is not a span of its own:
       // wrapping or splitting `](url)`, `]()` or `][ref]` breaks the link, so a
