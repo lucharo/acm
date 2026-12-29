@@ -2,7 +2,7 @@
 // wake line, and what `--wait` counts as already pending.
 import { describe, expect, test } from "bun:test";
 import { threadsSummary } from "../lib/agentEdits";
-import { AgentWake, applySendState, formatWakeLine, threadStateKeys, waitingCounts, wakeSettings } from "./agentWake";
+import { AgentWake, applySendState, formatWakeLine, threadStateKey, waitingCounts, wakeSettings } from "./agentWake";
 
 const BASE = "Intro. The {==quick fox==}{>>@claude: too vivid?<<} jumps. A {==lazy dog==} sleeps.\n";
 const summary = (doc: string) => threadsSummary(doc, new Set(), "Luis");
@@ -282,7 +282,7 @@ describe("sentKeys and applySendState (acm threads through a live editor)", () =
     const sent = new Set(wake.sentKeys(summary(changed)));
     const [fox] = applySendState(summary(changed), sent).filter((t) => t.anchor === "quick fox");
     expect(fox.awaitingSend).toBe(true);
-    expect(sent.has(threadStateKeys(summary(changed))[0])).toBe(false);
+    expect(sent.has(threadStateKey(summary(changed)[0]))).toBe(false);
   });
 
   test("resolving one of two identical edit requests leaves the other sent (roborev round 1)", () => {
@@ -302,6 +302,23 @@ describe("sentKeys and applySendState (acm threads through a live editor)", () =
       ["lazy dog", true, false],
     ]);
     expect(wake.toSend(summary(resolved))).toEqual({ comments: 0, editRequests: 0 });
+  });
+
+  test("an unsent thread whose words match a sent one stays unsent (roborev round 2)", () => {
+    // Two point comments with the same words: only the first is sent. Answering it
+    // retires its state; the second must NOT inherit it.
+    const two = "One line.{>>@Luis: typo<<} Another line.{>>@Luis: typo<<}\n";
+    const wake = new AgentWake(summary("One line. Another line.\n"));
+    const [first] = summary(two);
+    wake.review([first]); // the person sent only the first
+    const answered = two.replace("One line.{>>@Luis: typo<<}", "One line.{>>@Luis: typo<<}{>>@claude: fixed<<}");
+
+    const marked = applySendState(summary(answered), new Set(wake.sentKeys(summary(answered))));
+
+    expect(marked.map((t) => [t.awaitingAgent, t.awaitingSend ?? false])).toEqual([
+      [false, false], // answered by the agent
+      [false, true], // never sent: still the person's
+    ]);
   });
 
   test("two identical unsent requests are both held back, and Send counts both", () => {

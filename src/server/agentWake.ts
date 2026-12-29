@@ -47,25 +47,20 @@ export function waitingCounts(summary: ThreadSummary[]): WaitingCounts {
   return { comments: waiting.length - editRequests, editRequests };
 }
 
-// A waiting thread's state: its anchored span, who wrote the latest comment and
-// what that comment says, plus an index among threads matching in all three. A
-// reply or an edit to that comment makes a new state (so the thread is reported
-// again; a repeat beats a miss), and the span keeps two threads with the same
-// words apart ("tighten?" then "please suggest an edit" on two spans).
-// NOT the comment's id: ids carry an occurrence index over byte-identical markup
-// document-wide, so resolving one of two identical edit requests renumbers the
-// other, and its sent state (which decides whether the agent may answer it) would
-// be lost. The index below only moves when a thread matching in span, author and
-// words is removed.
-export function threadStateKeys(summary: ThreadSummary[]): string[] {
-  const seen = new Map<string, number>();
-  return summary.map((t) => {
-    const signature = `${t.anchor ?? ""}\u0001${t.lastAuthor}\u0001${t.lastBody}`;
-    const n = seen.get(signature) ?? 0;
-    seen.set(signature, n + 1);
-    return `${signature}\u0001${n}`;
-  });
-}
+// The anchored span, the thread (its opening comment's id) and its latest comment's
+// id. Comment ids hash their bytes, so a reply or an edit makes a new state, and
+// the span keeps two threads with the same words apart ("tighten?" then "please
+// suggest an edit" on two spans). Editing the opening comment also makes a new
+// state, so it can report the thread again; a repeat beats a miss.
+export const threadStateKey = (t: ThreadSummary) => `${t.anchor ?? ""}\u0001${t.id}/${t.lastCommentId}`;
+const stateKey = threadStateKey;
+
+// What the thread says now: its span, who wrote the latest comment and the words
+// of it. Ids carry an occurrence index over byte-identical markup document-wide,
+// so removing one of two identical comments renumbers the other and changes its
+// key; the signature does not, which is how a renumbered thread is recognised as
+// one already handed over (see prune).
+const signature = (t: ThreadSummary) => `${t.anchor ?? ""}\u0001${t.lastAuthor}\u0001${t.lastBody}`;
 
 /** `acm threads` through a live editor: a waiting thread the person has not handed
  *  over yet is NOT the agent's turn — it is still being written. `sentKeys` is the
@@ -76,9 +71,8 @@ export function applySendState(
   sentKeys: Set<string> | null,
 ): ThreadSummary[] {
   if (!sentKeys) return summary;
-  const keys = threadStateKeys(summary);
-  return summary.map((t, i) =>
-    t.awaitingAgent && !sentKeys.has(keys[i]) ? { ...t, awaitingAgent: false, awaitingSend: true } : t,
+  return summary.map((t) =>
+    t.awaitingAgent && !sentKeys.has(stateKey(t)) ? { ...t, awaitingAgent: false, awaitingSend: true } : t,
   );
 }
 
@@ -86,41 +80,71 @@ function threadEvent(event: "comment" | "ask" | "pending", t: ThreadSummary): Wa
   return { event, threadId: t.id, author: t.lastAuthor, anchor: t.anchor };
 }
 
+/** What a tracked state belongs to: the thread it is on, and what it says. */
+interface TrackedState {
+  threadId: string;
+  signature: string;
+}
+const trackedState = (t: ThreadSummary): TrackedState => ({ threadId: t.id, signature: signature(t) });
+
 export class AgentWake {
   /** Waiting thread states already seen, so each is reported once. */
-  private known: Set<string>;
+  private known: Map<string, TrackedState>;
   /** Waiting thread states handed to the agent (a line went out for them). */
-  private sent = new Set<string>();
+  private sent = new Map<string, TrackedState>();
 
   /** Threads already waiting when the editor starts are known, not new. */
   constructor(initial: ThreadSummary[]) {
-    const keys = threadStateKeys(initial);
-    this.known = new Set(keys.filter((_, i) => initial[i].awaitingAgent));
+    this.known = new Map(initial.filter((t) => t.awaitingAgent).map((t) => [stateKey(t), trackedState(t)]));
   }
 
   /** Forget states no longer waiting, so the same words on another thread after a
    *  resolve (say "please suggest an edit") don't match a retired state and stay
-   *  silent. */
-  private prune(summary: ThreadSummary[], keys: string[]) {
-    const live = new Set(keys.filter((_, i) => summary[i].awaitingAgent));
-    for (const set of [this.known, this.sent]) for (const key of set) if (!live.has(key)) set.delete(key);
+   *  silent — then re-adopt the ones that only LOOK retired. Removing one of two
+   *  byte-identical comments renumbers the other's id, which changes its key; the
+   *  thread it was on is then gone from the document altogether. So a handed-over
+   *  state whose THREAD has vanished, matched by span, author and words to a
+   *  waiting thread under a key never seen before, is that thread renumbered, and
+   *  keeps its sent state.
+   *  A thread that is merely answered or edited still exists, so its state never
+   *  donates: an unsent thread that happens to say the same words as a sent one
+   *  cannot inherit "sent" from it and be drained. */
+  private prune(summary: ThreadSummary[]) {
+    const live = new Map<string, ThreadSummary>();
+    for (const t of summary) if (t.awaitingAgent) live.set(stateKey(t), t);
+    const liveThreads = new Set(summary.map((t) => t.id));
+    const renumbered: string[] = [];
+    for (const [key, state] of this.sent) {
+      if (live.has(key)) continue;
+      this.sent.delete(key);
+      if (!liveThreads.has(state.threadId)) renumbered.push(state.signature);
+    }
+    for (const key of [...this.known.keys()]) if (!live.has(key)) this.known.delete(key);
+    if (renumbered.length === 0) return;
+    for (const [key, t] of live) {
+      if (this.known.has(key)) continue; // seen under this key: genuinely its own state
+      const at = renumbered.indexOf(signature(t));
+      if (at === -1) continue;
+      renumbered.splice(at, 1);
+      this.known.set(key, trackedState(t));
+      this.sent.set(key, trackedState(t));
+    }
   }
 
   /** Lines for threads that became the agent's turn since the last look. */
   detect(summary: ThreadSummary[], notifyEachComment: boolean): WakeEvent[] {
-    const keys = threadStateKeys(summary);
-    this.prune(summary, keys);
+    this.prune(summary);
     const events: WakeEvent[] = [];
-    for (const [i, t] of summary.entries()) {
+    for (const t of summary) {
       if (!t.awaitingAgent) continue;
-      const key = keys[i];
+      const key = stateKey(t);
       if (this.known.has(key)) continue;
-      this.known.add(key);
+      this.known.set(key, trackedState(t));
       // Notify-each off (the default): nothing reaches the agent until the person
       // presses Send — an edit request waits with the comments and is counted in it.
       if (!notifyEachComment) continue;
       events.push(threadEvent(t.editRequested ? "ask" : "comment", t));
-      this.sent.add(key);
+      this.sent.set(key, trackedState(t));
     }
     return events;
   }
@@ -128,35 +152,32 @@ export class AgentWake {
   /** Send to agent: hand over, as one line, everything waiting that no line has
    *  sent yet (the count the page's Send button shows). */
   review(summary: ThreadSummary[]): { event: "review" } & WaitingCounts {
-    const keys = threadStateKeys(summary);
-    this.prune(summary, keys);
-    const unsent = summary.filter((t, i) => {
-      if (!t.awaitingAgent || this.sent.has(keys[i])) return false;
-      this.known.add(keys[i]);
-      this.sent.add(keys[i]);
-      return true;
-    });
+    this.prune(summary);
+    const unsent = summary.filter((t) => t.awaitingAgent && !this.sent.has(stateKey(t)));
+    for (const t of unsent) {
+      this.known.set(stateKey(t), trackedState(t));
+      this.sent.set(stateKey(t), trackedState(t));
+    }
     return { event: "review", ...waitingCounts(unsent) };
   }
 
   /** Threads waiting on the agent that no line has handed over yet. */
   toSend(summary: ThreadSummary[]): WaitingCounts {
-    const keys = threadStateKeys(summary);
-    return waitingCounts(summary.filter((_, i) => !this.sent.has(keys[i])));
+    return waitingCounts(summary.filter((t) => !this.sent.has(stateKey(t))));
   }
 
   /** Handed-over threads the agent has not answered yet. */
   pending(summary: ThreadSummary[]): ThreadSummary[] {
-    const keys = threadStateKeys(summary);
-    return summary.filter((t, i) => t.awaitingAgent && this.sent.has(keys[i]));
+    return summary.filter((t) => t.awaitingAgent && this.sent.has(stateKey(t)));
   }
 
   /** The state keys of those threads, for `acm threads` to tell handed-over work
    *  from a comment the person is still writing. Sent state lives here only, so an
-   *  editor restart empties it: the person presses Send again. */
+   *  editor restart empties it: the person presses Send again. Prunes first, so a
+   *  thread renumbered by a resolve is recognised before the listing reads it. */
   sentKeys(summary: ThreadSummary[]): string[] {
-    const keys = threadStateKeys(summary);
-    return keys.filter((key, i) => summary[i].awaitingAgent && this.sent.has(key));
+    this.prune(summary);
+    return this.pending(summary).map(stateKey);
   }
 
   /** `pending` as wake lines, for a `--wait` that starts after the hand-over. */
