@@ -64,7 +64,7 @@ import {
 } from "../lib/decision";
 import { merge3 } from "../lib/merge";
 import { recordProvenanceWrite } from "../server/provenance";
-import { wakeSettings } from "../server/agentWake";
+import { applySendState, wakeSettings } from "../server/agentWake";
 
 const VERBS = new Set(["reply", "apply", "comment", "suggest", "accept", "reject", "resolve", "threads", "wrap", "import", "heal", "history", "decisions", "restore", "spell"]);
 export function isAgentVerb(cmd?: string): boolean {
@@ -173,6 +173,23 @@ async function liveServerFor(
     if (state === "unreachable" && unreachable === null) unreachable = { port: e.port, doc: e.doc };
   }
   return unreachable;
+}
+
+/** The sent state of `docPath`'s live editor: the keys of the waiting threads the
+ *  person has handed over. `null` when no editor is open on the document (the file
+ *  is then the whole truth, and everything waiting is the agent's turn), when an
+ *  `acm serve` owns it, or when the editor is older than this field. */
+async function sentThreadKeys(docPath: string): Promise<Set<string> | null> {
+  const live = await liveServerFor(docPath);
+  if (!live || live.proxied) return null;
+  try {
+    const res = await fetch(`http://127.0.0.1:${live.port}/api/agent`, { signal: AbortSignal.timeout(3_000) });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { sentKeys?: unknown };
+    return Array.isArray(body.sentKeys) ? new Set(body.sentKeys.filter((k): k is string => typeof k === "string")) : null;
+  } catch {
+    return null; // a slow or wedged editor must not break a read-only listing
+  }
 }
 
 /** The file's real path (symlinks resolved), or the resolved path when it doesn't exist. */
@@ -511,7 +528,13 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
     // the GUI marks seen.
     const cfg = await readConfig<Record<string, unknown>>("settings.json", {});
     const seenKeys = new Set(seenStateForDocument(cfg, docPath).keys);
-    const summary = threadsSummary(content, seenKeys, wakeSettings(cfg).humanAuthor);
+    // A live editor holds the sent state: a thread the person is still writing (no
+    // Send yet) is theirs, not the agent's turn. With no editor open, the file is
+    // the whole truth and everything waiting is the agent's turn, as before.
+    const summary = applySendState(
+      threadsSummary(content, seenKeys, wakeSettings(cfg).humanAuthor),
+      await sentThreadKeys(docPath),
+    );
     if (f.json) {
       console.log(JSON.stringify(summary, null, 2));
       return;
@@ -520,14 +543,18 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
       const anchor = t.anchor ? `⟦${t.anchor.slice(0, 40)}⟧ ` : "";
       // seen: true → [seen]; null (suggestion-attached, no seen state) → [suggestion],
       // so an unmarked line always means genuinely unseen and matches the count below.
-      const marks = `${t.applicable ? " [SUGGEST]" : ""}${t.seen === true ? " [seen]" : t.seen === null ? " [suggestion]" : ""}${t.editRequested ? " [edit requested]" : ""}${t.awaitingAgent ? " [your turn]" : ""}`;
+      const marks = `${t.applicable ? " [SUGGEST]" : ""}${t.seen === true ? " [seen]" : t.seen === null ? " [suggestion]" : ""}${t.editRequested ? " [edit requested]" : ""}${t.awaitingAgent ? " [your turn]" : ""}${t.awaitingSend ? " [not sent yet]" : ""}`;
       console.log(`#${t.id} (${t.count}) @${t.authors.join(" @")}${marks}  ${anchor}${t.preview}`);
     }
     // seen === null (suggestion-attached, no GUI seen state) stays out of the count,
     // matching the GUI's inbox counter.
     const unseen = summary.filter((t) => t.seen === false).length;
     const yourTurn = summary.filter((t) => t.awaitingAgent).length;
-    console.log(`\n${summary.length} threads, ${unseen} unseen, ${yourTurn} your turn`);
+    // Threads the person is still writing are counted apart, never as your turn:
+    // leave them alone until they press Send.
+    const notSent = summary.filter((t) => t.awaitingSend).length;
+    const waiting = notSent > 0 ? `, ${notSent} not sent yet` : "";
+    console.log(`\n${summary.length} threads, ${unseen} unseen, ${yourTurn} your turn${waiting}`);
     return;
   }
 

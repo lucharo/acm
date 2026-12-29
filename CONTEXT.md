@@ -78,7 +78,8 @@ _Avoid_: batch, changeset.
 **Edit request**:
 A reply asking an agent to write a SUGGEST card for a thread ("please suggest
 an edit", posted by the card's Ask agent to edit action). It stands until a SUGGEST
-follows it; `acm threads` marks such threads `[edit requested]`.
+follows it; `acm threads` marks such threads `[edit requested]`. It reaches the
+agent with the next Send, like a comment.
 _Avoid_: ask, ping.
 
 **Author**:

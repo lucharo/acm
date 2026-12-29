@@ -62,13 +62,25 @@ export function sendFeedback(body: { listening: number; sent: AgentStatus["toSen
 }
 
 /** What the person is told after Ask agent to edit. The button only adds an edit
- *  request to the thread; a listening agent is notified, and picks it up by the
- *  usual rules (acm threads), so the message claims no more than that. */
-export function askFeedback(status: AgentStatus | null): { message: string; kind: "info" | "error" } {
-  return (status?.listening ?? 0) > 0
-    ? { message: "Added an edit request to the thread; the listening agent will be notified once it saves.", kind: "info" }
+ *  request to the thread. With "Notify agent on each comment" off (the default) it
+ *  waits for Send, like a comment; on, it wakes the agent as soon as it saves. */
+export function askFeedback(
+  status: AgentStatus | null,
+  notifyEachComment: boolean,
+): { message: string; kind: "info" | "error" } {
+  const listening = (status?.listening ?? 0) > 0;
+  if (notifyEachComment) {
+    return listening
+      ? { message: "Added an edit request to the thread; the listening agent will be notified once it saves.", kind: "info" }
+      : {
+          message: "Added an edit request to the thread. No agent is listening; the next one that listens to this editor will get it.",
+          kind: "error",
+        };
+  }
+  return listening
+    ? { message: "Added an edit request to the thread. It goes to the agent when you press Send.", kind: "info" }
     : {
-        message: "Added an edit request to the thread. No agent is listening; the next one that listens to this editor will get it.",
+        message: "Added an edit request to the thread. No agent is listening; press Send when you are done and the next one that listens will get it.",
         kind: "error",
       };
 }
@@ -135,7 +147,8 @@ export function AgentSettings({
       </label>
       {listening ? (
         <p className="mt-2 leading-snug text-[var(--muted)]">
-          Off: comments wait until you press Send. Ask agent to edit always notifies.
+          Off: comments and edit requests wait until you press Send. On: each one wakes the agent as
+          it saves.
         </p>
       ) : null}
     </>

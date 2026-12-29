@@ -2,7 +2,7 @@
 // wake line, and what `--wait` counts as already pending.
 import { describe, expect, test } from "bun:test";
 import { threadsSummary } from "../lib/agentEdits";
-import { AgentWake, formatWakeLine, waitingCounts, wakeSettings } from "./agentWake";
+import { AgentWake, applySendState, formatWakeLine, threadStateKey, waitingCounts, wakeSettings } from "./agentWake";
 
 const BASE = "Intro. The {==quick fox==}{>>@claude: too vivid?<<} jumps. A {==lazy dog==} sleeps.\n";
 const summary = (doc: string) => threadsSummary(doc, new Set(), "Luis");
@@ -75,13 +75,35 @@ describe("AgentWake.detect", () => {
     ]);
   });
 
-  test("Ask agent makes an ask line even when notify-each is off", () => {
+  test("Ask agent makes an ask line when notify-each is on", () => {
     const wake = new AgentWake(summary(BASE));
     const next = BASE.replace("too vivid?<<}", "too vivid?<<}{>>@Luis: please suggest an edit<<}");
     const [thread] = summary(next).filter((t) => t.anchor === "quick fox");
-    expect(wake.detect(summary(next), false)).toEqual([
+    expect(wake.detect(summary(next), true)).toEqual([
       { event: "ask", threadId: thread.id, author: "Luis", anchor: "quick fox" },
     ]);
+  });
+
+  test("an edit request waits for Send when notify-each is off, and Send counts it", () => {
+    const wake = new AgentWake(summary(BASE));
+    const next = BASE.replace("too vivid?<<}", "too vivid?<<}{>>@Luis: please suggest an edit<<}");
+    expect(wake.detect(summary(next), false)).toEqual([]);
+    // Not handed over, so the page's Send button still counts it — as an edit request.
+    expect(wake.toSend(summary(next))).toEqual({ comments: 0, editRequests: 1 });
+    expect(wake.review(summary(next))).toEqual({ event: "review", comments: 0, editRequests: 1 });
+  });
+
+  test("Send counts a comment and an edit request written before it, in one line", () => {
+    const wake = new AgentWake(summary(BASE));
+    const next = BASE.replace("too vivid?<<}", "too vivid?<<}{>>@Luis: please suggest an edit<<}").replace(
+      "{==lazy dog==}",
+      "{==lazy dog==}{>>@Luis: which dog?<<}",
+    );
+    expect(wake.detect(summary(next), false)).toEqual([]);
+    expect(wake.toSend(summary(next))).toEqual({ comments: 1, editRequests: 1 });
+    expect(formatWakeLine(wake.review(summary(next)))).toBe(
+      "acm: review 2 threads waiting (1 comment, 1 edit request) - run acm threads",
+    );
   });
 
   test("the agent's own reply makes no line, and a thread reports once", () => {
@@ -101,9 +123,14 @@ describe("roborev round 1 (#34)", () => {
     wake.review(summary(commented));
     const edited = commented.replace("agreed<<}", "please suggest an edit<<}");
     const [thread] = summary(edited).filter((t) => t.anchor === "quick fox");
-    expect(wake.detect(summary(edited), false)).toEqual([
+    expect(wake.detect(summary(edited), true)).toEqual([
       { event: "ask", threadId: thread.id, author: "Luis", anchor: "quick fox" },
     ]);
+    // With notify-each off the edited reply waits for the next Send instead.
+    const wakeOff = new AgentWake(summary(BASE));
+    wakeOff.review(summary(commented));
+    expect(wakeOff.detect(summary(edited), false)).toEqual([]);
+    expect(wakeOff.toSend(summary(edited))).toEqual({ comments: 0, editRequests: 1 });
   });
 
   test("an empty Author setting makes anonymous comments the person's", () => {
@@ -125,13 +152,13 @@ describe("roborev round 1 (#34)", () => {
   test("resolve and the same ask on another thread inside one look still wakes (roborev round 3)", () => {
     const askA = BASE.replace("too vivid?<<}", "too vivid?<<}{>>@Luis: please suggest an edit<<}");
     const wake = new AgentWake(summary(BASE));
-    expect(wake.detect(summary(askA), false)).toHaveLength(1);
+    expect(wake.detect(summary(askA), true)).toHaveLength(1);
     const swapped = BASE.replace("{==quick fox==}{>>@claude: too vivid?<<}", "quick fox").replace(
       "{==lazy dog==}",
       "{==lazy dog==}{>>@claude: cut?<<}{>>@Luis: please suggest an edit<<}",
     );
     const [thread] = summary(swapped).filter((t) => t.anchor === "lazy dog");
-    expect(wake.detect(summary(swapped), false)).toEqual([
+    expect(wake.detect(summary(swapped), true)).toEqual([
       { event: "ask", threadId: thread.id, author: "Luis", anchor: "lazy dog" },
     ]);
   });
@@ -139,13 +166,13 @@ describe("roborev round 1 (#34)", () => {
   test("the same edit request on another thread after a resolve still wakes (roborev round 2)", () => {
     const askA = BASE.replace("too vivid?<<}", "too vivid?<<}{>>@Luis: please suggest an edit<<}");
     const wake = new AgentWake(summary(BASE));
-    expect(wake.detect(summary(askA), false)).toHaveLength(1);
+    expect(wake.detect(summary(askA), true)).toHaveLength(1);
     // The person resolves A (thread gone), then asks on a new thread with the same words.
     const resolved = BASE.replace("{==quick fox==}{>>@claude: too vivid?<<}", "quick fox");
-    expect(wake.detect(summary(resolved), false)).toEqual([]);
+    expect(wake.detect(summary(resolved), true)).toEqual([]);
     const askB = resolved.replace("{==lazy dog==}", "{==lazy dog==}{>>@claude: cut?<<}{>>@Luis: please suggest an edit<<}");
     const [thread] = summary(askB).filter((t) => t.anchor === "lazy dog");
-    expect(wake.detect(summary(askB), false)).toEqual([
+    expect(wake.detect(summary(askB), true)).toEqual([
       { event: "ask", threadId: thread.id, author: "Luis", anchor: "lazy dog" },
     ]);
   });
@@ -154,12 +181,12 @@ describe("roborev round 1 (#34)", () => {
     const two = "A {==first span==}{>>@claude: tighten?<<} and {==second span==}{>>@claude: tighten?<<}.\n";
     const askA = two.replace("tighten?<<} and", "tighten?<<}{>>@Luis: please suggest an edit<<} and");
     const wake = new AgentWake(summary(two));
-    expect(wake.detect(summary(askA), false)).toHaveLength(1);
+    expect(wake.detect(summary(askA), true)).toHaveLength(1);
     const swapped = two
       .replace("{==first span==}{>>@claude: tighten?<<}", "first span")
       .replace("tighten?<<}.", "tighten?<<}{>>@Luis: please suggest an edit<<}.");
     const [thread] = summary(swapped).filter((t) => t.anchor === "second span");
-    expect(wake.detect(summary(swapped), false)).toEqual([
+    expect(wake.detect(summary(swapped), true)).toEqual([
       { event: "ask", threadId: thread.id, author: "Luis", anchor: "second span" },
     ]);
   });
@@ -193,10 +220,68 @@ describe("AgentWake.review and pending", () => {
     expect(wake.pending(summary(answered))).toEqual([]);
   });
 
-  test("an Ask agent line is pending without a review", () => {
+  test("an Ask agent line is pending without a review when notify-each is on", () => {
+    const asked = BASE.replace("too vivid?<<}", "too vivid?<<}{>>@Luis: please suggest an edit<<}");
+    const wake = new AgentWake(summary(BASE));
+    wake.detect(summary(asked), true);
+    expect(wake.pending(summary(asked)).map((t) => t.anchor)).toEqual(["quick fox"]);
+  });
+
+  test("an unsent edit request is not pending, so --wait does not return for it", () => {
     const asked = BASE.replace("too vivid?<<}", "too vivid?<<}{>>@Luis: please suggest an edit<<}");
     const wake = new AgentWake(summary(BASE));
     wake.detect(summary(asked), false);
+    expect(wake.pending(summary(asked))).toEqual([]);
+    expect(wake.pendingEvents(summary(asked))).toEqual([]);
+    wake.review(summary(asked));
     expect(wake.pending(summary(asked)).map((t) => t.anchor)).toEqual(["quick fox"]);
+  });
+});
+
+describe("sentKeys and applySendState (acm threads through a live editor)", () => {
+  const written = BASE.replace("too vivid?<<}", "too vivid?<<}{>>@Luis: agreed<<}").replace(
+    "{==lazy dog==}",
+    "{==lazy dog==}{>>@Luis: please suggest an edit<<}",
+  );
+
+  test("a thread the person has not sent is not the agent's turn", () => {
+    const wake = new AgentWake(summary(BASE));
+    wake.detect(summary(written), false);
+    const marked = applySendState(summary(written), new Set(wake.sentKeys(summary(written))));
+    expect(marked.map((t) => [t.anchor, t.awaitingAgent, t.awaitingSend ?? false])).toEqual([
+      ["quick fox", false, true],
+      ["lazy dog", false, true],
+    ]);
+  });
+
+  test("after Send every waiting thread is the agent's turn again", () => {
+    const wake = new AgentWake(summary(BASE));
+    wake.review(summary(written));
+    const marked = applySendState(summary(written), new Set(wake.sentKeys(summary(written))));
+    expect(marked.map((t) => [t.awaitingAgent, t.awaitingSend ?? false])).toEqual([
+      [true, false],
+      [true, false],
+    ]);
+  });
+
+  test("no live editor (null) keeps the file-only rule: everything waiting is the agent's turn", () => {
+    expect(applySendState(summary(written), null)).toEqual(summary(written));
+  });
+
+  test("a thread the agent has answered is neither its turn nor unsent", () => {
+    const answered = written.replace("agreed<<}", "agreed<<}{>>@claude: cut<<}");
+    const marked = applySendState(summary(answered), new Set<string>());
+    const [fox] = marked.filter((t) => t.anchor === "quick fox");
+    expect([fox.awaitingAgent, fox.awaitingSend ?? false]).toEqual([false, false]);
+  });
+
+  test("the key is the thread's state, so an edit to an unsent comment stays unsent", () => {
+    const wake = new AgentWake(summary(BASE));
+    wake.review(summary(written));
+    const changed = written.replace("agreed<<}", "agreed, cut it<<}");
+    const sent = new Set(wake.sentKeys(summary(changed)));
+    const [fox] = applySendState(summary(changed), sent).filter((t) => t.anchor === "quick fox");
+    expect(fox.awaitingSend).toBe(true);
+    expect(sent.has(threadStateKey(summary(changed)[0]))).toBe(false);
   });
 });

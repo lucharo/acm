@@ -111,22 +111,32 @@ describe("wake lines from the editor (#31)", () => {
     expect(line).toMatch(/^acm: comment #\S+ Luis "conference hall"$/);
   });
 
-  test("with notify-each off a comment is quiet and Send to agent prints one review line", async () => {
+  test("with notify-each off a comment AND an edit request stay quiet until Send", async () => {
     settings({ author: "Luis" });
     const out = collector();
     const { comment, sendReview } = await boot(out.push);
     await comment("Luis", "Too wordy?");
     await comment("Luis", "please suggest an edit", "It was loud");
-    await Bun.sleep(1500); // past the detection debounce: only the edit request printed
-    expect(out.lines).toHaveLength(1);
-    expect(out.lines[0]).toMatch(/^acm: ask #\S+ Luis "It was loud"$/);
+    await Bun.sleep(1500); // past the detection debounce: nothing has reached the agent
+    expect(out.lines).toEqual([]);
 
     const res = await sendReview();
 
-    // The edit request went out on its own, so Send hands over only the comment.
+    // One line, counting both: the edit request waited with the comment.
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ listening: 1, sent: { comments: 1, editRequests: 0 } });
-    expect(out.lines.at(-1)).toBe("acm: review 1 thread waiting (1 comment, 0 edit requests) - run acm threads");
+    expect(await res.json()).toEqual({ listening: 1, sent: { comments: 1, editRequests: 1 } });
+    expect(out.lines).toEqual(["acm: review 2 threads waiting (1 comment, 1 edit request) - run acm threads"]);
+  });
+
+  test("with notify-each on an edit request still wakes the agent at once", async () => {
+    settings({ author: "Luis", notifyEachComment: true });
+    const out = collector();
+    const { comment } = await boot(out.push);
+
+    await comment("Luis", "please suggest an edit", "It was loud");
+
+    const [line] = await out.until(1);
+    expect(line).toMatch(/^acm: ask #\S+ Luis "It was loud"$/);
   });
 
   test("a comment from the agent itself prints nothing", async () => {
@@ -190,19 +200,31 @@ describe("the event stream acm edit --notify attaches to", () => {
       listening: 0,
       toSend: { comments: 1, editRequests: 0 },
       notifyEachComment: false,
+      sentKeys: [],
     });
 
     await sendReview();
 
-    expect((await status()).toSend).toEqual({ comments: 0, editRequests: 0 });
+    const sent = await status();
+    expect(sent.toSend).toEqual({ comments: 0, editRequests: 0 });
+    // What `acm threads` reads to tell a handed-over thread from one still being written.
+    expect(sent.sentKeys).toHaveLength(1);
   });
 
-  test("an Ask agent is sent by itself, so Send does not count it", async () => {
+  test("an Ask agent waits for Send with the comments, and Send counts it", async () => {
     settings({ author: "Luis" });
-    const { comment, status } = await boot(() => {});
+    const { comment, sendReview, status } = await boot(() => {});
     await comment("Luis", "please suggest an edit");
     await Bun.sleep(1200); // past the detection debounce
-    expect((await status()).toSend).toEqual({ comments: 0, editRequests: 0 });
+    const waiting = await status();
+    expect(waiting.toSend).toEqual({ comments: 0, editRequests: 1 });
+    expect(waiting.sentKeys).toEqual([]);
+
+    expect(await (await sendReview()).json()).toEqual({
+      listening: 1,
+      sent: { comments: 0, editRequests: 1 },
+    });
+    expect((await status()).sentKeys).toHaveLength(1);
   });
 
   test("the page hears listener and waiting changes over its socket", async () => {

@@ -47,7 +47,7 @@ A first review from the shell looks like this:
 
 The [CLI reference](cli.md) lists every command, and the skill holds the full agent workflow.
 
-When you click **Ask agent to edit** on a thread, `acm threads` marks it `[edit requested]`, so an agent knows to answer with a SUGGEST card.
+When you click **Ask agent to edit** on a thread, `acm threads` marks it `[edit requested]`, so an agent knows to answer with a SUGGEST card. Like a comment, it reaches the agent when you press **Send**.
 
 ## Waking the agent from the editor
 
@@ -60,13 +60,15 @@ acm: review 3 threads waiting (2 comments, 1 edit request) - run acm threads
 acm: pending #115bygy Luis "in the way it builds"
 ```
 
-- `ask` is **Ask agent to edit**, which adds an edit request to the thread and always wakes the agent.
+- `ask` is **Ask agent to edit**, which adds an edit request to the thread. Like `comment`, it is sent at once only when **Notify agent on each comment** is on; off (the default), it waits for **Send** and is counted in it.
 - `comment` is a comment or reply of yours, sent only when **Notify agent on each comment** is on (off by default).
-- `review` is **Send to agent** in the header: one line for the waiting threads not sent yet, sent when you finish a round.
+- `review` is **Send to agent** in the header: one line for the waiting threads not sent yet, sent when you finish a round. With the setting off, this is the only line you get: nothing reaches the agent until you press it.
 - `pending` opens a new listener with the work you already sent that the agent has not answered, so work sent while no agent listened still arrives. The editor keeps this in memory: after it restarts, press **Send** again.
 - `closed` means the editor stopped; the command exits 1.
 
-A thread is the agent's turn when your name (the **Author** setting) wrote its latest comment. `acm threads` marks those threads `[your turn]`, so the agent's loop is one rule: on each line, run `acm threads`, answer the `[your turn]` threads, and wait for the next line. Every `[your turn]` thread needs a reply (or a resolve); one left unanswered keeps `--wait` returning at once.
+A thread is the agent's turn when your name (the **Author** setting) wrote its latest comment **and** you have sent it. `acm threads` marks those threads `[your turn]`, so the agent's loop is one rule: on each line, run `acm threads`, answer the `[your turn]` threads, and wait for the next line. Every `[your turn]` thread needs a reply (or a resolve); one left unanswered keeps `--wait` returning at once.
+
+A thread you have written in but not sent is marked `[not sent yet]` instead, and counted on its own line, so the agent leaves it alone while you are still writing. The editor keeps that sent state in memory and `acm threads` asks it for it, so with no editor open on the file every waiting thread reads as `[your turn]`, and after the editor restarts you press **Send** again.
 
 The header pill shows whether an agent is listening and how many threads **Send** would hand over; it counts only threads not sent yet, so it reads **Nothing to send** once the agent has them. **Send** and **Ask agent to edit** are on only while an agent listens, and greyed out otherwise. Click the pill's status for the **Notify agent on each comment** toggle: while no agent listens it is greyed out too (your setting is kept), and the popover shows the command to give your agent, `acm edit <this file> --notify`, with the open document's path filled in. A `--wait` agent stops listening while it works on what it received, so an agent that the person drives from the page should use `--notify`. If the editor is already open on the file, `--notify` attaches to it instead of starting a second editor, so your clicks in that page reach the agent.
 

@@ -245,6 +245,7 @@ export interface ThreadSummary {
   lastAuthor: string; // who wrote the thread's latest comment ("" when it has no author name)
   lastCommentId: string; // the latest comment's id: changes when it is edited or a reply lands
   awaitingAgent: boolean; // the person (the editor's author name) has the last word: the agent's turn (#31)
+  awaitingSend?: boolean; // the person has the last word but has not pressed Send: not the agent's turn yet
   preview: string; // first comment, trimmed
 }
 

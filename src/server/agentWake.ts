@@ -1,8 +1,10 @@
 // ── Waking the agent (#31) ─────────────────────────────────────────────────────
 // The editor is the agent's listener. A thread is the agent's turn when the person
 // has the last word in it (`awaitingAgent`, from the same threadsSummary `acm threads`
-// prints). The person hands work over in three ways, each a one-line wake:
-//   • ask     — Ask agent to edit (an edit request): always wakes
+// prints) AND they have handed it over. The person hands work over in three ways,
+// each a one-line wake:
+//   • ask     — Ask agent to edit (an edit request), when "Notify agent on each
+//               comment" is on; off (the default), it waits for Send like a comment
 //   • comment — any new comment or reply from the person, when "Notify agent on
 //               each comment" is on
 //   • review  — Send to agent: one line summarising everything waiting
@@ -50,7 +52,22 @@ export function waitingCounts(summary: ThreadSummary[]): WaitingCounts {
 // the span keeps two threads with the same words apart ("tighten?" then "please
 // suggest an edit" on two spans). Editing the opening comment also makes a new
 // state, so it can report the thread again; a repeat beats a miss.
-const stateKey = (t: ThreadSummary) => `${t.anchor ?? ""}\u0001${t.id}/${t.lastCommentId}`;
+export const threadStateKey = (t: ThreadSummary) => `${t.anchor ?? ""}\u0001${t.id}/${t.lastCommentId}`;
+const stateKey = threadStateKey;
+
+/** `acm threads` through a live editor: a waiting thread the person has not handed
+ *  over yet is NOT the agent's turn — it is still being written. `sentKeys` is the
+ *  editor's own list (GET /api/agent); `null` (no editor open, or one too old to
+ *  answer) keeps the file-only rule, where everything waiting is the agent's turn. */
+export function applySendState(
+  summary: ThreadSummary[],
+  sentKeys: Set<string> | null,
+): ThreadSummary[] {
+  if (!sentKeys) return summary;
+  return summary.map((t) =>
+    t.awaitingAgent && !sentKeys.has(stateKey(t)) ? { ...t, awaitingAgent: false, awaitingSend: true } : t,
+  );
+}
 
 function threadEvent(event: "comment" | "ask" | "pending", t: ThreadSummary): WakeEvent {
   return { event, threadId: t.id, author: t.lastAuthor, anchor: t.anchor };
@@ -84,9 +101,10 @@ export class AgentWake {
       const key = stateKey(t);
       if (this.known.has(key)) continue;
       this.known.add(key);
-      if (t.editRequested) events.push(threadEvent("ask", t));
-      else if (notifyEachComment) events.push(threadEvent("comment", t));
-      else continue;
+      // Notify-each off (the default): nothing reaches the agent until the person
+      // presses Send — an edit request waits with the comments and is counted in it.
+      if (!notifyEachComment) continue;
+      events.push(threadEvent(t.editRequested ? "ask" : "comment", t));
       this.sent.add(key);
     }
     return events;
@@ -112,6 +130,13 @@ export class AgentWake {
   /** Handed-over threads the agent has not answered yet. */
   pending(summary: ThreadSummary[]): ThreadSummary[] {
     return summary.filter((t) => t.awaitingAgent && this.sent.has(stateKey(t)));
+  }
+
+  /** The state keys of those threads, for `acm threads` to tell handed-over work
+   *  from a comment the person is still writing. Sent state lives here only, so an
+   *  editor restart empties it: the person presses Send again. */
+  sentKeys(summary: ThreadSummary[]): string[] {
+    return this.pending(summary).map(stateKey);
   }
 
   /** `pending` as wake lines, for a `--wait` that starts after the hand-over. */
