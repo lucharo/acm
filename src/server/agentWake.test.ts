@@ -2,7 +2,7 @@
 // wake line, and what `--wait` counts as already pending.
 import { describe, expect, test } from "bun:test";
 import { threadsSummary } from "../lib/agentEdits";
-import { AgentWake, applySendState, formatWakeLine, threadStateKey, waitingCounts, wakeSettings } from "./agentWake";
+import { AgentWake, applySendState, formatWakeLine, threadStateKeys, waitingCounts, wakeSettings } from "./agentWake";
 
 const BASE = "Intro. The {==quick fox==}{>>@claude: too vivid?<<} jumps. A {==lazy dog==} sleeps.\n";
 const summary = (doc: string) => threadsSummary(doc, new Set(), "Luis");
@@ -282,6 +282,37 @@ describe("sentKeys and applySendState (acm threads through a live editor)", () =
     const sent = new Set(wake.sentKeys(summary(changed)));
     const [fox] = applySendState(summary(changed), sent).filter((t) => t.anchor === "quick fox");
     expect(fox.awaitingSend).toBe(true);
-    expect(sent.has(threadStateKey(summary(changed)[0]))).toBe(false);
+    expect(sent.has(threadStateKeys(summary(changed))[0])).toBe(false);
+  });
+
+  test("resolving one of two identical edit requests leaves the other sent (roborev round 1)", () => {
+    // Both requests are byte-identical markup, so their comment ids differ only by
+    // an occurrence index: resolving the first renumbers the second.
+    const asked = BASE.replace("too vivid?<<}", "too vivid?<<}{>>@Luis: please suggest an edit<<}").replace(
+      "{==lazy dog==}",
+      "{==lazy dog==}{>>@Luis: please suggest an edit<<}",
+    );
+    const wake = new AgentWake(summary(BASE));
+    expect(wake.review(summary(asked))).toEqual({ event: "review", comments: 0, editRequests: 2 });
+
+    const resolved = asked.replace("{==quick fox==}{>>@claude: too vivid?<<}{>>@Luis: please suggest an edit<<}", "quick fox");
+    const marked = applySendState(summary(resolved), new Set(wake.sentKeys(summary(resolved))));
+
+    expect(marked.map((t) => [t.anchor, t.awaitingAgent, t.awaitingSend ?? false])).toEqual([
+      ["lazy dog", true, false],
+    ]);
+    expect(wake.toSend(summary(resolved))).toEqual({ comments: 0, editRequests: 0 });
+  });
+
+  test("two identical unsent requests are both held back, and Send counts both", () => {
+    const asked = BASE.replace("too vivid?<<}", "too vivid?<<}{>>@Luis: please suggest an edit<<}").replace(
+      "{==lazy dog==}",
+      "{==lazy dog==}{>>@Luis: please suggest an edit<<}",
+    );
+    const wake = new AgentWake(summary(BASE));
+    wake.detect(summary(asked), false);
+    const marked = applySendState(summary(asked), new Set(wake.sentKeys(summary(asked))));
+    expect(marked.map((t) => t.awaitingSend ?? false)).toEqual([true, true]);
+    expect(wake.toSend(summary(asked))).toEqual({ comments: 0, editRequests: 2 });
   });
 });
