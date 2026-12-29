@@ -176,20 +176,38 @@ async function liveServerFor(
 }
 
 /** The sent state of `docPath`'s live editor: the keys of the waiting threads the
- *  person has handed over. `null` when no editor is open on the document (the file
- *  is then the whole truth, and everything waiting is the agent's turn), when an
- *  `acm serve` owns it, or when the editor is older than this field. */
+ *  person has handed over. `null` means the file is the whole truth and everything
+ *  waiting is the agent's turn — no editor is open on the document, an `acm serve`
+ *  owns it (its agents never write past the identity gate anyway), or the editor is
+ *  older than this field and so hands work over the old, immediate way.
+ *  An editor that IS there but does not answer gives an EMPTY set, not `null`: a
+ *  slow or erroring editor must never turn a comment the person is still writing
+ *  into the agent's turn. */
 async function sentThreadKeys(docPath: string): Promise<Set<string> | null> {
   const live = await liveServerFor(docPath);
   if (!live || live.proxied) return null;
-  try {
-    const res = await fetch(`http://127.0.0.1:${live.port}/api/agent`, { signal: AbortSignal.timeout(3_000) });
-    if (!res.ok) return null;
-    const body = (await res.json()) as { sentKeys?: unknown };
-    return Array.isArray(body.sentKeys) ? new Set(body.sentKeys.filter((k): k is string => typeof k === "string")) : null;
-  } catch {
-    return null; // a slow or wedged editor must not break a read-only listing
+  const url = `http://127.0.0.1:${live.port}/api/agent`;
+  let failure = "no answer";
+  // Two tries: on a loaded machine a live editor can miss a short budget.
+  for (const budget of [3_000, 10_000]) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(budget) });
+      if (!res.ok) {
+        failure = `HTTP ${res.status}`;
+        continue;
+      }
+      const body = (await res.json().catch(() => null)) as { sentKeys?: unknown } | null;
+      if (!body || !Array.isArray(body.sentKeys)) return null; // an editor from before this field
+      return new Set(body.sentKeys.filter((k): k is string => typeof k === "string"));
+    } catch (error) {
+      failure = (error as Error).message;
+    }
   }
+  console.error(
+    `acm: the editor on :${live.port} did not answer what has been sent to the agent (${failure}); ` +
+      `threads are listed as not sent yet until it does`,
+  );
+  return new Set();
 }
 
 /** The file's real path (symlinks resolved), or the resolved path when it doesn't exist. */

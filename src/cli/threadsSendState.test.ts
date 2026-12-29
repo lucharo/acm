@@ -128,6 +128,42 @@ test("after Send, the same threads are the agent's turn", async () => {
   expect(listed.out.trim().split("\n").at(-1)).toBe("2 threads, 2 unseen, 2 your turn");
 });
 
+test("an editor that is there but does not answer holds everything back (roborev round 1)", async () => {
+  // An editor alive enough to answer /api/doc but erroring on /api/agent: its sent
+  // state is unknown, and unknown must never read as the agent's turn.
+  const { docPath, comment, send, stop } = await boot();
+  await comment("Too wordy?", "conference hall");
+  await send(); // really sent — but the listing cannot learn that
+  stop();
+  const stand = Bun.serve({
+    port: 0,
+    fetch: (req) =>
+      new URL(req.url).pathname === "/api/doc"
+        ? Response.json({ path: docPath })
+        : new Response("boom", { status: 500 }),
+  });
+  const registry = join(xdg, "acm", "instances.json");
+  writeFileSync(
+    registry,
+    JSON.stringify({
+      [String(stand.port)]: {
+        port: stand.port,
+        doc: docPath,
+        pid: process.pid,
+        startedAt: new Date().toISOString(),
+      },
+    }),
+  );
+
+  const listed = await threads(docPath);
+  stand.stop(true);
+  writeFileSync(registry, "{}");
+
+  expect(listed.out).toContain("[not sent yet]");
+  expect(listed.out).not.toContain("[your turn]");
+  expect(listed.err).toContain("did not answer what has been sent to the agent");
+});
+
 test("with no editor open the file is the whole truth: everything waiting is [your turn]", async () => {
   const { docPath, comment, stop } = await boot();
   await comment("Too wordy?", "conference hall");
