@@ -19,6 +19,7 @@
 import { watch } from "node:fs";
 import type { FSWatcher } from "node:fs";
 import { readFileSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { dirname, basename, resolve } from "node:path";
 import type { ServerMessage } from "./src/lib/types";
 import { insertComment } from "./src/lib/criticmarkup";
@@ -59,6 +60,8 @@ import {
 } from "./src/server/decisionRecovery";
 
 const DOC_TOPIC = "doc";
+/** How often a document open in a page is looked at, beside the file watcher. */
+const FILE_CHECK_MS = 1000;
 
 export interface StartServerOptions {
   /** Absolute or relative path to the CriticMarkup .md doc (the source of truth). */
@@ -92,6 +95,9 @@ export interface StartServerOptions {
   onWakeLine?: (line: string) => void;
   /** Where the startup line goes (default stdout; --notify keeps stdout for wake lines). */
   log?: (line: string) => void;
+  /** Watches the document's folder (default fs.watch; test seam for a watcher that
+   *  hears nothing). */
+  watchFolder?: (dir: string, onChange: (filename: string | null) => void) => Pick<FSWatcher, "close">;
   /** Blank keep-alive line interval on a quiet /api/agent/events stream (test seam). */
   agentKeepAliveMs?: number;
   /** Test seam for the external filesystem boundary. */
@@ -155,6 +161,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
   let version = 0;
   const initialContent = safeReadText(docPath);
   let lastKnownHash = Bun.hash(initialContent);
+  let stopped = false;
 
   // Content the server held at each recent version. A writer that started from an
   // OLDER version (the editor's baseVersion, or an agent's pre-edit read) needs that
@@ -1006,6 +1013,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
     websocket: {
       open(ws) {
         ws.subscribe(DOC_TOPIC);
+        checkFileWhilePageOpen();
       },
       close(ws) {
         ws.unsubscribe(DOC_TOPIC);
@@ -1049,12 +1057,35 @@ export function startServer(opts: StartServerOptions): AcmServer {
       });
     }, delayMs);
   };
-  const watcher: FSWatcher = watch(docDir, (_event, filename) => {
+  const watchFolder =
+    opts.watchFolder ?? ((dir, onChange) => watch(dir, (_event, filename) => onChange(filename)));
+  const watcher = watchFolder(docDir, (filename) => {
     if (filename === docName) rereadSoon(100);
   });
   // On macOS watch() reports nothing for its first few milliseconds, so an edit made
   // just after startup would go unseen until the next one: look at the file once.
   rereadSoon(250);
+
+  // The watcher can hear of an edit many seconds late, or never (a busy macOS file
+  // service, a network folder). While a page is open, also look at the file's own time
+  // and size; the content hash above keeps an edit seen both ways from landing twice.
+  let fileCheck: ReturnType<typeof setTimeout> | null = null;
+  let lastSeenFile = "";
+  function checkFileWhilePageOpen() {
+    if (fileCheck || stopped) return;
+    fileCheck = setTimeout(async () => {
+      const seen = await stat(docPath).then(
+        (s) => `${s.ino} ${s.mtimeMs} ${s.size}`,
+        () => lastSeenFile, // mid-rename: look again next time
+      );
+      fileCheck = null;
+      if (seen !== lastSeenFile) {
+        lastSeenFile = seen;
+        rereadSoon(100);
+      }
+      if (server.subscriberCount(DOC_TOPIC) > 0) checkFileWhilePageOpen();
+    }, FILE_CHECK_MS);
+  }
 
   const boundPort = server.port ?? port;
   const shownHost = !opts.hostname || opts.hostname === "127.0.0.1" ? "localhost" : opts.hostname;
@@ -1081,6 +1112,8 @@ export function startServer(opts: StartServerOptions): AcmServer {
       wakeListeners.clear();
       if (wakeTimer) clearTimeout(wakeTimer);
       watcher.close();
+      stopped = true;
+      if (fileCheck) clearTimeout(fileCheck);
       if (debounce) clearTimeout(debounce);
       if (historyTimer) clearTimeout(historyTimer);
       void recordHistory(docPath, "close"); // best-effort final history entry
