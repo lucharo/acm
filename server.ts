@@ -1075,7 +1075,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
     if (fileCheck || stopped) return;
     fileCheck = setTimeout(async () => {
       const seen = await stat(docPath).then(
-        (s) => `${s.ino} ${s.mtimeMs} ${s.size}`,
+        (s) => `${s.ino} ${s.size} ${s.mtimeMs} ${s.ctimeMs}`, // ctime: an edit may restore its mtime
         () => lastSeenFile, // mid-rename: look again next time
       );
       fileCheck = null;

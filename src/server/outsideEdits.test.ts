@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, statSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer, type AcmServer } from "../../server";
@@ -66,6 +66,21 @@ describe("an edit made outside ACM", () => {
     const page = await openPage(srv);
 
     await Bun.write(docPath, "Two.\n");
+
+    expect(await within(2000, () => page.updates.length > 0)).toBe(true);
+    expect(page.updates[0].content).toBe("Two.\n");
+  });
+
+  test("reaches it even with the same length and its old modification time put back", async () => {
+    const { srv, docPath } = await boot();
+    const page = await openPage(srv);
+    await Bun.sleep(1300); // the first check has noted the file as it is
+    const { atime, mtime } = statSync(docPath);
+    utimesSync(docPath, atime, mtime); // to the millisecond, as the restore below sets it
+    await Bun.sleep(1300);
+
+    await Bun.write(docPath, "Two.\n");
+    utimesSync(docPath, atime, mtime);
 
     expect(await within(2000, () => page.updates.length > 0)).toBe(true);
     expect(page.updates[0].content).toBe("Two.\n");
