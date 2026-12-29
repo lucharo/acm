@@ -108,7 +108,14 @@ export class AgentWake {
    *  keeps its sent state.
    *  A thread that is merely answered or edited still exists, so its state never
    *  donates: an unsent thread that happens to say the same words as a sent one
-   *  cannot inherit "sent" from it and be drained. */
+   *  cannot inherit "sent" from it and be drained.
+   *  Two cases content-derived ids still cannot tell apart, both needing comments
+   *  that match byte for byte: a sent thread whose LAST comment is renumbered while
+   *  the thread itself survives reads as not sent until the next Send (the safe
+   *  way round), and resolving one of two identical point comments leaves the other
+   *  under the resolved one's key. The second is how ids have always aliased here;
+   *  it also decides `pending` and the Send count, and closing it needs ids that
+   *  are not derived from the markup alone. */
   private prune(summary: ThreadSummary[]) {
     const live = new Map<string, ThreadSummary>();
     for (const t of summary) if (t.awaitingAgent) live.set(stateKey(t), t);
