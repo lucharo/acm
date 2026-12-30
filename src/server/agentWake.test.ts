@@ -304,6 +304,32 @@ describe("sentKeys and applySendState (acm threads through a live editor)", () =
     expect(wake.toSend(summary(resolved))).toEqual({ comments: 0, editRequests: 0 });
   });
 
+  test("resolving one of two sent edit requests leaves the other sent when their opening comments differ", () => {
+    // Only the last comment is renumbered here: the second thread keeps its own id.
+    const asked =
+      "The {==quick fox==}{>>@Luis: too vivid?<<}{>>@Luis: please suggest an edit<<} jumps over the " +
+      "{==lazy dog==}{>>@Luis: why lazy?<<}{>>@Luis: please suggest an edit<<}.\n";
+    const wake = new AgentWake(summary("The quick fox jumps over the lazy dog.\n"));
+    expect(wake.review(summary(asked)).editRequests).toBe(2);
+
+    const resolved = asked.replace("{==quick fox==}{>>@Luis: too vivid?<<}{>>@Luis: please suggest an edit<<}", "quick fox");
+    const marked = applySendState(summary(resolved), new Set(wake.sentKeys(summary(resolved))));
+
+    expect(marked.map((t) => [t.anchor, t.awaitingAgent, t.awaitingSend ?? false])).toEqual([["lazy dog", true, false]]);
+    expect(wake.toSend(summary(resolved))).toEqual({ comments: 0, editRequests: 0 });
+  });
+
+  test("asking again in the same words after an answer waits for the next Send", () => {
+    const asked = "The {==quick fox==}{>>@Luis: too vivid?<<}{>>@Luis: please suggest an edit<<} jumps.\n";
+    const again = asked.replace("an edit<<}", "an edit<<}{>>@claude: SUGGEST: fox<<}{>>@Luis: please suggest an edit<<}");
+    const wake = new AgentWake(summary("The quick fox jumps.\n"));
+    wake.review(summary(asked));
+
+    const marked = applySendState(summary(again), new Set(wake.sentKeys(summary(again))));
+
+    expect(marked.map((t) => [t.awaitingAgent, t.awaitingSend ?? false])).toEqual([[false, true]]);
+  });
+
   test("an unsent thread whose words match a sent one stays unsent (roborev round 2)", () => {
     // Two point comments with the same words: only the first is sent. Answering it
     // retires its state; the second must NOT inherit it.

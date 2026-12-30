@@ -80,12 +80,13 @@ function threadEvent(event: "comment" | "ask" | "pending", t: ThreadSummary): Wa
   return { event, threadId: t.id, author: t.lastAuthor, anchor: t.anchor };
 }
 
-/** What a tracked state belongs to: the thread it is on, and what it says. */
+/** What a tracked state belongs to: the thread it is on, how long it was, and what it says. */
 interface TrackedState {
   threadId: string;
+  count: number;
   signature: string;
 }
-const trackedState = (t: ThreadSummary): TrackedState => ({ threadId: t.id, signature: signature(t) });
+const trackedState = (t: ThreadSummary): TrackedState => ({ threadId: t.id, count: t.count, signature: signature(t) });
 
 export class AgentWake {
   /** Waiting thread states already seen, so each is reported once. */
@@ -106,25 +107,29 @@ export class AgentWake {
    *  state whose THREAD has vanished, matched by span, author and words to a
    *  waiting thread under a key never seen before, is that thread renumbered, and
    *  keeps its sent state.
-   *  A thread that is merely answered or edited still exists, so its state never
-   *  donates: an unsent thread that happens to say the same words as a sent one
-   *  cannot inherit "sent" from it and be drained.
-   *  Two cases content-derived ids still cannot tell apart, both needing comments
-   *  that match byte for byte: a sent thread whose LAST comment is renumbered while
-   *  the thread itself survives reads as not sent until the next Send (the safe
-   *  way round), and resolving one of two identical point comments leaves the other
-   *  under the resolved one's key. The second is how ids have always aliased here;
-   *  it also decides `pending` and the Send count, and closing it needs ids that
-   *  are not derived from the markup alone. */
+   *  A thread that still exists only ever passes its state to itself: same length
+   *  and same last words mean its LAST comment was renumbered (every "please suggest
+   *  an edit" is identical, so resolving one renumbers the rest), while a reply or
+   *  an edit makes a new state. It never donates to another thread, so an unsent
+   *  thread that says the same words as a sent one cannot be drained.
+   *  One case content-derived ids still cannot tell apart: resolving one of two
+   *  byte-identical point comments leaves the other under the resolved one's key.
+   *  That is how ids have always aliased here; it also decides `pending` and the
+   *  Send count, and closing it needs ids that are not derived from the markup alone. */
   private prune(summary: ThreadSummary[]) {
     const live = new Map<string, ThreadSummary>();
     for (const t of summary) if (t.awaitingAgent) live.set(stateKey(t), t);
-    const liveThreads = new Set(summary.map((t) => t.id));
+    const threads = new Map(summary.map((t) => [t.id, t]));
     const renumbered: string[] = [];
     for (const [key, state] of this.sent) {
       if (live.has(key)) continue;
       this.sent.delete(key);
-      if (!liveThreads.has(state.threadId)) renumbered.push(state.signature);
+      const same = threads.get(state.threadId);
+      if (!same) renumbered.push(state.signature);
+      else if (same.awaitingAgent && same.count === state.count && signature(same) === state.signature) {
+        this.known.set(stateKey(same), trackedState(same));
+        this.sent.set(stateKey(same), trackedState(same));
+      }
     }
     for (const key of [...this.known.keys()]) if (!live.has(key)) this.known.delete(key);
     if (renumbered.length === 0) return;
