@@ -4,14 +4,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  addDocument,
+  addDocuments,
   createProject,
   folderName,
   listProjects,
   parseLinks,
   ProjectError,
   readProject,
-  removeDocument,
+  removeDocuments,
   removeProject,
 } from "./projects";
 
@@ -111,8 +111,8 @@ describe("documents that live elsewhere", () => {
   test("join a project without moving, once however often they are added", async () => {
     createProject({ name: "Paper", folder: join(root, "paper") });
     const draft = write("repo/draft.md", "# A {++better ++}title\n\nTwo words.\n", "2026-02-01T00:00:00Z");
-    addDocument("paper", draft);
-    addDocument("paper", draft);
+    addDocuments("paper", [draft]);
+    addDocuments("paper", [draft]);
 
     expect((await readProject("Paper")).documents).toEqual([
       { path: draft, title: "A better title", words: 5, modifiedAt: "2026-02-01T00:00:00.000Z", added: true },
@@ -122,9 +122,9 @@ describe("documents that live elsewhere", () => {
   test("a document already in the project's folder is not listed twice", async () => {
     createProject({ name: "Paper", folder: join(root, "paper") });
     const elsewhere = write("repo/draft.md", "text", "2026-02-01T00:00:00Z");
-    addDocument("Paper", elsewhere);
+    addDocuments("Paper", [elsewhere]);
     const own = join(root, "paper", "draft.md");
-    addDocument("Paper", write("paper/draft.md", "text", "2026-02-02T00:00:00Z"));
+    addDocuments("Paper", [write("paper/draft.md", "text", "2026-02-02T00:00:00Z")]);
 
     expect((await readProject("Paper")).documents.map(({ path, added }) => [path, added])).toEqual([
       [own, false],
@@ -135,13 +135,13 @@ describe("documents that live elsewhere", () => {
   test("a document that has gone is shown as missing, and can be taken out", async () => {
     createProject({ name: "Paper", folder: join(root, "paper") });
     const draft = write("repo/draft.md", "# Draft");
-    addDocument("Paper", draft);
+    addDocuments("Paper", [draft]);
     renameSync(draft, join(root, "moved.md"));
 
     expect((await readProject("Paper")).documents).toEqual([
       { path: draft, title: "draft", words: 0, modifiedAt: null, added: true },
     ]);
-    removeDocument("Paper", draft);
+    removeDocuments("Paper", [draft]);
     expect((await readProject("Paper")).documents).toEqual([]);
   });
 
@@ -150,9 +150,9 @@ describe("documents that live elsewhere", () => {
     const pdf = write("a.pdf", "");
     const draft = write("a.md", "");
 
-    expect(() => addDocument("Paper", join(root, "none.md"))).toThrow("no such document");
-    expect(() => addDocument("Paper", pdf)).toThrow("must use .md or .markdown");
-    expect(() => addDocument("Papre", draft)).toThrow('no project called "Papre"');
+    expect(() => addDocuments("Paper", [join(root, "none.md")])).toThrow("no such document");
+    expect(() => addDocuments("Paper", [pdf])).toThrow("must use .md or .markdown");
+    expect(() => addDocuments("Papre", [draft])).toThrow('no project called "Papre"');
   });
 
   test("taking out a document says why when it cannot", () => {
@@ -160,8 +160,30 @@ describe("documents that live elsewhere", () => {
     const own = write("paper/draft.md", "");
     const other = write("other.md", "");
 
-    expect(() => removeDocument("Paper", own)).toThrow("Move the file out");
-    expect(() => removeDocument("Paper", other)).toThrow('is not in "Paper"');
+    expect(() => removeDocuments("Paper", [own])).toThrow("Move the file out");
+    expect(() => removeDocuments("Paper", [other])).toThrow('is not in "Paper"');
+  });
+
+  test("a list with one refusal in it changes nothing", async () => {
+    createProject({ name: "Paper", folder: join(root, "paper") });
+    const [first, second] = [write("a.md", "a", "2026-01-02T00:00:00Z"), write("b.md", "b", "2026-01-01T00:00:00Z")];
+
+    expect(() => addDocuments("Paper", [first, join(root, "none.md")])).toThrow("no such document");
+    expect((await readProject("Paper")).documents).toEqual([]);
+    expect(addDocuments("Paper", [first, second])).toEqual([first, second]);
+    expect(() => removeDocuments("Paper", [first, write("c.md", "")])).toThrow('c.md is not in "Paper"');
+    expect((await readProject("Paper")).documents.map((document) => document.path)).toEqual([first, second]);
+  });
+
+  test("a link in the project's folder and the file it names are one document", async () => {
+    createProject({ name: "Paper", folder: join(root, "paper") });
+    const draft = write("repo/draft.md", "# Draft");
+    symlinkSync(draft, join(root, "paper", "draft.md"));
+    addDocuments("Paper", [draft]);
+
+    expect((await readProject("Paper")).documents.map(({ path, added }) => [path, added])).toEqual([
+      [join(root, "paper", "draft.md"), false],
+    ]);
   });
 
   test("forgetting a project keeps every file and frees its name and folder", async () => {
@@ -169,7 +191,7 @@ describe("documents that live elsewhere", () => {
     createProject({ name: "Paper", folder });
     const own = write("paper/draft.md", "own");
     const other = write("other.md", "other");
-    addDocument("Paper", other);
+    addDocuments("Paper", [other]);
     removeProject("paper");
 
     expect(listProjects()).toEqual([]);
@@ -207,6 +229,18 @@ describe("what a project holds", () => {
       ],
       notes: [{ path: note, title: "Ending ideas", text: "# Ending ideas\n\nCome back to the pencil?\n" }],
     });
+  });
+
+  test("a note or links file that names nothing is left out, and the rest is shown", async () => {
+    createProject({ name: "P", folder: join(root, "p") });
+    const kept = write("p/notes/kept.md", "Kept");
+    symlinkSync(join(root, "gone.md"), join(root, "p", "notes", "gone.md"));
+    write("p/sources/paper.pdf", "%PDF");
+    symlinkSync(join(root, "gone.md"), join(root, "p", "sources", "links.md"));
+
+    const { notes, sources } = await readProject("P");
+    expect(notes).toEqual([{ path: kept, title: "kept", text: "Kept" }]);
+    expect(sources.map((source) => source.title)).toEqual(["paper.pdf"]);
   });
 
   test("a line of links.md is a link and why it matters", () => {

@@ -102,6 +102,17 @@ function withStore<T>(use: (db: Database) => T): T {
   }
 }
 
+/** A change: what it reads and what it writes happen under one write lock. */
+function change<T>(use: (db: Database) => T): T {
+  return withStore((db) => db.transaction(() => use(db)).immediate());
+}
+
+/** The file behind any link, or the path as given once the file is gone. */
+function realPath(file: string): string {
+  const path = resolve(file);
+  return existsSync(path) ? realpathSync(path) : path;
+}
+
 const COLUMNS = "id, name, about, folder";
 
 function find(db: Database, name: string): Project {
@@ -132,65 +143,59 @@ export function createProject(options: { name: string; about?: string; folder?: 
   if (existsSync(wanted) && !statSync(wanted).isDirectory()) {
     throw new ProjectError(`${wanted} is a file, not a folder.`);
   }
-  return withStore((db) => {
-    // The folder is made under the write lock, so a refused project leaves none behind.
-    const create = db.transaction(() => {
-      if (db.query("SELECT 1 FROM projects WHERE name = ?").get(name)) {
-        throw new ProjectError(`There is already a project called "${name}".`);
-      }
-      mkdirSync(wanted, { recursive: true });
-      const folder = realpathSync(wanted);
-      const owner = db.query("SELECT name FROM projects WHERE folder = ?").get(folder) as { name: string } | null;
-      if (owner) throw new ProjectError(`${folder} is already the folder of "${owner.name}".`);
-      return db
-        .query(`INSERT INTO projects (name, about, folder, created_at) VALUES (?, ?, ?, ?) RETURNING ${COLUMNS}`)
-        .get(name, options.about?.trim() ?? "", folder, new Date().toISOString()) as Project;
-    });
-    return create.immediate();
+  return change((db) => {
+    if (db.query("SELECT 1 FROM projects WHERE name = ?").get(name)) {
+      throw new ProjectError(`There is already a project called "${name}".`);
+    }
+    mkdirSync(wanted, { recursive: true }); // after the check, so a refused project leaves no folder
+    const folder = realpathSync(wanted);
+    const owner = db.query("SELECT name FROM projects WHERE folder = ?").get(folder) as { name: string } | null;
+    if (owner) throw new ProjectError(`${folder} is already the folder of "${owner.name}".`);
+    return db
+      .query(`INSERT INTO projects (name, about, folder, created_at) VALUES (?, ?, ?, ?) RETURNING ${COLUMNS}`)
+      .get(name, options.about?.trim() ?? "", folder, new Date().toISOString()) as Project;
   });
 }
 
-/** Put a document that lives elsewhere in a project. The file does not move. */
-export function addDocument(name: string, file: string): string {
-  const wanted = resolve(file);
-  if (!isMarkdownPath(wanted)) throw new ProjectError(`${wanted}: ACM documents must use .md or .markdown.`);
-  if (!existsSync(wanted) || !statSync(wanted).isFile()) throw new ProjectError(`${wanted}: no such document.`);
-  const path = realpathSync(wanted);
-  withStore((db) => {
-    const project = find(db, name);
-    if (dirname(path) === project.folder) return; // its folder already holds it
-    db.query("INSERT OR IGNORE INTO project_documents (project_id, path, added_at) VALUES (?, ?, ?)").run(
-      project.id,
-      path,
-      new Date().toISOString(),
-    );
+/** Put documents that live elsewhere in a project, all of them or none. No file moves. */
+export function addDocuments(name: string, files: string[]): string[] {
+  const paths = files.map((file) => {
+    const wanted = resolve(file);
+    if (!isMarkdownPath(wanted)) throw new ProjectError(`${wanted}: ACM documents must use .md or .markdown.`);
+    if (!existsSync(wanted) || !statSync(wanted).isFile()) throw new ProjectError(`${wanted}: no such document.`);
+    return realpathSync(wanted);
   });
-  return path;
+  change((db) => {
+    const project = find(db, name);
+    const add = db.query("INSERT OR IGNORE INTO project_documents (project_id, path, added_at) VALUES (?, ?, ?)");
+    for (const path of paths) {
+      if (dirname(path) !== project.folder) add.run(project.id, path, new Date().toISOString());
+    }
+  });
+  return paths;
 }
 
-/** Take a document out of a project. The file stays where it is. */
-export function removeDocument(name: string, file: string): string {
-  const wanted = resolve(file);
-  // A document that is gone from disk can still be taken out, by the path it had.
-  const path = existsSync(wanted) ? realpathSync(wanted) : wanted;
-  withStore((db) => {
+/** Take documents out of a project, all of them or none. Every file stays where it is. */
+export function removeDocuments(name: string, files: string[]): string[] {
+  const paths = files.map(realPath);
+  change((db) => {
     const project = find(db, name);
-    const { changes } = db
-      .query("DELETE FROM project_documents WHERE project_id = ? AND path = ?")
-      .run(project.id, path);
-    if (changes) return;
-    throw new ProjectError(
-      dirname(path) === project.folder
-        ? `${path} is in the project's own folder. Move the file out to take it off the project.`
-        : `${path} is not in "${project.name}".`,
-    );
+    const remove = db.query("DELETE FROM project_documents WHERE project_id = ? AND path = ?");
+    for (const path of new Set(paths)) {
+      if (remove.run(project.id, path).changes) continue;
+      throw new ProjectError(
+        dirname(path) === project.folder
+          ? `${path} is in the project's own folder. Move the file out to take it off the project.`
+          : `${path} is not in "${project.name}".`,
+      );
+    }
   });
-  return path;
+  return paths;
 }
 
 /** Forget a project. Its folder and every file stay. */
 export function removeProject(name: string): Project {
-  return withStore((db) => {
+  return change((db) => {
     const project = find(db, name);
     db.query("DELETE FROM projects WHERE id = ?").run(project.id);
     return project;
@@ -199,16 +204,23 @@ export function removeProject(name: string): Project {
 
 // ── What a project holds, read from disk ─────────────────────────────────────
 
-async function names(folder: string): Promise<string[]> {
+/** `read`, or null when there is nothing there: a project need not have sources or
+ *  notes, and a file can go between being listed and being read. */
+async function ifThere<T>(read: Promise<T>): Promise<T | null> {
   try {
-    const entries = await readdir(folder, { withFileTypes: true });
-    return entries
-      .filter((entry) => !entry.name.startsWith(".") && !entry.isDirectory())
-      .map((entry) => entry.name)
-      .sort();
-  } catch {
-    return []; // no such folder: a project need not have sources or notes
+    return await read;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw new ProjectError(`could not read the project: ${(error as Error).message}`);
   }
+}
+
+async function names(folder: string): Promise<string[]> {
+  const entries = (await ifThere(readdir(folder, { withFileTypes: true }))) ?? [];
+  return entries
+    .filter((entry) => !entry.name.startsWith(".") && !entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
 }
 
 function titleOf(text: string, path: string): string {
@@ -217,12 +229,10 @@ function titleOf(text: string, path: string): string {
 }
 
 async function readDocument(path: string, added: boolean): Promise<ProjectDocument> {
-  try {
-    const [text, info] = await Promise.all([readFile(path, "utf8"), stat(path)]);
-    return { path, title: titleOf(text, path), words: countWords(text), modifiedAt: info.mtime.toISOString(), added };
-  } catch {
-    return { path, title: titleOf("", path), words: 0, modifiedAt: null, added };
-  }
+  const file = await ifThere(Promise.all([readFile(path, "utf8"), stat(path)]));
+  if (!file) return { path, title: titleOf("", path), words: 0, modifiedAt: null, added };
+  const [text, info] = file;
+  return { path, title: titleOf(text, path), words: countWords(text), modifiedAt: info.mtime.toISOString(), added };
 }
 
 /** The links in `sources/links.md`: `- [Title](https://…): why it matters`, or a bare
@@ -239,20 +249,21 @@ export function parseLinks(text: string): ProjectSource[] {
 
 async function readSources(folder: string): Promise<ProjectSource[]> {
   const files = await names(folder);
-  const links = files.includes("links.md") ? parseLinks(await readFile(join(folder, "links.md"), "utf8")) : [];
+  const links = parseLinks((await ifThere(readFile(join(folder, "links.md"), "utf8"))) ?? "");
   const rest = files.filter((name) => name !== "links.md");
   return [...links, ...rest.map((name) => ({ title: name, path: join(folder, name), why: "" }))];
 }
 
 async function readNotes(folder: string): Promise<ProjectNote[]> {
   const files = (await names(folder)).filter(isMarkdownPath);
-  return Promise.all(
+  const notes = await Promise.all(
     files.map(async (name) => {
       const path = join(folder, name);
-      const text = await readFile(path, "utf8");
-      return { path, title: titleOf(text, path), text };
+      const text = await ifThere(readFile(path, "utf8"));
+      return text === null ? [] : [{ path, title: titleOf(text, path), text }];
     }),
   );
+  return notes.flat();
 }
 
 /** Everything a project holds, documents newest first. */
@@ -263,10 +274,11 @@ export async function readProject(name: string): Promise<ProjectContents> {
     return { project: found, added: rows.map((row) => row.path) };
   });
   const own = (await names(project.folder)).filter(isMarkdownPath).map((file) => join(project.folder, file));
+  const held = new Set(own.map(realPath)); // a link in the folder is the same document as the file it names
   const [documents, sources, notes] = await Promise.all([
     Promise.all([
       ...own.map((path) => readDocument(path, false)),
-      ...added.filter((path) => !own.includes(path)).map((path) => readDocument(path, true)),
+      ...added.filter((path) => !held.has(path)).map((path) => readDocument(path, true)),
     ]),
     readSources(join(project.folder, "sources")),
     readNotes(join(project.folder, "notes")),

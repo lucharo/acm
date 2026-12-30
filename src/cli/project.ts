@@ -2,12 +2,12 @@
 // (ADR-0008). Works with or without an editor open; it never writes a document.
 
 import {
-  addDocument,
+  addDocuments,
   createProject,
   listProjects,
   ProjectError,
   readProject,
-  removeDocument,
+  removeDocuments,
   removeProject,
   type ProjectContents,
 } from "../server/projects";
@@ -107,10 +107,10 @@ async function run(command: ProjectCommand): Promise<string> {
       return `Created "${project.name}" in ${project.folder}`;
     }
     case "add":
-      return command.files.map((file) => `Added ${addDocument(command.name, file)}`).join("\n");
+      return addDocuments(command.name, command.files).map((path) => `Added ${path}`).join("\n");
     case "remove": {
       if (command.files.length) {
-        return command.files.map((file) => `Took out ${removeDocument(command.name, file)}; the file stays`).join("\n");
+        return removeDocuments(command.name, command.files).map((path) => `Took out ${path}; the file stays`).join("\n");
       }
       const project = removeProject(command.name);
       return `Forgot "${project.name}". Its files stay in ${project.folder}`;
