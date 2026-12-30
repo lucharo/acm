@@ -342,6 +342,17 @@ describe("sentKeys and applySendState (acm threads through a live editor)", () =
     expect(wake.pending(resolved)).toEqual([]);
   });
 
+  test("an identical comment written above a sent one holds both back until Send (roborev round 5)", () => {
+    const wake = new AgentWake(summary("One line. Another line.\n"));
+    wake.review(summary("One line. Another line.{>>@Luis: typo<<}\n"));
+    const both = summary("One line.{>>@Luis: typo<<} Another line.{>>@Luis: typo<<}\n");
+    wake.detect(both, false);
+    expect(applySendState(both, new Set(wake.sentKeys(both))).map((t) => t.awaitingAgent)).toEqual([false, false]);
+
+    wake.review(both);
+    expect(applySendState(both, new Set(wake.sentKeys(both))).map((t) => t.awaitingAgent)).toEqual([true, true]);
+  });
+
   test("asking again in the same words after an answer waits for the next Send", () => {
     const asked = "The {==quick fox==}{>>@Luis: too vivid?<<}{>>@Luis: please suggest an edit<<} jumps.\n";
     const again = asked.replace("an edit<<}", "an edit<<}{>>@claude: SUGGEST: fox<<}{>>@Luis: please suggest an edit<<}");
