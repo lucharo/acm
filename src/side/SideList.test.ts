@@ -88,6 +88,23 @@ test("it shows the project the address names", async () => {
   expect(host.querySelector("h1")?.textContent).toBe("Letters home");
 });
 
+test("nothing can be typed into a note while it is being kept", async () => {
+  let kept = (_: Response) => {};
+  answers["/api/projects/notes"] = () => new Promise<Response>((resolve) => (kept = resolve)) as unknown as Response;
+  await mount();
+  await act(async () => labelled("Write a note")!.click());
+  const field = host.querySelector("textarea")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "A thought");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+
+  expect(field.readOnly).toBe(true);
+  await act(async () => kept(Response.json({ ok: true })));
+  expect(host.querySelector("textarea")).toBeNull();
+});
+
 test("a refused link says why and keeps what was typed, hidden and shown again too", async () => {
   answers["/api/projects/sources"] = () => Response.json({ error: "Paste a link." }, { status: 400 });
   await mount();

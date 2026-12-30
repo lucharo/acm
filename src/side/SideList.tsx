@@ -61,6 +61,7 @@ function Section({ title, hint, long, onAdd, children }: { title: string; hint: 
   const field = {
     autoFocus: true,
     value: text,
+    readOnly: busy, // what is typed while it is being kept would go with the field
     placeholder: hint,
     "aria-label": hint,
     autoComplete: "off",
