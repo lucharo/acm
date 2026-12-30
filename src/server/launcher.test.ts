@@ -272,6 +272,19 @@ describe("projects on the home page", () => {
     expect(await loose()).toEqual(["other.md"]);
   });
 
+  test("a project that cannot be read says why, and the others are still shown", async () => {
+    const cwd = realpathSync(temp());
+    const url = boot(cwd);
+    for (const name of ["Broken", "Fine"]) await post(`${url}/api/projects`, { name, folder: name });
+    writeFileSync(join(cwd, "Broken", "sources"), "a file where the folder should be");
+
+    const { shelves } = await home(url);
+    expect(shelves.map((shelf: { name: string; problem?: string }) => [shelf.name, shelf.problem?.split(":")[0]])).toEqual([
+      ["Broken", "This project could not be read"],
+      ["Fine", undefined],
+    ]);
+  });
+
   test("a refusal is a message for the person, and nothing is made", async () => {
     const cwd = temp();
     const url = boot(cwd);

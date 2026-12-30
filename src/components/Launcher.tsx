@@ -266,6 +266,7 @@ export default function Launcher({ session, initialHome = null }: { session: Lau
                 {[shelf.about, shelf.sources ? count(shelf.sources, "source") : "", shelf.notes ? count(shelf.notes, "note") : ""].filter(Boolean).join(" · ")}
               </span>
             </div>
+            {shelf.problem ? <p className="mb-4 text-sm">{shelf.problem}</p> : null}
             <div className="flex gap-7 overflow-x-auto p-0.5 pb-3">
               {shelf.documents.map((document) => (
                 <Page key={document.path} document={document} busy={busy} onOpen={() => void open(document.path, false)} />

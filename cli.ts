@@ -215,6 +215,7 @@ try {
     if (invocation.open) openBrowser(url);
   } else {
     let launcher: ReturnType<typeof startLauncherServer>;
+    let lastPort = 0; // each document opened stays up, so the next one looks for a port above it
     launcher = startOnFreePort(preferredPort, (port) =>
       startLauncherServer({
         port,
@@ -228,10 +229,12 @@ try {
             await rememberRecentDocument(documentPath);
             return { url: `http://localhost:${editor.port}` }; // one editor per document
           }
-          const documentStartPort = launcher.port < 65_535 ? launcher.port + 1 : 0;
+          lastPort ||= launcher.port;
+          const documentStartPort = lastPort < 65_535 ? lastPort + 1 : 0;
           const acm = startOnFreePort(documentStartPort, (documentPort) =>
             startServer({ docPath: documentPath, port: documentPort, assetRoot: assetRootArg, allowedHosts, ...assets }),
           );
+          lastPort = acm.port;
           await rememberRecentDocument(documentPath);
           return { url: `http://localhost:${acm.port}` };
         },

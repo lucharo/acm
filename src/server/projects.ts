@@ -53,6 +53,8 @@ export interface Shelf extends Project {
   documents: (ProjectDocument & { opening: string; agent: boolean })[];
   sources: number;
   notes: number;
+  /** Why this project could not be read; the others still are. */
+  problem?: string;
 }
 
 export interface ProjectSource {
@@ -223,7 +225,7 @@ async function ifThere<T>(read: Promise<T>): Promise<T | null> {
     return await read;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw new ProjectError(`could not read the project: ${(error as Error).message}`);
+    throw new ProjectError(`This project could not be read: ${(error as Error).message}`);
   }
 }
 
@@ -332,18 +334,23 @@ async function readShelves(listened: string[]): Promise<Shelf[]> {
     })),
   );
   const shelves = await Promise.all(
-    projects.map(async ({ project, added }) => {
-      const [documents, sources, notes] = await Promise.all([
-        readDocuments(project.folder, added),
-        readSources(join(project.folder, "sources")),
-        names(join(project.folder, "notes")),
-      ]);
-      return {
-        ...project,
-        documents: documents.map((document) => ({ ...document, agent: agents.has(realPath(document.path)) })),
-        sources: sources.length,
-        notes: notes.filter(isMarkdownPath).length,
-      };
+    projects.map(async ({ project, added }): Promise<Shelf> => {
+      try {
+        const [documents, sources, notes] = await Promise.all([
+          readDocuments(project.folder, added),
+          readSources(join(project.folder, "sources")),
+          names(join(project.folder, "notes")),
+        ]);
+        return {
+          ...project,
+          documents: documents.map((document) => ({ ...document, agent: agents.has(realPath(document.path)) })),
+          sources: sources.length,
+          notes: notes.filter(isMarkdownPath).length,
+        };
+      } catch (error) {
+        if (!(error instanceof ProjectError)) throw error;
+        return { ...project, documents: [], sources: 0, notes: 0, problem: error.message };
+      }
     }),
   );
   const written = (shelf: Shelf) => shelf.documents[0]?.modifiedAt ?? "";
