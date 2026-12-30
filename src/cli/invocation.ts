@@ -118,8 +118,9 @@ Usage:
                               front of a tunnel from your laptop; each comment is
                               signed with the proxy's verified user
   acm edit <file.md> --notify Also print one stdout line each time the person hands
-                              the agent work (a comment, Ask agent to edit, Send to
-                              agent); attaches to an editor already open on the file.
+                              the agent work (Send to agent, or each comment and edit
+                              request when they turn on Notify agent on each comment);
+                              attaches to an editor already open on the file.
                               The default when an agent runs acm edit <file.md>;
                               refused, like --wait, when no agent runs it
   acm edit <file.md> --wait   Exit with the first such line (at once if work is
