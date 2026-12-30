@@ -178,7 +178,7 @@ function list(element: HTMLElement, around: Format): string {
     const box = child.querySelector<HTMLElement>(":scope > input[type=checkbox], :scope > label > input[type=checkbox]");
     const ticked = box ? String(box.hasAttribute("checked")) : child.getAttribute("aria-checked");
     const task = ticked === null ? "" : `[${ticked === "true" ? "x" : " "}] `;
-    number = Number(child.getAttribute("value")) || number;
+    number = Number(child.getAttribute("value") ?? number);
     const bullet = element.matches("ol") ? `${number++}. ` : "- ";
     indent = " ".repeat(bullet.length);
     const item = blocksIn(child, formatIn(child, around)).reduce(
@@ -281,7 +281,7 @@ function readWordLists(body: HTMLElement) {
     open = open.filter((outer) => outer.level < level || (outer.level === level && outer.kind === kind));
     if (open.at(-1)?.level !== level) {
       const list = body.ownerDocument.createElement(sign ? "ol" : "ul");
-      if (Number(sign)) list.setAttribute("start", sign);
+      if (/^\d+$/.test(sign ?? "")) list.setAttribute("start", sign);
       const around = open.at(-1)?.list;
       if (around) around.append(list);
       else item.before((outermost = list));
@@ -337,8 +337,10 @@ export const richPaste = EditorView.domEventHandlers({
     return false;
   },
   paste(event, view) {
+    const plain = wordsAlone;
+    wordsAlone = false; // for this paste only: the next may come from a menu
     const html = event.clipboardData?.getData("text/html");
-    if (!html || wordsAlone || wantsPlainText(view.state)) return false;
+    if (!html || plain || wantsPlainText(view.state)) return false;
     const found = markdownBlocks(html);
     if (!found) return false;
     const { from, to } = view.state.selection.main;
