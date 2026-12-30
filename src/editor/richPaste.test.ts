@@ -23,7 +23,7 @@ describe("copied HTML as Markdown", () => {
           '<blockquote><p>One.</p><p>Two.</p></blockquote><hr><p>See <a href="https://calmtech.com/a_(b)">calm tech</a>, <code>x_y</code> and <s>this</s>.</p>',
       ),
     ).toBe(
-      "# Tools that wait\n\nThe **best** tool is a *pencil*.\nIt waits.\n\n> One.\n>\n> Two.\n\n---\n\n" +
+      "# Tools that wait\n\nThe **best** tool is a *pencil*.  \nIt waits.\n\n> One.\n>\n> Two.\n\n---\n\n" +
         "See [calm tech](https://calmtech.com/a_(b)), `x_y` and ~~this~~.",
     );
   });
@@ -36,6 +36,14 @@ describe("copied HTML as Markdown", () => {
           '<ul><li dir="ltr"><p dir="ltr"><span>One</span></p></li><ul><li><p>Under one</p></li></ul><li><p>Two</p></li></ul></b>',
       ),
     ).toBe("## Plan\n\nA **bold** *word*\n\n- One\n  - Under one\n- Two");
+  });
+
+  test("Word: lists that are paragraphs with their bullets written out", () => {
+    const item = (level: number, sign: string, text: string) =>
+      `<p class=MsoListParagraph style='margin-left:36pt;mso-list:l0 level${level} lfo1'><![if !supportLists]><span style='mso-list:Ignore'>${sign}<span>&nbsp;&nbsp; </span></span><![endif]>${text}<o:p></o:p></p>`;
+    expect(
+      converted(`<p class=MsoNormal>Before</p>${item(1, "·", "One")}${item(2, "o", "Under one")}${item(1, "·", "<b>Two</b>")}<p class=MsoNormal>After</p>${item(1, "1.", "First")}`),
+    ).toBe("Before\n\n- One\n  - Under one\n- **Two**\n\nAfter\n\n1. First");
   });
 
   test("lists: numbers, a list in an item, a second paragraph and tasks", () => {
@@ -73,7 +81,7 @@ describe("copied HTML as Markdown", () => {
 
   test("marks stay where Markdown reads them: beside a letter, and within a paragraph", () => {
     expect(converted("<p>A <b>(important)</b>word, and<i>(this)</i> one</p>")).toBe("A **(important**)word, and(*this)* one");
-    expect(converted("<b>One<br><br>Two<br>three</b>")).toBe("**One**\n\n**Two\nthree**");
+    expect(converted("<b>One<br><br>Two<br>three</b>")).toBe("**One**\n\n**Two  \nthree**");
     expect(converted("<b>One<br>\n<br>Two</b> <strike>gone</strike>")).toBe("**One**\n\n**Two** ~~gone~~");
     expect(converted("<strike>gone</strike>")).toBe("~~gone~~");
     expect(converted("<p><b><code>x</code></b>y <b><code>x</code></b></p>")).toBe("`x`y **`x`**");

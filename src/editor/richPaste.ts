@@ -149,7 +149,9 @@ function writeParagraph(runs: Run[]): string {
   return visible(marked) === visible(plain) ? marked : plain;
 }
 
-const tidy = (text: string) => text.replace(/[ \t]*\n[ \t]*/g, "\n").trim();
+/** A line break someone put there, with the two spaces that keep it one when printed. */
+const keepBreaks = (text: string) => text.replace(/[ \t]*\n[ \t]*/g, "  \n");
+const tidy = (text: string) => keepBreaks(text.trim());
 const tidyEnds = (block: Block) => (block.kind === "paragraph" ? tidy(block.text) : block.text);
 const join = (found: Block[]) => found.map(tidyEnds).join("\n\n");
 
@@ -229,7 +231,7 @@ function blocksIn(parent: Node, around: Format): Block[] {
     const format = formatIn(node, around);
     const heading = node.tagName.match(/^H([1-6])$/);
     if (heading) {
-      const title = tidy(writeParagraph(runsIn(node, around).map((run) => ({ ...run, bold: false })))).replace(/\n/g, " ");
+      const title = tidy(writeParagraph(runsIn(node, around).map((run) => ({ ...run, bold: false })))).replace(/\s*\n/g, " ");
       if (title) add("other", `${"#".repeat(Number(heading[1]))} ${title}`);
     } else if (node.matches("ul,ol")) add("list", list(node, format));
     else if (node.matches("pre")) {
@@ -250,10 +252,38 @@ function blocksIn(parent: Node, around: Format): Block[] {
   return found;
 }
 
+/** Word copies a list as paragraphs that only say so in a style of its own, each with its
+ *  bullet or number as text. Make them the lists they are. */
+function readWordLists(body: HTMLElement) {
+  let open: { level: number; list: HTMLElement }[] = [];
+  let previous: Element | null = null;
+  for (const item of Array.from(body.querySelectorAll<HTMLElement>("p[style*=mso-list]"))) {
+    const level = Number(item.getAttribute("style")!.match(/mso-list:[^;]*level(\d+)/)?.[1]);
+    const marker = Array.from(item.querySelectorAll<HTMLElement>("[style*=mso-list]")).find((span) => /mso-list:\s*ignore/i.test(span.getAttribute("style")!));
+    if (!level || !marker) continue;
+    if (item.previousElementSibling !== previous) open = [];
+    open = open.filter((outer) => outer.level <= level);
+    if (open.at(-1)?.level !== level) {
+      const list = body.ownerDocument.createElement(/[\p{L}\p{N}][.)]/u.test(marker.textContent ?? "") ? "ol" : "ul");
+      const around = open.at(-1)?.list;
+      if (around) around.append(list);
+      else item.before(list);
+      open.push({ level, list });
+    }
+    marker.remove();
+    const entry = body.ownerDocument.createElement("li");
+    entry.append(...Array.from(item.childNodes));
+    open.at(-1)!.list.append(entry);
+    item.remove();
+    previous = open[0].list;
+  }
+}
+
 /** The Markdown for copied HTML, or null when it has no formatting to keep. Code editors
  *  copy HTML too, only to colour it: one element in a code font that keeps every space. */
 export function markdownBlocks(html: string): Block[] | null {
   const { body } = new DOMParser().parseFromString(html, "text/html");
+  readWordLists(body);
   const outer = body.firstElementChild as HTMLElement | null;
   if (outer?.style.whiteSpace === "pre" && /mono|menlo|courier|consolas/i.test(outer.style.fontFamily)) return null;
   const formatted = Array.from(body.querySelectorAll<HTMLElement>(FORMATTED)).some((element) => {
@@ -268,7 +298,7 @@ export function markdownBlocks(html: string): Block[] | null {
 /** What to put in the document: a few words keep the spaces they were copied with. */
 export function asMarkdown(found: Block[]): string {
   const [only] = found;
-  return found.length === 1 && only.kind === "paragraph" ? only.text.replace(/[ \t]*\n[ \t]*/g, "\n") : join(found);
+  return found.length === 1 && only.kind === "paragraph" ? keepBreaks(only.text) : join(found);
 }
 
 /** Where marks would do harm: in code they are only characters, and inside a bold word or a
