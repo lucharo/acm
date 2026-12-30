@@ -163,7 +163,7 @@ const keepBreaks = (text: string) => text.replace(/[ \t]*\n[ \t]*/g, "  \n");
 const tidy = (text: string) => keepBreaks(text.trim());
 const tidyEnds = (block: Block) => (block.kind === "paragraph" ? tidy(block.text) : block.text);
 // Two lists in a row read as one in Markdown. Only a comment between them would part them,
-// and ACM would show it; each item keeps the number it was copied with.
+// and ACM would show it. Numbers follow on in the editor, as in any list there.
 const join = (found: Block[]) => found.map(tidyEnds).join("\n\n");
 
 function list(element: HTMLElement, around: Format): string {
@@ -328,7 +328,7 @@ function wantsPlainText(state: EditorState): boolean {
   return false;
 }
 
-/** Cmd+Shift+V was the last key: some browsers hand over the HTML all the same. */
+/** Cmd+Shift+V is held down: some browsers hand over the HTML all the same. */
 let wordsAlone = false;
 
 export const richPaste = EditorView.domEventHandlers({
@@ -336,11 +336,12 @@ export const richPaste = EditorView.domEventHandlers({
     wordsAlone = event.shiftKey && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "v";
     return false;
   },
+  keyup() {
+    wordsAlone = false;
+  },
   paste(event, view) {
-    const plain = wordsAlone;
-    wordsAlone = false; // for this paste only: the next may come from a menu
     const html = event.clipboardData?.getData("text/html");
-    if (!html || plain || wantsPlainText(view.state)) return false;
+    if (!html || wordsAlone || wantsPlainText(view.state)) return false;
     const found = markdownBlocks(html);
     if (!found) return false;
     const { from, to } = view.state.selection.main;

@@ -139,16 +139,18 @@ describe("copied HTML as Markdown", () => {
 });
 
 describe("the paste", () => {
-  function pasted(doc: string, at: number, html: string, shiftKey = false): string {
+  function pasted(doc: string, at: number, html: string, shiftKey?: boolean): string {
     const view = new EditorView({
       state: EditorState.create({ doc, selection: { anchor: at }, extensions: [markdown({ base: markdownLanguage }), richPaste] }),
       parent: document.body,
     });
-    view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "v", metaKey: true, shiftKey, bubbles: true }));
+    // Without a key, it comes from a menu.
+    if (shiftKey !== undefined) view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "v", metaKey: true, shiftKey, bubbles: true }));
     const event = new Event("paste", { bubbles: true, cancelable: true });
     const data = { "text/html": html, "text/plain": "plain" } as Record<string, string>;
     Object.defineProperty(event, "clipboardData", { value: { getData: (type: string) => data[type] ?? "", files: [], types: Object.keys(data) } });
     view.contentDOM.dispatchEvent(event);
+    view.contentDOM.dispatchEvent(new KeyboardEvent("keyup", { key: "v", bubbles: true }));
     const text = view.state.doc.toString();
     view.destroy();
     return text;
@@ -173,6 +175,7 @@ describe("the paste", () => {
   test("Cmd+Shift+V pastes the words alone, and the next paste is itself again", () => {
     expect(pasted("", 0, "<b>this</b>", true)).toBe("plain");
     expect(pasted("", 0, "<b>this</b>")).toBe("**this**");
+    expect(pasted("", 0, "<b>this</b>", false)).toBe("**this**");
   });
 
   test("inside code or a bold word, the plain text goes in; after one, the Markdown does", () => {
