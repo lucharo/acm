@@ -43,6 +43,12 @@ async function answerWith(respond: () => Promise<Response>): Promise<Response> {
   }
 }
 
+/** What the + on a heading of the side list adds. */
+const ADDING = new Map<string, (project: string, text: string) => unknown>([
+  ["/api/projects/sources", addSource],
+  ["/api/projects/notes", addNote],
+]);
+
 const isText = (value: unknown): value is string => typeof value === "string";
 
 async function jsonBody(req: Request): Promise<Record<string, unknown> | null> {
@@ -109,7 +115,7 @@ export function startLauncherServer(opts: StartLauncherOptions): AcmLauncherServ
         const { searchParams } = new URL(req.url);
         return answerWith(() => serveSource(searchParams.get("project") ?? "", searchParams.get("file") ?? ""));
       }
-      const adding = { "/api/projects/sources": addSource, "/api/projects/notes": addNote }[pathname];
+      const adding = ADDING.get(pathname);
       if (adding && req.method === "POST") {
         const body = await jsonBody(req);
         if (!body || !isText(body.project) || !isText(body.text)) {
