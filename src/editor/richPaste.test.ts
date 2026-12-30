@@ -5,12 +5,15 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { markdownBlocks, richPaste } from "./richPaste";
+import { asMarkdown, markdownBlocks, richPaste } from "./richPaste";
 
 beforeAll(() => GlobalRegistrator.register());
 afterAll(() => GlobalRegistrator.unregister());
 
-const converted = (html: string) => markdownBlocks(html)?.map((block) => block.text).join("\n\n") ?? null;
+const converted = (html: string) => {
+  const found = markdownBlocks(html);
+  return found && asMarkdown(found);
+};
 
 describe("copied HTML as Markdown", () => {
   test("a writing app: headings, emphasis, links, a quotation and a rule", () => {
@@ -21,7 +24,7 @@ describe("copied HTML as Markdown", () => {
       ),
     ).toBe(
       "# Tools that wait\n\nThe **best** tool is a *pencil*.\nIt waits.\n\n> One.\n>\n> Two.\n\n---\n\n" +
-        "See [calm tech](https://calmtech.com/a_%28b%29), `x_y` and ~~this~~.",
+        "See [calm tech](https://calmtech.com/a_(b)), `x_y` and ~~this~~.",
     );
   });
 
@@ -50,6 +53,29 @@ describe("copied HTML as Markdown", () => {
     );
   });
 
+  test("formatting on a paragraph or around several, and marks that overlap", () => {
+    expect(converted('<p style="font-weight:700">Bold</p><div style="font-style:italic"><p>One</p><p>Two <span style="font-style:normal">not</span></p></div>')).toBe(
+      "**Bold**\n\n*One*\n\n*Two* not",
+    );
+    expect(converted('<p><b>a <i>b</i></b><i> c</i> <a href="https://x.org/?q=&amp;copy;">to <b>x</b></a></p>')).toBe(
+      "**a *b*** *c* [to **x**](https://x.org/?q=\\&copy;)",
+    );
+  });
+
+  test("code keeps every character, ticks included", () => {
+    expect(converted("<p><code>a****b</code> <code>`c`</code></p><pre>```\nx\n```</pre>")).toBe(
+      "`a****b` `` `c` ``\n\n````\n```\nx\n```\n````",
+    );
+  });
+
+  test("a merged cell leaves the others in their columns", () => {
+    expect(
+      converted(
+        '<table><tr><th>A</th><th>B</th><th>C</th></tr><tr><td colspan="2"><p>First</p><p>Second</p></td><td rowspan="2">c</td></tr><tr><td>a</td><td>b</td></tr></table>',
+      ),
+    ).toBe("| A | B | C |\n| --- | --- | --- |\n| First Second |  | c |\n| a | b |  |");
+  });
+
   test("text with no formatting, and code from an editor, are left to the plain text", () => {
     expect(converted('<meta charset="utf-8"><span style="color: red">Only words</span>')).toBeNull();
     expect(converted("<p>One.</p><p>Two.</p>")).toBeNull();
@@ -76,6 +102,7 @@ describe("the paste", () => {
 
   test("a few words join the sentence; a heading starts its own line", () => {
     expect(pasted("Say  now.", 4, "<b>this</b>")).toBe("Say **this** now.");
+    expect(pasted("Say now.", 4, "<b>this </b>")).toBe("Say **this** now.");
     expect(pasted("Before after", 7, "<h2>Title</h2>")).toBe("Before \n\n## Title\n\nafter");
     expect(pasted("Before\n\nafter", 7, "<h2>Title</h2>")).toBe("Before\n\n## Title\n\nafter");
     expect(pasted("Before\n\n\n\nafter", 8, "<h2>Title</h2>")).toBe("Before\n\n## Title\n\nafter");
