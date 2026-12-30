@@ -356,7 +356,7 @@ Skip any section the human is still actively rewriting.
   doc shares its seen state, so don't over-trust `[seen]` across docs.
 - **Answer edit requests first.** `[edit requested]` in `acm threads` (`editRequested: true`
   in `--json`) means the human clicked **Ask agent to edit**: they want a SUGGEST on that thread's
-  span. Answer in the thread: `acm reply "<a phrase from its comment>" "SUGGEST: <new wording>"`
+  span. One also marked `[not sent yet]` is not yours yet — leave it until they press **Send**. Answer in the thread: `acm reply "<a phrase from its comment>" "SUGGEST: <new wording>"`
   (a SUGGEST reply inherits the thread's anchor; `acm suggest` refuses a span that is already
   highlighted). A SUGGEST after the request clears the flag.
 - **Fresh eyes for the final pass.** Before the doc ships, spawn a read-only copy-editor
@@ -368,9 +368,11 @@ Skip any section the human is still actively rewriting.
 
 ## Being woken by the person (acm edit --notify)
 
-The person can wake you from the editor instead of switching to your chat: **Ask agent to edit** on a
-thread, each comment when they turn on "Notify agent on each comment", and **Send N to agent**
-at the end of a round. You hear it by listening, which is the default when you run
+The person can wake you from the editor instead of switching to your chat: **Send N to agent** at the
+end of a round, which hands over every thread waiting on you (comments and edit requests alike),
+and, when they turn on "Notify agent on each comment", each comment and edit request as they write
+it. With that setting off — the default — **Send** is the only thing that reaches you, so they can
+write and change their mind as long as they like first. You hear it by listening, which is the default when you run
 `acm edit <file.md>`: ACM sees your harness's variable (`PI_CODING_AGENT`, `CLAUDECODE` or
 `CODEX_THREAD_ID`) and behaves as `--notify`, so that command's stdout carries only wake lines
 and everything else goes to stderr. Always listen on a document you open for the person:
@@ -381,7 +383,7 @@ another harness set `ACM_NOTIFY=1`; without an agent's variable `--notify` and `
   so it does not listen itself and the header stops saying an agent listens when your Monitor ends),
   then run `acm edit <file.md> --notify --no-open` under the **Monitor** tool. It attaches to
   the open editor and prints one stdout line per hand-over, each a wake:
-  `acm: ask #id Luis "anchor"`, `acm: comment #id …`, `acm: review 3 threads waiting (…)`,
+  `acm: review 3 threads waiting (…)`, and with notify-each on `acm: comment #id …` / `acm: ask #id Luis "anchor"`,
   and on attach `acm: pending #id …` for work sent while nobody listened. `acm: closed …`
   means the editor stopped. A Monitor ends after 30 minutes: re-arm it on expiry.
 - **Pi:** run `acm edit <file.md> --no-open` as a background process whose stdout lines
@@ -391,11 +393,17 @@ another harness set `ACM_NOTIFY=1`; without an agent's variable `--notify` and `
   leaves the editor running; act, then run it again.
 
 On every wake, one rule: `acm threads`, answer each `[your turn]` thread (its latest comment is
-the person's), `[edit requested]` ones first with a SUGGEST, then go back to listening. Don't
-act on the line's text alone; the doc is the source of truth. Answering a thread (any reply of
-yours) takes it off `[your turn]`, so a later `--wait` won't wake you for it again. Reply to (or
-resolve) every one, even a "nice!": an unanswered `[your turn]` thread that was sent keeps
-`--wait` returning at once.
+the person's and they have sent it), `[edit requested]` ones first with a SUGGEST, then go back to
+listening. Don't act on the line's text alone; the doc is the source of truth. Answering a thread
+(any reply of yours) takes it off `[your turn]`, so a later `--wait` won't wake you for it again.
+Reply to (or resolve) every one, even a "nice!": an unanswered `[your turn]` thread that was sent
+keeps `--wait` returning at once.
+
+**Never answer a `[not sent yet]` thread.** That mark (`awaitingSend: true` in `--json`) means the
+person is still writing it and has not pressed **Send**; `acm threads` counts those apart from
+"your turn". Leave the thread, and the prose it sits on, alone until it turns into `[your turn]`.
+The open editor holds that state in memory: with no editor open on the file every waiting thread
+reads as `[your turn]`, and after the editor restarts the person presses **Send** again.
 
 ## Workflow
 
@@ -422,7 +430,7 @@ with no editor up they write the file directly. Either way the editor reflects t
 result within ~1s — and they refuse rather than clobber on conflict.
 
 ```
-acm threads [--json]              # read/verify: each thread's anchor, authors, count, [SUGGEST], [seen], [edit requested], [your turn]
+acm threads [--json]              # read/verify: each thread's anchor, authors, count, [SUGGEST], [seen], [edit requested], [your turn], [not sent yet]
 acm edit <file.md> [--notify]     # listen: one stdout line per hand-over from the person (run under Monitor); the default under an agent, --no-notify turns it off
 acm edit <file.md> --wait         # listen once: exit on the first hand-over (or at once if some is unanswered)
 acm comment "<span>" "<text>"     # NEW comment anchored on the unique prose <span>: {==span==}{>>@you: text<<}

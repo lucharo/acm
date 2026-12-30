@@ -884,12 +884,16 @@ export function startServer(opts: StartServerOptions): AcmServer {
       }
 
       // GET /api/agent → is an agent listening, and what is waiting on it (#31).
+      // `sentKeys` is the sent state `acm threads` asks for: the waiting threads the
+      // person has handed over, so a comment they are still writing is not called
+      // the agent's turn. In memory only — a restart empties it.
       if (pathname === "/api/agent" && req.method === "GET") {
         const [wake, { summary, settings }] = await Promise.all([agentWake, summarize(latestContent)]);
         return Response.json({
           listening: listeningCount(),
           toSend: wake.toSend(summary),
           notifyEachComment: settings.notifyEachComment,
+          sentKeys: wake.sentKeys(summary),
         });
       }
 

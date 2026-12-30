@@ -1961,9 +1961,10 @@ function Workspace({
                     onReplyAndSeen={replyAndSeen}
                     onSuggestEdit={(t, proposal) => replyAndSeen(t, `SUGGEST: ${proposal}`)}
                     agentAvailable={agentAvailable(agentStatus)}
+                    notifyEachComment={settings.notifyEachComment}
                     onAskAgent={(t) => {
                       replyAndSeen(t, EDIT_REQUEST_TEXT);
-                      const feedback = askFeedback(agentStatus);
+                      const feedback = askFeedback(agentStatus, settings.notifyEachComment);
                       pushToast(feedback.message, feedback.kind);
                     }}
 
