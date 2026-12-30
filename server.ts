@@ -124,6 +124,8 @@ export interface AcmServer {
   port: number;
   docPath: string;
   serverEpoch: string;
+  /** Let the write in hand finish, record and all, and begin no other: for a process about to end. */
+  finishWrites: () => Promise<void>;
   stop: () => void;
 }
 
@@ -1109,6 +1111,13 @@ export function startServer(opts: StartServerOptions): AcmServer {
     port: boundPort,
     docPath,
     serverEpoch,
+    finishWrites: () =>
+      new Promise((finished) => {
+        void withLock(() => {
+          finished();
+          return new Promise<never>(() => {}); // the lock is never given back
+        });
+      }),
     stop: () => {
       reviewSkillServer?.stop();
       for (const listener of wakeListeners) listener.close(); // attached listeners see the end

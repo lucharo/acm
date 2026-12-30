@@ -3,7 +3,8 @@ import { basename, resolve } from "node:path";
 import { readConfig, updateConfig } from "./config";
 
 const FILE = "recent-documents.json";
-const MAX_STORED = 20;
+/** More than is shown: a page left open finds its document again by this list. */
+const MAX_STORED = 500;
 
 interface StoredRecentDocument {
   path: string;

@@ -202,7 +202,7 @@ try {
       ? "\n  listening: wake lines on stdout, the default when an agent runs acm edit (--no-notify turns it off)"
       : "";
     const home = separate ? undefined : await runningHome();
-    if (home) {
+    if (home && home.assetRoot === assetRootArg) {
       const { url, port, wasOpen } = await openInHome(home, target.path);
       if (target.created) say(`Created new document: ${target.path}`);
       say(`\n  ACM ready → ${url}\n  editing: ${target.path}${defaultLine}\n`);
@@ -291,7 +291,13 @@ try {
         },
       }),
     );
-    if (inBackground && !(await becomeHome(launcher.port, ACM_VERSION))) process.exit(0); // another started first
+    if (inBackground && !(await becomeHome({ port: launcher.port, version: ACM_VERSION, assetRoot: assetRootArg }))) process.exit(0); // another started first
+    if (inBackground) {
+      process.on("SIGTERM", async () => {
+        await Promise.all([...opened.values()].map((acm) => acm.finishWrites()));
+        process.exit(0);
+      });
+    }
     const url = `http://localhost:${launcher.port}`;
     console.log(`\n  ACM launcher → ${url}\n  folder: ${launcher.cwd}${remoteLine}\n`);
     if (invocation.open) openBrowser(url);

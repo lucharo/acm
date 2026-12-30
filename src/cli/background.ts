@@ -17,6 +17,8 @@ export interface Home {
   port: number;
   pid: number;
   version: string;
+  /** The folder its images may come from, when it was started with ACM_ASSET_ROOT. */
+  assetRoot?: string;
 }
 
 const lastHome = () => readConfig<Home | null>(FILE, null);
@@ -38,9 +40,9 @@ export async function runningHome(): Promise<Home | undefined> {
 
 /** Say that this process is the ACM in the background. False when another already is: two
  *  commands can start one at the same moment. */
-export async function becomeHome(port: number, version: string): Promise<boolean> {
+export async function becomeHome(here: Omit<Home, "pid">): Promise<boolean> {
   const home = await updateConfig<Home | null>(FILE, null, async (current) =>
-    current && (await answers(current)) ? current : { port, pid: process.pid, version },
+    current && (await answers(current)) ? current : { ...here, pid: process.pid },
   );
   return home?.pid === process.pid;
 }

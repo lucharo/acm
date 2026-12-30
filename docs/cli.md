@@ -63,7 +63,7 @@ Opens one document in the editor, creating the file if it is missing. With no fi
 | Option | Meaning | Default |
 | --- | --- | --- |
 | `<file.md>` | The document to open | none: open the home page |
-| `--port <n>` | Run a separate ACM in this terminal, on this port or the next free one, until `Ctrl+C`. `--allow-host` and `--asset-root` also run a separate one | none: use the ACM in the background, at the address it had last (`12000` the first time) |
+| `--port <n>` | Run a separate ACM in this terminal, on this port or the next free one, until `Ctrl+C`. `--allow-host` and `--asset-root` also run a separate one, and so does an `ACM_ASSET_ROOT` other than the one ACM was started with | none: use the ACM in the background, at the address it had last (`12000` the first time) |
 | `--allow-host <name>` | Also accept requests for this host name, such as the Mac's Tailscale name; repeat for several | `ACM_ALLOWED_HOSTS`, else this Mac's Tailscale name when Tailscale is up |
 | `--asset-root <dir>` | The folder images may load from | `ACM_ASSET_ROOT`, else the document's git repository, else its folder |
 | `--no-open` | Do not open a browser tab (`ACM_NO_OPEN=1` does the same; a set `$BROWSER` is used as the opener) | open one |

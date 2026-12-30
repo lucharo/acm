@@ -49,6 +49,19 @@ afterEach(async () => {
 });
 
 const address = (printed: string) => printed.match(/ACM ready → (\S+)/)![1];
+
+/** The address a command that keeps running prints. */
+async function readyAddress(output: ReadableStream<Uint8Array>): Promise<string> {
+  const reader = output.getReader();
+  let printed = "";
+  while (!/ACM ready → \S+\n/.test(printed)) {
+    const { done, value } = await reader.read();
+    if (done) throw new Error(`it ended without an address: ${printed}`);
+    printed += new TextDecoder().decode(value);
+  }
+  return address(printed);
+}
+
 const session = async (url: string) => (await (await fetch(new URL("api/session", `${url.replace(/\/?$/, "/")}`))).json()) as { mode: string; path?: string };
 const answers = (url: string) => fetch(url).then(() => true, () => false);
 
@@ -108,16 +121,45 @@ describe("the ACM in the background", () => {
     expect(ws.record().version).toBe(version);
   });
 
+  test("a page left open finds its document in the next one, however many were opened since", async () => {
+    const ws = workspace();
+    const home = address(await ws.run("edit", "--no-open"));
+    const first = address(await ws.run("edit", "essay.md", "--no-open"));
+    for (let n = 0; n < 21; n += 1) {
+      writeFileSync(ws.path(`${n}.md`), "");
+      const opened = await fetch(`${home}/api/launcher/open`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: ws.path(`${n}.md`), create: false }),
+      });
+      expect(opened.status).toBe(200);
+    }
+    await ws.run("stop");
+    await ws.run("edit", "--no-open");
+
+    expect((await session(first)).path).toBe(ws.path("essay.md"));
+  });
+
+  test("a document that needs another folder for its images gets an editor of its own", async () => {
+    const ws = workspace();
+    const home = address(await ws.run("edit", "--no-open"));
+    const own = ws.start(["edit", "essay.md", "--no-open"], { ACM_ASSET_ROOT: tmpdir() });
+    try {
+      expect(await readyAddress(own.stdout)).not.toStartWith(home);
+    } finally {
+      own.kill();
+      await own.exited;
+    }
+  });
+
   test("--port runs a separate one, and leaves it alone", async () => {
     const ws = workspace();
     const home = address(await ws.run("edit", "--no-open"));
     const own = ws.start(["edit", "essay.md", "--no-open", "--port", "0"]);
     try {
-      const reader = own.stdout.getReader();
-      let printed = "";
-      while (!printed.includes("ACM ready")) printed += new TextDecoder().decode((await reader.read()).value);
-      expect(address(printed)).not.toStartWith(home);
-      expect((await session(address(printed))).path).toBe(ws.path("essay.md"));
+      const url = await readyAddress(own.stdout);
+      expect(url).not.toStartWith(home);
+      expect((await session(url)).path).toBe(ws.path("essay.md"));
     } finally {
       own.kill();
       await own.exited;
@@ -129,10 +171,7 @@ describe("the ACM in the background", () => {
     const ws = workspace();
     await ws.run("edit", "--no-open");
     const agent = ws.start(["edit", "essay.md", "--no-open"], { CLAUDECODE: "1" });
-    const reader = agent.stderr.getReader();
-    let printed = "";
-    while (!/ACM ready → \S+\n/.test(printed)) printed += new TextDecoder().decode((await reader.read()).value);
-    const page = `${address(printed)}`;
+    const page = await readyAddress(agent.stderr);
     const listening = async () => ((await (await fetch(`${page}api/agent`)).json()) as { listening: number }).listening;
 
     expect(await eventually(listening, (count) => count === 1)).toBe(1);
