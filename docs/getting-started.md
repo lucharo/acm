@@ -81,7 +81,7 @@ acm edit notes.md
 ```
 
 - Each `acm edit` serves exactly one document. Open a second document with a second `acm edit`; it takes the next free port.
-- `acm edit` with no file opens a launcher with **New**, **Open** and **Recent Documents**.
+- `acm edit` with no file opens the home page: your [projects](cli.md#acm-project), each a row of pages, and recent files. Start a project with **New project**, or a document with the blank page at the end of a row.
 - Run `acm` on its own for a short overview, `acm --help` for every command, and `acm <command> --help` for one.
 
 Stop the editor with `Ctrl+C` in its terminal once the header shows **Saved**; ACM saves a moment after you stop typing.
@@ -111,7 +111,7 @@ ACM only answers on this machine unless you allow another host name. With Tailsc
 tailscale serve --bg --https=10464 http://127.0.0.1:12000
 ```
 
-Use the port `acm edit` printed if it is not 12000. Open documents with `acm edit <file>` for this: the launcher stays local, because opening a document from it moves to a new port the forward does not follow.
+Use the port `acm edit` printed if it is not 12000. Open documents with `acm edit <file>` for this: the home page stays local, because opening a document from it moves to a new port the forward does not follow.
 
 ## What ACM writes on disk
 

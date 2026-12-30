@@ -41,6 +41,13 @@ export interface ProjectDocument {
   added: boolean;
 }
 
+/** What the home page draws: each document with the start of its text. */
+export interface Shelf extends Project {
+  documents: (ProjectDocument & { opening: string; agent: boolean })[];
+  sources: number;
+  notes: number;
+}
+
 export interface ProjectSource {
   title: string;
   /** A link, or a file in `sources/`. */
@@ -226,12 +233,42 @@ function titleOf(text: string, path: string): string {
   return heading ?? basename(path).replace(/\.(md|markdown)$/i, "");
 }
 
-async function readDocument(path: string, added: boolean): Promise<ProjectDocument> {
+type OpeningDocument = ProjectDocument & { opening: string };
+
+/** Enough text to fill the small page a document is drawn as. */
+const OPENING_LENGTH = 1_500;
+
+async function readDocument(path: string, added: boolean): Promise<OpeningDocument> {
   const file = await ifThere(Promise.all([readFile(path, "utf8"), stat(path)]));
-  if (!file) return { path, title: titleOf("", path), words: 0, modifiedAt: null, added };
+  if (!file) return { path, title: titleOf("", path), words: 0, modifiedAt: null, added, opening: "" };
   const [text, info] = file;
-  return { path, title: titleOf(text, path), words: countWords(text), modifiedAt: info.mtime.toISOString(), added };
+  return {
+    path,
+    title: titleOf(text, path),
+    words: countWords(text),
+    modifiedAt: info.mtime.toISOString(),
+    added,
+    opening: acceptedProse(text).slice(0, OPENING_LENGTH),
+  };
 }
+
+/** A project's documents, the last written first. */
+async function readDocuments(folder: string, added: string[]): Promise<OpeningDocument[]> {
+  const own = (await names(folder)).filter(isMarkdownPath).map((file) => join(folder, file));
+  const held = new Set(own.map(realPath)); // a link in the folder is the same document as the file it names
+  const documents = await Promise.all([
+    ...own.map((path) => readDocument(path, false)),
+    ...added.filter((path) => !held.has(path)).map((path) => readDocument(path, true)),
+  ]);
+  return documents.sort(
+    (a, b) => (b.modifiedAt ?? "").localeCompare(a.modifiedAt ?? "") || a.path.localeCompare(b.path),
+  );
+}
+
+const addedDocuments = (db: Database, project: Project) =>
+  (db.query("SELECT path FROM project_documents WHERE project_id = ?").all(project.id) as { path: string }[]).map(
+    (row) => row.path,
+  );
 
 /** The links in `sources/links.md`: `- [Title](https://…): why it matters`, or a bare
  *  address in place of the Markdown link. Lines with no link are left alone. */
@@ -241,7 +278,7 @@ export function parseLinks(text: string): ProjectSource[] {
     const bare = link ? null : line.match(/<?(https?:\/\/[^\s>]+?)>?(?=[:,.]?(?:\s|$))(.*)$/);
     if (!link && !bare) return [];
     const [title, url, rest] = link ? [link[1], link[2], link[3]] : [bare![1], bare![1], bare![2]];
-    return [{ title, url, why: rest.replace(/^[\s:,.–—-]+/, "").trim() }];
+    return [{ title, url, why: rest.replace(/^[\s:|,.–—-]+/, "").trim() }];
   });
 }
 
@@ -264,23 +301,45 @@ async function readNotes(folder: string): Promise<ProjectNote[]> {
   return notes.flat();
 }
 
-/** Everything a project holds, documents newest first. */
+/** Everything a project holds. */
 export async function readProject(name: string): Promise<ProjectContents> {
   const { project, added } = withStore((db) => {
     const found = find(db, name);
-    const rows = db.query("SELECT path FROM project_documents WHERE project_id = ?").all(found.id) as { path: string }[];
-    return { project: found, added: rows.map((row) => row.path) };
+    return { project: found, added: addedDocuments(db, found) };
   });
-  const own = (await names(project.folder)).filter(isMarkdownPath).map((file) => join(project.folder, file));
-  const held = new Set(own.map(realPath)); // a link in the folder is the same document as the file it names
   const [documents, sources, notes] = await Promise.all([
-    Promise.all([
-      ...own.map((path) => readDocument(path, false)),
-      ...added.filter((path) => !held.has(path)).map((path) => readDocument(path, true)),
-    ]),
+    readDocuments(project.folder, added),
     readSources(join(project.folder, "sources")),
     readNotes(join(project.folder, "notes")),
   ]);
-  documents.sort((a, b) => (b.modifiedAt ?? "").localeCompare(a.modifiedAt ?? "") || a.path.localeCompare(b.path));
-  return { ...project, documents, sources, notes };
+  return { ...project, documents: documents.map(({ opening: _, ...document }) => document), sources, notes };
+}
+
+/** Every project as the home page draws it, the last written first. `listened` names the
+ *  documents an agent is on. */
+export async function readShelves(listened: string[] = []): Promise<Shelf[]> {
+  const agents = new Set(listened.map(realPath));
+  const projects = withStore((db) =>
+    (db.query(`SELECT ${COLUMNS} FROM projects ORDER BY name`).all() as Project[]).map((project) => ({
+      project,
+      added: addedDocuments(db, project),
+    })),
+  );
+  const shelves = await Promise.all(
+    projects.map(async ({ project, added }) => {
+      const [documents, sources, notes] = await Promise.all([
+        readDocuments(project.folder, added),
+        readSources(join(project.folder, "sources")),
+        names(join(project.folder, "notes")),
+      ]);
+      return {
+        ...project,
+        documents: documents.map((document) => ({ ...document, agent: agents.has(realPath(document.path)) })),
+        sources: sources.length,
+        notes: notes.filter(isMarkdownPath).length,
+      };
+    }),
+  );
+  const written = (shelf: Shelf) => shelf.documents[0]?.modifiedAt ?? "";
+  return shelves.sort((a, b) => written(b).localeCompare(written(a)));
 }

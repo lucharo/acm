@@ -114,3 +114,21 @@ export async function probeInstanceState(e: InstanceEntry): Promise<ProbeState> 
   const fast = await attempt(400);
   return fast === "unreachable" ? attempt(3_000) : fast;
 }
+
+/** The documents an agent is listening to right now, by the path each editor serves. An
+ *  editor that does not answer in time counts as having none: this only informs. */
+export async function listenedDocuments(): Promise<string[]> {
+  const editors = (await liveInstances()).filter((entry) => !entry.auxiliary && !entry.proxied);
+  const heard = await Promise.all(
+    editors.map(async (entry) => {
+      try {
+        const response = await fetch(`http://127.0.0.1:${entry.port}/api/agent`, { signal: AbortSignal.timeout(1_000) });
+        const { listening } = (await response.json()) as { listening?: number };
+        return listening ? [entry.doc] : [];
+      } catch {
+        return [];
+      }
+    }),
+  );
+  return heard.flat();
+}
