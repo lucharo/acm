@@ -24,7 +24,7 @@ interface Format {
 type Run = Format & { text: string };
 
 const BLOCKS =
-  "h1,h2,h3,h4,h5,h6,p,div,ul,ol,li,blockquote,pre,hr,table,tr,th,td,section,article,main,header,footer,aside,figure,figcaption";
+  "h1,h2,h3,h4,h5,h6,p,div,ul,ol,li,blockquote,pre,hr,table,caption,tr,th,td,dl,dt,dd,section,article,main,header,footer,aside,figure,figcaption";
 const FORMATTED = "h1,h2,h3,h4,h5,h6,ul,ol,blockquote,pre,table,hr,a[href],b,strong,i,em,code,del,s,[style]";
 const SKIPPED = "style,script,meta,title,link,svg,button,template";
 
@@ -73,38 +73,44 @@ function asCode(text: string): string {
   return `${ticks}${space}${text}${space}${ticks}`;
 }
 
-/** Neighbouring runs that are alike in one kind of formatting, together. */
-function groupsBy(kind: keyof Format, runs: Run[]): Run[][] {
-  const groups: Run[][] = [];
-  for (const run of runs) {
-    const last = groups.at(-1);
-    if (last && (last[0][kind] || undefined) === (run[kind] || undefined)) last.push(run);
-    else groups.push([run]);
-  }
-  return groups;
+type Kind = "href" | "bold" | "italic" | "strike";
+
+/** `**word** `, never `**word **`: Markdown does not read that as bold. */
+function wrap(text: string, inMarks: (words: string) => string): string {
+  const [, before, words, after] = text.match(/^(\s*)([\s\S]*?)(\s*)$/)!;
+  return words ? before + inMarks(words) + after : text;
 }
 
-/** Write runs with one kind of formatting at a time, so that a bold run that arrived in
- *  pieces is one, and marks nest: the kind that reaches furthest goes outside the others,
- *  and code, which is literal, inside them. `**word** `, never `**word **`: Markdown does
- *  not read that as bold. */
-function write(runs: Run[], kinds: (keyof Format)[] = ["href", "bold", "italic", "strike"]): string {
-  const reach = (kind: keyof Format) =>
-    Math.max(0, ...groupsBy(kind, runs).filter(([run]) => run[kind]).map((group) => group.length));
-  const kind = kinds.length ? kinds.reduce((best, other) => (reach(other) > reach(best) ? other : best)) : "code";
-  const inner = kinds.filter((other) => other !== kind);
-  return groupsBy(kind, runs)
-    .map((group) => {
-      const text = kind === "code" ? group.map((run) => run.text).join("") : write(group, inner);
-      const value = group[0][kind];
-      const [, before, words, after] = text.match(/^(\s*)([\s\S]*?)(\s*)$/)!;
-      if (!value || !words) return text;
-      if (kind === "href") return `${before}[${escapeLinkLabel(words)}](${formatMarkdownDestination(String(value))})${after}`;
-      if (kind === "code") return before + asCode(words) + after;
-      const sign = { bold: "**", italic: "*", strike: "~~" }[kind];
-      return before + sign + words + sign + after;
-    })
-    .join("");
+/** Write runs with marks that nest: from each place, the formatting that reaches furthest
+ *  goes outside the rest. So a bold run that arrived in pieces is one, and a bold word stays
+ *  inside its italic sentence. Code is literal, so it goes inside everything. */
+function write(runs: Run[], kinds: Kind[] = ["href", "bold", "italic", "strike"]): string {
+  let written = "";
+  for (let at = 0; at < runs.length; ) {
+    const reach = (kind: Kind) => {
+      let end = at;
+      while (runs[at][kind] && runs[end]?.[kind] === runs[at][kind]) end += 1;
+      return end - at;
+    };
+    const kind = kinds.reduce<Kind | undefined>((best, other) => (reach(other) > (best ? reach(best) : 0) ? other : best), undefined);
+    if (kind) {
+      const { href } = runs[at];
+      const end = at + reach(kind);
+      const text = write(runs.slice(at, end), kinds.filter((other) => other !== kind));
+      const sign = { href: "", bold: "**", italic: "*", strike: "~~" }[kind];
+      written += wrap(text, (words) =>
+        kind === "href" ? `[${escapeLinkLabel(words)}](${formatMarkdownDestination(href!)})` : sign + words + sign,
+      );
+      at = end;
+      continue;
+    }
+    const { code } = runs[at];
+    let text = "";
+    do text += runs[at++].text;
+    while (code && runs[at]?.code && !kinds.some((other) => runs[at][other]));
+    written += code ? wrap(text, asCode) : text;
+  }
+  return written;
 }
 
 const tidy = (text: string) => text.replace(/[ \t]*\n[ \t]*/g, "\n").trim();
@@ -145,7 +151,7 @@ function table(element: HTMLElement, around: Format): string {
       const span = (name: string) => Math.min(100, Math.max(1, Number(cell.getAttribute(name)) || 1));
       const [wide, high] = [span("colspan"), span("rowspan")];
       const format = { ...formatIn(cell, around), ...(cell.matches("th") && { bold: false }) };
-      const text = blocksIn(cell, format).map(tidyEnds).join(" ").replace(/\s*\n\s*/g, " ").replace(/\|/g, "\\|");
+      const text = blocksIn(cell, format).map(tidyEnds).join(" ").replace(/\s*\n\s*/g, " ").replace(/(\\*)\|/g, (bar, slashes: string) => (slashes.length % 2 ? bar : `${slashes}\\|`));
       for (let down = 0; down < high; down += 1) {
         for (let across = 0; across < wide; across += 1) (rows[y + down] ??= [])[x + across] = down || across ? "" : text;
       }
@@ -185,7 +191,11 @@ function blocksIn(parent: Node, around: Format): Block[] {
       add("other", `${ticks}\n${code}\n${ticks}`);
     } else if (node.matches("hr")) add("other", "---");
     // A table around another is there for the layout: what is in it is read in turn.
-    else if (node.matches("table") && node.querySelector("td,th") && !node.querySelector("table")) add("other", table(node, format));
+    else if (node.matches("table") && node.querySelector("td,th") && !node.querySelector("table")) {
+      const caption = node.querySelector("caption");
+      if (caption) found.push(...blocksIn(caption, formatIn(caption, format)));
+      add("other", table(node, format));
+    }
     else if (node.matches("blockquote")) add("other", join(blocksIn(node, format)).replace(/^/gm, "> ").replace(/^> $/gm, ">"));
     else found.push(...blocksIn(node, format));
   }

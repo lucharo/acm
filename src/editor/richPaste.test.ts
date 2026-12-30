@@ -66,6 +66,16 @@ describe("copied HTML as Markdown", () => {
     expect(converted('<p><i>pre<b>fix</b>ed</i></p><div style="font-style:italic"><h2>Title</h2></div>')).toBe(
       "*pre**fix**ed*\n\n## *Title*",
     );
+    expect(converted("<p><i>pre<b>fix</b>ed</i> <b>a<span>b</span><span>c</span><span>d</span></b> <b><code>x</code> y</b></p>")).toBe(
+      "*pre**fix**ed* **abcd** **`x` y**",
+    );
+  });
+
+  test("a caption, a cell with a bar in it, and a list of definitions", () => {
+    expect(converted("<table><caption>In thousands</caption><tr><th>A</th></tr><tr><td><code>a\\|b|c</code></td></tr></table>")).toBe(
+      "In thousands\n\n| A |\n| --- |\n| `a\\|b\\|c` |",
+    );
+    expect(converted("<dl><dt><b>Name</b></dt><dd>Value</dd></dl>")).toBe("**Name**\n\nValue");
   });
 
   test("a table around another is only layout", () => {
