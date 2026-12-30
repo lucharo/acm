@@ -71,6 +71,11 @@ describe("copied HTML as Markdown", () => {
     );
   });
 
+  test("marks stay where Markdown reads them: beside a letter, and within a paragraph", () => {
+    expect(converted("<p>A <b>(important)</b>word, and<i>(this)</i> one</p>")).toBe("A **(important**)word, and(*this)* one");
+    expect(converted("<b>One<br><br>Two<br>three</b>")).toBe("**One**\n\n**Two\nthree**");
+  });
+
   test("a caption, a cell with a bar in it, and a list of definitions", () => {
     expect(converted("<table><caption>In thousands</caption><tr><th>A</th></tr><tr><td><code>a\\|b|c</code></td></tr></table>")).toBe(
       "In thousands\n\n| A |\n| --- |\n| `a\\|b\\|c` |",

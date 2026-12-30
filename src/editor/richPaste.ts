@@ -98,9 +98,16 @@ function write(runs: Run[], kinds: Kind[] = ["href", "bold", "italic", "strike"]
       const end = at + reach(kind);
       const text = write(runs.slice(at, end), kinds.filter((other) => other !== kind));
       const sign = { href: "", bold: "**", italic: "*", strike: "~~" }[kind];
-      written += wrap(text, (words) =>
-        kind === "href" ? `[${escapeLinkLabel(words)}](${formatMarkdownDestination(href!)})` : sign + words + sign,
-      );
+      written += wrap(text, (words) => {
+        if (kind === "href") return `[${escapeLinkLabel(words)}](${formatMarkdownDestination(href!)})`;
+        // `**(so)**word` is not bold in Markdown: beside a letter, a mark needs one inside it too.
+        const letterAfter = /^[\p{L}\p{N}]/u.test(runs[end]?.text ?? "") && !runs[end - 1].href && !runs[end - 1].code;
+        const letterBefore = /[\p{L}\p{N}]$/u.test(runs[at - 1]?.text ?? "") && !runs[at].href && !runs[at].code;
+        const opening = letterBefore ? words.match(/^[^\p{L}\p{N}\s*~]*/u)![0] : "";
+        const closing = letterAfter ? words.slice(opening.length).match(/[^\p{L}\p{N}\s*~]*$/u)![0] : "";
+        const marked = words.slice(opening.length, words.length - closing.length);
+        return marked ? opening + sign + marked + sign + closing : words;
+      });
       at = end;
       continue;
     }
@@ -168,8 +175,16 @@ function blocksIn(parent: Node, around: Format): Block[] {
   const found: Block[] = [];
   let runs: Run[] = [];
   const endRuns = () => {
-    const text = write(runs);
-    if (text.trim()) found.push({ kind: "paragraph", text });
+    // Two line breaks are a new paragraph, which no mark can reach across.
+    const paragraphs: Run[][] = [[]];
+    for (const run of runs) {
+      const line = paragraphs.at(-1)!;
+      if (run.text === "\n" && line.at(-1)?.text === "\n") paragraphs.push([]);
+      else line.push(run);
+    }
+    for (const text of paragraphs.map((paragraph) => write(paragraph))) {
+      if (text.trim()) found.push({ kind: "paragraph", text });
+    }
     runs = [];
   };
   for (const node of Array.from(parent.childNodes)) {
