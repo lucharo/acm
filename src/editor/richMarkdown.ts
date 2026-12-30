@@ -11,6 +11,7 @@ import { detailsSummaryLabel, findDetailsBlocks } from "../lib/detailsBlocks";
 import type { DetailsBlock } from "../lib/detailsBlocks";
 import { extractMarkdownTable } from "./markdownTable";
 import { appendMath, findMathRanges } from "./math";
+import { at } from "../client/address";
 
 const markdownParser = baseMarkdownParser.configure(GFM);
 const inlineMarkdownParser = baseMarkdownParser.configure([
@@ -420,7 +421,7 @@ function appendInlineNode(parent: HTMLElement, source: string, node: SyntaxNode)
       "src",
       /^https?:/i.test(safeSource)
         ? safeSource
-        : `/api/asset?path=${encodeURIComponent(safeSource)}`,
+        : at(`/api/asset?path=${encodeURIComponent(safeSource)}`),
     );
     image.setAttribute("alt", alt);
     image.setAttribute("loading", "lazy");

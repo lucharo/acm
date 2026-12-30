@@ -344,6 +344,23 @@ export async function readProject(name: string): Promise<ProjectContents> {
   return { ...project, documents: documents.map(({ opening: _, ...document }) => document), sources, notes };
 }
 
+/** The path of every document in a project, for telling whether ACM was given a file. */
+export async function projectDocumentPaths(): Promise<string[]> {
+  const projects = withStore((db) =>
+    (db.query(`SELECT ${COLUMNS} FROM projects`).all() as Project[]).map((project) => ({
+      folder: project.folder,
+      added: addedDocuments(db, project),
+    })),
+  );
+  const paths = await Promise.all(
+    projects.map(async ({ folder, added }) => {
+      const own = await names(folder, isMarkdownPath).catch(() => []); // one unreadable folder hides only its own
+      return [...own.map((name) => join(folder, name)), ...added];
+    }),
+  );
+  return paths.flat();
+}
+
 /** Every project, the last written first. `listened` names the documents an agent is on. */
 async function readShelves(listened: string[]): Promise<Shelf[]> {
   const agents = new Set(listened.map(realPath));

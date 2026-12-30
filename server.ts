@@ -46,6 +46,7 @@ import { isLoopbackHost, refuseOutsideBoundary, resolveAllowedHosts, serveAppAss
 import { userSettingsFile, type ProxyIdentity, type ProxyUser } from "./src/server/proxyIdentity";
 import { createUserReviewSkill, findUserReviewSkill, NO_REVIEW_PREFERENCES } from "./src/server/reviewSkill";
 import { tailscaleDnsName } from "./src/server/tailscale";
+import packageJson from "./package.json";
 import { mergeConfigPatch } from "./src/lib/seenState";
 import { documentUpdateLockPath, withFileUpdateLock } from "./src/server/fileLock";
 import {
@@ -509,6 +510,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
         return Response.json({
           mode: "document",
           path: docPath,
+          version: packageJson.version, // the home page passes requests on only to a server that says it
           ...(user ? { identity: { author: user.author, email: user.email } } : {}),
         });
       }

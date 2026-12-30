@@ -31,6 +31,7 @@ import {
 } from "./decisionOutbox";
 import { KEEP_VERSIONS, merge3 } from "../lib/merge";
 import { reconcileSave } from "./reconcile";
+import { at } from "./address";
 
 interface UseDocSyncOptions {
   /** Human identity attached to each persisted edit. */
@@ -215,7 +216,7 @@ export async function postDecisionEvents(
 ): Promise<{ persisted: boolean; recoveryNeedsReview: boolean }> {
   if (!documentPath) return { persisted: false, recoveryNeedsReview: false };
   try {
-    const res = await request("/api/decisions", {
+    const res = await request(at("/api/decisions"), {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ documentPath, decisionEvents: events }),
@@ -298,7 +299,7 @@ export async function fetchPersistedDecisionEventIds(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await request("/api/decisions", { signal: controller.signal });
+    const res = await request(at("/api/decisions"), { signal: controller.signal });
     if (!res.ok) return { status: "unavailable" };
     let data: { decisionEvents?: unknown; decisionHistoryIssues?: unknown };
     try {
@@ -343,7 +344,7 @@ export async function fetchDecisionRecoveryEvents(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await request("/api/decision-recovery", { signal: controller.signal });
+    const res = await request(at("/api/decision-recovery"), { signal: controller.signal });
     if (!res.ok) return { status: "unavailable" };
     let data: { decisionEvents?: unknown };
     try {
@@ -498,7 +499,7 @@ export function useDocSync(opts: UseDocSyncOptions): UseDocSyncResult {
     mounted.current = true;
 
     const fetchSnapshot = async () => {
-      const res = await fetch("/api/doc");
+      const res = await fetch(at("/api/doc"));
       const { content, version, path, serverEpoch } = parseDocSnapshot(await res.json());
       // NB: do NOT mutate currentVersion here — adoptRemote is the single,
       // monotonic writer (except the initial baseline below). A bare set here
@@ -547,7 +548,7 @@ export function useDocSync(opts: UseDocSyncOptions): UseDocSyncResult {
 
     const connect = () => {
       const scheme = location.protocol === "https:" ? "wss" : "ws";
-      const ws = new WebSocket(`${scheme}://${location.host}/ws`);
+      const ws = new WebSocket(`${scheme}://${location.host}${at("/ws")}`);
       wsRef.current = ws;
       let documentVerified = false;
       let closed = false;
@@ -568,7 +569,7 @@ export function useDocSync(opts: UseDocSyncOptions): UseDocSyncResult {
       };
 
       ws.onopen = () => {
-        void fetch("/api/agent")
+        void fetch(at("/api/agent"))
           .then((res) => (res.ok ? (res.json() as Promise<AgentStatus>) : null))
           .then((status) => {
             if (status && mounted.current && !closed && !agentPushed) {
@@ -890,7 +891,7 @@ export function useDocSync(opts: UseDocSyncOptions): UseDocSyncResult {
     let res: Response;
     let responseText: string;
     try {
-      res = await fetch("/api/doc", {
+      res = await fetch(at("/api/doc"), {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -1166,7 +1167,7 @@ export function useDocSync(opts: UseDocSyncOptions): UseDocSyncResult {
       presenceTimer.current = null;
       const sel = pendingSel.current;
       if (!sel || !connectedRef.current) return;
-      void fetch("/api/presence", {
+      void fetch(at("/api/presence"), {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(sel),

@@ -5,6 +5,7 @@
 // waiting on the agent over as one wake line.
 import { useCallback, useEffect, useState } from "react";
 import type { AgentStatus } from "../lib/types";
+import { at } from "../client/address";
 
 type Feedback = (message: string, kind?: "info" | "error") => void;
 
@@ -187,7 +188,7 @@ export default function AgentPill({
 
   const send = useCallback(async () => {
     try {
-      const res = await fetch("/api/agent/wake", {
+      const res = await fetch(at("/api/agent/wake"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ documentPath }),

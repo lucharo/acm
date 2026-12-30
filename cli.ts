@@ -224,14 +224,14 @@ try {
         port,
         cwd: process.cwd(),
         ...assets,
-        activateDocument: async (documentPath) => {
+        openDocument: async (documentPath) => {
           const served = await servedOwnerOf(documentPath);
           if (served) throw new Error(servedDocumentMessage("acm edit", documentPath, served.port));
           const file = realpathSync(documentPath);
           const port = opened.get(file) ?? (await findEditorFor(documentPath))?.port;
           if (port !== undefined) {
             await rememberRecentDocument(documentPath);
-            return { url: `http://localhost:${port}` }; // one editor per document
+            return port; // one editor per document
           }
           lastPort ||= launcher.port;
           const documentStartPort = lastPort < 65_535 ? lastPort + 1 : 0;
@@ -241,7 +241,7 @@ try {
           lastPort = acm.port;
           opened.set(file, acm.port);
           await rememberRecentDocument(documentPath);
-          return { url: `http://localhost:${acm.port}` };
+          return acm.port;
         },
       }),
     );

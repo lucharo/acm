@@ -1,0 +1,149 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { startServer, type AcmServer } from "../../server";
+import { documentId } from "./frontDoor";
+import { liveInstances, registerInstance } from "./instances";
+import { startLauncherServer, type AcmLauncherServer } from "./launcher";
+import { createProject } from "./projects";
+
+let root: string;
+let home: AcmLauncherServer;
+let origin: string;
+let started: AcmServer[];
+let own: Map<string, AcmServer>; // what the home page opened itself: it asks for one again and gets the same
+const savedConfig = process.env.XDG_CONFIG_HOME;
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "acm-door-")));
+  process.env.XDG_CONFIG_HOME = join(root, "config");
+  mkdirSync(join(root, "dist"));
+  writeFileSync(join(root, "dist", "index.html"), "the page");
+  started = [];
+  own = new Map();
+  home = startLauncherServer({ cwd: root, port: 0, staticDir: join(root, "dist"), openDocument: async (path) => (own.get(path) ?? start(path, true)).port });
+  origin = `http://127.0.0.1:${home.port}`;
+});
+afterEach(() => {
+  for (const server of started) server.stop();
+  home.stop();
+  if (savedConfig === undefined) delete process.env.XDG_CONFIG_HOME;
+  else process.env.XDG_CONFIG_HOME = savedConfig;
+  rmSync(root, { recursive: true, force: true });
+});
+
+function start(docPath: string, byHome = false): AcmServer {
+  const server = startServer({ docPath, port: 0, staticDir: join(root, "dist"), log: () => {} });
+  started.push(server);
+  if (byHome) own.set(docPath, server);
+  return server;
+}
+
+/** As when its process ends: every connection is dropped. */
+function end(server: AcmServer) {
+  server.server.stop(true);
+  server.stop();
+  own.delete(server.docPath);
+}
+
+/** The running-editor list is written just after a server starts. */
+async function listed(server: AcmServer) {
+  for (let tries = 0; tries < 100; tries += 1) {
+    if ((await liveInstances()).some((entry) => entry.port === server.port)) return;
+    await Bun.sleep(20);
+  }
+  throw new Error("the editor was not listed");
+}
+
+const write = (name: string, text: string) => {
+  writeFileSync(join(root, name), text);
+  return join(root, name);
+};
+const post = (url: string, body: unknown) =>
+  fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const open = async (path: string) => origin + (await (await post(`${origin}/api/launcher/open`, { path, create: false })).json()).url;
+const read = async (address: string) => (await fetch(`${address}api/doc`)).json();
+
+describe("every document at the home page's address", () => {
+  test("two documents are read and written side by side", async () => {
+    const [one, two] = [await open(write("one.md", "One.")), await open(write("two.md", "Two."))];
+
+    expect(await (await fetch(one)).text()).toBe("the page");
+    const page = await read(one);
+    const saved = await fetch(`${one}api/doc`, {
+      method: "PUT",
+      headers: { "content-type": "application/json", origin },
+      body: JSON.stringify({ content: "One, edited.", baseVersion: page.version, serverEpoch: page.serverEpoch, documentPath: page.path }),
+    });
+
+    expect(saved.status).toBe(200);
+    expect(readFileSync(join(root, "one.md"), "utf8")).toBe("One, edited.");
+    expect((await read(two)).content).toBe("Two.");
+  });
+
+  test("a page hears of changes, and is let go when its editor ends", async () => {
+    const address = await open(write("one.md", "One."));
+    const page = new WebSocket(`${address.replace("http", "ws")}ws`);
+    const heard = new Promise<string>((resolve) => {
+      page.onmessage = (event) => JSON.parse(event.data as string).type === "update" && resolve(JSON.parse(event.data as string).content);
+    });
+    const closed = new Promise<void>((resolve) => (page.onclose = () => resolve()));
+    await new Promise((resolve) => (page.onopen = resolve));
+    await Bun.sleep(100); // the way on to the editor opens just after the page's own
+
+    await post(`${address}api/comment`, { anchor: "One", text: "Hello", author: "Ana", documentPath: join(root, "one.md") });
+    expect(await heard).toBe("{==One==}{>>@Ana: Hello<<}.");
+    end(started[0]);
+    await closed;
+  });
+
+  test("an editor already open elsewhere is used, and taken over from when it ends", async () => {
+    const path = write("one.md", "One.");
+    createProject({ name: "P", folder: root });
+    const agents = start(path);
+    await listed(agents);
+    const address = `${origin}/d/${documentId(path)}/`;
+
+    expect((await read(address)).serverEpoch).toBe(agents.serverEpoch);
+    expect(started).toHaveLength(1);
+
+    end(agents);
+    const after = await read(address); // still listed as running: this process is
+    expect([after.content, after.serverEpoch === agents.serverEpoch]).toEqual(["One.", false]);
+    expect(started).toHaveLength(2);
+  });
+
+  test("a document of an ACM from before these addresses is shown at its own port", async () => {
+    const path = write("one.md", "One.");
+    const old = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({ mode: "document", path }) });
+    try {
+      await registerInstance(old.port!, path);
+      const answer = await fetch(`${origin}/d/${documentId(path)}/`, { redirect: "manual" });
+
+      expect([answer.status, answer.headers.get("location")]).toEqual([302, `http://localhost:${old.port}/`]);
+    } finally {
+      old.stop(true);
+    }
+  });
+
+  test("an address opens nothing ACM was not given, and no other site can use one", async () => {
+    const path = write("private.md", "Private.");
+    expect((await fetch(`${origin}/d/${documentId(path)}/`)).status).toBe(404);
+
+    const address = await open(path);
+    const foreign = await fetch(`${address}api/doc`, { headers: { origin: "https://example.com" } });
+    expect(foreign.status).toBe(403);
+  });
+
+  test("an address without its last slash goes to the one with it", async () => {
+    const address = await open(write("one.md", "One."));
+    expect((await fetch(address.slice(0, -1))).url).toBe(address);
+  });
+});
+
+test("an address reads as the file's name and tells two files of one name apart", () => {
+  expect(documentId("/w/Second draft.md")).toMatch(/^second-draft-[0-9a-f]{8}$/);
+  expect(documentId("/w/a/draft.md")).not.toBe(documentId("/w/b/draft.md"));
+  expect(documentId("/w/読書.md")).toMatch(/^[0-9a-f]{8}$/);
+});
