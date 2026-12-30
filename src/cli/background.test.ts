@@ -30,7 +30,10 @@ function workspace() {
     start,
     /** Run a command to its end: what it printed. */
     async run(...args: string[]) {
-      const proc = start(args);
+      return ws.runWith({}, ...args);
+    },
+    async runWith(extra: Record<string, string>, ...args: string[]) {
+      const proc = start(args, extra);
       const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
       expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
       return stdout;
@@ -138,6 +141,13 @@ describe("the ACM in the background", () => {
     await ws.run("edit", "--no-open");
 
     expect((await session(first)).path).toBe(ws.path("essay.md"));
+  });
+
+  test("a relative image folder is the one it was started from", async () => {
+    const ws = workspace();
+    const home = address(await ws.runWith({ ACM_ASSET_ROOT: "." }, "edit", "--no-open"));
+
+    expect(address(await ws.runWith({ ACM_ASSET_ROOT: ws.path("") }, "edit", "essay.md", "--no-open"))).toStartWith(`${home}/d/`);
   });
 
   test("a document that needs another folder for its images gets an editor of its own", async () => {

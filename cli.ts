@@ -253,7 +253,7 @@ try {
       await stopHome(home);
       home = undefined;
     }
-    home ??= await startHome();
+    home ??= await startHome(assetRootArg);
     const url = `http://localhost:${home.port}`;
     console.log(`\n  ACM ready → ${url}\n  It stays running in the background; acm stop ends it.\n`);
     if (invocation.open) openBrowser(url);

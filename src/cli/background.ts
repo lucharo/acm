@@ -48,14 +48,14 @@ export async function becomeHome(here: Omit<Home, "pid">): Promise<boolean> {
 }
 
 /** Start one, at the address the last one had, so a page left open finds it again. */
-export async function startHome(): Promise<Home> {
+export async function startHome(assetRoot?: string): Promise<Home> {
   const [command, ...args] = selfCommand();
   const port = (await lastHome())?.port ?? 12000;
   const child = spawn(command, [...args, "edit", "--no-open", "--port", String(port)], {
     cwd: homedir(), // the folder this was run in may go
     detached: true,
     stdio: "ignore",
-    env: { ...process.env, [BACKGROUND]: "1" },
+    env: { ...process.env, [BACKGROUND]: "1", ...(assetRoot && { ACM_ASSET_ROOT: assetRoot }) },
   });
   child.unref();
   const deadline = Date.now() + 15_000;

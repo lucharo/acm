@@ -1111,13 +1111,15 @@ export function startServer(opts: StartServerOptions): AcmServer {
     port: boundPort,
     docPath,
     serverEpoch,
-    finishWrites: () =>
-      new Promise((finished) => {
+    finishWrites: async () => {
+      await reviewSkillServer?.finishWrites();
+      await new Promise<void>((finished) => {
         void withLock(() => {
           finished();
           return new Promise<never>(() => {}); // the lock is never given back
         });
-      }),
+      });
+    },
     stop: () => {
       reviewSkillServer?.stop();
       for (const listener of wakeListeners) listener.close(); // attached listeners see the end
