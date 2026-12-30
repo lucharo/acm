@@ -378,7 +378,8 @@ function appendInlineNode(parent: HTMLElement, source: string, node: SyntaxNode)
       return;
     }
     const code = parent.ownerDocument.createElement("code") as unknown as HTMLElement;
-    appendText(code, source.slice(marks[0].to, marks.at(-1)!.from));
+    // `` `x` ``: the spaces that part a tick in the code from the ticks around it are not shown.
+    appendText(code, source.slice(marks[0].to, marks.at(-1)!.from).replace(/^ (.*[^ ].*) $/, "$1"));
     parent.appendChild(code);
     return;
   }
@@ -471,10 +472,10 @@ export function appendRichInline(
 /** A table cell's content. A `|` in code is written `\|` there, or it would end the cell, and
  *  a backslash before it is doubled. Those belong to the table and are not shown. */
 export function appendTableCell(cell: HTMLElement, source: string, options: { html?: boolean } = {}) {
-  const shown = source.replace(/(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)/g, (code) =>
-    code.replace(/(\\+)\|/g, (_, slashes: string) => `${"\\".repeat((slashes.length - 1) / 2)}|`),
-  );
-  appendRichInline(cell, shown, options);
+  appendRichInline(cell, source, options);
+  for (const code of Array.from(cell.getElementsByTagName("code"))) {
+    code.textContent = (code.textContent ?? "").replace(/(\\+)\|/g, (_, slashes: string) => `${"\\".repeat((slashes.length - 1) / 2)}|`);
+  }
 }
 
 function appendInlineOnly(parent: HTMLElement, source: string) {
