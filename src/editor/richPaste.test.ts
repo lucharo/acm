@@ -44,6 +44,9 @@ describe("copied HTML as Markdown", () => {
     expect(
       converted(`<p class=MsoNormal>Before</p>${item(1, "·", "One")}${item(2, "o", "Under one")}${item(1, "·", "<b>Two</b>")}<p class=MsoNormal>After</p>${item(1, "1.", "First")}`),
     ).toBe("Before\n\n- One\n  - Under one\n- **Two**\n\nAfter\n\n1. First");
+    expect(converted(`${item(1, "·", "One")}${item(1, "3.", "Three").replace("margin", "font-weight:700;margin")}${item(1, "4.", "Four")}`)).toBe(
+      "- One\n\n3. **Three**\n4. Four",
+    );
   });
 
   test("lists: numbers, a list in an item, a second paragraph and tasks", () => {
@@ -109,6 +112,10 @@ describe("copied HTML as Markdown", () => {
     expect(converted("<p><code>a****b</code> <code>`c`</code></p><pre>```\nx\n```</pre>")).toBe(
       "`a****b` `` `c` ``\n\n````\n```\nx\n```\n````",
     );
+  });
+
+  test("code keeps its line breaks in a block, and none in a sentence", () => {
+    expect(converted("<pre>a<br>  b</pre><p>Run <code>x<br>y</code>.</p><p><code>    z</code></p>")).toBe("```\na\n  b\n```\n\nRun `x y`.\n\n`z`");
   });
 
   test("a merged cell leaves the others in their columns", () => {

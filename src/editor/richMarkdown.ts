@@ -473,6 +473,7 @@ export function appendRichInline(
  *  a backslash before it is doubled. Those belong to the table and are not shown. */
 export function appendTableCell(cell: HTMLElement, source: string, options: { html?: boolean } = {}) {
   appendRichInline(cell, source, options);
+  if (/<code/i.test(source)) return; // HTML in a cell is read with its escapes undone already
   for (const code of Array.from(cell.getElementsByTagName("code"))) {
     code.textContent = (code.textContent ?? "").replace(/(\\+)\|/g, (_, slashes: string) => `${"\\".repeat((slashes.length - 1) / 2)}|`);
   }

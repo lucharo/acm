@@ -48,6 +48,12 @@ function formatIn(element: HTMLElement, around: Format): Format {
   };
 }
 
+/** Text as it is written, for code: a `<br>` is a line's end there too. */
+function literal(node: Node): string {
+  if (isText(node)) return node.data;
+  return node.nodeName === "BR" ? "\n" : Array.from(node.childNodes, literal).join("");
+}
+
 function runsIn(node: Node, around: Format): Run[] {
   // Text is taken as written: what looks like Markdown is read as Markdown, as when plain
   // text is pasted. Escaping it would put backslashes on the page, which ACM shows.
@@ -61,7 +67,10 @@ function runsIn(node: Node, around: Format): Run[] {
       : [];
   }
   const format = formatIn(node, around);
-  if (node.matches("code")) return [{ ...format, text: node.textContent ?? "" }]; // no marks inside code
+  if (node.matches("code")) {
+    // Code in a sentence is one line, with no marks inside and no indent.
+    return [{ ...format, text: literal(node).replace(/\s*\n\s*/g, " ").replace(/^\s+|\s+$/g, " ") }];
+  }
   return Array.from(node.childNodes).flatMap((child) => runsIn(child, format));
 }
 
@@ -235,7 +244,7 @@ function blocksIn(parent: Node, around: Format): Block[] {
       if (title) add("other", `${"#".repeat(Number(heading[1]))} ${title}`);
     } else if (node.matches("ul,ol")) add("list", list(node, format));
     else if (node.matches("pre")) {
-      const code = (node.textContent ?? "").replace(/\n$/, "");
+      const code = literal(node).replace(/\n$/, "");
       const ticks = fence(code, 3);
       add("other", `${ticks}\n${code}\n${ticks}`);
     } else if (node.matches("hr")) add("other", "---");
@@ -255,27 +264,31 @@ function blocksIn(parent: Node, around: Format): Block[] {
 /** Word copies a list as paragraphs that only say so in a style of its own, each with its
  *  bullet or number as text. Make them the lists they are. */
 function readWordLists(body: HTMLElement) {
-  let open: { level: number; list: HTMLElement }[] = [];
+  let open: { level: number; kind: string; list: HTMLElement }[] = [];
+  let outermost: Element | null = null;
   let previous: Element | null = null;
   for (const item of Array.from(body.querySelectorAll<HTMLElement>("p[style*=mso-list]"))) {
-    const level = Number(item.getAttribute("style")!.match(/mso-list:[^;]*level(\d+)/)?.[1]);
+    const [, id, depth] = item.getAttribute("style")!.match(/mso-list:\s*(l\d+)\s+level(\d+)/) ?? [];
+    const level = Number(depth);
     const marker = Array.from(item.querySelectorAll<HTMLElement>("[style*=mso-list]")).find((span) => /mso-list:\s*ignore/i.test(span.getAttribute("style")!));
     if (!level || !marker) continue;
     if (item.previousElementSibling !== previous) open = [];
-    open = open.filter((outer) => outer.level <= level);
+    const [, sign] = marker.textContent!.match(/([\p{L}\p{N}]+)[.)]/u) ?? [];
+    const kind = `${id} ${sign ? "ol" : "ul"}`;
+    open = open.filter((outer) => outer.level < level || (outer.level === level && outer.kind === kind));
     if (open.at(-1)?.level !== level) {
-      const list = body.ownerDocument.createElement(/[\p{L}\p{N}][.)]/u.test(marker.textContent ?? "") ? "ol" : "ul");
+      const list = body.ownerDocument.createElement(sign ? "ol" : "ul");
+      if (Number(sign)) list.setAttribute("start", sign);
       const around = open.at(-1)?.list;
       if (around) around.append(list);
-      else item.before(list);
-      open.push({ level, list });
+      else item.before((outermost = list));
+      open.push({ level, kind, list });
     }
     marker.remove();
     const entry = body.ownerDocument.createElement("li");
-    entry.append(...Array.from(item.childNodes));
     open.at(-1)!.list.append(entry);
-    item.remove();
-    previous = open[0].list;
+    entry.append(item);
+    previous = outermost;
   }
 }
 
