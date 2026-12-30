@@ -273,7 +273,8 @@ export function parseLinks(text: string): ProjectSource[] {
 
 async function readSources(folder: string): Promise<ProjectSource[]> {
   const files = await names(folder);
-  const links = parseLinks((await ifThere(readFile(join(folder, "links.md"), "utf8"))) ?? "");
+  const listed = files.includes("links.md") ? await ifThere(readFile(join(folder, "links.md"), "utf8")) : null;
+  const links = parseLinks(listed ?? "");
   const rest = files.filter((name) => name !== "links.md");
   return [...links, ...rest.map((name) => ({ title: name, path: join(folder, name), why: "" }))];
 }
