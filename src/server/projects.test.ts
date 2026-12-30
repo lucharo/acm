@@ -284,6 +284,7 @@ describe("what a project holds", () => {
     symlinkSync(draft, join(root, "p", "also-draft.md"));
     write("p/plain.txt", "Plain");
     symlinkSync(join(root, "p", "plain.txt"), join(root, "p", "plain.md"));
+    mkdirSync(join(root, "p", "sources", "links.md"), { recursive: true });
 
     const paths = (await readProject("P")).documents.map((document) => document.path);
     expect(paths.sort()).toEqual([draft, join(root, "p", "plain.md")]);
