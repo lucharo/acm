@@ -68,21 +68,24 @@ async function updateDecisionRecovery(
   rewriteAfterQuarantine: boolean,
 ): Promise<{ state: DecisionRecoveryFile; quarantinedPath?: string }> {
   const name = recoveryName(docPath);
-  return withConfigUpdateLock(name, async () => {
+  return withConfigUpdateLock(name, async (home) => {
     let current: DecisionRecoveryFile;
     let quarantinedPath: string | undefined;
     try {
-      current = await readConfigStrict(name, emptyRecovery(docPath), (value) =>
-        parseRecovery(docPath, value),
+      current = await readConfigStrict(
+        name,
+        emptyRecovery(docPath),
+        (value) => parseRecovery(docPath, value),
+        home,
       );
     } catch (error) {
       if (!(error instanceof ConfigIntegrityError)) throw error;
-      quarantinedPath = await quarantineDecisionRecovery(docPath);
+      quarantinedPath = await quarantineDecisionRecovery(docPath, home);
       current = emptyRecovery(docPath);
       if (!rewriteAfterQuarantine) return { state: current, quarantinedPath };
     }
     const state = update(current);
-    await writeConfig(name, state);
+    await writeConfig(name, state, home);
     return { state, quarantinedPath };
   });
 }
@@ -146,8 +149,8 @@ export async function clearDecisionRecoveryEvents(
   };
 }
 
-async function quarantineDecisionRecovery(docPath: string): Promise<string> {
-  const path = decisionRecoveryPath(docPath);
+async function quarantineDecisionRecovery(docPath: string, home: string): Promise<string> {
+  const path = join(home, recoveryName(docPath));
   const quarantinedPath = join(
     dirname(path),
     `${basename(path, ".json")}.quarantine-${Date.now()}-${crypto.randomUUID()}.json`,
