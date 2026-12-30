@@ -145,6 +145,17 @@ describe("documents that live elsewhere", () => {
     expect((await readProject("Paper")).documents).toEqual([]);
   });
 
+  test("a document can be taken out by its old path once that is a link to its new one", async () => {
+    createProject({ name: "Paper", folder: join(root, "paper") });
+    const draft = write("repo/draft.md", "# Draft");
+    addDocuments("Paper", [draft]);
+    renameSync(draft, join(root, "moved.md"));
+    symlinkSync(join(root, "moved.md"), draft);
+
+    removeDocuments("Paper", [draft]);
+    expect((await readProject("Paper")).documents).toEqual([]);
+  });
+
   test("refuses a file that is not there, one that is not Markdown, and an unknown project", () => {
     createProject({ name: "Paper", folder: join(root, "paper") });
     const pdf = write("a.pdf", "");
@@ -249,8 +260,11 @@ describe("what a project holds", () => {
     mkdirSync(join(root, "elsewhere"));
     symlinkSync(join(root, "elsewhere"), join(root, "p", "archive.md"));
     symlinkSync(draft, join(root, "p", "also-draft.md"));
+    write("p/plain.txt", "Plain");
+    symlinkSync(join(root, "p", "plain.txt"), join(root, "p", "plain.md"));
 
-    expect((await readProject("P")).documents.map((document) => document.path)).toEqual([draft]);
+    const paths = (await readProject("P")).documents.map((document) => document.path);
+    expect(paths.sort()).toEqual([draft, join(root, "p", "plain.md")]);
   });
 
   test("a line of links.md is a link and why it matters", () => {
