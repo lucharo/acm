@@ -80,7 +80,7 @@ acm edit notes.md
 --8<-- "edit.txt"
 ```
 
-- Each `acm edit` serves exactly one document. Open a second document with a second `acm edit`; it takes the next free port.
+- `acm edit <file.md>` serves exactly one document. Run it again for a second one, which takes the next free port, or open both from the home page.
 - `acm edit` with no file opens the home page: your [projects](cli.md#acm-project), each a row of pages, and recent files. Start a project with **New project**, or a document with the blank page at the end of a row.
 - Run `acm` on its own for a short overview, `acm --help` for every command, and `acm <command> --help` for one.
 
