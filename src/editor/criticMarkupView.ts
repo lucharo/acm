@@ -93,7 +93,7 @@ export const critHighlightField = StateField.define<CritHighlightState>({
 // suggestion-span and which comment is an inline suggestion. Deriving in-state
 // (rather than a React round-trip) means classification can never lag the doc —
 // no one-frame flicker of suggestion widgets collapsing to plain dots.
-export const suggestCardsField = StateField.define<SuggestCard[]>({
+export const suggestCardsField = StateField.define<readonly SuggestCard[]>({
   create: (state) => suggestCards(state.doc.toString()),
   update(value, tr) {
     return tr.docChanged ? suggestCards(tr.newDoc.toString()) : value;
