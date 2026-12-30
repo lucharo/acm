@@ -53,6 +53,7 @@ describe("copied HTML as Markdown", () => {
     expect(converted("<ol start='3'><li>Three<ul><li>In it</li></ul></li><li><p>Four</p><p>More</p></li></ol>")).toBe(
       "3. Three\n   - In it\n4. Four\n\n   More",
     );
+    expect(converted("<ol><li value='5'>Fifth</li><li>Sixth</li></ol>")).toBe("5. Fifth\n6. Sixth");
     expect(converted('<ul><li><input type="checkbox" checked>Done</li><li><input type="checkbox">Not yet</li></ul>')).toBe(
       "- [x] Done\n- [ ] Not yet",
     );

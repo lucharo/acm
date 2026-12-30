@@ -162,6 +162,8 @@ function writeParagraph(runs: Run[]): string {
 const keepBreaks = (text: string) => text.replace(/[ \t]*\n[ \t]*/g, "  \n");
 const tidy = (text: string) => keepBreaks(text.trim());
 const tidyEnds = (block: Block) => (block.kind === "paragraph" ? tidy(block.text) : block.text);
+// Two lists in a row read as one in Markdown. Only a comment between them would part them,
+// and ACM would show it; each item keeps the number it was copied with.
 const join = (found: Block[]) => found.map(tidyEnds).join("\n\n");
 
 function list(element: HTMLElement, around: Format): string {
@@ -176,6 +178,7 @@ function list(element: HTMLElement, around: Format): string {
     const box = child.querySelector<HTMLElement>(":scope > input[type=checkbox], :scope > label > input[type=checkbox]");
     const ticked = box ? String(box.hasAttribute("checked")) : child.getAttribute("aria-checked");
     const task = ticked === null ? "" : `[${ticked === "true" ? "x" : " "}] `;
+    number = Number(child.getAttribute("value")) || number;
     const bullet = element.matches("ol") ? `${number++}. ` : "- ";
     indent = " ".repeat(bullet.length);
     const item = blocksIn(child, formatIn(child, around)).reduce(
