@@ -174,17 +174,18 @@ export default function SideList({ id }: { id: string }) {
     }
   };
 
-  if (!shown) {
-    return (
-      <button type="button" onClick={() => show(true)} aria-label="Show the list" title={`Show the list (${MOD}\\)`} className={`${iconButton} fixed left-2 top-1.5 z-20 pointer-fine:top-3`}>
-        <PanelLeft size={17} strokeWidth={1.7} aria-hidden="true" />
-      </button>
-    );
-  }
   return (
     <>
-      <div className="fixed inset-0 z-40 bg-black/20 min-[1100px]:hidden" onClick={() => show(false)} />
+      {shown ? (
+        <div className="fixed inset-0 z-40 bg-black/20 min-[1100px]:hidden" onClick={() => show(false)} />
+      ) : (
+        <button type="button" onClick={() => show(true)} aria-label="Show the list" title={`Show the list (${MOD}\\)`} className={`${iconButton} fixed left-2 top-1.5 z-20 pointer-fine:top-3`}>
+          <PanelLeft size={17} strokeWidth={1.7} aria-hidden="true" />
+        </button>
+      )}
+      {/* Hidden, not gone: a note half written in it is still there when it comes back. */}
       <aside
+        hidden={!shown}
         aria-label="Project"
         className="flex h-full shrink-0 flex-col border-r border-[var(--line)] bg-[var(--bg)] text-[var(--ink)] max-[1099px]:fixed max-[1099px]:inset-y-0 max-[1099px]:left-0 max-[1099px]:z-50 max-[1099px]:shadow-xl"
         style={{ width: WIDTH }}

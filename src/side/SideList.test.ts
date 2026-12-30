@@ -64,20 +64,20 @@ test("the open document is marked, and leaving for another saves first", async (
 test("⌘\\ hides it, and it stays hidden on the next document until brought back", async () => {
   await mount();
   await toggle();
-  expect(host.textContent).not.toContain("Quiet tools");
+  expect(labelled("Project")!.hidden).toBe(true);
   await act(async () => root.unmount());
 
   await mount();
-  expect(labelled("Project")).toBeNull();
+  expect(labelled("Project")!.hidden).toBe(true);
   await toggle();
-  expect(labelled("Project")).not.toBeNull();
+  expect(labelled("Project")!.hidden).toBe(false);
   expect(localStorage.length).toBe(0);
 });
 
 test("a document in no project keeps the page to itself, and the next one still shows its list", async () => {
   answers["/api/side-list?document=first"] = () => Response.json(null);
   await mount();
-  expect(labelled("Project")).toBeNull();
+  expect(labelled("Project")!.hidden).toBe(true);
   expect(localStorage.length).toBe(0);
 });
 
@@ -88,7 +88,7 @@ test("it shows the project the address names", async () => {
   expect(host.querySelector("h1")?.textContent).toBe("Letters home");
 });
 
-test("a refused link says why and keeps what was typed", async () => {
+test("a refused link says why and keeps what was typed, hidden and shown again too", async () => {
   answers["/api/projects/sources"] = () => Response.json({ error: "Paste a link." }, { status: 400 });
   await mount();
   await act(async () => labelled("Paste a link")!.click());
@@ -100,5 +100,7 @@ test("a refused link says why and keeps what was typed", async () => {
   await act(async () => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
 
   expect(host.querySelector('[role="alert"]')?.textContent).toBe("Paste a link.");
+  await toggle();
+  await toggle();
   expect(host.querySelector("input")?.value).toBe("nonsense");
 });
