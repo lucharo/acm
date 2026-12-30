@@ -244,7 +244,9 @@ export interface ThreadSummary {
   editRequested: boolean; // the human asked for an edit ("please suggest an edit") with no SUGGEST since
   lastAuthor: string; // who wrote the thread's latest comment ("" when it has no author name)
   lastCommentId: string; // the latest comment's id: changes when it is edited or a reply lands
+  contentKey: string; // every comment's author and words: the thread's state, whatever its ids are
   awaitingAgent: boolean; // the person (the editor's author name) has the last word: the agent's turn (#31)
+  awaitingSend?: boolean; // the person has the last word but has not pressed Send: not the agent's turn yet
   preview: string; // first comment, trimmed
 }
 
@@ -293,6 +295,7 @@ export function threadsSummary(
       editRequested: threadEditRequested(th),
       lastAuthor,
       lastCommentId: last?.id ?? th.id,
+      contentKey: JSON.stringify(th.comments.map((c) => [c.author ?? "", c.body])),
       awaitingAgent: lastAuthor === humanAuthor,
       preview: (th.comments[0]?.body ?? "").replace(/\s+/g, " ").trim().slice(0, 80),
     };

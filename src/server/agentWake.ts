@@ -1,8 +1,10 @@
 // ── Waking the agent (#31) ─────────────────────────────────────────────────────
 // The editor is the agent's listener. A thread is the agent's turn when the person
 // has the last word in it (`awaitingAgent`, from the same threadsSummary `acm threads`
-// prints). The person hands work over in three ways, each a one-line wake:
-//   • ask     — Ask agent to edit (an edit request): always wakes
+// prints) AND they have handed it over. The person hands work over in three ways,
+// each a one-line wake:
+//   • ask     — Ask agent to edit (an edit request), when "Notify agent on each
+//               comment" is on; off (the default), it waits for Send like a comment
 //   • comment — any new comment or reply from the person, when "Notify agent on
 //               each comment" is on
 //   • review  — Send to agent: one line summarising everything waiting
@@ -45,49 +47,98 @@ export function waitingCounts(summary: ThreadSummary[]): WaitingCounts {
   return { comments: waiting.length - editRequests, editRequests };
 }
 
-// The anchored span, the thread (its opening comment's id) and its latest comment's
-// id. Comment ids hash their bytes, so a reply or an edit makes a new state, and
-// the span keeps two threads with the same words apart ("tighten?" then "please
-// suggest an edit" on two spans). Editing the opening comment also makes a new
-// state, so it can report the thread again; a repeat beats a miss.
-const stateKey = (t: ThreadSummary) => `${t.anchor ?? ""}\u0001${t.id}/${t.lastCommentId}`;
+// A thread's state is its span and everything said on it (`contentKey`), so a reply
+// or an edit is a new state. Comment ids are not used: they number byte-identical
+// comments document-wide, so removing one "please suggest an edit" renumbers the
+// rest. Threads alike in every word and span share a state, and are counted.
+const stateKey = (t: ThreadSummary) => `${t.anchor ?? ""}\u0001${t.contentKey}`;
+
+/** The waiting threads in document order, each with its state and its place (from 1)
+ *  among the waiting threads in that same state. */
+function waitingStates(summary: ThreadSummary[]): { t: ThreadSummary; key: string; nth: number }[] {
+  const counts = new Map<string, number>();
+  return summary
+    .filter((t) => t.awaitingAgent)
+    .map((t) => {
+      const key = stateKey(t);
+      const nth = (counts.get(key) ?? 0) + 1;
+      counts.set(key, nth);
+      return { t, key, nth };
+    });
+}
+
+/** `acm threads` through a live editor: a waiting thread the person has not handed
+ *  over yet is NOT the agent's turn — it is still being written. `sentKeys` is the
+ *  editor's own list (GET /api/agent); `null` (no editor open, or one too old to
+ *  answer) keeps the file-only rule, where everything waiting is the agent's turn. */
+export function applySendState(
+  summary: ThreadSummary[],
+  sentKeys: Set<string> | null,
+): ThreadSummary[] {
+  if (!sentKeys) return summary;
+  return summary.map((t) =>
+    t.awaitingAgent && !sentKeys.has(stateKey(t)) ? { ...t, awaitingAgent: false, awaitingSend: true } : t,
+  );
+}
 
 function threadEvent(event: "comment" | "ask" | "pending", t: ThreadSummary): WakeEvent {
   return { event, threadId: t.id, author: t.lastAuthor, anchor: t.anchor };
 }
 
 export class AgentWake {
-  /** Waiting thread states already seen, so each is reported once. */
-  private known: Set<string>;
-  /** Waiting thread states handed to the agent (a line went out for them). */
-  private sent = new Set<string>();
+  /** How many threads wait in each state, at the last look. */
+  private waiting = new Map<string, number>();
+  /** How many of them have been seen, so each is reported once. */
+  private known = new Map<string, number>();
+  /** How many of them were handed to the agent (a line went out for them). */
+  private sent = new Map<string, number>();
 
   /** Threads already waiting when the editor starts are known, not new. */
   constructor(initial: ThreadSummary[]) {
-    this.known = new Set(initial.filter((t) => t.awaitingAgent).map(stateKey));
+    this.look(initial);
+    this.known = new Map(this.waiting);
   }
 
-  /** Forget states no longer waiting. A comment id hashes its bytes, so the same
-   *  words on another thread after a resolve (say "please suggest an edit") would
-   *  otherwise match a retired state and stay silent. */
-  private prune(summary: ThreadSummary[]) {
-    const live = new Set(summary.filter((t) => t.awaitingAgent).map(stateKey));
-    for (const set of [this.known, this.sent]) for (const key of set) if (!live.has(key)) set.delete(key);
+  /** Take in the document as it is now, and forget what no longer waits. Only detect
+   *  and review do: a status read may hold older content than the last Send. When one of
+   *  several identical threads goes, nothing says which, so it counts as a sent one. */
+  private look(summary: ThreadSummary[]) {
+    const states = waitingStates(summary);
+    const now = new Map<string, number>();
+    for (const { key, nth } of states) now.set(key, nth);
+    for (const [key, before] of this.waiting) {
+      const gone = Math.max(0, before - (now.get(key) ?? 0));
+      this.sent.set(key, Math.max(0, (this.sent.get(key) ?? 0) - gone));
+      this.known.set(key, Math.min(this.known.get(key) ?? 0, now.get(key) ?? 0));
+      if (!now.has(key)) for (const counts of [this.sent, this.known]) counts.delete(key);
+    }
+    this.waiting = now;
+    return states;
+  }
+
+  /** Handed over. While only some of several identical threads are, nothing says which,
+   *  so all of them wait for the next Send rather than reach the agent unsent. */
+  private split(summary: ThreadSummary[]): { sent: ThreadSummary[]; unsent: ThreadSummary[] } {
+    const states = waitingStates(summary);
+    const count = new Map(states.map(({ key, nth }) => [key, nth])); // the last nth is the total
+    const isSent = (key: string) => (this.sent.get(key) ?? 0) >= (count.get(key) ?? 0);
+    return {
+      sent: states.filter((s) => isSent(s.key)).map((s) => s.t),
+      unsent: states.filter((s) => !isSent(s.key)).map((s) => s.t),
+    };
   }
 
   /** Lines for threads that became the agent's turn since the last look. */
   detect(summary: ThreadSummary[], notifyEachComment: boolean): WakeEvent[] {
-    this.prune(summary);
     const events: WakeEvent[] = [];
-    for (const t of summary) {
-      if (!t.awaitingAgent) continue;
-      const key = stateKey(t);
-      if (this.known.has(key)) continue;
-      this.known.add(key);
-      if (t.editRequested) events.push(threadEvent("ask", t));
-      else if (notifyEachComment) events.push(threadEvent("comment", t));
-      else continue;
-      this.sent.add(key);
+    for (const { t, key, nth } of this.look(summary)) {
+      if (nth <= (this.known.get(key) ?? 0)) continue;
+      this.known.set(key, nth);
+      // Notify-each off (the default): nothing reaches the agent until the person
+      // presses Send — an edit request waits with the comments and is counted in it.
+      if (!notifyEachComment) continue;
+      events.push(threadEvent(t.editRequested ? "ask" : "comment", t));
+      this.sent.set(key, (this.sent.get(key) ?? 0) + 1);
     }
     return events;
   }
@@ -95,23 +146,28 @@ export class AgentWake {
   /** Send to agent: hand over, as one line, everything waiting that no line has
    *  sent yet (the count the page's Send button shows). */
   review(summary: ThreadSummary[]): { event: "review" } & WaitingCounts {
-    this.prune(summary);
-    const unsent = summary.filter((t) => t.awaitingAgent && !this.sent.has(stateKey(t)));
-    for (const t of unsent) {
-      this.known.add(stateKey(t));
-      this.sent.add(stateKey(t));
-    }
-    return { event: "review", ...waitingCounts(unsent) };
+    this.look(summary);
+    const unsent = this.toSend(summary);
+    this.known = new Map(this.waiting);
+    this.sent = new Map(this.waiting);
+    return { event: "review", ...unsent };
   }
 
   /** Threads waiting on the agent that no line has handed over yet. */
   toSend(summary: ThreadSummary[]): WaitingCounts {
-    return waitingCounts(summary.filter((t) => !this.sent.has(stateKey(t))));
+    return waitingCounts(this.split(summary).unsent);
   }
 
   /** Handed-over threads the agent has not answered yet. */
   pending(summary: ThreadSummary[]): ThreadSummary[] {
-    return summary.filter((t) => t.awaitingAgent && this.sent.has(stateKey(t)));
+    return this.split(summary).sent;
+  }
+
+  /** Those threads as keys, for `acm threads` to tell handed-over work from a comment
+   *  the person is still writing. Sent state lives here only, so an editor restart
+   *  empties it: the person presses Send again. */
+  sentKeys(summary: ThreadSummary[]): string[] {
+    return [...new Set(this.split(summary).sent.map(stateKey))];
   }
 
   /** `pending` as wake lines, for a `--wait` that starts after the hand-over. */

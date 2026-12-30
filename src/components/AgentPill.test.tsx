@@ -81,12 +81,24 @@ describe("sendFeedback", () => {
 });
 
 describe("askFeedback", () => {
-  test("says it added an edit request, and whether a listening agent heard it", () => {
-    expect(askFeedback(status(1, 0, 0))).toEqual({
+  test("with notify-each off (the default), the edit request goes with the next Send", () => {
+    expect(askFeedback(status(1, 0, 0), false)).toEqual({
+      message: "Added an edit request to the thread. It goes to the agent when you press Send.",
+      kind: "info",
+    });
+    expect(askFeedback(status(0, 0, 0), false)).toEqual({
+      message:
+        "Added an edit request to the thread. No agent is listening; press Send when you are done and the next one that listens will get it.",
+      kind: "error",
+    });
+  });
+
+  test("with notify-each on, it says the listening agent is notified", () => {
+    expect(askFeedback(status(1, 0, 0), true)).toEqual({
       message: "Added an edit request to the thread; the listening agent will be notified once it saves.",
       kind: "info",
     });
-    expect(askFeedback(status(0, 0, 0))).toEqual({
+    expect(askFeedback(status(0, 0, 0), true)).toEqual({
       message: "Added an edit request to the thread. No agent is listening; the next one that listens to this editor will get it.",
       kind: "error",
     });
@@ -164,14 +176,16 @@ describe("the agent popover's notify setting", () => {
     expect(html).toContain(">acm edit /notes/essay.md --notify</code>");
     expect(html.indexOf("Notify agent on each comment")).toBeGreaterThan(instruction);
     expect(html).toMatch(/<input type="checkbox" disabled="" checked=""/);
-    expect(html).not.toContain("Off: comments wait until you press Send.");
+    expect(html).not.toContain("Off: comments and edit requests wait until you press Send.");
   });
 
   test("an agent listening: the toggle is on offer and the short explanation shows", () => {
     const html = settings(true, false);
     expect(html).not.toContain("No agent is listening");
     expect(html).toMatch(/<input type="checkbox"(?![^>]*disabled)[^>]*\/>/);
-    expect(html).toContain("Off: comments wait until you press Send.");
+    // The popover no longer claims Ask agent to edit always notifies: it waits for Send too.
+    expect(html).toContain("Off: comments and edit requests wait until you press Send.");
+    expect(html).not.toContain("always notifies");
   });
 
   test("the command quotes a path the shell would split, and falls back to a placeholder", () => {

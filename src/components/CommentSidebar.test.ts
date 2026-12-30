@@ -671,13 +671,23 @@ describe("status pill arrows (#43)", () => {
 });
 
 describe("Ask agent (#76)", () => {
-  test("offers Ask agent next to Suggest edit on a comment thread", () => {
+  test("offers Ask agent next to Suggest edit on a comment thread, and says it waits for Send", () => {
     const html = renderSidebar([commentCard("c1", "wordy")], true, new Set(), false, {
       anchoredCardIds: new Set(["c1"]),
       agentAvailable: true,
     });
 
     expect(html).toContain("Suggest edit");
+    expect(html).toMatch(/<button type="button" title="Adds a reply reading “please suggest an edit” to this thread and marks it seen; it goes to the agent when you press Send, which answers with a SUGGEST"[^>]*>Ask agent to edit<\/button>/);
+  });
+
+  test("with Notify agent on each comment on, the tooltip says the agent is woken", () => {
+    const html = renderSidebar([commentCard("c1", "wordy")], true, new Set(), false, {
+      anchoredCardIds: new Set(["c1"]),
+      agentAvailable: true,
+      notifyEachComment: true,
+    });
+
     expect(html).toMatch(/<button type="button" title="Adds a reply reading “please suggest an edit” to this thread and marks it seen; the listening agent is woken and answers with a SUGGEST"[^>]*>Ask agent to edit<\/button>/);
   });
 

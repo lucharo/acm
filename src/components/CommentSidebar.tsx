@@ -81,6 +81,9 @@ interface CommentSidebarProps {
   onAskAgent: (card: SidebarCard) => void;
   /** An agent is listening (#31): Ask agent to edit is on only then. */
   agentAvailable?: boolean;
+  /** "Notify agent on each comment" (#31): off (the default), an edit request waits
+   *  for Send like a comment, and the button's tooltip says so. */
+  notifyEachComment?: boolean;
   /** Comment cards anchored to a highlighted span; only these offer Ask agent to edit, as a
    *  SUGGEST reply on a point comment has no span to apply to. */
   anchoredCardIds?: Set<string>;
@@ -248,6 +251,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     onSuggestEdit,
     onAskAgent,
     agentAvailable = false,
+    notifyEachComment = false,
     anchoredCardIds,
     anchorRangeByCardId,
     onApplySuggestion,
@@ -1284,9 +1288,11 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                                 onAskAgent(card);
                               }}
                               title={
-                                agentAvailable
-                                  ? `Adds a reply reading “${EDIT_REQUEST_TEXT}” to this thread and marks it seen; the listening agent is woken and answers with a SUGGEST`
-                                  : `No agent is listening: start one with acm edit <file.md> --notify. To leave a request for later, reply: ${EDIT_REQUEST_TEXT}`
+                                !agentAvailable
+                                  ? `No agent is listening: start one with acm edit <file.md> --notify. To leave a request for later, reply: ${EDIT_REQUEST_TEXT}`
+                                  : notifyEachComment
+                                    ? `Adds a reply reading “${EDIT_REQUEST_TEXT}” to this thread and marks it seen; the listening agent is woken and answers with a SUGGEST`
+                                    : `Adds a reply reading “${EDIT_REQUEST_TEXT}” to this thread and marks it seen; it goes to the agent when you press Send, which answers with a SUGGEST`
                               }
                               className="text-[12px] text-[var(--muted)] hover:text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-[var(--muted)]"
                             >
