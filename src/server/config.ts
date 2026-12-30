@@ -28,9 +28,9 @@ export function configHome(): string {
 
 /** Parse a JSON config file from the ACM config home, or `fallback` if it's missing
  *  or unparseable (a fresh install, or a hand-corrupted file — never throws). */
-export async function readConfig<T>(name: string, fallback: T): Promise<T> {
+export async function readConfig<T>(name: string, fallback: T, home = configHome()): Promise<T> {
   try {
-    const file = Bun.file(join(configHome(), name));
+    const file = Bun.file(join(home, name));
     if (!(await file.exists())) return fallback;
     return (await file.json()) as T;
   } catch {
@@ -44,9 +44,10 @@ export async function readConfigStrict<T>(
   name: string,
   fallback: T,
   parse: (value: unknown) => T | null,
+  home = configHome(),
 ): Promise<T> {
   try {
-    const value = JSON.parse(await readFile(configPath(name), "utf8")) as unknown;
+    const value = JSON.parse(await readFile(join(home, name), "utf8")) as unknown;
     const parsed = parse(value);
     if (parsed === null) {
       throw new ConfigIntegrityError(`ACM config ${name} has an invalid shape`);
@@ -76,8 +77,8 @@ async function removeIfPresent(path: string): Promise<void> {
 }
 
 /** Write `data` atomically as pretty JSON to a config file in the ACM config home. */
-export async function writeConfig(name: string, data: unknown): Promise<void> {
-  const path = configPath(name);
+export async function writeConfig(name: string, data: unknown, home = configHome()): Promise<void> {
+  const path = join(home, name);
   mkdirSync(dirname(path), { recursive: true });
   const temporary = join(
     dirname(path),
@@ -96,12 +97,16 @@ export async function deleteConfig(name: string): Promise<void> {
   await removeIfPresent(configPath(name));
 }
 
-/** Hold the per-file cross-process lock for a complete config mutation. */
+/** Hold the per-file cross-process lock for a complete config mutation. `run` gets the
+ *  config home the lock is in and must read and write there: XDG_CONFIG_HOME can change
+ *  while it waits (one test file's servers outliving it), and a write to the new home
+ *  would hold no lock there and drop another writer's entry. */
 export async function withConfigUpdateLock<T>(
   name: string,
-  run: () => Promise<T>,
+  run: (home: string) => Promise<T>,
 ): Promise<T> {
-  return withFileUpdateLock(`${configPath(name)}.lock`, `config ${name}`, run);
+  const home = configHome();
+  return withFileUpdateLock(join(home, `${name}.lock`), `config ${name}`, () => run(home));
 }
 
 /** Serialize a complete read-modify-write across every ACM process. */
@@ -110,9 +115,9 @@ export async function updateConfig<T>(
   fallback: T,
   update: (current: T) => T | Promise<T>,
 ): Promise<T> {
-  return withConfigUpdateLock(name, async () => {
-    const next = await update(await readConfig(name, fallback));
-    await writeConfig(name, next);
+  return withConfigUpdateLock(name, async (home) => {
+    const next = await update(await readConfig(name, fallback, home));
+    await writeConfig(name, next, home);
     return next;
   });
 }
@@ -124,9 +129,9 @@ export async function updateConfigStrict<T>(
   parse: (value: unknown) => T | null,
   update: (current: T) => T | Promise<T>,
 ): Promise<T> {
-  return withConfigUpdateLock(name, async () => {
-    const next = await update(await readConfigStrict(name, fallback, parse));
-    await writeConfig(name, next);
+  return withConfigUpdateLock(name, async (home) => {
+    const next = await update(await readConfigStrict(name, fallback, parse, home));
+    await writeConfig(name, next, home);
     return next;
   });
 }

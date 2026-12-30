@@ -52,4 +52,30 @@ describe("shared ACM config updates", () => {
       second: true,
     });
   });
+
+  test("an update still waiting when the config home changes stays in the home it locked", async () => {
+    tempConfigHome();
+    const started = process.env.XDG_CONFIG_HOME;
+    let letHolderFinish!: () => void;
+    const holderMayFinish = new Promise<void>((resolve) => {
+      letHolderFinish = resolve;
+    });
+    const holder = updateConfig<Record<string, unknown>>("instances.json", {}, async (current) => {
+      await holderMayFinish;
+      return { ...current, holder: true };
+    });
+    const waiting = updateConfig<Record<string, unknown>>("instances.json", {}, (current) => ({
+      ...current,
+      waiting: true,
+    }));
+
+    tempConfigHome();
+    await updateConfig<Record<string, unknown>>("instances.json", {}, () => ({ next: true }));
+    letHolderFinish();
+    await Promise.all([holder, waiting]);
+
+    expect(await readConfig("instances.json", {})).toEqual({ next: true });
+    process.env.XDG_CONFIG_HOME = started;
+    expect(await readConfig("instances.json", {})).toEqual({ holder: true, waiting: true });
+  });
 });
