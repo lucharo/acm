@@ -2,7 +2,7 @@
 // wake line, and what `--wait` counts as already pending.
 import { describe, expect, test } from "bun:test";
 import { threadsSummary } from "../lib/agentEdits";
-import { AgentWake, applySendState, formatWakeLine, threadStateKey, waitingCounts, wakeSettings } from "./agentWake";
+import { AgentWake, applySendState, formatWakeLine, waitingCounts, wakeSettings } from "./agentWake";
 
 const BASE = "Intro. The {==quick fox==}{>>@claude: too vivid?<<} jumps. A {==lazy dog==} sleeps.\n";
 const summary = (doc: string) => threadsSummary(doc, new Set(), "Luis");
@@ -282,7 +282,6 @@ describe("sentKeys and applySendState (acm threads through a live editor)", () =
     const sent = new Set(wake.sentKeys(summary(changed)));
     const [fox] = applySendState(summary(changed), sent).filter((t) => t.anchor === "quick fox");
     expect(fox.awaitingSend).toBe(true);
-    expect(sent.has(threadStateKey(summary(changed)[0]))).toBe(false);
   });
 
   test("resolving one of two identical edit requests leaves the other sent (roborev round 1)", () => {
@@ -319,6 +318,30 @@ describe("sentKeys and applySendState (acm threads through a live editor)", () =
     expect(wake.toSend(summary(resolved))).toEqual({ comments: 0, editRequests: 0 });
   });
 
+  test("three identical threads sent on their own spans: resolving the first leaves the others sent (roborev round 4)", () => {
+    const ask = (span: string) => `{==${span}==}{>>@Luis: shorter?<<}{>>@Luis: please suggest an edit<<}`;
+    const asked = `${ask("one")} and ${ask("two")} and ${ask("three")}.\n`;
+    const wake = new AgentWake(summary("one and two and three.\n"));
+    wake.review(summary(asked));
+
+    const resolved = asked.replace(ask("one"), "one");
+    const marked = applySendState(summary(resolved), new Set(wake.sentKeys(summary(resolved))));
+
+    expect(marked.map((t) => [t.anchor, t.awaitingAgent])).toEqual([["two", true], ["three", true]]);
+  });
+
+  test("resolving a sent comment never hands over an identical unsent one (roborev round 3)", () => {
+    const wake = new AgentWake(summary("One line. Another line.\n"));
+    wake.review(summary("One line.{>>@Luis: typo<<} Another line.\n"));
+    wake.detect(summary("One line.{>>@Luis: typo<<} Another line.{>>@Luis: typo<<}\n"), false);
+
+    const resolved = summary("One line. Another line.{>>@Luis: typo<<}\n");
+    const marked = applySendState(resolved, new Set(wake.sentKeys(resolved)));
+
+    expect(marked.map((t) => [t.awaitingAgent, t.awaitingSend ?? false])).toEqual([[false, true]]);
+    expect(wake.pending(resolved)).toEqual([]);
+  });
+
   test("asking again in the same words after an answer waits for the next Send", () => {
     const asked = "The {==quick fox==}{>>@Luis: too vivid?<<}{>>@Luis: please suggest an edit<<} jumps.\n";
     const again = asked.replace("an edit<<}", "an edit<<}{>>@claude: SUGGEST: fox<<}{>>@Luis: please suggest an edit<<}");
@@ -335,8 +358,8 @@ describe("sentKeys and applySendState (acm threads through a live editor)", () =
     // retires its state; the second must NOT inherit it.
     const two = "One line.{>>@Luis: typo<<} Another line.{>>@Luis: typo<<}\n";
     const wake = new AgentWake(summary("One line. Another line.\n"));
-    const [first] = summary(two);
-    wake.review([first]); // the person sent only the first
+    wake.review(summary("One line.{>>@Luis: typo<<} Another line.\n")); // the person sent only the first
+    wake.detect(summary(two), false); // then wrote the second
     const answered = two.replace("One line.{>>@Luis: typo<<}", "One line.{>>@Luis: typo<<}{>>@claude: fixed<<}");
 
     const marked = applySendState(summary(answered), new Set(wake.sentKeys(summary(answered))));

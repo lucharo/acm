@@ -554,7 +554,8 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
       await sentThreadKeys(docPath),
     );
     if (f.json) {
-      console.log(JSON.stringify(summary, null, 2));
+      // contentKey repeats every comment in full: internal bookkeeping, left out.
+      console.log(JSON.stringify(summary.map(({ contentKey: _, ...t }) => t), null, 2));
       return;
     }
     for (const t of summary) {
