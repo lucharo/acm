@@ -79,6 +79,11 @@ describe("copied HTML as Markdown", () => {
     expect(converted("<p><b><code>x</code></b>y <b><code>x</code></b></p>")).toBe("`x`y **`x`**");
   });
 
+  test("where Markdown has no way to write it, the words go in without a mark that would show", () => {
+    expect(converted("<p><b><i>(x)</i></b>word and <a href='https://x.org'>a link</a></p>")).toBe("(x)word and [a link](https://x.org)");
+    expect(converted("<p><code>a<b>b</b>c</code></p>")).toBe("`abc`");
+  });
+
   test("a caption, a cell with a bar in it, and a list of definitions", () => {
     expect(converted("<table><caption>In thousands</caption><tr><th>A</th></tr><tr><td><code>a\\|b|c</code></td></tr></table>")).toBe(
       "In thousands\n\n| A |\n| --- |\n| `a\\|b\\|c` |",

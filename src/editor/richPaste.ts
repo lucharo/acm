@@ -4,6 +4,7 @@
 // and they are lost, so this writes them as Markdown. Pasting without formatting
 // (Cmd+Shift+V) gives the page no HTML, and code keeps the plain text.
 
+import { markdownLanguage } from "@codemirror/lang-markdown";
 import { syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
@@ -58,6 +59,7 @@ function runsIn(node: Node, around: Format): Run[] {
       : [];
   }
   const format = formatIn(node, around);
+  if (node.matches("code")) return [{ ...format, text: node.textContent ?? "" }]; // no marks inside code
   return Array.from(node.childNodes).flatMap((child) => runsIn(child, format));
 }
 
@@ -121,6 +123,28 @@ function write(runs: Run[], kinds: Kind[] = ["href", "bold", "italic", "strike"]
     written += code ? wrap(text, asCode) : text;
   }
   return written;
+}
+
+/** What a reader sees of Markdown: its text without the signs. */
+function visible(markdown: string): string {
+  let seen = "";
+  let at = 0;
+  markdownLanguage.parser.parse(markdown).iterate({
+    enter: ({ name, from, to, node }) => {
+      if (!name.endsWith("Mark") && !(name === "URL" && node.parent?.name === "Link")) return;
+      seen += markdown.slice(at, from);
+      at = Math.max(at, to);
+    },
+  });
+  return seen + markdown.slice(at);
+}
+
+/** Markdown reads a mark by what is on both sides of it, and some formatting HTML can hold
+ *  has no spelling. Where a sign would show on the page, the words go in without it. */
+function writeParagraph(runs: Run[]): string {
+  const marked = write(runs);
+  const plain = write(runs, ["href"]);
+  return visible(marked) === visible(plain) ? marked : plain;
 }
 
 const tidy = (text: string) => text.replace(/[ \t]*\n[ \t]*/g, "\n").trim();
@@ -187,7 +211,7 @@ function blocksIn(parent: Node, around: Format): Block[] {
       if (atStart && run.text === "\n") paragraphs.push([]);
       else line.push(run);
     }
-    for (const text of paragraphs.map((paragraph) => write(paragraph))) {
+    for (const text of paragraphs.map(writeParagraph)) {
       if (text.trim()) found.push({ kind: "paragraph", text });
     }
     runs = [];
@@ -202,7 +226,7 @@ function blocksIn(parent: Node, around: Format): Block[] {
     const format = formatIn(node, around);
     const heading = node.tagName.match(/^H([1-6])$/);
     if (heading) {
-      const title = tidy(write(runsIn(node, around).map((run) => ({ ...run, bold: false })))).replace(/\n/g, " ");
+      const title = tidy(writeParagraph(runsIn(node, around).map((run) => ({ ...run, bold: false })))).replace(/\n/g, " ");
       if (title) add("other", `${"#".repeat(Number(heading[1]))} ${title}`);
     } else if (node.matches("ul,ol")) add("list", list(node, format));
     else if (node.matches("pre")) {
