@@ -290,6 +290,13 @@ describe("what a project holds", () => {
     expect(paths.sort()).toEqual([draft, join(root, "p", "plain.md")]);
   });
 
+  test("links.md may be a link to another file", async () => {
+    createProject({ name: "P", folder: join(root, "p") });
+    symlinkSync(write("p/sources/refs.md", "- https://calmtech.com"), join(root, "p", "sources", "links.md"));
+
+    expect((await readProject("P")).sources[0].url).toBe("https://calmtech.com");
+  });
+
   test("a line of links.md is a link and why it matters", () => {
     expect(
       parseLinks(
