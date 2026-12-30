@@ -298,7 +298,7 @@ describe("projects on the home page", () => {
     const cwd = realpathSync(temp());
     const url = boot(cwd);
     for (const name of ["Broken", "Fine"]) await post(`${url}/api/projects`, { name, folder: name });
-    writeFileSync(join(cwd, "Broken", "sources"), "a file where the folder should be");
+    symlinkSync("sources", join(cwd, "Broken", "sources")); // a link that leads only to itself
 
     const { shelves } = await home(url);
     expect(shelves.map((shelf: { name: string; problem?: string }) => [shelf.name, shelf.problem?.split(":")[0]])).toEqual([
