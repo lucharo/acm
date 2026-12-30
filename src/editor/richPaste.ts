@@ -101,8 +101,11 @@ function write(runs: Run[], kinds: Kind[] = ["href", "bold", "italic", "strike"]
       written += wrap(text, (words) => {
         if (kind === "href") return `[${escapeLinkLabel(words)}](${formatMarkdownDestination(href!)})`;
         // `**(so)**word` is not bold in Markdown: beside a letter, a mark needs one inside it too.
-        const letterAfter = /^[\p{L}\p{N}]/u.test(runs[end]?.text ?? "") && !runs[end - 1].href && !runs[end - 1].code;
-        const letterBefore = /[\p{L}\p{N}]$/u.test(runs[at - 1]?.text ?? "") && !runs[at].href && !runs[at].code;
+        const [first, last] = [runs[at], runs[end - 1]];
+        const letterBefore = /[\p{L}\p{N}]$/u.test(runs[at - 1]?.text ?? "");
+        const letterAfter = /^[\p{L}\p{N}]/u.test(runs[end]?.text ?? "");
+        // Code and links end in a sign of their own: there is no way to write this one.
+        if ((letterBefore && (first.code || first.href)) || (letterAfter && (last.code || last.href))) return words;
         const opening = letterBefore ? words.match(/^[^\p{L}\p{N}\s*~]*/u)![0] : "";
         const closing = letterAfter ? words.slice(opening.length).match(/[^\p{L}\p{N}\s*~]*$/u)![0] : "";
         const marked = words.slice(opening.length, words.length - closing.length);
@@ -258,14 +261,20 @@ export const richPaste = EditorView.domEventHandlers({
     if (!html || wantsPlainText(view.state)) return false;
     const found = markdownBlocks(html);
     if (!found) return false;
-    event.preventDefault();
+    const text = asMarkdown(found);
     const { from, to } = view.state.selection.main;
     // A heading, a list or a table needs a line of its own, and an empty one beside it.
     const gap = (text: string) => (text.trim() ? (/^\n|\n$/.test(text) ? "\n" : "\n\n") : "");
     const { doc } = view.state;
+    // The letters already there count too: `**(so)**` put before one would show its asterisks.
+    const [before, after] = [doc.sliceString(Math.max(0, from - 1), from), doc.sliceString(to, to + 1)];
+    const [startsMarked, endsMarked] = [/^[*~]+[^\p{L}\p{N}\s*~]/u.test(text), /[^\p{L}\p{N}\s*~][*~]+$/u.test(text)];
+    const letter = /[\p{L}\p{N}]/u;
+    if (found.length === 1 && ((letter.test(before) && startsMarked) || (letter.test(after) && endsMarked))) return false;
+    event.preventDefault();
     const lead = found[0].kind === "paragraph" ? "" : gap(doc.sliceString(doc.lineAt(Math.max(0, from - 1)).from, from));
     const tail = found.at(-1)!.kind === "paragraph" ? "" : gap(doc.sliceString(to, doc.lineAt(Math.min(doc.length, to + 1)).to));
-    view.dispatch(view.state.replaceSelection(lead + asMarkdown(found) + tail), { userEvent: "input.paste", scrollIntoView: true });
+    view.dispatch(view.state.replaceSelection(lead + text + tail), { userEvent: "input.paste", scrollIntoView: true });
     return true;
   },
 });

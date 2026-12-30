@@ -76,6 +76,7 @@ describe("copied HTML as Markdown", () => {
     expect(converted("<b>One<br><br>Two<br>three</b>")).toBe("**One**\n\n**Two\nthree**");
     expect(converted("<b>One<br>\n<br>Two</b> <strike>gone</strike>")).toBe("**One**\n\n**Two** ~~gone~~");
     expect(converted("<strike>gone</strike>")).toBe("~~gone~~");
+    expect(converted("<p><b><code>x</code></b>y <b><code>x</code></b></p>")).toBe("`x`y **`x`**");
   });
 
   test("a caption, a cell with a bar in it, and a list of definitions", () => {
@@ -135,6 +136,11 @@ describe("the paste", () => {
     expect(pasted("Before after", 7, "<h2>Title</h2>")).toBe("Before \n\n## Title\n\nafter");
     expect(pasted("Before\n\nafter", 7, "<h2>Title</h2>")).toBe("Before\n\n## Title\n\nafter");
     expect(pasted("Before\n\n\n\nafter", 8, "<h2>Title</h2>")).toBe("Before\n\n## Title\n\nafter");
+  });
+
+  test("where the mark could not be read beside the letters there, the plain text goes in", () => {
+    expect(pasted("A word", 2, "<b>(so)</b>")).toBe("A plainword");
+    expect(pasted("A  word", 2, "<b>(so)</b>")).toBe("A **(so)** word");
   });
 
   test("inside code or a bold word, the plain text goes in; after one, the Markdown does", () => {
