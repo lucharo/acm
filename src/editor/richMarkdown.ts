@@ -468,10 +468,13 @@ export function appendRichInline(
   appendInlineRange(parent, source, blocks[0], 0, source.length);
 }
 
-/** A table cell's content. A `|` in code is written `\|` there, or it would end the cell; that
- *  backslash belongs to the table and is not shown. */
+/** A table cell's content. A `|` in code is written `\|` there, or it would end the cell, and
+ *  a backslash before it is doubled. Those belong to the table and are not shown. */
 export function appendTableCell(cell: HTMLElement, source: string, options: { html?: boolean } = {}) {
-  appendRichInline(cell, source.replace(/(`+)([^`]*?)\1(?!`)/g, (code) => code.replace(/\\\|/g, "|")), options);
+  const shown = source.replace(/(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)/g, (code) =>
+    code.replace(/(\\+)\|/g, (_, slashes: string) => `${"\\".repeat((slashes.length - 1) / 2)}|`),
+  );
+  appendRichInline(cell, shown, options);
 }
 
 function appendInlineOnly(parent: HTMLElement, source: string) {

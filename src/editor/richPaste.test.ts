@@ -86,7 +86,7 @@ describe("copied HTML as Markdown", () => {
 
   test("a caption, a cell with a bar in it, and a list of definitions", () => {
     expect(converted("<table><caption>In thousands</caption><tr><th>A</th></tr><tr><td><code>a\\|b|c</code></td></tr></table>")).toBe(
-      "In thousands\n\n| A |\n| --- |\n| `a\\|b\\|c` |",
+      "In thousands\n\n| A |\n| --- |\n| `a\\\\\\|b\\|c` |",
     );
     expect(converted("<dl><dt><b>Name</b></dt><dd>Value</dd></dl>")).toBe("**Name**\n\nValue");
   });
@@ -114,6 +114,7 @@ describe("copied HTML as Markdown", () => {
   test("text with no formatting, and code from an editor, are left to the plain text", () => {
     expect(converted('<meta charset="utf-8"><span style="color: red">Only words</span>')).toBeNull();
     expect(converted("<p>One.</p><p>Two.</p>")).toBeNull();
+    expect(converted('<span style="font-weight:700;white-space:pre-wrap">Bold</span>')).toBe("**Bold**");
     expect(
       converted('<div style="font-family: Menlo; white-space: pre;"><div><span style="font-weight: bold;">const</span> a = 1;</div></div>'),
     ).toBeNull();

@@ -187,7 +187,7 @@ function table(element: HTMLElement, around: Format): string {
       const span = (name: string) => Math.min(100, Math.max(1, Number(cell.getAttribute(name)) || 1));
       const [wide, high] = [span("colspan"), span("rowspan")];
       const format = { ...formatIn(cell, around), ...(cell.matches("th") && { bold: false }) };
-      const text = blocksIn(cell, format).map(tidyEnds).join(" ").replace(/\s*\n\s*/g, " ").replace(/(\\*)\|/g, (bar, slashes: string) => (slashes.length % 2 ? bar : `${slashes}\\|`));
+      const text = blocksIn(cell, format).map(tidyEnds).join(" ").replace(/\s*\n\s*/g, " ").replace(/(\\*)\|/g, (_, slashes: string) => `${slashes}${slashes}\\|`);
       for (let down = 0; down < high; down += 1) {
         for (let across = 0; across < wide; across += 1) (rows[y + down] ??= [])[x + across] = down || across ? "" : text;
       }
@@ -251,11 +251,11 @@ function blocksIn(parent: Node, around: Format): Block[] {
 }
 
 /** The Markdown for copied HTML, or null when it has no formatting to keep. Code editors
- *  copy HTML too, only to colour it, in one element that keeps every space. */
+ *  copy HTML too, only to colour it: one element in a code font that keeps every space. */
 export function markdownBlocks(html: string): Block[] | null {
   const { body } = new DOMParser().parseFromString(html, "text/html");
   const outer = body.firstElementChild as HTMLElement | null;
-  if (outer?.style.whiteSpace.startsWith("pre") && !outer.querySelector("p,h1,h2,h3,ul,ol")) return null;
+  if (outer?.style.whiteSpace === "pre" && /mono|menlo|courier|consolas/i.test(outer.style.fontFamily)) return null;
   const formatted = Array.from(body.querySelectorAll<HTMLElement>(FORMATTED)).some((element) => {
     const { bold, italic } = formatIn(element, {});
     return bold || italic || element.matches("h1,h2,h3,h4,h5,h6,ul,ol,blockquote,pre,table,hr,a[href],code,del,s,strike");
