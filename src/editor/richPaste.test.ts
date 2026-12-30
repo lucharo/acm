@@ -62,6 +62,18 @@ describe("copied HTML as Markdown", () => {
     );
   });
 
+  test("a mark inside a longer one stays inside it, in a heading too", () => {
+    expect(converted('<p><i>pre<b>fix</b>ed</i></p><div style="font-style:italic"><h2>Title</h2></div>')).toBe(
+      "*pre**fix**ed*\n\n## *Title*",
+    );
+  });
+
+  test("a table around another is only layout", () => {
+    expect(converted("<table><tr><td>Side</td><td><table><tr><th>A</th></tr><tr><td>1</td></tr></table></td></tr></table>")).toBe(
+      "Side\n\n| A |\n| --- |\n| 1 |",
+    );
+  });
+
   test("code keeps every character, ticks included", () => {
     expect(converted("<p><code>a****b</code> <code>`c`</code></p><pre>```\nx\n```</pre>")).toBe(
       "`a****b` `` `c` ``\n\n````\n```\nx\n```\n````",
