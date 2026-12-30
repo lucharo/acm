@@ -187,14 +187,19 @@ export default function Launcher({ session, initialHome = null }: { session: Lau
   // Coming back from a document (or another window) shows what changed meanwhile.
   useEffect(() => {
     void load();
-    const onShow = () => {
-      setBusy(false); // Back can restore this page as it was left, mid-open
+    const refresh = () => {
       if (document.visibilityState === "visible") void load();
     };
+    const onShow = () => {
+      setBusy(false); // Back can restore this page as it was left, mid-open
+      refresh();
+    };
     window.addEventListener("pageshow", onShow);
+    window.addEventListener("focus", refresh); // beside another window, this one never hides
     document.addEventListener("visibilitychange", onShow);
     return () => {
       window.removeEventListener("pageshow", onShow);
+      window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", onShow);
     };
   }, [load]);

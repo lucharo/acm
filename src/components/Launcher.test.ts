@@ -95,7 +95,7 @@ describe("coming back to the home page", () => {
       expect(container.textContent).toContain("Your projects could not be read: busy");
 
       home = { shelves: [shelf], loose };
-      await act(async () => void window.dispatchEvent(new Event("pageshow")));
+      await act(async () => void window.dispatchEvent(new Event("focus")));
       expect(container.textContent).toContain("Reading on screens");
       expect(container.textContent).toContain("letter.md");
       expect(container.textContent).not.toContain("could not be read");
