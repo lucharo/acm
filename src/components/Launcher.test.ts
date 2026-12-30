@@ -1,5 +1,6 @@
-import { describe, expect, test } from "bun:test";
-import { createElement } from "react";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import type { Home, Shelf } from "../server/projects";
@@ -67,4 +68,36 @@ test("a small page keeps headings, lists and paragraphs, without their marks", (
   );
 
   expect(text(html)).toBe("|Points|•  one|•  two|A quoted line, with a gap.|");
+});
+
+describe("coming back to the home page", () => {
+  const realFetch = globalThis.fetch;
+  beforeAll(() => {
+    GlobalRegistrator.register();
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  });
+  afterAll(async () => {
+    delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+    await GlobalRegistrator.unregister();
+    globalThis.fetch = realFetch;
+  });
+
+  test("shows what was written and opened meanwhile", async () => {
+    let home: Home = { shelves: [], loose: [] };
+    globalThis.fetch = (async () => Response.json(home)) as unknown as typeof fetch;
+    const { createRoot } = await import("react-dom/client");
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(createElement(Launcher, { session: { mode: "launcher", cwd: "/w", recent: [] } })));
+      expect(container.textContent).toContain("A project keeps the drafts");
+
+      home = { shelves: [shelf], loose };
+      await act(async () => void window.dispatchEvent(new Event("pageshow")));
+      expect(container.textContent).toContain("Reading on screens");
+      expect(container.textContent).toContain("letter.md");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
 });

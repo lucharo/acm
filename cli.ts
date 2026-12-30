@@ -4,6 +4,7 @@
 // `acm edit <file.md>` opens one explicitly named Markdown document. Agent verbs
 // remain top-level because they operate on the document already open in ACM.
 
+import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { startServer } from "./server";
 import { resolveAllowedHosts } from "./src/server/http";
@@ -216,6 +217,8 @@ try {
   } else {
     let launcher: ReturnType<typeof startLauncherServer>;
     let lastPort = 0; // each document opened stays up, so the next one looks for a port above it
+    // The shared list of editors is written a moment after one starts, so this page keeps its own.
+    const opened = new Map<string, number>();
     launcher = startOnFreePort(preferredPort, (port) =>
       startLauncherServer({
         port,
@@ -224,10 +227,11 @@ try {
         activateDocument: async (documentPath) => {
           const served = await servedOwnerOf(documentPath);
           if (served) throw new Error(servedDocumentMessage("acm edit", documentPath, served.port));
-          const editor = await findEditorFor(documentPath);
-          if (editor) {
+          const file = realpathSync(documentPath);
+          const port = opened.get(file) ?? (await findEditorFor(documentPath))?.port;
+          if (port !== undefined) {
             await rememberRecentDocument(documentPath);
-            return { url: `http://localhost:${editor.port}` }; // one editor per document
+            return { url: `http://localhost:${port}` }; // one editor per document
           }
           lastPort ||= launcher.port;
           const documentStartPort = lastPort < 65_535 ? lastPort + 1 : 0;
@@ -235,6 +239,7 @@ try {
             startServer({ docPath: documentPath, port: documentPort, assetRoot: assetRootArg, allowedHosts, ...assets }),
           );
           lastPort = acm.port;
+          opened.set(file, acm.port);
           await rememberRecentDocument(documentPath);
           return { url: `http://localhost:${acm.port}` };
         },
