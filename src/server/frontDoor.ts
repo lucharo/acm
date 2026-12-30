@@ -16,8 +16,9 @@ import { listRecentDocuments } from "./recent";
 export type OpenDocument = (path: string) => Promise<number>;
 
 interface Relay {
-  port: number;
-  upstream?: WebSocket;
+  upstream: WebSocket;
+  /** What the server said before the page was listening. */
+  early: string[];
 }
 
 function realPath(path: string): string {
@@ -64,14 +65,17 @@ export function createFrontDoor(openDocument: OpenDocument) {
   }
 
   /** The port that has the document now. The list of running editors is read each time: a
-   *  port can pass to another document when its editor ends. */
-  async function portOf(path: string): Promise<number> {
+   *  port can pass to another document when its editor ends. The path that editor uses is
+   *  kept, since a page refuses a document that comes back under another one. */
+  async function portOf(id: string, path: string): Promise<number> {
     const file = realPath(path);
     const editors = (await liveInstances()).filter(
       (entry) => !entry.auxiliary && !entry.proxied && realPath(entry.doc) === file,
     );
     const editor = editors.find((entry) => entry.pid === process.pid) ?? editors[0];
-    return editor?.port ?? openOnce(path);
+    if (!editor) return openOnce(path);
+    known.set(id, editor.doc);
+    return editor.port;
   }
 
   async function forward(req: Request, port: number, rest: string, body: ArrayBuffer | undefined): Promise<Response> {
@@ -104,13 +108,15 @@ export function createFrontDoor(openDocument: OpenDocument) {
         return new Response("ACM has no document at this address. It may have been moved or renamed.", { status: 404 });
       }
       if (!rest) return Response.redirect(`/d/${id}/${url.search}`, 302);
-      let port = await portOf(path);
+      let port = await portOf(id, path);
 
       const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
       const send = async () => {
         if (rest === "/ws") {
           await answersHere(port); // a refused connection here opens the document below
-          if (server.upgrade(req, { data: { port } })) return undefined;
+          const relay = await listenTo(port);
+          if (server.upgrade(req, { data: relay })) return undefined;
+          relay.upstream.close();
           return new Response("WebSocket upgrade failed", { status: 400 });
         }
         if (rest === "/" && !(await answersHere(port))) return Response.redirect(`http://localhost:${port}/`, 302);
@@ -120,7 +126,7 @@ export function createFrontDoor(openDocument: OpenDocument) {
         return await send();
       } catch (error) {
         if (!isConnectionRefused(error)) return new Response("The editor did not answer.", { status: 502 });
-        port = await openOnce(path); // listed as running, but gone: nothing was sent
+        port = await openOnce(known.get(id) ?? path); // listed as running, but gone: nothing was sent
         return send();
       }
     },
@@ -128,19 +134,32 @@ export function createFrontDoor(openDocument: OpenDocument) {
     websocket: {
       data: {} as Relay,
       open(ws: ServerWebSocket<Relay>) {
-        const upstream = new WebSocket(`ws://127.0.0.1:${ws.data.port}/ws`);
-        ws.data.upstream = upstream;
+        const { upstream, early } = ws.data;
+        for (const message of early) ws.send(message);
         upstream.onmessage = (event) => ws.send(event.data as string);
         upstream.onclose = () => ws.close(); // the page reconnects, and `pass` finds the new server
+        if (upstream.readyState !== WebSocket.OPEN) ws.close();
       },
       message() {
         // Pages only listen; what they write goes over HTTP.
       },
       close(ws: ServerWebSocket<Relay>) {
-        ws.data.upstream?.close();
+        ws.data.upstream.close();
       },
     } satisfies WebSocketHandler<Relay>,
   };
+}
+
+/** Listen to a document's server. Settles once it is listening: the page reads the document
+ *  as soon as its own connection opens, and must miss nothing written after that. */
+function listenTo(port: number): Promise<Relay> {
+  const upstream = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+  const early: string[] = [];
+  upstream.onmessage = (event) => early.push(event.data as string);
+  return new Promise((resolve, reject) => {
+    upstream.onopen = () => resolve({ upstream, early });
+    upstream.onclose = () => reject(new Error("the editor closed the connection"));
+  });
 }
 
 /** Whether a server's page works at `/d/<id>/`. One from before ACM had such addresses asks

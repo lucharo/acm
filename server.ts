@@ -42,7 +42,7 @@ import {
   appendDecisionEvents as appendDecisionEventsToStore,
   readDecisionHistory,
 } from "./src/server/decisions";
-import { isLoopbackHost, refuseOutsideBoundary, resolveAllowedHosts, serveAppAsset } from "./src/server/http";
+import { isLoopbackHost, MAX_REQUEST_BYTES, refuseOutsideBoundary, resolveAllowedHosts, serveAppAsset } from "./src/server/http";
 import { userSettingsFile, type ProxyIdentity, type ProxyUser } from "./src/server/proxyIdentity";
 import { createUserReviewSkill, findUserReviewSkill, NO_REVIEW_PREFERENCES } from "./src/server/reviewSkill";
 import { tailscaleDnsName } from "./src/server/tailscale";
@@ -482,10 +482,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
   const server = Bun.serve({
     hostname: opts.hostname ?? "127.0.0.1",
     port,
-    // Hard body cap aligned with the asset route's 32 MB intent (plus header
-    // room) — a chunked upload with no Content-Length aborts here instead of
-    // buffering to Bun's 128 MB default. Prose docs are far below this.
-    maxRequestBodySize: 33 * 1024 * 1024,
+    maxRequestBodySize: MAX_REQUEST_BYTES,
 
     async fetch(req) {
       const refused = refuseOutsideBoundary(req, allowedHosts, {

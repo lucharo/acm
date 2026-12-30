@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer, type AcmServer } from "../../server";
@@ -90,7 +90,6 @@ describe("every document at the home page's address", () => {
     });
     const closed = new Promise<void>((resolve) => (page.onclose = () => resolve()));
     await new Promise((resolve) => (page.onopen = resolve));
-    await Bun.sleep(100); // the way on to the editor opens just after the page's own
 
     await post(`${address}api/comment`, { anchor: "One", text: "Hello", author: "Ana", documentPath: join(root, "one.md") });
     expect(await heard).toBe("{==One==}{>>@Ana: Hello<<}.");
@@ -112,6 +111,28 @@ describe("every document at the home page's address", () => {
     const after = await read(address); // still listed as running: this process is
     expect([after.content, after.serverEpoch === agents.serverEpoch]).toEqual(["One.", false]);
     expect(started).toHaveLength(2);
+  });
+
+  test("a long document is saved, and one reached by a link keeps the path its editor used", async () => {
+    const path = write("one.md", "One.");
+    createProject({ name: "P", folder: join(root, "p") });
+    symlinkSync(path, join(root, "p", "link.md"));
+    const agents = start(path);
+    await listed(agents);
+    const address = `${origin}/d/${documentId(join(root, "p", "link.md"))}/`;
+    const page = await read(address);
+    end(agents);
+
+    const long = "A sentence of the draft. ".repeat(20_000);
+    const again = await read(address);
+    expect(again.path).toBe(page.path);
+    const saved = await fetch(`${address}api/doc`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ content: long, baseVersion: again.version, serverEpoch: again.serverEpoch, documentPath: page.path }),
+    });
+    expect(saved.status).toBe(200);
+    expect(readFileSync(path, "utf8")).toBe(long);
   });
 
   test("a document of an ACM from before these addresses is shown at its own port", async () => {

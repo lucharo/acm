@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { readConfig, SETTINGS_FILE, updateConfig } from "./config";
 import { prepareDocumentTarget } from "./documentTarget";
 import { createFrontDoor, type OpenDocument } from "./frontDoor";
-import { refuseOutsideBoundary, serveAppAsset } from "./http";
+import { MAX_REQUEST_BYTES, refuseOutsideBoundary, serveAppAsset } from "./http";
 import { listenedDocuments } from "./instances";
 import { addDocuments, createProject, ProjectError, readHome } from "./projects";
 import { listRecentDocuments } from "./recent";
@@ -72,7 +72,7 @@ export function startLauncherServer(opts: StartLauncherOptions): AcmLauncherServ
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: opts.port,
-    maxRequestBodySize: 64 * 1024,
+    maxRequestBodySize: MAX_REQUEST_BYTES,
     async fetch(req, server) {
       const refused = refuseOutsideBoundary(req, allowedHosts);
       if (refused) return refused;
