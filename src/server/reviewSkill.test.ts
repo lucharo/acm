@@ -22,10 +22,22 @@ afterAll(() => {
   }
 });
 
-afterEach(() => {
+afterEach(async () => {
   while (live.length) live.pop()!.stop();
-  while (scratch.length) rmSync(scratch.pop()!, { recursive: true, force: true });
+  while (scratch.length) await removeScratch(scratch.pop()!);
 });
+
+/** A server just stopped may still be writing its first history record in there. */
+async function removeScratch(path: string) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return rmSync(path, { recursive: true, force: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOTEMPTY" || attempt === 20) throw error;
+      await Bun.sleep(25);
+    }
+  }
+}
 
 function tempHome(): string {
   const path = realpathSync(mkdtempSync(join(tmpdir(), "acm-review-skill-")));
