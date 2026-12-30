@@ -328,10 +328,17 @@ function wantsPlainText(state: EditorState): boolean {
   return false;
 }
 
+/** Cmd+Shift+V was the last key: some browsers hand over the HTML all the same. */
+let wordsAlone = false;
+
 export const richPaste = EditorView.domEventHandlers({
+  keydown(event) {
+    wordsAlone = event.shiftKey && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "v";
+    return false;
+  },
   paste(event, view) {
     const html = event.clipboardData?.getData("text/html");
-    if (!html || wantsPlainText(view.state)) return false;
+    if (!html || wordsAlone || wantsPlainText(view.state)) return false;
     const found = markdownBlocks(html);
     if (!found) return false;
     const { from, to } = view.state.selection.main;
