@@ -379,6 +379,11 @@ and everything else goes to stderr. Always listen on a document you open for the
 `--no-notify` (or `ACM_NOTIFY=0`) turns it off, and is only for the two-step setup below. In
 another harness set `ACM_NOTIFY=1`; without an agent's variable `--notify` and `--wait` are refused.
 
+When the person has ACM running in the background (they ran `acm edit` with no file), your command
+opens the document there and only listens to it: ending it leaves their page open, and a later agent
+takes over by running the same command. Do not pass `--port` then, which starts a separate editor,
+and never run `acm stop`: it closes every document they have open.
+
 - **Claude Code:** start the editor once in the background (`acm edit <file.md> --no-open --no-notify`,
   so it does not listen itself and the header stops saying an agent listens when your Monitor ends),
   then run `acm edit <file.md> --notify --no-open` under the **Monitor** tool. It attaches to

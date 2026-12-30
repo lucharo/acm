@@ -75,14 +75,18 @@ export function createFrontDoor(openDocument: OpenDocument) {
     return path;
   }
 
+  async function editorsOf(path: string) {
+    const file = realPath(path);
+    return (await liveInstances()).filter(
+      (entry) => !entry.auxiliary && !entry.proxied && realPath(entry.doc) === file,
+    );
+  }
+
   /** The port that has the document now. The list of running editors is read each time: a
    *  port can pass to another document when its editor ends. The path that editor uses is
    *  kept, since a page refuses a document that comes back under another one. */
   async function portOf(id: string, path: string): Promise<number> {
-    const file = realPath(path);
-    const editors = (await liveInstances()).filter(
-      (entry) => !entry.auxiliary && !entry.proxied && realPath(entry.doc) === file,
-    );
+    const editors = await editorsOf(path);
     const editor = editors.find((entry) => entry.pid === process.pid) ?? editors[0];
     if (!editor) return openOnce(path);
     known.set(id, editor.doc);
@@ -103,12 +107,13 @@ export function createFrontDoor(openDocument: OpenDocument) {
   }
 
   return {
-    /** Open a document and say where it is shown. */
-    async open(path: string): Promise<string> {
-      await openOnce(path);
+    /** Open a document, and say where it is shown and which port has it. */
+    async open(path: string): Promise<{ url: string; port: number; wasOpen: boolean }> {
+      const wasOpen = (await editorsOf(path)).length > 0;
+      const port = await openOnce(path);
       const id = documentId(path);
       known.set(id, path);
-      return `/d/${id}/`;
+      return { url: `/d/${id}/`, port, wasOpen };
     },
 
     async pass(req: Request, server: Bun.Server<Relay>): Promise<Response | undefined> {

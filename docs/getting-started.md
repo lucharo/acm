@@ -80,11 +80,12 @@ acm edit notes.md
 --8<-- "edit.txt"
 ```
 
-- `acm edit <file.md>` serves exactly one document. Run it again for a second one, which takes the next free port, or open both from the home page.
-- `acm edit` with no file opens the home page: your [projects](cli.md#acm-project), each a row of pages, and recent files. Start a project with **New project**, or a document with the blank page at the end of a row. A document opened from there has its project beside it: the other documents, the sources and the notes, each with a **+** to add one. `⌘\` (`Ctrl+\`) hides and shows that list.
+- `acm edit <file.md>` on its own serves exactly one document. Run it again for a second one, which takes the next free port.
+- `acm edit` with no file opens the home page and leaves ACM running in the background. From then on `acm edit <file.md>` opens the document there, whoever runs it, and closing the terminal or ending the agent closes nothing. `acm stop` stops it.
+- The home page shows your [projects](cli.md#acm-project), each a row of pages, and recent files. Start a project with **New project**, or a document with the blank page at the end of a row. A document opened from there has its project beside it: the other documents, the sources and the notes, each with a **+** to add one. `⌘\` (`Ctrl+\`) hides and shows that list.
 - Run `acm` on its own for a short overview, `acm --help` for every command, and `acm <command> --help` for one.
 
-Stop the editor with `Ctrl+C` in its terminal once the header shows **Saved**; ACM saves a moment after you stop typing.
+Stop an editor that holds its terminal with `Ctrl+C`, and the ACM in the background with `acm stop`, once the header shows **Saved**; ACM saves a moment after you stop typing.
 
 ## Run your first agent review
 
@@ -105,13 +106,13 @@ Then decide on each card: **Accept** or **Reject** a suggestion, **Resolve** a t
 
 ## Open it from another device
 
-ACM only answers on this machine unless you allow another host name. With Tailscale up, the Mac's Tailscale name is allowed by default; otherwise pass `--allow-host`. Start the editor as usual, then in a second terminal forward a port with Tailscale and open `https://<mac>.<tailnet>.ts.net:10464/` on the other device:
+ACM only answers on this machine unless you allow another host name. With Tailscale up, the Mac's Tailscale name is allowed by default; otherwise pass `--allow-host`. Start an editor of its own with `acm edit <file> --port 12000`, then in a second terminal forward that port with Tailscale and open `https://<mac>.<tailnet>.ts.net:10464/` on the other device:
 
 ```bash
 tailscale serve --bg --https=10464 http://127.0.0.1:12000
 ```
 
-Use the port `acm edit` printed if it is not 12000. Open documents with `acm edit <file>` for this: the home page stays local, because it can open any Markdown file on the computer.
+Use the port `acm edit` printed if it is not 12000. The home page, and the documents opened in it, stay local, because it can open any Markdown file on the computer.
 
 ## What ACM writes on disk
 

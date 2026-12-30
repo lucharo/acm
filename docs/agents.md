@@ -64,7 +64,7 @@ acm: pending #115bygy Luis "in the way it builds"
 - `comment` is a comment or reply of yours, sent only when **Notify agent on each comment** is on (off by default).
 - `review` is **Send to agent** in the header: one line for the waiting threads not sent yet, sent when you finish a round. With the setting off, this is the only line you get: nothing reaches the agent until you press it.
 - `pending` opens a new listener with the work you already sent that the agent has not answered, so work sent while no agent listened still arrives. The editor keeps this in memory: after it restarts, press **Send** again.
-- `closed` means the editor stopped; the command exits 1.
+- `closed` means the editor stopped; the command exits 1. When ACM runs in the background and is replaced by a newer one, the command carries on with that instead.
 
 A thread is the agent's turn when your name (the **Author** setting) wrote its latest comment **and** you have sent it. `acm threads` marks those threads `[your turn]`, so the agent's loop is one rule: on each line, run `acm threads`, answer the `[your turn]` threads, and wait for the next line. Every `[your turn]` thread needs a reply (or a resolve); one left unanswered keeps `--wait` returning at once.
 
@@ -77,6 +77,8 @@ In Claude Code, run the listener under the Monitor tool, which wakes the agent o
 ```text
 Monitor: acm edit essay.md --notify --no-open
 ```
+
+When ACM runs in the background (after `acm edit` with no file), the document is open there and the command only listens to it, so it can end and start again without closing the page.
 
 A Monitor watch ends after at most 30 minutes. When it ends, start it again: if it started the editor, the editor stops with it and the next `--notify` starts a fresh one, so start the editor once in the background (`acm edit essay.md --no-open --no-notify`) and point the Monitor at `--notify`, which then only attaches. The background editor needs `--no-notify`: without it, it would listen by default too, and the header would keep saying an agent listens after the Monitor has ended.
 

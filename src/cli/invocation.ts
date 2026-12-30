@@ -74,6 +74,7 @@ export type Invocation =
   | { kind: "overview" }
   | { kind: "help" }
   | { kind: "version" }
+  | { kind: "stop" }
   | { kind: "agent"; verb: string; args: string[] }
   | { kind: "verb-help"; text: string }
   | { kind: "project"; command: ProjectCommand }
@@ -99,8 +100,11 @@ export const HELP_TEXT = `acm — Agent CriticMarkup editor
 
 Usage:
   acm                         Explain ACM and list the main commands
-  acm edit                    Open the home page: your projects and recent files
+  acm edit                    Open the home page: your projects and recent files.
+                              ACM stays running in the background, and documents
+                              open in it from then on
   acm edit <file.md>          Open the file, creating it if missing
+  acm stop                    Stop the ACM in the background
   acm skill                   Open your acm-user-preferences skill
   acm project                 List your projects
   acm project new <name>      Start a project: a folder of documents, sources and
@@ -151,7 +155,8 @@ running ACM editor; snapshot before every write):
     (verbs take --doc <file>, --author <name>; matching fails safe on ambiguity)
 
 Edit options:
-  --port <n>         Port to serve on (default 12000; auto-increments if busy)
+  --port <n>         Run a separate ACM in this terminal, on this port (the next free
+                     one if busy). --allow-host and --asset-root also run a separate one
   --allow-host <name> Also accept this remote host, e.g. a Tailscale name (repeatable;
                      default: ACM_ALLOWED_HOSTS, else this Mac's Tailscale name if up)
   --asset-root <dir> Folder images may load from (default: the doc's git repo, else its folder)
@@ -195,9 +200,9 @@ export function verbHelp(verb: string): string {
     while (i + 1 < lines.length && /^ {6,}\S/.test(lines[i + 1]) && !/^\s+acm /.test(lines[i + 1])) usage.push(lines[++i]);
   }
   if (usage.length === 0) return HELP_TEXT; // e.g. the deprecated `apply`
-  // project works on no document.
+  // project and stop work on no document.
   // import writes a new file of its own (positional out.md): no --doc, no snapshot.
-  if (verb === "import" || verb === "project") return `Usage:\n${usage.join("\n")}`;
+  if (["import", "project", "stop"].includes(verb)) return `Usage:\n${usage.join("\n")}`;
   return `Usage:\n${usage.join("\n")}\n\n${VERB_OPTIONS}`;
 }
 
@@ -220,6 +225,11 @@ export function parseInvocation(
     const args = argv.slice(1);
     if (asksForHelp(args)) return { kind: "verb-help", text: verbHelp(first) };
     return { kind: "agent", verb: first, args };
+  }
+  if (first === "stop") {
+    if (asksForHelp(argv.slice(1))) return { kind: "verb-help", text: verbHelp(first) };
+    if (argv.length > 1) return { kind: "error", message: "acm stop: takes no options" };
+    return { kind: "stop" };
   }
   if (first === "serve") return parseServe(argv.slice(1));
   if (first === "project") {

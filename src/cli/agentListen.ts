@@ -48,14 +48,30 @@ export function servedDocumentMessage(command: string, docPath: string, port: nu
 }
 
 /** Print the editor's wake lines to stdout. `once` (--wait) returns 0 after the
- *  first answer; otherwise it streams until the editor goes away. A stream that
- *  ends without work prints an `acm: closed` line, so a watcher is never left silent,
- *  and returns 1. */
+ *  first answer; otherwise it streams until the editor goes away. `findAgain` then says
+ *  where the document is served now, if it still is. A stream that ends without work
+ *  prints an `acm: closed` line, so a watcher is never left silent, and returns 1. */
 export async function listenToEditor(
   port: number,
   once: boolean,
   write: (line: string) => void = (line) => process.stdout.write(`${line}\n`),
+  findAgain: () => Promise<number | undefined> = async () => undefined,
 ): Promise<number> {
+  for (let at: number | undefined = port; at !== undefined; at = await findAgain().catch(() => undefined)) {
+    port = at;
+    const heard = await streamWakeLines(port, once, write);
+    if (heard === "too old") {
+      write(`acm: closed the editor at http://localhost:${port} is older than this acm and has no agent events; restart it with acm edit`);
+      return 1;
+    }
+    if (once && heard > 0) return 0;
+  }
+  write(`acm: closed the editor at http://localhost:${port} stopped; run acm edit again to keep listening`);
+  return 1;
+}
+
+/** One connection to an editor, until it ends: how many lines it gave. */
+async function streamWakeLines(port: number, once: boolean, write: (line: string) => void): Promise<number | "too old"> {
   const url = `http://127.0.0.1:${port}/api/agent/events${once ? "?wait=1" : ""}`;
   let printed = 0;
   try {
@@ -63,11 +79,8 @@ export async function listenToEditor(
     // own idle timeout (about 5 minutes in Bun) never reads a quiet stream as dead.
     const res = await fetch(url, { headers: { "X-ACM-Agent": "1" } });
     if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
-    if (!res.headers.get("content-type")?.startsWith("text/plain")) {
-      // An editor from before #31 answers this path with the page's HTML.
-      write(`acm: closed the editor at http://localhost:${port} is older than this acm and has no agent events; restart it with acm edit`);
-      return 1;
-    }
+    // An editor from before #31 answers this path with the page's HTML.
+    if (!res.headers.get("content-type")?.startsWith("text/plain")) return "too old";
     const decoder = new TextDecoder();
     let buffer = "";
     const reader = res.body.getReader();
@@ -87,15 +100,13 @@ export async function listenToEditor(
       }
     }
   } catch {
-    // the editor went away mid-stream: reported below
+    // the editor went away mid-stream: the caller says so
   }
-  if (once && printed > 0) return 0;
-  write(`acm: closed the editor at http://localhost:${port} stopped; run acm edit again to keep listening`);
-  return 1;
+  return printed;
 }
 
 /** The argv that re-runs this CLI: the compiled binary alone, or bun plus cli.ts. */
-function selfCommand(): string[] {
+export function selfCommand(): string[] {
   const script = process.argv[1] ?? "";
   const compiled = script.startsWith("/$bunfs/") || script.includes("~BUN");
   return compiled ? [process.execPath] : [process.execPath, script];

@@ -58,12 +58,12 @@ Prints a short overview.
 
 ## acm edit { data-toc-label="edit" }
 
-Opens one document in the editor, creating the file if it is missing. With no file, opens the home page: a row of pages for each [project](#acm-project), then recent files that belong to none. It stays open while you write, so the browser's Back button returns to it. Every document opened from it is at the same address, under `/d/`, and stays open there if the agent that had it stops.
+Opens one document in the editor, creating the file if it is missing. With no file, opens the home page: a row of pages for each [project](#acm-project), then recent files that belong to none. ACM then stays running in the background, and every document opened from the home page, or with `acm edit <file.md>` while it runs, is at the same address, under `/d/`. A document stays open there when the command or the agent that opened it ends. A newer ACM takes the place of an older one the next time you run `acm edit`; open pages reconnect, and so do agents listening from it.
 
 | Option | Meaning | Default |
 | --- | --- | --- |
 | `<file.md>` | The document to open | none: open the home page |
-| `--port <n>` | Port to serve on | `12000`, or the next free port |
+| `--port <n>` | Run a separate ACM in this terminal, on this port or the next free one, until `Ctrl+C`. `--allow-host` and `--asset-root` also run a separate one | none: use the ACM in the background, at the address it had last (`12000` the first time) |
 | `--allow-host <name>` | Also accept requests for this host name, such as the Mac's Tailscale name; repeat for several | `ACM_ALLOWED_HOSTS`, else this Mac's Tailscale name when Tailscale is up |
 | `--asset-root <dir>` | The folder images may load from | `ACM_ASSET_ROOT`, else the document's git repository, else its folder |
 | `--no-open` | Do not open a browser tab (`ACM_NO_OPEN=1` does the same; a set `$BROWSER` is used as the opener) | open one |
@@ -76,6 +76,10 @@ Opens one document in the editor, creating the file if it is missing. With no fi
 ```
 
 The old spelling `acm notes.md` is refused with a hint to use `acm edit notes.md`.
+
+## acm stop { data-toc-label="stop" }
+
+Stops the ACM in the background, and with it the documents open there. Editors started in a terminal of their own stay.
 
 ## acm skill { data-toc-label="skill" }
 

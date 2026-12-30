@@ -21,6 +21,16 @@ import { startLauncherServer } from "./src/server/launcher";
 import { recordRecentDocument } from "./src/server/recent";
 import { findUserReviewSkill, NO_REVIEW_PREFERENCES } from "./src/server/reviewSkill";
 import {
+  BACKGROUND,
+  becomeHome,
+  findAgain,
+  isNewer,
+  openInHome,
+  runningHome,
+  startHome,
+  stopHome,
+} from "./src/cli/background";
+import {
   findEditorFor,
   listenToEditor,
   servedDocumentMessage,
@@ -94,6 +104,13 @@ if (invocation.kind === "agent") {
   process.exit(0);
 }
 
+if (invocation.kind === "stop") {
+  const home = await runningHome();
+  if (home) await stopHome(home);
+  console.log(home ? "Stopped ACM. Your documents are in their own files." : "ACM is not running in the background.");
+  process.exit(0);
+}
+
 if (invocation.kind === "project") {
   process.exit(await runProject(invocation.command));
 }
@@ -137,6 +154,11 @@ if (invocation.kind === "serve") {
   await new Promise<never>(() => {}); // the server runs until the process is stopped
 }
 
+const inBackground = process.env[BACKGROUND] === "1";
+delete process.env[BACKGROUND];
+// These choose how a server runs, so they ask for one of their own, in this terminal.
+const separate =
+  inBackground || invocation.port !== undefined || !!invocation.assetRoot || !!invocation.allowHosts || !!invocation.reviewSkill;
 const preferredPort = invocation.port ?? 12000;
 const assetRootRaw = invocation.assetRoot ?? (process.env.ACM_ASSET_ROOT?.trim() || undefined);
 const assetRootArg = assetRootRaw ? resolve(assetRootRaw) : undefined;
@@ -179,6 +201,16 @@ try {
     const defaultLine = invocation.listenByDefault
       ? "\n  listening: wake lines on stdout, the default when an agent runs acm edit (--no-notify turns it off)"
       : "";
+    const home = separate ? undefined : await runningHome();
+    if (home) {
+      const { url, port, wasOpen } = await openInHome(home, target.path);
+      if (target.created) say(`Created new document: ${target.path}`);
+      say(`\n  ACM ready → ${url}\n  editing: ${target.path}${defaultLine}\n`);
+      // An agent coming to a document that is open leaves the person's page as it is.
+      if (invocation.open && !(invocation.listen && wasOpen)) openBrowser(url);
+      if (!invocation.listen) process.exit(0);
+      process.exit(await listenToEditor(port, invocation.listen === "wait", undefined, () => findAgain(target.path)));
+    }
     if (invocation.listen) {
       // Attach to an editor already open on this document, so the person's clicks in
       // that page reach the agent; --wait starts one that outlives it if none is open.
@@ -214,6 +246,18 @@ try {
     if (target.created) say(`Created new document: ${target.path}`);
     say(`\n  ACM ready → ${url}\n  editing: ${target.path}${remoteLine}${defaultLine}\n`);
     if (invocation.open) openBrowser(url);
+  } else if (!separate) {
+    let home = await runningHome();
+    if (home && isNewer(ACM_VERSION, home.version)) {
+      console.log(`Replacing the running ACM ${home.version} with ${ACM_VERSION}.`);
+      await stopHome(home);
+      home = undefined;
+    }
+    home ??= await startHome();
+    const url = `http://localhost:${home.port}`;
+    console.log(`\n  ACM ready → ${url}\n  It stays running in the background; acm stop ends it.\n`);
+    if (invocation.open) openBrowser(url);
+    process.exit(0);
   } else {
     let launcher: ReturnType<typeof startLauncherServer>;
     let lastPort = 0; // each document opened stays up, so the next one looks for a port above it
@@ -247,6 +291,7 @@ try {
         },
       }),
     );
+    if (inBackground && !(await becomeHome(launcher.port, ACM_VERSION))) process.exit(0); // another started first
     const url = `http://localhost:${launcher.port}`;
     console.log(`\n  ACM launcher → ${url}\n  folder: ${launcher.cwd}${remoteLine}\n`);
     if (invocation.open) openBrowser(url);
