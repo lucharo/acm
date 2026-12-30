@@ -1,5 +1,5 @@
 // The home page: a shelf of pages for each project, then the files that belong to none.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { FolderOpen, Headphones, Plus } from "lucide-react";
 import type { AcmSession } from "../client/session";
@@ -172,14 +172,18 @@ export default function Launcher({ session, initialHome = null }: { session: Lau
   const [error, setError] = useState<string | null>(null);
   const [unread, setUnread] = useState<string | null>(null);
 
+  const latest = useRef(0); // an answer overtaken by a later request is out of date
   const load = useCallback(async () => {
+    const request = ++latest.current;
     try {
       const response = await fetch("/api/home");
       const answer = await response.json();
+      if (request !== latest.current) return;
       if (!response.ok) throw new Error(answer.error);
       setHome(answer as Home);
       setUnread(null);
     } catch (cause) {
+      if (request !== latest.current) return;
       setHome((now) => now ?? { shelves: [], loose: session.recent });
       setUnread(`Your projects could not be read: ${(cause as Error).message}`);
     }

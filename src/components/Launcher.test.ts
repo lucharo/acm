@@ -99,6 +99,16 @@ describe("coming back to the home page", () => {
       expect(container.textContent).toContain("Reading on screens");
       expect(container.textContent).toContain("letter.md");
       expect(container.textContent).not.toContain("could not be read");
+
+      // A slow answer that a later one has overtaken changes nothing.
+      let answerLate = (_: Response) => {};
+      const quick = globalThis.fetch;
+      globalThis.fetch = (() => new Promise<Response>((resolve) => (answerLate = resolve))) as unknown as typeof fetch;
+      await act(async () => void window.dispatchEvent(new Event("focus")));
+      globalThis.fetch = quick;
+      await act(async () => void window.dispatchEvent(new Event("focus")));
+      await act(async () => answerLate(Response.json({ shelves: [], loose: [] })));
+      expect(container.textContent).toContain("Reading on screens");
     } finally {
       await act(async () => root.unmount());
     }
