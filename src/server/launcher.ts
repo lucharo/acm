@@ -5,7 +5,8 @@ import { prepareDocumentTarget } from "./documentTarget";
 import { createFrontDoor, type OpenDocument } from "./frontDoor";
 import { MAX_REQUEST_BYTES, refuseOutsideBoundary, serveAppAsset } from "./http";
 import { listenedDocuments } from "./instances";
-import { addDocuments, createProject, ProjectError, readHome } from "./projects";
+import { addDocuments, addNote, addSource, createProject, ProjectError, readHome } from "./projects";
+import { readSideList, serveSource } from "./sideList";
 import { listRecentDocuments } from "./recent";
 import { mergeConfigPatch } from "../lib/seenState";
 
@@ -31,9 +32,11 @@ export interface AcmLauncherServer {
 }
 
 /** A project change asked for from the page: a refusal is the person's to read. */
-async function answer(change: () => unknown): Promise<Response> {
+const answer = (change: () => unknown) => answerWith(async () => Response.json(await change()));
+
+async function answerWith(respond: () => Promise<Response>): Promise<Response> {
   try {
-    return Response.json(await change());
+    return await respond();
   } catch (error) {
     if (!(error instanceof ProjectError)) throw error;
     return Response.json({ error: error.message }, { status: 400 });
@@ -96,6 +99,26 @@ export function startLauncherServer(opts: StartLauncherOptions): AcmLauncherServ
       }
       if (pathname === "/api/home" && req.method === "GET") {
         return answer(async () => readHome(await listenedDocuments()));
+      }
+      if (pathname === "/api/side-list" && req.method === "GET") {
+        const id = new URL(req.url).searchParams.get("document") ?? "";
+        return answer(async () => readSideList(id, await listenedDocuments()));
+      }
+      if (pathname === "/api/source" && req.method === "GET") {
+        const { searchParams } = new URL(req.url);
+        return answerWith(() => serveSource(searchParams.get("project") ?? "", searchParams.get("file") ?? ""));
+      }
+      const adding = { "/api/projects/sources": addSource, "/api/projects/notes": addNote }[pathname];
+      if (adding && req.method === "POST") {
+        const body = await jsonBody(req);
+        if (!body || !isText(body.project) || !isText(body.text)) {
+          return Response.json({ error: "Expected a project and some text." }, { status: 400 });
+        }
+        const { project, text } = body;
+        return answer(() => {
+          adding(project, text);
+          return { ok: true };
+        });
       }
       if (pathname === "/api/projects" && req.method === "POST") {
         const body = await jsonBody(req);

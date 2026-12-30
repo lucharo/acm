@@ -31,7 +31,7 @@ import {
 } from "./decisionOutbox";
 import { KEEP_VERSIONS, merge3 } from "../lib/merge";
 import { reconcileSave } from "./reconcile";
-import { at } from "./address";
+import { at, SAVE_NOW } from "./address";
 
 interface UseDocSyncOptions {
   /** Human identity attached to each persisted edit. */
@@ -1189,10 +1189,12 @@ export function useDocSync(opts: UseDocSyncOptions): UseDocSyncResult {
       }
     };
     window.addEventListener("blur", flushNow);
+    window.addEventListener(SAVE_NOW, flushNow);
     window.addEventListener("beforeunload", onUnload);
     document.addEventListener("visibilitychange", onHide);
     return () => {
       window.removeEventListener("blur", flushNow);
+      window.removeEventListener(SAVE_NOW, flushNow);
       window.removeEventListener("beforeunload", onUnload);
       document.removeEventListener("visibilitychange", onHide);
     };

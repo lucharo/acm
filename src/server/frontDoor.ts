@@ -9,7 +9,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import type { ServerWebSocket, WebSocketHandler } from "bun";
 import { isConnectionRefused, liveInstances } from "./instances";
-import { projectDocumentPaths } from "./projects";
+import { projectPaths } from "./projects";
 import { listRecentDocuments } from "./recent";
 
 /** Serve a document, or find the editor that already has it: the server's port. */
@@ -57,8 +57,16 @@ export function createFrontDoor(openDocument: OpenDocument) {
   async function pathOf(id: string): Promise<string | undefined> {
     const seen = known.get(id);
     if (seen) return seen;
-    const [live, recent] = await Promise.all([liveInstances(), listRecentDocuments(Number.POSITIVE_INFINITY)]);
-    const paths = [...live.map((entry) => entry.doc), ...recent.map((document) => document.path), ...(await projectDocumentPaths())];
+    const [live, recent, projects] = await Promise.all([
+      liveInstances(),
+      listRecentDocuments(Number.POSITIVE_INFINITY),
+      projectPaths(),
+    ]);
+    const paths = [
+      ...live.map((entry) => entry.doc),
+      ...recent.map((document) => document.path),
+      ...projects.flatMap((project) => project.paths),
+    ];
     const path = paths.find((candidate) => documentId(candidate) === id);
     if (path) known.set(id, path);
     return path;

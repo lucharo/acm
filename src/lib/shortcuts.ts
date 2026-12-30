@@ -8,6 +8,7 @@
 // where the ⌘/⌥ labels are accurate. The app-defined shortcuts above are
 // MOD-based and correct on every platform.
 
+import { at } from "../client/address";
 import { ALT, MOD, SHIFT, isMac } from "./platform";
 
 export interface Shortcut {
@@ -53,6 +54,7 @@ export function shortcutGroups(): ShortcutGroup[] {
         { keys: `${MOD}K`, label: "Command palette" },
         { keys: `${MOD},`, label: "Settings" },
         { keys: `${MOD}/`, label: "Show this cheat sheet" },
+        ...(at("/") === "/" ? [] : [{ keys: `${MOD}\\`, label: "Show or hide the project's list" }]),
         { keys: `${MOD}S`, label: "Save now" },
         { keys: `${MOD}P`, label: "Print / save as PDF" },
         { keys: `${MOD}A`, label: "Select all" },

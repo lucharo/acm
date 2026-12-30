@@ -81,7 +81,7 @@ acm edit notes.md
 ```
 
 - `acm edit <file.md>` serves exactly one document. Run it again for a second one, which takes the next free port, or open both from the home page.
-- `acm edit` with no file opens the home page: your [projects](cli.md#acm-project), each a row of pages, and recent files. Start a project with **New project**, or a document with the blank page at the end of a row.
+- `acm edit` with no file opens the home page: your [projects](cli.md#acm-project), each a row of pages, and recent files. Start a project with **New project**, or a document with the blank page at the end of a row. A document opened from there has its project beside it: the other documents, the sources and the notes, each with a **+** to add one. `⌘\` (`Ctrl+\`) hides and shows that list.
 - Run `acm` on its own for a short overview, `acm --help` for every command, and `acm <command> --help` for one.
 
 Stop the editor with `Ctrl+C` in its terminal once the header shows **Saved**; ACM saves a moment after you stop typing.

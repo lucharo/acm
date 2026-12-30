@@ -2,23 +2,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { FolderOpen, Headphones, Plus } from "lucide-react";
+import { newDocumentPath, send } from "../client/home";
 import type { AcmSession } from "../client/session";
 import type { Home, Shelf } from "../server/projects";
 import { when } from "../lib/when";
 import PagePreview, { PREVIEW_HEIGHT, PREVIEW_WIDTH } from "./PagePreview";
 
 type LauncherSession = Extract<AcmSession, { mode: "launcher" }>;
-
-async function send<T>(path: string, body: Record<string, unknown>): Promise<T> {
-  const response = await fetch(path, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const answer = (await response.json().catch(() => null)) as (T & { error?: string }) | null;
-  if (!response.ok || !answer) throw new Error(answer?.error ?? "ACM did not answer. Is it still running?");
-  return answer;
-}
 
 const button =
   "inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] px-3 text-sm font-medium hover:bg-[var(--line)] disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-9";
@@ -152,8 +142,7 @@ function BlankPage({ project, busy, onCreate }: { project: Shelf; busy: boolean;
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        const file = name.trim().replaceAll("/", "-").replace(/\.md$/i, "");
-        if (file) onCreate(`${project.folder}/${file}.md`);
+        if (name.trim()) onCreate(newDocumentPath(project.folder, name));
       }}
       onKeyDown={(event) => event.key === "Escape" && setNaming(false)}
       className={`${frame} flex-col gap-3 bg-[var(--panel)] p-4`}
