@@ -4,7 +4,7 @@ import { readConfig, SETTINGS_FILE, updateConfig } from "./config";
 import { prepareDocumentTarget } from "./documentTarget";
 import { refuseOutsideBoundary, serveAppAsset } from "./http";
 import { listenedDocuments } from "./instances";
-import { addDocuments, createProject, ProjectError, readShelves } from "./projects";
+import { addDocuments, createProject, ProjectError, readHome } from "./projects";
 import { listRecentDocuments } from "./recent";
 import { mergeConfigPatch } from "../lib/seenState";
 
@@ -91,8 +91,8 @@ export function startLauncherServer(opts: StartLauncherOptions): AcmLauncherServ
           return Response.json({ ok: true });
         });
       }
-      if (pathname === "/api/projects" && req.method === "GET") {
-        return answer(async () => readShelves(await listenedDocuments()));
+      if (pathname === "/api/home" && req.method === "GET") {
+        return answer(async () => readHome(await listenedDocuments()));
       }
       if (pathname === "/api/projects" && req.method === "POST") {
         const body = await jsonBody(req);

@@ -224,7 +224,10 @@ try {
           const served = await servedOwnerOf(documentPath);
           if (served) throw new Error(servedDocumentMessage("acm edit", documentPath, served.port));
           const editor = await findEditorFor(documentPath);
-          if (editor) return { url: `http://localhost:${editor.port}` }; // one editor per document
+          if (editor) {
+            await rememberRecentDocument(documentPath);
+            return { url: `http://localhost:${editor.port}` }; // one editor per document
+          }
           const documentStartPort = launcher.port < 65_535 ? launcher.port + 1 : 0;
           const acm = startOnFreePort(documentStartPort, (documentPort) =>
             startServer({ docPath: documentPath, port: documentPort, assetRoot: assetRootArg, allowedHosts, ...assets }),

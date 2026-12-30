@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import type { Shelf } from "../server/projects";
+import type { Home, Shelf } from "../server/projects";
 import Launcher from "./Launcher";
 import PagePreview from "./PagePreview";
 
@@ -18,22 +18,18 @@ const shelf: Shelf = {
   sources: 1,
   notes: 0,
 };
-const recent = ["/w/reading/draft.md", "/w/letter.md"].map((path) => ({
-  path,
-  name: path.slice(path.lastIndexOf("/") + 1),
-  openedAt: "2020-01-01T12:00:00.000Z",
-}));
+const loose = [{ path: "/w/letter.md", name: "letter.md", openedAt: "2020-01-01T12:00:00.000Z" }];
 
-function render(shelves: Shelf[] | null) {
+function render(home: Home | null) {
   return renderToStaticMarkup(
-    createElement(Launcher, { session: { mode: "launcher" as const, cwd: "/w", recent }, initialShelves: shelves }),
+    createElement(Launcher, { session: { mode: "launcher" as const, cwd: "/w", recent: loose }, initialHome: home }),
   );
 }
 const text = (html: string) => html.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
 
 describe("the home page", () => {
   test("a shelf shows its documents, what it holds, and which one an agent is on", () => {
-    const page = text(render([shelf]));
+    const page = text(render({ shelves: [shelf], loose: [] }));
 
     expect(page).toContain("|Reading on screens|A paper · 1 source|");
     expect(page).toContain("|Line length|draft|1 word · 2 Jan 2020| An agent is listening|");
@@ -41,18 +37,17 @@ describe("the home page", () => {
     expect(page).toContain("| New document|");
   });
 
-  test("a recent file already on a shelf is not listed again", () => {
-    const loose = text(render([shelf])).split("Files on their own")[1];
+  test("recent files on no shelf come after, each with a way onto one", () => {
+    const after = text(render({ shelves: [shelf], loose })).split("Files on their own")[1];
 
-    expect(loose).toStartWith("|letter.md|/w · 1 Jan 2020|");
-    expect(loose).not.toContain("draft.md");
+    expect(after).toStartWith("|letter.md|/w · 1 Jan 2020|Add to project|Reading on screens|");
   });
 
   test("with no project it says what one is, and still lists recent files", () => {
-    const page = text(render([]));
+    const page = text(render({ shelves: [], loose }));
 
     expect(page).toContain("A project keeps the drafts");
-    expect(page).toContain("|draft.md|");
+    expect(page).toContain("|letter.md|");
     expect(page).not.toContain("Add to project");
   });
 

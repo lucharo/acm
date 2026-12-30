@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { FolderOpen, Headphones, Plus } from "lucide-react";
 import type { AcmSession } from "../client/session";
-import type { Shelf } from "../server/projects";
+import type { Home, Shelf } from "../server/projects";
 import { when } from "../lib/when";
 import PagePreview, { PREVIEW_HEIGHT, PREVIEW_WIDTH } from "./PagePreview";
 
@@ -165,23 +165,23 @@ function BlankPage({ project, busy, onCreate }: { project: Shelf; busy: boolean;
   );
 }
 
-export default function Launcher({ session, initialShelves = null }: { session: LauncherSession; initialShelves?: Shelf[] | null }) {
-  const [shelves, setShelves] = useState(initialShelves);
+export default function Launcher({ session, initialHome = null }: { session: LauncherSession; initialHome?: Home | null }) {
+  const [home, setHome] = useState(initialHome);
   const [form, setForm] = useState<"project" | "file" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const response = await fetch("/api/projects");
+      const response = await fetch("/api/home");
       const answer = await response.json();
       if (!response.ok) throw new Error(answer.error);
-      setShelves(answer as Shelf[]);
+      setHome(answer as Home);
     } catch (cause) {
-      setShelves((now) => now ?? []);
+      setHome((now) => now ?? { shelves: [], loose: session.recent });
       setError(`Your projects could not be read: ${(cause as Error).message}`);
     }
-  }, []);
+  }, [session.recent]);
   // Coming back from a document (or another window) shows what changed meanwhile.
   useEffect(() => {
     void load();
@@ -225,8 +225,7 @@ export default function Launcher({ session, initialShelves = null }: { session: 
       await load();
     });
 
-  const shelved = new Set(shelves?.flatMap((shelf) => shelf.documents.map((document) => document.path)));
-  const loose = session.recent.filter((document) => !shelved.has(document.path));
+  const shelves = home?.shelves;
 
   return (
     <main className="h-full overflow-y-auto bg-[var(--desk)] text-[var(--ink)]">
@@ -276,16 +275,16 @@ export default function Launcher({ session, initialShelves = null }: { session: 
           </section>
         ))}
 
-        {shelves && loose.length ? (
+        {home?.loose.length ? (
           <section className="mt-12 max-w-3xl" aria-labelledby="loose-files">
             <h2 id="loose-files" className="mb-2 text-[17px] font-semibold">Files on their own</h2>
-            {loose.map((document) => (
+            {home.loose.map((document) => (
               <div key={document.path} className="flex items-center gap-3 border-t border-[var(--line-strong)]">
                 <button type="button" disabled={busy} onClick={() => void open(document.path, false)} className="min-w-0 flex-1 py-3 text-left hover:underline disabled:cursor-not-allowed">
                   <span className="block truncate text-[15px] font-medium">{document.name}</span>
                   <span className="block truncate text-[13px] text-[var(--muted)]">{folderOf(document.path)} · {when(document.openedAt)}</span>
                 </button>
-                {shelves.length ? (
+                {home.shelves.length ? (
                   <select
                     aria-label={`Add ${document.name} to a project`}
                     value=""
@@ -294,7 +293,7 @@ export default function Launcher({ session, initialShelves = null }: { session: 
                     className="min-h-11 max-w-[45%] rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] px-2 text-base pointer-fine:min-h-9 pointer-fine:text-sm"
                   >
                     <option value="" disabled>Add to project</option>
-                    {shelves.map((shelf) => <option key={shelf.id} value={shelf.name}>{shelf.name}</option>)}
+                    {home.shelves.map((shelf) => <option key={shelf.id} value={shelf.name}>{shelf.name}</option>)}
                   </select>
                 ) : null}
               </div>

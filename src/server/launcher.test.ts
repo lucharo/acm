@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { startLauncherServer, type AcmLauncherServer } from "./launcher";
@@ -204,11 +204,13 @@ describe("document launcher server", () => {
 const post = (url: string, body: unknown) =>
   fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
+const home = async (url: string) => (await fetch(`${url}/api/home`)).json();
+
 describe("projects on the home page", () => {
   test("a project made on the page is listed with the start of each document", async () => {
     const cwd = realpathSync(temp());
     const url = boot(cwd);
-    expect(await (await fetch(`${url}/api/projects`)).json()).toEqual([]);
+    expect(await home(url)).toEqual({ shelves: [], loose: [] });
 
     const created = await post(`${url}/api/projects`, { name: "Paper", about: "On reading", folder: "paper" });
     expect(await created.json()).toEqual({ id: 1, name: "Paper", about: "On reading", folder: join(cwd, "paper") });
@@ -219,7 +221,7 @@ describe("projects on the home page", () => {
     writeFileSync(loose, "Loose");
     expect((await post(`${url}/api/projects/documents`, { project: "Paper", path: loose })).status).toBe(200);
 
-    const [shelf, ...others] = await (await fetch(`${url}/api/projects`)).json();
+    const { shelves: [shelf, ...others] } = await home(url);
     expect(others).toEqual([]);
     expect({ sources: shelf.sources, notes: shelf.notes }).toEqual({ sources: 0, notes: 1 });
     expect(
@@ -243,7 +245,7 @@ describe("projects on the home page", () => {
       await registerInstance(editors[1].port!, join(cwd, "quiet.md"));
       await registerInstance(1, join(cwd, "gone.md"));
 
-      const [shelf] = await (await fetch(`${url}/api/projects`)).json();
+      const { shelves: [shelf] } = await home(url);
       expect(Object.fromEntries(shelf.documents.map((document: { path: string; agent: boolean }) => [document.path, document.agent]))).toEqual({
         [join(cwd, "heard.md")]: true,
         [join(cwd, "quiet.md")]: false,
@@ -252,6 +254,22 @@ describe("projects on the home page", () => {
     } finally {
       for (const editor of editors) editor.stop(true);
     }
+  });
+
+  test("a recent file is loose until a project holds it, even reached by a link", async () => {
+    const cwd = realpathSync(temp());
+    const url = boot(cwd);
+    await post(`${url}/api/projects`, { name: "Paper", folder: "paper" });
+    writeFileSync(join(cwd, "real.md"), "");
+    symlinkSync(join(cwd, "real.md"), join(cwd, "link.md"));
+    writeFileSync(join(cwd, "other.md"), "");
+    await recordRecentDocument(join(cwd, "other.md"));
+    await recordRecentDocument(join(cwd, "link.md"));
+    const loose = async () => (await home(url)).loose.map((document: { name: string }) => document.name);
+
+    expect(await loose()).toEqual(["link.md", "other.md"]);
+    await post(`${url}/api/projects/documents`, { project: "Paper", path: join(cwd, "link.md") });
+    expect(await loose()).toEqual(["other.md"]);
   });
 
   test("a refusal is a message for the person, and nothing is made", async () => {

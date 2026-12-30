@@ -209,8 +209,8 @@ try {
       throw new Error(`compiled launcher handed off the wrong document: ${JSON.stringify(documentSession)}`);
     }
     // The home page outlives the hand-off, and a document already open is not opened twice.
-    const shelves = (await (await fetch(`${launcherUrl}/api/projects`)).json()) as { name?: string }[];
-    if (shelves.map((shelf) => shelf.name).join() !== "Smoke") {
+    const { shelves } = (await (await fetch(`${launcherUrl}/api/home`)).json()) as { shelves?: { name?: string }[] };
+    if (shelves?.map((shelf) => shelf.name).join() !== "Smoke") {
       throw new Error(`compiled home page did not list its project: ${JSON.stringify(shelves)}`);
     }
     const again = await fetch(`${launcherUrl}/api/launcher/open`, {

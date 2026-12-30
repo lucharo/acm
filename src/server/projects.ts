@@ -17,6 +17,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { acceptedProse, countWords } from "../lib/criticmarkup";
 import { configHome } from "./config";
 import { isMarkdownPath } from "./documentTarget";
+import { listRecentDocuments, type RecentDocument } from "./recent";
 
 export const PROJECTS_FILE = "acm.db";
 const SCHEMA_VERSION = 1;
@@ -41,7 +42,13 @@ export interface ProjectDocument {
   added: boolean;
 }
 
-/** What the home page draws: each document with the start of its text. */
+/** The home page: a shelf for each project, then recent documents that are on none. */
+export interface Home {
+  shelves: Shelf[];
+  loose: RecentDocument[];
+}
+
+/** A project as the home page draws it: each document with the start of its text. */
 export interface Shelf extends Project {
   documents: (ProjectDocument & { opening: string; agent: boolean })[];
   sources: number;
@@ -315,9 +322,8 @@ export async function readProject(name: string): Promise<ProjectContents> {
   return { ...project, documents: documents.map(({ opening: _, ...document }) => document), sources, notes };
 }
 
-/** Every project as the home page draws it, the last written first. `listened` names the
- *  documents an agent is on. */
-export async function readShelves(listened: string[] = []): Promise<Shelf[]> {
+/** Every project, the last written first. `listened` names the documents an agent is on. */
+async function readShelves(listened: string[]): Promise<Shelf[]> {
   const agents = new Set(listened.map(realPath));
   const projects = withStore((db) =>
     (db.query(`SELECT ${COLUMNS} FROM projects ORDER BY name`).all() as Project[]).map((project) => ({
@@ -342,4 +348,12 @@ export async function readShelves(listened: string[] = []): Promise<Shelf[]> {
   );
   const written = (shelf: Shelf) => shelf.documents[0]?.modifiedAt ?? "";
   return shelves.sort((a, b) => written(b).localeCompare(written(a)));
+}
+
+const LOOSE_SHOWN = 8;
+
+export async function readHome(listened: string[]): Promise<Home> {
+  const [shelves, recent] = await Promise.all([readShelves(listened), listRecentDocuments(Number.POSITIVE_INFINITY)]);
+  const shelved = new Set(shelves.flatMap((shelf) => shelf.documents.map((document) => realPath(document.path))));
+  return { shelves, loose: recent.filter((document) => !shelved.has(realPath(document.path))).slice(0, LOOSE_SHOWN) };
 }
