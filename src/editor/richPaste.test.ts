@@ -131,6 +131,7 @@ describe("copied HTML as Markdown", () => {
   test("text with no formatting, and code from an editor, are left to the plain text", () => {
     expect(converted('<meta charset="utf-8"><span style="color: red">Only words</span>')).toBeNull();
     expect(converted("<p>One.</p><p>Two.</p>")).toBeNull();
+    expect(converted('<p>Shown <span hidden>not </span><b>text</b><i style="display: none">nor this</i></p>')).toBe("Shown **text**");
     expect(converted('<span style="font-weight:700;white-space:pre-wrap">Bold</span>')).toBe("**Bold**");
     expect(
       converted('<div style="font-family: Menlo; white-space: pre;"><div><span style="font-weight: bold;">const</span> a = 1;</div></div>'),

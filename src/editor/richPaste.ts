@@ -200,7 +200,7 @@ function table(element: HTMLElement, around: Format): string {
       while (rows[y]?.[x] !== undefined) x += 1;
       const span = (name: string) => Math.min(100, Math.max(1, Number(cell.getAttribute(name)) || 1));
       const [wide, high] = [span("colspan"), span("rowspan")];
-      const format = { ...formatIn(cell, around), ...(cell.matches("th") && { bold: false }) };
+      const format = { ...formatIn(cell, formatIn(tr, around)), ...(cell.matches("th") && { bold: false }) };
       const text = blocksIn(cell, format).map(tidyEnds).join(" ").replace(/\s*\n\s*/g, " ").replace(/(\\*)\|/g, (_, slashes: string) => `${slashes}${slashes}\\|`);
       for (let down = 0; down < high; down += 1) {
         for (let across = 0; across < wide; across += 1) (rows[y + down] ??= [])[x + across] = down || across ? "" : text;
@@ -299,6 +299,9 @@ function readWordLists(body: HTMLElement) {
  *  copy HTML too, only to colour it: one element in a code font that keeps every space. */
 export function markdownBlocks(html: string): Block[] | null {
   const { body } = new DOMParser().parseFromString(html, "text/html");
+  for (const element of Array.from(body.querySelectorAll<HTMLElement>("[hidden],[style*=display]"))) {
+    if (element.hidden || element.style.display === "none") element.remove(); // not on the page it was copied from
+  }
   readWordLists(body);
   const outer = body.firstElementChild as HTMLElement | null;
   if (outer?.style.whiteSpace === "pre" && /mono|menlo|courier|consolas/i.test(outer.style.fontFamily)) return null;
