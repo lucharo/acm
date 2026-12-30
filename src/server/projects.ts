@@ -236,13 +236,17 @@ export function removeProject(name: string): Project {
 
 // ── What a project holds, read from disk ─────────────────────────────────────
 
-/** `read`, or null when there is nothing there, or a folder where a file should be: a project need not have sources or
+/** What reading finds when there is nothing of the kind there: no file or folder, or one
+ *  where the other should be. */
+const ABSENT = new Set(["ENOENT", "EISDIR", "ENOTDIR"]);
+
+/** `read`, or null when there is nothing there: a project need not have sources or
  *  notes, and a file can go between being listed and being read. */
 async function ifThere<T>(read: Promise<T>): Promise<T | null> {
   try {
     return await read;
   } catch (error) {
-    if (["ENOENT", "EISDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
+    if (ABSENT.has((error as NodeJS.ErrnoException).code ?? "")) return null;
     throw new ProjectError(`This project could not be read: ${(error as Error).message}`);
   }
 }
@@ -308,7 +312,8 @@ export function parseLinks(text: string): ProjectSource[] {
 async function readSources(folder: string): Promise<ProjectSource[]> {
   const files = await names(folder);
   const links = parseLinks((await ifThere(readFile(join(folder, "links.md"), "utf8"))) ?? "");
-  const rest = files.filter((name) => name !== "links.md");
+  const index = realPath(join(folder, "links.md"));
+  const rest = files.filter((name) => realPath(join(folder, name)) !== index);
   return [...links, ...rest.map((name) => ({ title: name, path: join(folder, name), why: "" }))];
 }
 
