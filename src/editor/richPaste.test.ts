@@ -145,6 +145,7 @@ describe("the paste", () => {
 
   test("inside code or a bold word, the plain text goes in; after one, the Markdown does", () => {
     expect(pasted("**ab**", 3, "<b>this</b>")).toBe("**aplainb**");
+    expect(pasted("<https://x.org/path>", 15, "<b>this</b>")).toBe("<https://x.org/plainpath>");
     expect(pasted("**ab** ", 7, "<b>this</b>")).toBe("**ab** **this**");
     expect(pasted("```\n\n```", 4, "<b>this</b>")).toBe("```\nplain\n```");
   });

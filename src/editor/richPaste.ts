@@ -250,7 +250,7 @@ function wantsPlainText(state: EditorState): boolean {
   const { from } = state.selection.main;
   for (let node = syntaxTree(state).resolveInner(from, -1); node.parent; node = node.parent) {
     if (/^(FencedCode|CodeBlock)$/.test(node.name)) return true;
-    if (/^(InlineCode|Emphasis|StrongEmphasis|Strikethrough|Link)$/.test(node.name) && node.from < from && from < node.to) return true;
+    if (/^(InlineCode|Emphasis|StrongEmphasis|Strikethrough|Link|Image|Autolink|URL)$/.test(node.name) && node.from < from && from < node.to) return true;
   }
   return false;
 }
