@@ -74,6 +74,8 @@ describe("copied HTML as Markdown", () => {
   test("marks stay where Markdown reads them: beside a letter, and within a paragraph", () => {
     expect(converted("<p>A <b>(important)</b>word, and<i>(this)</i> one</p>")).toBe("A **(important**)word, and(*this)* one");
     expect(converted("<b>One<br><br>Two<br>three</b>")).toBe("**One**\n\n**Two\nthree**");
+    expect(converted("<b>One<br>\n<br>Two</b> <strike>gone</strike>")).toBe("**One**\n\n**Two** ~~gone~~");
+    expect(converted("<strike>gone</strike>")).toBe("~~gone~~");
   });
 
   test("a caption, a cell with a bar in it, and a list of definitions", () => {
@@ -135,7 +137,9 @@ describe("the paste", () => {
     expect(pasted("Before\n\n\n\nafter", 8, "<h2>Title</h2>")).toBe("Before\n\n## Title\n\nafter");
   });
 
-  test("inside code, the plain text goes in", () => {
+  test("inside code or a bold word, the plain text goes in; after one, the Markdown does", () => {
+    expect(pasted("**ab**", 3, "<b>this</b>")).toBe("**aplainb**");
+    expect(pasted("**ab** ", 7, "<b>this</b>")).toBe("**ab** **this**");
     expect(pasted("```\n\n```", 4, "<b>this</b>")).toBe("```\nplain\n```");
   });
 });

@@ -25,7 +25,7 @@ type Run = Format & { text: string };
 
 const BLOCKS =
   "h1,h2,h3,h4,h5,h6,p,div,ul,ol,li,blockquote,pre,hr,table,caption,tr,th,td,dl,dt,dd,section,article,main,header,footer,aside,figure,figcaption";
-const FORMATTED = "h1,h2,h3,h4,h5,h6,ul,ol,blockquote,pre,table,hr,a[href],b,strong,i,em,code,del,s,[style]";
+const FORMATTED = "h1,h2,h3,h4,h5,h6,ul,ol,blockquote,pre,table,hr,a[href],b,strong,i,em,code,del,s,strike,[style]";
 const SKIPPED = "style,script,meta,title,link,svg,button,template";
 
 const isText = (node: Node): node is Text => node.nodeType === 3;
@@ -179,7 +179,9 @@ function blocksIn(parent: Node, around: Format): Block[] {
     const paragraphs: Run[][] = [[]];
     for (const run of runs) {
       const line = paragraphs.at(-1)!;
-      if (run.text === "\n" && line.at(-1)?.text === "\n") paragraphs.push([]);
+      const atStart = line.at(-1)?.text === "\n";
+      if (atStart && run.text === " ") continue; // how the HTML was laid out
+      if (atStart && run.text === "\n") paragraphs.push([]);
       else line.push(run);
     }
     for (const text of paragraphs.map((paragraph) => write(paragraph))) {
@@ -226,7 +228,7 @@ export function markdownBlocks(html: string): Block[] | null {
   if (outer?.style.whiteSpace.startsWith("pre") && !outer.querySelector("p,h1,h2,h3,ul,ol")) return null;
   const formatted = Array.from(body.querySelectorAll<HTMLElement>(FORMATTED)).some((element) => {
     const { bold, italic } = formatIn(element, {});
-    return bold || italic || element.matches("h1,h2,h3,h4,h5,h6,ul,ol,blockquote,pre,table,hr,a[href],code,del,s");
+    return bold || italic || element.matches("h1,h2,h3,h4,h5,h6,ul,ol,blockquote,pre,table,hr,a[href],code,del,s,strike");
   });
   if (!formatted) return null;
   const found = blocksIn(body, {});
@@ -239,9 +241,13 @@ export function asMarkdown(found: Block[]): string {
   return found.length === 1 && only.kind === "paragraph" ? only.text.replace(/[ \t]*\n[ \t]*/g, "\n") : join(found);
 }
 
-function inCode(state: EditorState): boolean {
-  for (let node = syntaxTree(state).resolveInner(state.selection.main.from, -1); node.parent; node = node.parent) {
-    if (/^(FencedCode|CodeBlock|InlineCode)$/.test(node.name)) return true;
+/** Where marks would do harm: in code they are only characters, and inside a bold word or a
+ *  link they would end it. */
+function wantsPlainText(state: EditorState): boolean {
+  const { from } = state.selection.main;
+  for (let node = syntaxTree(state).resolveInner(from, -1); node.parent; node = node.parent) {
+    if (/^(FencedCode|CodeBlock)$/.test(node.name)) return true;
+    if (/^(InlineCode|Emphasis|StrongEmphasis|Strikethrough|Link)$/.test(node.name) && node.from < from && from < node.to) return true;
   }
   return false;
 }
@@ -249,7 +255,7 @@ function inCode(state: EditorState): boolean {
 export const richPaste = EditorView.domEventHandlers({
   paste(event, view) {
     const html = event.clipboardData?.getData("text/html");
-    if (!html || inCode(view.state)) return false;
+    if (!html || wantsPlainText(view.state)) return false;
     const found = markdownBlocks(html);
     if (!found) return false;
     event.preventDefault();
