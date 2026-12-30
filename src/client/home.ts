@@ -16,3 +16,7 @@ export async function send<T>(path: string, body: Record<string, unknown>): Prom
 export function newDocumentPath(folder: string, name: string): string {
   return `${folder}/${name.trim().replaceAll("/", "-").replace(/\.md$/i, "")}.md`;
 }
+
+/** A document's address, saying which of its projects to show beside it. */
+export const inProject = (url: string, project?: string) =>
+  project ? `${url}?${new URLSearchParams({ project })}` : url;

@@ -35,6 +35,7 @@ afterAll(async () => {
 beforeEach(() => {
   localStorage.clear();
   answers = { "/api/side-list?document=first": () => Response.json(list) };
+  history.replaceState(null, "", "/d/first/");
   globalThis.fetch = (async (path: string) => answers[path]()) as unknown as typeof fetch;
 });
 afterEach(async () => act(async () => root.unmount()));
@@ -78,6 +79,13 @@ test("a document in no project keeps the page to itself, and the next one still 
   await mount();
   expect(labelled("Project")).toBeNull();
   expect(localStorage.length).toBe(0);
+});
+
+test("it shows the project the address names", async () => {
+  history.replaceState(null, "", "/d/first/?project=Letters+home");
+  answers["/api/side-list?document=first&project=Letters+home"] = () => Response.json({ ...list, name: "Letters home" });
+  await mount();
+  expect(host.querySelector("h1")?.textContent).toBe("Letters home");
 });
 
 test("a refused link says why and keeps what was typed", async () => {

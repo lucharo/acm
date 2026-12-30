@@ -354,7 +354,7 @@ export async function readProject(name: string): Promise<ProjectContents> {
  *  was given it at all. */
 export async function projectPaths(): Promise<{ name: string; paths: string[] }[]> {
   const projects = withStore((db) =>
-    (db.query(`SELECT ${COLUMNS} FROM projects`).all() as Project[]).map((project) => ({
+    (db.query(`SELECT ${COLUMNS} FROM projects ORDER BY name`).all() as Project[]).map((project) => ({
       name: project.name,
       folder: project.folder,
       added: addedDocuments(db, project),

@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { FolderOpen, Headphones, Plus } from "lucide-react";
-import { newDocumentPath, send } from "../client/home";
+import { inProject, newDocumentPath, send } from "../client/home";
 import type { AcmSession } from "../client/session";
 import type { Home, Shelf } from "../server/projects";
 import { when } from "../lib/when";
@@ -208,10 +208,10 @@ export default function Launcher({ session, initialHome = null }: { session: Lau
     }
     setBusy(false);
   };
-  const open = (path: string, create: boolean) =>
+  const open = (path: string, create: boolean, project?: string) =>
     attempt(async () => {
       const { url } = await send<{ url: string }>("/api/launcher/open", { path: path.trim(), create });
-      window.location.assign(url);
+      window.location.assign(inProject(url, project));
     });
   const createProject = (project: Record<string, string>) =>
     attempt(async () => {
@@ -269,9 +269,9 @@ export default function Launcher({ session, initialHome = null }: { session: Lau
             {shelf.problem ? <p className="mb-4 text-sm">{shelf.problem}</p> : null}
             <div className="flex gap-7 overflow-x-auto p-0.5 pb-3">
               {shelf.documents.map((document) => (
-                <Page key={document.path} document={document} busy={busy} onOpen={() => void open(document.path, false)} />
+                <Page key={document.path} document={document} busy={busy} onOpen={() => void open(document.path, false, shelf.name)} />
               ))}
-              <BlankPage project={shelf} busy={busy} onCreate={(path) => void open(path, true)} />
+              <BlankPage project={shelf} busy={busy} onCreate={(path) => void open(path, true, shelf.name)} />
             </div>
           </section>
         ))}

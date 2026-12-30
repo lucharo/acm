@@ -1,6 +1,6 @@
 // What the list beside an open document shows: the project it is in, and all that holds.
 
-import { documentId } from "./frontDoor";
+import { documentId, sameDocument } from "./frontDoor";
 import { projectPaths, readProject, sourceFile } from "./projects";
 
 export interface SideItem {
@@ -22,15 +22,17 @@ export interface SideList {
 const siteOf = (url: string) => (URL.canParse(url) ? new URL(url).hostname.replace(/^www\./, "") : "");
 const byTitle = (a: SideItem, b: SideItem) => a.title.localeCompare(b.title, undefined, { numeric: true });
 
-/** The list for the document at `/d/<id>/`, or null when it is in no project. */
-export async function readSideList(id: string, listened: string[]): Promise<SideList | null> {
-  const project = (await projectPaths()).find(({ paths }) => paths.some((path) => documentId(path) === id));
+/** The list for the document at `/d/<id>/`, or null when it is in no project. In several, it
+ *  is the one the person came from (`wanted`), else the first. */
+export async function readSideList(id: string, listened: string[], wanted?: string): Promise<SideList | null> {
+  const holding = (await projectPaths()).filter(({ paths }) => paths.some((path) => sameDocument(documentId(path), id)));
+  const project = holding.find((one) => one.name === wanted) ?? holding[0];
   if (!project) return null;
   const { name, folder, documents, sources, notes } = await readProject(project.name);
-  const agents = new Set(listened.map(documentId));
+  const agents = listened.map(documentId);
   const place = (path: string, title: string) => {
     const own = documentId(path);
-    return { title, path, url: `/d/${own}/`, current: own === id };
+    return { title, path, url: `/d/${own}/?${new URLSearchParams({ project: name })}`, current: sameDocument(own, id) };
   };
   return {
     name,
@@ -42,7 +44,7 @@ export async function readSideList(id: string, listened: string[]): Promise<Side
         ...place(document.path, document.path.slice(document.path.lastIndexOf("/") + 1).replace(/\.(md|markdown)$/i, "")),
         ...(document.modifiedAt === null ? { url: null } : {}),
         words: document.words,
-        agent: agents.has(documentId(document.path)),
+        agent: agents.some((agent) => sameDocument(agent, documentId(document.path))),
       }))
       .sort(byTitle),
     sources: sources.map(({ title, url, why }) =>

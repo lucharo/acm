@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { ReactNode } from "react";
 import { ChevronLeft, FileText, Headphones, Link as LinkIcon, PanelLeft, Plus, StickyNote } from "lucide-react";
 import { SAVE_NOW } from "../client/address";
-import { newDocumentPath, send } from "../client/home";
+import { inProject, newDocumentPath, send } from "../client/home";
 import type { SideItem, SideList as Listed } from "../server/sideList";
 import { MOD } from "../lib/platform";
 
@@ -100,7 +100,10 @@ export default function SideList({ id }: { id: string }) {
   const load = useCallback(async () => {
     const request = ++latest.current;
     try {
-      const response = await fetch(`/api/side-list?document=${encodeURIComponent(id)}`);
+      const asked = new URLSearchParams({ document: id });
+      const project = new URLSearchParams(location.search).get("project");
+      if (project) asked.set("project", project);
+      const response = await fetch(`/api/side-list?${asked}`);
       const answer = await response.json();
       if (request !== latest.current) return;
       if (!response.ok) throw new Error(answer.error);
@@ -164,7 +167,7 @@ export default function SideList({ id }: { id: string }) {
     saveFirst();
     try {
       const { url } = await send<{ url: string }>("/api/launcher/open", { path: newDocumentPath(list!.folder, name), create: true });
-      window.location.assign(url);
+      window.location.assign(inProject(url, list!.name));
     } catch (cause) {
       setProblem((cause as Error).message);
       throw cause;

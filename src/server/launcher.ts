@@ -101,8 +101,9 @@ export function startLauncherServer(opts: StartLauncherOptions): AcmLauncherServ
         return answer(async () => readHome(await listenedDocuments()));
       }
       if (pathname === "/api/side-list" && req.method === "GET") {
-        const id = new URL(req.url).searchParams.get("document") ?? "";
-        return answer(async () => readSideList(id, await listenedDocuments()));
+        const { searchParams } = new URL(req.url);
+        const id = searchParams.get("document") ?? "";
+        return answer(async () => readSideList(id, await listenedDocuments(), searchParams.get("project") ?? undefined));
       }
       if (pathname === "/api/source" && req.method === "GET") {
         const { searchParams } = new URL(req.url);

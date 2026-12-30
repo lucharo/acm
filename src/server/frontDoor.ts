@@ -38,6 +38,9 @@ export function documentId(path: string): string {
   return name ? `${name}-${hash}` : hash;
 }
 
+/** Whether two addresses are of one file, whatever name each reaches it by. */
+export const sameDocument = (one: string, other: string) => one.slice(-8) === other.slice(-8);
+
 export function createFrontDoor(openDocument: OpenDocument) {
   const known = new Map<string, string>(); // id → path
   const opening = new Map<string, Promise<number>>();

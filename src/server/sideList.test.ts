@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { documentId } from "./frontDoor";
@@ -44,11 +44,30 @@ describe("the list beside a document", () => {
     addDocuments("Paper", [elsewhere]);
 
     const list = await readSideList(documentId(draft), [first]);
-    expect(list!.documents.map(({ title, url, words, current, agent }) => [title, url, words, current, agent])).toEqual([
+    expect(list!.documents.map(({ title, url, words, current, agent }) => [title, url!.split("?")[0], words, current, agent])).toEqual([
       ["appendix", `/d/${documentId(elsewhere)}/`, 1, false, false],
       ["draft-2", `/d/${documentId(first)}/`, 2, false, true],
       ["draft-10", `/d/${documentId(draft)}/`, 4, true, false],
     ]);
+  });
+
+  test("in two projects, a document shows the one it was opened from, and so do its neighbours", async () => {
+    const draft = write("paper/draft.md", "");
+    createProject({ name: "Another", folder: join(root, "another") });
+    addDocuments("Another", [draft]);
+
+    const from = async (project: string) => (await readSideList(documentId(draft), [], project))!;
+    expect([(await from("Paper")).name, (await from("Another")).name, (await from("Neither")).name]).toEqual(["Paper", "Another", "Another"]);
+    expect((await from("Paper")).documents[0].url).toBe(`/d/${documentId(draft)}/?project=Paper`);
+  });
+
+  test("a file reached by its other name is still the project's, with its agent", async () => {
+    const draft = write("repo/draft.md", "");
+    mkdirSync(join(root, "paper"), { recursive: true });
+    symlinkSync(draft, join(root, "paper", "link.md"));
+
+    const [document] = (await readSideList(documentId(draft), [draft]))!.documents;
+    expect([document.title, document.current, document.agent]).toEqual(["link", true, true]);
   });
 
   test("a note opened from it is in the same project, titled by how it starts", async () => {
