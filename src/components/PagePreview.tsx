@@ -34,7 +34,7 @@ function block(text: string, key: number): ReactNode {
 }
 
 export default function PagePreview({ text }: { text: string }) {
-  const body = text.replace(/^---\n[\s\S]*?\n---\n/, "").trim();
+  const body = text.replaceAll("\r\n", "\n").replace(/^---\n[\s\S]*?\n---\n/, "").trim();
   // A heading is a block of its own even with no blank line after it.
   const blocks = body.replace(/^(#{1,6}[ \t].*)$/gm, "\n$1\n").split(/\n\s*\n/).map((part) => part.replace(/^\n+|\n+$/g, ""));
   return (

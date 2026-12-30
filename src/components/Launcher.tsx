@@ -170,6 +170,7 @@ export default function Launcher({ session, initialHome = null }: { session: Lau
   const [form, setForm] = useState<"project" | "file" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [unread, setUnread] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -177,9 +178,10 @@ export default function Launcher({ session, initialHome = null }: { session: Lau
       const answer = await response.json();
       if (!response.ok) throw new Error(answer.error);
       setHome(answer as Home);
+      setUnread(null);
     } catch (cause) {
       setHome((now) => now ?? { shelves: [], loose: session.recent });
-      setError(`Your projects could not be read: ${(cause as Error).message}`);
+      setUnread(`Your projects could not be read: ${(cause as Error).message}`);
     }
   }, [session.recent]);
   // Coming back from a document (or another window) shows what changed meanwhile.
@@ -244,9 +246,9 @@ export default function Launcher({ session, initialHome = null }: { session: Lau
           </span>
         </header>
 
-        {error ? (
+        {error ?? unread ? (
           <div role="alert" className="mt-6 rounded-xl border border-[var(--crit-del)] bg-[var(--panel)] px-4 py-3 text-sm text-[var(--crit-del)]">
-            {error}
+            {error ?? unread}
           </div>
         ) : null}
         {form === "project" ? <NewProject onCreate={(project) => void createProject(project)} onCancel={() => setForm(null)} /> : null}

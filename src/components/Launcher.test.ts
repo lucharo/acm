@@ -61,13 +61,11 @@ describe("the home page", () => {
 });
 
 test("a small page keeps headings, lists and paragraphs, without their marks", () => {
-  const html = renderToStaticMarkup(
-    createElement(PagePreview, {
-      text: "---\ntitle: x\n---\n## Points\n- *one*\n- [two](https://x.y)\n\n> A **quoted** line , with a gap.\n\n![a picture](a.png)",
-    }),
-  );
+  const page = "---\ntitle: x\n---\n## Points\n- *one*\n- [two](https://x.y)\n\n> A **quoted** line , with a gap.\n\n![a picture](a.png)";
+  const drawn = [page, page.replaceAll("\n", "\r\n")].map((source) => text(renderToStaticMarkup(createElement(PagePreview, { text: source }))));
 
-  expect(text(html)).toBe("|Points|•  one|•  two|A quoted line, with a gap.|");
+  const expected = "|Points|•  one|•  two|A quoted line, with a gap.|";
+  expect(drawn).toEqual([expected, expected]);
 });
 
 describe("coming back to the home page", () => {
@@ -83,8 +81,8 @@ describe("coming back to the home page", () => {
   });
 
   test("shows what was written and opened meanwhile", async () => {
-    let home: Home = { shelves: [], loose: [] };
-    globalThis.fetch = (async () => Response.json(home)) as unknown as typeof fetch;
+    let home: Home | null = { shelves: [], loose: [] };
+    globalThis.fetch = (async () => (home ? Response.json(home) : Response.json({ error: "busy" }, { status: 400 }))) as unknown as typeof fetch;
     const { createRoot } = await import("react-dom/client");
     const container = document.body.appendChild(document.createElement("div"));
     const root = createRoot(container);
@@ -92,10 +90,15 @@ describe("coming back to the home page", () => {
       await act(async () => root.render(createElement(Launcher, { session: { mode: "launcher", cwd: "/w", recent: [] } })));
       expect(container.textContent).toContain("A project keeps the drafts");
 
+      home = null;
+      await act(async () => void window.dispatchEvent(new Event("pageshow")));
+      expect(container.textContent).toContain("Your projects could not be read: busy");
+
       home = { shelves: [shelf], loose };
       await act(async () => void window.dispatchEvent(new Event("pageshow")));
       expect(container.textContent).toContain("Reading on screens");
       expect(container.textContent).toContain("letter.md");
+      expect(container.textContent).not.toContain("could not be read");
     } finally {
       await act(async () => root.unmount());
     }

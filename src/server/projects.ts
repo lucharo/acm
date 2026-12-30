@@ -191,14 +191,15 @@ export function addDocuments(name: string, files: string[]): string[] {
 
 /** Take documents out of a project, all of them or none. Every file stays where it is. */
 export function removeDocuments(name: string, files: string[]): string[] {
-  const paths = files.map(realPath);
+  // The path it was added by, or any link to it. The first can itself have become a link since.
+  const paths = [...new Set(files.map((file) => resolve(file)))];
   change((db) => {
     const project = find(db, name);
-    const remove = db.query("DELETE FROM project_documents WHERE project_id = ? AND path = ?");
-    for (const path of new Set(paths)) {
-      if (remove.run(project.id, path).changes) continue;
+    const remove = db.query("DELETE FROM project_documents WHERE project_id = ? AND path IN (?, ?)");
+    for (const path of paths) {
+      if (remove.run(project.id, path, realPath(path)).changes) continue;
       throw new ProjectError(
-        dirname(path) === project.folder
+        dirname(realPath(path)) === project.folder
           ? `${path} is in the project's own folder. Move the file out to take it off the project.`
           : `${path} is not in "${project.name}".`,
       );
@@ -231,11 +232,11 @@ async function ifThere<T>(read: Promise<T>): Promise<T | null> {
 
 /** The files in a folder. A link counts as what it points to, and a file reached by
  *  two names counts once, by its own name if that is one of them. */
-async function names(folder: string): Promise<string[]> {
+async function names(folder: string, wanted: (name: string) => boolean = () => true): Promise<string[]> {
   const entries = (await ifThere(readdir(folder, { withFileTypes: true }))) ?? [];
   const byFile = new Map<string, string>();
   for (const entry of entries) {
-    if (entry.name.startsWith(".")) continue;
+    if (entry.name.startsWith(".") || !wanted(entry.name)) continue;
     const path = join(folder, entry.name);
     const isFile = entry.isSymbolicLink() ? (await ifThere(stat(path)))?.isFile() : entry.isFile();
     if (!isFile) continue;
@@ -271,7 +272,7 @@ async function readDocument(path: string, added: boolean): Promise<OpeningDocume
 
 /** A project's documents, the last written first. */
 async function readDocuments(folder: string, added: string[]): Promise<OpeningDocument[]> {
-  const own = (await names(folder)).filter(isMarkdownPath).map((file) => join(folder, file));
+  const own = (await names(folder, isMarkdownPath)).map((file) => join(folder, file));
   const held = new Set(own.map(realPath)); // a link in the folder is the same document as the file it names
   const documents = await Promise.all([
     ...own.map((path) => readDocument(path, false)),
@@ -307,7 +308,7 @@ async function readSources(folder: string): Promise<ProjectSource[]> {
 }
 
 async function readNotes(folder: string): Promise<ProjectNote[]> {
-  const files = (await names(folder)).filter(isMarkdownPath);
+  const files = await names(folder, isMarkdownPath);
   const notes = await Promise.all(
     files.map(async (name) => {
       const path = join(folder, name);
@@ -347,13 +348,13 @@ async function readShelves(listened: string[]): Promise<Shelf[]> {
         const [documents, sources, notes] = await Promise.all([
           readDocuments(project.folder, added),
           readSources(join(project.folder, "sources")),
-          names(join(project.folder, "notes")),
+          names(join(project.folder, "notes"), isMarkdownPath),
         ]);
         return {
           ...project,
           documents: documents.map((document) => ({ ...document, agent: agents.has(realPath(document.path)) })),
           sources: sources.length,
-          notes: notes.filter(isMarkdownPath).length,
+          notes: notes.length,
         };
       } catch (error) {
         if (!(error instanceof ProjectError)) throw error;

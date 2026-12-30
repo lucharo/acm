@@ -115,11 +115,12 @@ export function startLauncherServer(opts: StartLauncherOptions): AcmLauncherServ
         return answer(() => addDocuments(project, [path]));
       }
       if (pathname === "/api/launcher/open" && req.method === "POST") {
-        if (opening) return Response.json({ error: "A document is already opening." }, { status: 409 });
         const body = await jsonBody(req);
         if (!body || typeof body.path !== "string" || typeof body.create !== "boolean") {
           return Response.json({ error: "Expected a path and New/Open choice." }, { status: 400 });
         }
+        // Checked and set with no wait between, so one document is opened at a time.
+        if (opening) return Response.json({ error: "A document is already opening." }, { status: 409 });
         const target = prepareDocumentTarget(expandHome(body.path), cwd, body.create ? "create" : "open");
         if (!target.ok) return Response.json({ error: target.message }, { status: target.status });
         opening = true;

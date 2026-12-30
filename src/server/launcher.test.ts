@@ -191,6 +191,31 @@ describe("document launcher server", () => {
     expect((await fetch(`${url}/api/session`)).status).toBe(200);
   });
 
+  test("two requests at once for one document open it once", async () => {
+    const cwd = temp();
+    let opened = 0;
+    let finish = () => {};
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    const launcher = startLauncherServer({
+      cwd,
+      port: 0,
+      activateDocument: async () => {
+        opened += 1;
+        await held;
+        return { url: "http://localhost:54321" };
+      },
+    });
+    live.push(launcher);
+    const ask = () => post(`http://127.0.0.1:${launcher.port}/api/launcher/open`, { path: "one.md", create: true });
+
+    const both = [ask(), ask()];
+    const refused = await Promise.race(both); // the one that did not get in answers while the other is held
+    finish();
+    expect(refused.status).toBe(409);
+    expect((await Promise.all(both)).map((response) => response.status).sort()).toEqual([200, 409]);
+    expect(opened).toBe(1);
+  });
+
   test("reads ~ in a pasted path as the home folder", async () => {
     const response = await post(`${boot(temp())}/api/launcher/open`, { path: "~/no-such-folder-acm/draft.md", create: false });
 
