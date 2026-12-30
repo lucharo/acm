@@ -243,6 +243,16 @@ describe("what a project holds", () => {
     expect(sources.map((source) => source.title)).toEqual(["paper.pdf"]);
   });
 
+  test("a link to a folder is not a document, and a file with two names is one", async () => {
+    createProject({ name: "P", folder: join(root, "p") });
+    const draft = write("p/draft.md", "Draft");
+    mkdirSync(join(root, "elsewhere"));
+    symlinkSync(join(root, "elsewhere"), join(root, "p", "archive.md"));
+    symlinkSync(draft, join(root, "p", "also-draft.md"));
+
+    expect((await readProject("P")).documents.map((document) => document.path)).toEqual([draft]);
+  });
+
   test("a line of links.md is a link and why it matters", () => {
     expect(
       parseLinks(

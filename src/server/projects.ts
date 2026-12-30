@@ -213,12 +213,20 @@ async function ifThere<T>(read: Promise<T>): Promise<T | null> {
   }
 }
 
+/** The files in a folder. A link counts as what it points to, and a file reached by
+ *  two names counts once, by its own name if that is one of them. */
 async function names(folder: string): Promise<string[]> {
   const entries = (await ifThere(readdir(folder, { withFileTypes: true }))) ?? [];
-  return entries
-    .filter((entry) => !entry.name.startsWith(".") && !entry.isDirectory())
-    .map((entry) => entry.name)
-    .sort();
+  const byFile = new Map<string, string>();
+  for (const entry of entries) {
+    if (entry.name.startsWith(".")) continue;
+    const path = join(folder, entry.name);
+    const isFile = entry.isSymbolicLink() ? (await ifThere(stat(path)))?.isFile() : entry.isFile();
+    if (!isFile) continue;
+    const file = realPath(path);
+    if (!byFile.has(file) || !entry.isSymbolicLink()) byFile.set(file, entry.name);
+  }
+  return [...byFile.values()].sort();
 }
 
 function titleOf(text: string, path: string): string {
