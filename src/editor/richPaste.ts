@@ -289,18 +289,25 @@ export const richPaste = EditorView.domEventHandlers({
     const found = markdownBlocks(html);
     if (!found) return false;
     const { from, to } = view.state.selection.main;
+    const { doc } = view.state;
     // A heading, a list or a table needs a line of its own, and an empty one beside it.
     const gap = (text: string) => (text.trim() ? (/^\n|\n$/.test(text) ? "\n" : "\n\n") : "");
-    const { doc } = view.state;
-    // The letters already there count too: `**(so)**` put before one would show its asterisks.
-    const letter = /[\p{L}\p{N}]/u;
-    const unmark = (block: Block) => (block.text = block.plain ?? block.text);
-    if (letter.test(doc.sliceString(Math.max(0, from - 1), from)) && /^[*~]+[^\p{L}\p{N}\s*~]/u.test(found[0].text)) unmark(found[0]);
-    if (letter.test(doc.sliceString(to, to + 1)) && /[^\p{L}\p{N}\s*~][*~]+$/u.test(found.at(-1)!.text)) unmark(found.at(-1)!);
-    event.preventDefault();
     const lead = found[0].kind === "paragraph" ? "" : gap(doc.sliceString(doc.lineAt(Math.max(0, from - 1)).from, from));
     const tail = found.at(-1)!.kind === "paragraph" ? "" : gap(doc.sliceString(to, doc.lineAt(Math.min(doc.length, to + 1)).to));
-    view.dispatch(view.state.replaceSelection(lead + asMarkdown(found) + tail), { userEvent: "input.paste", scrollIntoView: true });
+
+    // What is already on the line counts too: `**(so)**` put before a letter, or one piece of
+    // code beside another, would show its signs.
+    const before = doc.sliceString(doc.lineAt(from).from, from);
+    const after = doc.sliceString(to, doc.lineAt(to).to);
+    const fits = (text: string) => visible(before + text + after) === visible(before) + visible(text) + visible(after);
+    const written = (blocks: Block[]) => lead + asMarkdown(blocks) + tail;
+    const plainEnds = found.map((block, index) =>
+      index === 0 || index === found.length - 1 ? { ...block, text: block.plain ?? block.text } : block,
+    );
+    const text = [written(found), written(plainEnds)].find(fits);
+    if (text === undefined) return false;
+    event.preventDefault();
+    view.dispatch(view.state.replaceSelection(text), { userEvent: "input.paste", scrollIntoView: true });
     return true;
   },
 });

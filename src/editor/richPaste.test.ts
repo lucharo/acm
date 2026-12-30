@@ -146,7 +146,8 @@ describe("the paste", () => {
   test("where a mark could not be read beside the letters there, those words go in without it", () => {
     expect(pasted("A word", 2, "<b>(so)</b>")).toBe("A (so)word");
     expect(pasted("A  word", 2, "<b>(so)</b>")).toBe("A **(so)** word");
-    expect(pasted("Aword", 1, "<p><b>(x)</b></p><p><i>tail</i></p>")).toBe("A(x)\n\n*tail*word");
+    expect(pasted("`one`", 5, "<code>two</code>")).toBe("`one`plain");
+    expect(pasted("Aword", 1, "<p><b>(x)</b></p><p><i>tail</i></p>")).toBe("A(x)\n\ntailword");
     expect(pasted("word", 0, "<h2><em>Title:</em></h2>")).toBe("## *Title:*\n\nword");
   });
 
