@@ -196,7 +196,7 @@ async function sentThreadKeys(docPath: string): Promise<Set<string> | null> {
         failure = `HTTP ${res.status}`;
         continue;
       }
-      const body = (await res.json().catch(() => null)) as { sentKeys?: unknown } | null;
+      const body = (await res.json()) as { sentKeys?: unknown } | null; // a cut-off body is a failed try
       if (!body || !Array.isArray(body.sentKeys)) return null; // an editor from before this field
       return new Set(body.sentKeys.filter((k): k is string => typeof k === "string"));
     } catch (error) {

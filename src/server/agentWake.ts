@@ -99,7 +99,8 @@ export class AgentWake {
     this.known = new Map(this.waiting);
   }
 
-  /** Take in the document as it is now, and forget what no longer waits. When one of
+  /** Take in the document as it is now, and forget what no longer waits. Only detect
+   *  and review do: a status read may hold older content than the last Send. When one of
    *  several identical threads goes, nothing says which, so it counts as a sent one. */
   private look(summary: ThreadSummary[]) {
     const states = waitingStates(summary);
@@ -117,7 +118,15 @@ export class AgentWake {
 
   /** Handed over. While only some of several identical threads are, nothing says which,
    *  so all of them wait for the next Send rather than reach the agent unsent. */
-  private isSent = ({ key }: { key: string }) => (this.sent.get(key) ?? 0) >= (this.waiting.get(key) ?? 0);
+  private split(summary: ThreadSummary[]): { sent: ThreadSummary[]; unsent: ThreadSummary[] } {
+    const states = waitingStates(summary);
+    const count = new Map(states.map(({ key, nth }) => [key, nth])); // the last nth is the total
+    const isSent = (key: string) => (this.sent.get(key) ?? 0) >= (count.get(key) ?? 0);
+    return {
+      sent: states.filter((s) => isSent(s.key)).map((s) => s.t),
+      unsent: states.filter((s) => !isSent(s.key)).map((s) => s.t),
+    };
+  }
 
   /** Lines for threads that became the agent's turn since the last look. */
   detect(summary: ThreadSummary[], notifyEachComment: boolean): WakeEvent[] {
@@ -137,6 +146,7 @@ export class AgentWake {
   /** Send to agent: hand over, as one line, everything waiting that no line has
    *  sent yet (the count the page's Send button shows). */
   review(summary: ThreadSummary[]): { event: "review" } & WaitingCounts {
+    this.look(summary);
     const unsent = this.toSend(summary);
     this.known = new Map(this.waiting);
     this.sent = new Map(this.waiting);
@@ -145,19 +155,19 @@ export class AgentWake {
 
   /** Threads waiting on the agent that no line has handed over yet. */
   toSend(summary: ThreadSummary[]): WaitingCounts {
-    return waitingCounts(this.look(summary).filter((s) => !this.isSent(s)).map((s) => s.t));
+    return waitingCounts(this.split(summary).unsent);
   }
 
   /** Handed-over threads the agent has not answered yet. */
   pending(summary: ThreadSummary[]): ThreadSummary[] {
-    return this.look(summary).filter(this.isSent).map((s) => s.t);
+    return this.split(summary).sent;
   }
 
   /** Those threads as keys, for `acm threads` to tell handed-over work from a comment
    *  the person is still writing. Sent state lives here only, so an editor restart
    *  empties it: the person presses Send again. */
   sentKeys(summary: ThreadSummary[]): string[] {
-    return [...new Set(this.look(summary).filter(this.isSent).map((s) => s.key))];
+    return [...new Set(this.split(summary).sent.map(stateKey))];
   }
 
   /** `pending` as wake lines, for a `--wait` that starts after the hand-over. */

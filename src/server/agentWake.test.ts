@@ -336,6 +336,7 @@ describe("sentKeys and applySendState (acm threads through a live editor)", () =
     wake.detect(summary("One line.{>>@Luis: typo<<} Another line.{>>@Luis: typo<<}\n"), false);
 
     const resolved = summary("One line. Another line.{>>@Luis: typo<<}\n");
+    wake.detect(resolved, false);
     const marked = applySendState(resolved, new Set(wake.sentKeys(resolved)));
 
     expect(marked.map((t) => [t.awaitingAgent, t.awaitingSend ?? false])).toEqual([[false, true]]);
@@ -351,6 +352,14 @@ describe("sentKeys and applySendState (acm threads through a live editor)", () =
 
     wake.review(both);
     expect(applySendState(both, new Set(wake.sentKeys(both))).map((t) => t.awaitingAgent)).toEqual([true, true]);
+  });
+
+  test("a status read on older content keeps what was sent since", () => {
+    const wake = new AgentWake(summary(BASE));
+    wake.review(summary(written));
+    wake.toSend(summary(BASE));
+    wake.sentKeys(summary(BASE));
+    expect(wake.pending(summary(written))).toHaveLength(2);
   });
 
   test("asking again in the same words after an answer waits for the next Send", () => {
@@ -372,6 +381,7 @@ describe("sentKeys and applySendState (acm threads through a live editor)", () =
     wake.review(summary("One line.{>>@Luis: typo<<} Another line.\n")); // the person sent only the first
     wake.detect(summary(two), false); // then wrote the second
     const answered = two.replace("One line.{>>@Luis: typo<<}", "One line.{>>@Luis: typo<<}{>>@claude: fixed<<}");
+    wake.detect(summary(answered), false);
 
     const marked = applySendState(summary(answered), new Set(wake.sentKeys(summary(answered))));
 

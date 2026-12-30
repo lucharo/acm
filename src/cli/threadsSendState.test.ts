@@ -128,7 +128,10 @@ test("after Send, the same threads are the agent's turn", async () => {
   expect(listed.out.trim().split("\n").at(-1)).toBe("2 threads, 2 unseen, 2 your turn");
 });
 
-test("an editor that is there but does not answer holds everything back (roborev round 1)", async () => {
+test.each([
+  ["an error", () => new Response("boom", { status: 500 })],
+  ["a cut-off answer", () => new Response('{"listening":1,"sentK')],
+])("an editor that is there but gives %s holds everything back (roborev round 1)", async (_, answer) => {
   // An editor alive enough to answer /api/doc but erroring on /api/agent: its sent
   // state is unknown, and unknown must never read as the agent's turn.
   const { docPath, comment, send, stop } = await boot();
@@ -140,7 +143,7 @@ test("an editor that is there but does not answer holds everything back (roborev
     fetch: (req) =>
       new URL(req.url).pathname === "/api/doc"
         ? Response.json({ path: docPath })
-        : new Response("boom", { status: 500 }),
+        : answer(),
   });
   const registry = join(xdg, "acm", "instances.json");
   writeFileSync(
