@@ -87,25 +87,23 @@ function migrate(db: Database): void {
   }).immediate();
 }
 
-/** Open the store, run `use`, close it. Every ACM process shares the file, so none
- *  keeps it open; SQLite's own lock orders their writes. */
-function withStore<T>(use: (db: Database) => T): T {
+/** Open the store, run `use` in one transaction, close it. Every ACM process shares the
+ *  file, so none keeps it open; a `write` holds SQLite's write lock from its first read. */
+function withStore<T>(use: (db: Database) => T, mode: "read" | "write" = "read"): T {
   mkdirSync(configHome(), { recursive: true });
   const db = new Database(join(configHome(), PROJECTS_FILE), { create: true, strict: true });
   try {
     db.run("PRAGMA busy_timeout = 5000");
     db.run("PRAGMA foreign_keys = ON");
     migrate(db);
-    return use(db);
+    const run = db.transaction(() => use(db));
+    return mode === "write" ? run.immediate() : run.deferred();
   } finally {
     db.close();
   }
 }
 
-/** A change: what it reads and what it writes happen under one write lock. */
-function change<T>(use: (db: Database) => T): T {
-  return withStore((db) => db.transaction(() => use(db)).immediate());
-}
+const change = <T>(use: (db: Database) => T): T => withStore(use, "write");
 
 /** The file behind any link, or the path as given once the file is gone. */
 function realPath(file: string): string {

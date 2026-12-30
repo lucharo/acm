@@ -200,6 +200,12 @@ export function verbHelp(verb: string): string {
   return `Usage:\n${usage.join("\n")}\n\n${VERB_OPTIONS}`;
 }
 
+/** --help or -h, but not after `--`, where everything is text. */
+function asksForHelp(args: string[]): boolean {
+  const options = args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
+  return options.includes("--help") || options.includes("-h");
+}
+
 export function parseInvocation(
   argv: string[],
   isAgentVerb: (value?: string) => boolean,
@@ -211,14 +217,13 @@ export function parseInvocation(
   if (first === "-v" || first === "--version") return { kind: "version" };
   if (isAgentVerb(first)) {
     const args = argv.slice(1);
-    const flags = args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
-    if (flags.includes("--help") || flags.includes("-h")) return { kind: "verb-help", text: verbHelp(first) };
+    if (asksForHelp(args)) return { kind: "verb-help", text: verbHelp(first) };
     return { kind: "agent", verb: first, args };
   }
   if (first === "serve") return parseServe(argv.slice(1));
   if (first === "project") {
     const args = argv.slice(1);
-    if (args.includes("--help") || args.includes("-h")) return { kind: "verb-help", text: verbHelp(first) };
+    if (asksForHelp(args)) return { kind: "verb-help", text: verbHelp(first) };
     const command = parseProject(args);
     if ("error" in command) return { kind: "error", message: `acm project: ${command.error}` };
     return { kind: "project", command };

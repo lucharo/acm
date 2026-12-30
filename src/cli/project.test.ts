@@ -48,6 +48,10 @@ describe("acm project parsing", () => {
     const help = parseInvocation(["project", "add", "--help"], isAgentVerb);
     expect(help).toEqual({ kind: "verb-help", text: expect.stringContaining("acm project remove <name>") });
     expect((help as { text: string }).text).not.toContain("--doc");
+    expect(parseInvocation(["project", "show", "--", "--help"], isAgentVerb)).toEqual({
+      kind: "project",
+      command: { action: "show", name: "--help", json: false },
+    });
   });
 });
 
