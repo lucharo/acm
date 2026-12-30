@@ -468,6 +468,12 @@ export function appendRichInline(
   appendInlineRange(parent, source, blocks[0], 0, source.length);
 }
 
+/** A table cell's content. A `|` in code is written `\|` there, or it would end the cell; that
+ *  backslash belongs to the table and is not shown. */
+export function appendTableCell(cell: HTMLElement, source: string, options: { html?: boolean } = {}) {
+  appendRichInline(cell, source.replace(/(`+)([^`]*?)\1(?!`)/g, (code) => code.replace(/\\\|/g, "|")), options);
+}
+
 function appendInlineOnly(parent: HTMLElement, source: string) {
   const documentNode = inlineMarkdownParser.parse(source).topNode;
   const blocks = directChildren(documentNode);
@@ -662,7 +668,7 @@ function appendMarkdownTable(parent: HTMLElement, source: string, node: SyntaxNo
   model.header.forEach((value, column) => {
     const cell = parent.ownerDocument.createElement("th") as unknown as HTMLElement;
     if (model.alignments[column]) cell.setAttribute("data-align", model.alignments[column]!);
-    appendRichInline(cell, value, { html: true });
+    appendTableCell(cell, value, { html: true });
     headRow.appendChild(cell);
   });
   head.appendChild(headRow);
@@ -675,7 +681,7 @@ function appendMarkdownTable(parent: HTMLElement, source: string, node: SyntaxNo
       row.forEach((value, column) => {
         const cell = parent.ownerDocument.createElement("td") as unknown as HTMLElement;
         if (model.alignments[column]) cell.setAttribute("data-align", model.alignments[column]!);
-        appendRichInline(cell, value, { html: true });
+        appendTableCell(cell, value, { html: true });
         rowElement.appendChild(cell);
       });
       body.appendChild(rowElement);
