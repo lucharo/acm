@@ -1,7 +1,7 @@
 // The ACM that `acm edit` leaves running, driven as the real CLI: one process holds every
 // document, and it outlives the commands and agents that come to it.
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -25,7 +25,7 @@ function workspace() {
     Bun.spawn([process.execPath, cli, ...args], { cwd: home, env: { ...env, ...extra }, stdout: "pipe", stderr: "pipe" });
   const ws = {
     path: (name: string) => join(home, name),
-    record: () => JSON.parse(readFileSync(record, "utf8")) as { port: number; pid: number; version: string },
+    record: () => JSON.parse(readFileSync(record, "utf8")) as { port: number; pid: number; version: string; assetRoot?: string },
     rewrite: (change: object) => writeFileSync(record, JSON.stringify({ ...ws.record(), ...change })),
     start,
     /** Run a command to its end: what it printed. */
@@ -111,8 +111,8 @@ describe("the ACM in the background", () => {
 
   test("a newer release takes the place of an older one; an older one joins", async () => {
     const ws = workspace();
-    await ws.run("edit", "--no-open");
-    const { pid, version } = ws.record();
+    await ws.runWith({ ACM_ASSET_ROOT: "." }, "edit", "--no-open");
+    const { pid, version, assetRoot } = ws.record();
 
     ws.rewrite({ version: "999.0.0" });
     await ws.run("edit", "--no-open");
@@ -121,7 +121,7 @@ describe("the ACM in the background", () => {
     ws.rewrite({ version: "0.0.1" });
     expect(await ws.run("edit", "--no-open")).toContain("Replacing the running ACM 0.0.1");
     expect(ws.record().pid).not.toBe(pid);
-    expect(ws.record().version).toBe(version);
+    expect(ws.record()).toMatchObject({ version, assetRoot });
   });
 
   test("a page left open finds its document in the next one, however many were opened since", async () => {
@@ -141,6 +141,19 @@ describe("the ACM in the background", () => {
     await ws.run("edit", "--no-open");
 
     expect((await session(first)).path).toBe(ws.path("essay.md"));
+  });
+
+  test("a page that reached a document by another name finds it under the same path in the next one", async () => {
+    const ws = workspace();
+    symlinkSync(ws.path("essay.md"), ws.path("link.md"));
+    await ws.run("edit", "--no-open");
+    await ws.run("edit", "essay.md", "--no-open");
+    const link = address(await ws.run("edit", "link.md", "--no-open"));
+    const { path } = await session(link);
+    await ws.run("stop");
+    await ws.run("edit", "--no-open");
+
+    expect((await session(link)).path).toBe(path);
   });
 
   test("a relative image folder is the one it was started from", async () => {

@@ -248,12 +248,14 @@ try {
     if (invocation.open) openBrowser(url);
   } else if (!separate) {
     let home = await runningHome();
+    let replaced: typeof home;
     if (home && isNewer(ACM_VERSION, home.version)) {
       console.log(`Replacing the running ACM ${home.version} with ${ACM_VERSION}.`);
       await stopHome(home);
+      replaced = home;
       home = undefined;
     }
-    home ??= await startHome(assetRootArg);
+    home ??= await startHome(assetRootArg ?? replaced?.assetRoot);
     const url = `http://localhost:${home.port}`;
     console.log(`\n  ACM ready → ${url}\n  It stays running in the background; acm stop ends it.\n`);
     if (invocation.open) openBrowser(url);
@@ -274,10 +276,10 @@ try {
           const file = realpathSync(documentPath);
           const mine = opened.get(file);
           const still = mine && existsSync(mine.docPath) && realpathSync(mine.docPath) === file; // a link can be pointed elsewhere
-          const port = still ? mine.port : (await findEditorFor(documentPath))?.port;
-          if (port !== undefined) {
-            await rememberRecentDocument(documentPath);
-            return port; // one editor per document
+          const editor = still ? { port: mine.port, doc: mine.docPath } : await findEditorFor(documentPath);
+          if (editor) {
+            await rememberRecentDocument(editor.doc); // the name its pages know it by
+            return editor.port; // one editor per document
           }
           lastPort ||= launcher.port;
           const documentStartPort = lastPort < 65_535 ? lastPort + 1 : 0;

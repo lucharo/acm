@@ -70,7 +70,7 @@ export function createFrontDoor(openDocument: OpenDocument) {
       ...recent.map((document) => document.path),
       ...projects.flatMap((project) => project.paths),
     ];
-    const path = paths.find((candidate) => documentId(candidate) === id);
+    const path = paths.find((candidate) => sameDocument(documentId(candidate), id));
     if (path) known.set(id, path);
     return path;
   }
