@@ -74,4 +74,10 @@ describe("the work one key press costs", () => {
     expect(plain).toBeGreaterThan(0); // the counter sees the parses
     expect(suggested).toBe(plain);
   });
+
+  test("is one parse of the document and one with its comments blanked", () => {
+    const doc = document(20, "SUGGEST"); // a text no other test has parsed
+
+    expect(parsedForOneKey(doc) / (doc.length + 1)).toBeCloseTo(2, 5);
+  });
 });
