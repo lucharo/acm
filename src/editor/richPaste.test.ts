@@ -143,9 +143,11 @@ describe("the paste", () => {
     expect(pasted("Before\n\n\n\nafter", 8, "<h2>Title</h2>")).toBe("Before\n\n## Title\n\nafter");
   });
 
-  test("where the mark could not be read beside the letters there, the plain text goes in", () => {
-    expect(pasted("A word", 2, "<b>(so)</b>")).toBe("A plainword");
+  test("where a mark could not be read beside the letters there, those words go in without it", () => {
+    expect(pasted("A word", 2, "<b>(so)</b>")).toBe("A (so)word");
     expect(pasted("A  word", 2, "<b>(so)</b>")).toBe("A **(so)** word");
+    expect(pasted("Aword", 1, "<p><b>(x)</b></p><p><i>tail</i></p>")).toBe("A(x)\n\n*tail*word");
+    expect(pasted("word", 0, "<h2><em>Title:</em></h2>")).toBe("## *Title:*\n\nword");
   });
 
   test("inside code or a bold word, the plain text goes in; after one, the Markdown does", () => {

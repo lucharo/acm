@@ -13,6 +13,8 @@ import { escapeLinkLabel, formatMarkdownDestination } from "./inlineEditModels";
 interface Block {
   kind: "paragraph" | "list" | "other";
   text: string;
+  /** A paragraph without its marks, for where they could not be read. */
+  plain?: string;
 }
 
 interface Format {
@@ -211,8 +213,9 @@ function blocksIn(parent: Node, around: Format): Block[] {
       if (atStart && run.text === "\n") paragraphs.push([]);
       else line.push(run);
     }
-    for (const text of paragraphs.map(writeParagraph)) {
-      if (text.trim()) found.push({ kind: "paragraph", text });
+    for (const paragraph of paragraphs) {
+      const text = writeParagraph(paragraph);
+      if (text.trim()) found.push({ kind: "paragraph", text, plain: write(paragraph, ["href"]) });
     }
     runs = [];
   };
@@ -285,20 +288,19 @@ export const richPaste = EditorView.domEventHandlers({
     if (!html || wantsPlainText(view.state)) return false;
     const found = markdownBlocks(html);
     if (!found) return false;
-    const text = asMarkdown(found);
     const { from, to } = view.state.selection.main;
     // A heading, a list or a table needs a line of its own, and an empty one beside it.
     const gap = (text: string) => (text.trim() ? (/^\n|\n$/.test(text) ? "\n" : "\n\n") : "");
     const { doc } = view.state;
     // The letters already there count too: `**(so)**` put before one would show its asterisks.
-    const [before, after] = [doc.sliceString(Math.max(0, from - 1), from), doc.sliceString(to, to + 1)];
-    const [startsMarked, endsMarked] = [/^[*~]+[^\p{L}\p{N}\s*~]/u.test(text), /[^\p{L}\p{N}\s*~][*~]+$/u.test(text)];
     const letter = /[\p{L}\p{N}]/u;
-    if (found.length === 1 && ((letter.test(before) && startsMarked) || (letter.test(after) && endsMarked))) return false;
+    const unmark = (block: Block) => (block.text = block.plain ?? block.text);
+    if (letter.test(doc.sliceString(Math.max(0, from - 1), from)) && /^[*~]+[^\p{L}\p{N}\s*~]/u.test(found[0].text)) unmark(found[0]);
+    if (letter.test(doc.sliceString(to, to + 1)) && /[^\p{L}\p{N}\s*~][*~]+$/u.test(found.at(-1)!.text)) unmark(found.at(-1)!);
     event.preventDefault();
     const lead = found[0].kind === "paragraph" ? "" : gap(doc.sliceString(doc.lineAt(Math.max(0, from - 1)).from, from));
     const tail = found.at(-1)!.kind === "paragraph" ? "" : gap(doc.sliceString(to, doc.lineAt(Math.min(doc.length, to + 1)).to));
-    view.dispatch(view.state.replaceSelection(lead + text + tail), { userEvent: "input.paste", scrollIntoView: true });
+    view.dispatch(view.state.replaceSelection(lead + asMarkdown(found) + tail), { userEvent: "input.paste", scrollIntoView: true });
     return true;
   },
 });
