@@ -155,19 +155,34 @@ export function createProject(options: { name: string; about?: string; folder?: 
   });
 }
 
+// A document is kept by the path it was added by, and two paths are the same document when
+// they lead to the same file (`realPath`). Links, moves and second names all follow from that.
+
+function addedDocuments(db: Database, project: Project): string[] {
+  const rows = db.query("SELECT path FROM project_documents WHERE project_id = ? ORDER BY added_at, path").all(project.id);
+  return (rows as { path: string }[]).map((row) => row.path);
+}
+
+/** Whether the project shows this document without being told: it sits in its folder. */
+function inFolder(project: Project, path: string): boolean {
+  return realPath(dirname(path)) === project.folder && !basename(path).startsWith(".");
+}
+
 /** Put documents that live elsewhere in a project, all of them or none. No file moves. */
 export function addDocuments(name: string, files: string[]): string[] {
-  const paths = files.map((file) => {
-    const wanted = resolve(file);
-    if (!isMarkdownPath(wanted)) throw new ProjectError(`${wanted}: ACM documents must use .md or .markdown.`);
-    if (!existsSync(wanted) || !statSync(wanted).isFile()) throw new ProjectError(`${wanted}: no such document.`);
-    return realpathSync(wanted);
-  });
+  const paths = files.map((file) => resolve(file));
+  for (const path of paths) {
+    if (!isMarkdownPath(path)) throw new ProjectError(`${path}: ACM documents must use .md or .markdown.`);
+    if (!existsSync(path) || !statSync(path).isFile()) throw new ProjectError(`${path}: no such document.`);
+  }
   change((db) => {
     const project = find(db, name);
-    const add = db.query("INSERT OR IGNORE INTO project_documents (project_id, path, added_at) VALUES (?, ?, ?)");
+    const held = new Set(addedDocuments(db, project).map(realPath));
+    const add = db.query("INSERT INTO project_documents (project_id, path, added_at) VALUES (?, ?, ?)");
     for (const path of paths) {
-      if (dirname(path) !== project.folder) add.run(project.id, path, new Date().toISOString());
+      if (inFolder(project, path) || held.has(realPath(path))) continue;
+      add.run(project.id, path, new Date().toISOString());
+      held.add(realPath(path));
     }
   });
   return paths;
@@ -175,19 +190,21 @@ export function addDocuments(name: string, files: string[]): string[] {
 
 /** Take documents out of a project, all of them or none. Every file stays where it is. */
 export function removeDocuments(name: string, files: string[]): string[] {
-  // The path it was added by, or any link to it. The first can itself have become a link since.
-  const paths = [...new Set(files.map((file) => resolve(file)))];
+  const paths = files.map((file) => resolve(file));
   change((db) => {
     const project = find(db, name);
-    const remove = db.query("DELETE FROM project_documents WHERE project_id = ? AND path IN (?, ?)");
-    for (const path of paths) {
-      if (remove.run(project.id, path, realPath(path)).changes) continue;
+    const added = addedDocuments(db, project);
+    const going = paths.flatMap((path) => {
+      const same = added.filter((held) => held === path || realPath(held) === realPath(path));
+      if (same.length) return same;
       throw new ProjectError(
-        dirname(realPath(path)) === project.folder
+        inFolder(project, path)
           ? `${path} is in the project's own folder. Move the file out to take it off the project.`
           : `${path} is not in "${project.name}".`,
       );
-    }
+    });
+    const remove = db.query("DELETE FROM project_documents WHERE project_id = ? AND path = ?");
+    for (const path of going) remove.run(project.id, path);
   });
   return paths;
 }
@@ -273,23 +290,28 @@ async function readNotes(folder: string): Promise<ProjectNote[]> {
   return notes.flat();
 }
 
-/** Everything a project holds, documents newest first. */
+/** The documents in the folder and those added from elsewhere, newest first, each file once. */
+async function readDocuments(folder: string, added: string[]): Promise<ProjectDocument[]> {
+  const own = (await names(folder, isMarkdownPath)).map((file) => join(folder, file));
+  const seen = new Set(own.map(realPath));
+  const others = added.filter((path) => !seen.has(realPath(path)) && seen.add(realPath(path)));
+  const documents = await Promise.all([
+    ...own.map((path) => readDocument(path, false)),
+    ...others.map((path) => readDocument(path, true)),
+  ]);
+  return documents.sort((a, b) => (b.modifiedAt ?? "").localeCompare(a.modifiedAt ?? "") || a.path.localeCompare(b.path));
+}
+
+/** Everything a project holds. */
 export async function readProject(name: string): Promise<ProjectContents> {
   const { project, added } = withStore((db) => {
     const found = find(db, name);
-    const rows = db.query("SELECT path FROM project_documents WHERE project_id = ?").all(found.id) as { path: string }[];
-    return { project: found, added: rows.map((row) => row.path) };
+    return { project: found, added: addedDocuments(db, found) };
   });
-  const own = (await names(project.folder, isMarkdownPath)).map((file) => join(project.folder, file));
-  const held = new Set(own.map(realPath)); // a link in the folder is the same document as the file it names
   const [documents, sources, notes] = await Promise.all([
-    Promise.all([
-      ...own.map((path) => readDocument(path, false)),
-      ...added.filter((path) => !held.has(path)).map((path) => readDocument(path, true)),
-    ]),
+    readDocuments(project.folder, added),
     readSources(join(project.folder, "sources")),
     readNotes(join(project.folder, "notes")),
   ]);
-  documents.sort((a, b) => (b.modifiedAt ?? "").localeCompare(a.modifiedAt ?? "") || a.path.localeCompare(b.path));
   return { ...project, documents, sources, notes };
 }

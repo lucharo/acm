@@ -156,6 +156,28 @@ describe("documents that live elsewhere", () => {
     expect((await readProject("Paper")).documents).toEqual([]);
   });
 
+  test("a file given by two names joins once and leaves by either, both at once too", async () => {
+    createProject({ name: "Paper", folder: join(root, "paper") });
+    const draft = write("repo/draft.md", "# Draft");
+    const link = join(root, "repo", "link.md");
+    symlinkSync(draft, link);
+    const paths = async () => (await readProject("Paper")).documents.map((document) => document.path);
+
+    addDocuments("Paper", [link, draft]);
+    expect(await paths()).toEqual([link]);
+    removeDocuments("Paper", [draft, link]);
+    expect(await paths()).toEqual([]);
+  });
+
+  test("a Markdown name for a file that has another keeps the name ACM can open", async () => {
+    createProject({ name: "Paper", folder: join(root, "paper") });
+    const link = join(root, "draft.md");
+    symlinkSync(write("paper/plain.txt", "Plain"), link);
+
+    addDocuments("Paper", [link]);
+    expect((await readProject("Paper")).documents.map((document) => document.path)).toEqual([link]);
+  });
+
   test("refuses a file that is not there, one that is not Markdown, and an unknown project", () => {
     createProject({ name: "Paper", folder: join(root, "paper") });
     const pdf = write("a.pdf", "");
