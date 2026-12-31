@@ -144,10 +144,11 @@ export function useComposer(
     // "suggest edits" flow where you've said your piece and want it out of your
     // own inbox. Marks only the NEW comment (found by its post-insert offset), so
     // if it joined an existing thread the others stay open.
-    (markSeen = false) => {
+    // Returns whether the text was posted.
+    (markSeen = false): boolean => {
       const v = viewRef.current;
       const text = draft;
-      if (!v || commentAnchor.current === null || !text.trim()) return;
+      if (!v || commentAnchor.current === null || !text.trim()) return false;
       // Prefer the editor's LIVE selection (CodeMirror keeps it mapped through any
       // remote/agent edit that arrived while composing); fall back to the range captured
       // when the composer opened.
@@ -167,7 +168,7 @@ export function useComposer(
           console.error("ACM: posting the comment failed", result.error);
           onError(`Could not post the comment (${result.error.message}). Nothing was changed; your text is still in the box.`);
         }
-        return;
+        return false;
       }
       const commentStart = result.commentStart;
       if (markSeen && composerKind === "comment") {
@@ -182,6 +183,7 @@ export function useComposer(
       commentAnchor.current = null;
       commentRange.current = null;
       setComposerAnchor(null);
+      return true;
     },
     [draft, viewRef, author, setSeen, composerKind, setComposerAnchor, onError],
   );

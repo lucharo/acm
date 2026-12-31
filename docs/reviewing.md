@@ -48,7 +48,7 @@ Comments can share a group too (an agent writes them with `acm comment --group <
 
 ## Send your comments to the agent
 
-The pill in the header shows whether an agent is listening (a filled dot) and **Send N to agent**, the threads where you had the last word that the agent has not been sent yet, edit requests included. Nothing reaches the agent until you press it, so you can write as many comments as you like first. Press **Send** at the end of a review round to wake the agent once for all of them, and a message confirms it. **Send** is on only while an agent is listening. An agent that uses `--wait` stops listening while it works on what it received, so for these buttons prefer `--notify`.
+The pill in the header shows whether an agent is listening (a filled dot) and **Send N to agent**, the threads where you had the last word that the agent has not been sent yet, edit requests included. Nothing reaches the agent until you press it, so you can write as many comments as you like first. Press **Send** at the end of a review round to wake the agent once for all of them, and a message confirms it. `Cmd+Option+Enter` (`Ctrl+Alt+Enter`) presses it from anywhere on the page: text still in an open comment box is posted first, then everything is sent. **Send** is on only while an agent is listening. An agent that uses `--wait` stops listening while it works on what it received, so for these buttons prefer `--notify`.
 
 Click the status side of the pill, or open **Settings > Review**, for **Notify agent on each comment**. Off (the default), your comments and edit requests wait for **Send**; on, each one wakes the agent as it saves. An agent listens with `acm edit <file.md> --notify`; see [Agents](agents.md#waking-the-agent-from-the-editor).
 

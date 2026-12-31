@@ -44,6 +44,7 @@ import { visibleReviewCards } from "../lib/visibleReviewCards";
 import { authorColor, groupColor } from "./authorColor";
 import { SuggestionDiff } from "./SuggestionDiff";
 import CommentComposer from "./CommentComposer";
+import { useOpenDraft } from "../lib/openDrafts";
 import { handleCommentKey, mayDiscardDraft } from "./commentKeys";
 import ReviewTextEditor, { closeReviewEditorAfterSuccessfulSave } from "./ReviewTextEditor";
 
@@ -731,6 +732,11 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     }
     closeReply();
   }
+  useOpenDraft(() => {
+    const card = replyDraft.trim() ? cards.find((c) => c.id === replyingId) : undefined;
+    if (card) submitReply(card, false);
+    return true;
+  });
 
   return (
     <div ref={containerRef} className="relative h-full w-full">

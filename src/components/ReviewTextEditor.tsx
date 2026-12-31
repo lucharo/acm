@@ -1,13 +1,15 @@
 import { useEffect, useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 
+import { useOpenDraft } from "../lib/openDrafts";
 import { MOD } from "../lib/platform";
 
 interface ReviewTextEditorProps {
   value: string;
   label: string;
   onChange: (value: string) => void;
-  onSave: () => void;
+  /** False when the text could not be saved and the box stays open. */
+  onSave: () => boolean;
   onCancel: () => void;
   mobile?: boolean;
 }
@@ -39,6 +41,8 @@ export default function ReviewTextEditor({
   onCancel,
   mobile = false,
 }: ReviewTextEditorProps) {
+  const original = useRef(value);
+  useOpenDraft(() => value === original.current || onSave());
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   useEffect(() => {
     const frame = requestAnimationFrame(() => {

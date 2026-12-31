@@ -16,6 +16,7 @@ import type { SidebarCard, CommentToken, SuggestionToken } from "../lib/types";
 import { suggestionReplacement } from "../lib/criticmarkup";
 import { authorColor } from "./authorColor";
 import { SuggestionDiff } from "./SuggestionDiff";
+import { useOpenDraft } from "../lib/openDrafts";
 import { handleCommentKey } from "./commentKeys";
 import { standaloneAdditionTitle } from "./CommentSidebar";
 import ReviewTextEditor, { closeReviewEditorAfterSuccessfulSave } from "./ReviewTextEditor";
@@ -126,6 +127,10 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
     setDraft("");
     setComposeMode("reply");
   }
+  useOpenDraft(() => {
+    if (draft.trim()) submit(false);
+    return true;
+  });
 
   return (
     <div
