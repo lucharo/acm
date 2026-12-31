@@ -207,7 +207,7 @@ describe("structured suggestion decision events", () => {
 
   test("Apply records only the comments it took out, not the discussion it keeps", () => {
     const content =
-      "Pay {==old==}{>>@a: why?<<}{>>@a: please suggest an edit<<}{>>@b: SUGGEST: new<<}{>>@a: why?<<}.";
+      "Pay {==old==}{>>@a: why?<<}{>>@a: please suggest an edit<<}{>>@b: SUGGEST: new<<}{>>@a: why?<<}{>>@a: please suggest an edit<<}.";
     const event = structuredSuggestionDecision(content, comment(content, "SUGGEST"), "accept", "apply", "Luis", "gui");
 
     expect(event?.comments).toEqual([

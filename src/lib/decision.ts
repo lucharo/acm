@@ -190,7 +190,9 @@ export function createDecisionEvent(draft: DecisionEventDraft): DecisionEvent {
 
 const isCommentToken = (token: { type: string }): token is CommentToken => token.type === "comment";
 
-/** The comments in the document that `edit` leaves out of what it writes back. */
+/** The comments in the document that `edit` leaves out of what it writes back. Of several
+ * that read the same it is the later ones that stay: Apply drops the edit requests before
+ * the suggestion and keeps those after it. */
 function commentsTakenOut(
   content: string,
   edit: { from: number; to: number; insert: string },
@@ -198,12 +200,14 @@ function commentsTakenOut(
   const kept = scanTokens(edit.insert).filter(isCommentToken).map((comment) => comment.raw);
   const comments = scanTokens(content)
     .filter(isCommentToken)
+    .filter((comment) => comment.from >= edit.from && comment.to <= edit.to)
+    .reverse()
     .filter((comment) => {
-      if (comment.from < edit.from || comment.to > edit.to) return false;
       const index = kept.indexOf(comment.raw);
       if (index >= 0) kept.splice(index, 1);
       return index < 0;
     })
+    .reverse()
     .map(({ author, body }) => ({ author, body }));
   return comments.length > 0 ? { comments } : {};
 }
