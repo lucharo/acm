@@ -1086,6 +1086,17 @@ describe("acm write lint (#27)", () => {
     );
   });
 
+  test("two halves of a comment are refused, though together they make one", () => {
+    writeFileSync(doc, HEADING_DOC);
+    const halves = ["{>>@claude: first", " second<<}"].map((insert) => ({ match: "this heading is weak", insert }));
+    writeFileSync(edits, JSON.stringify(halves));
+
+    const r = run("reply", "--batch", edits);
+
+    expect({ code: r.code, doc: readFileSync(doc, "utf8") }).toEqual({ code: 1, doc: HEADING_DOC });
+    expect(r.err).toContain("#1: ");
+  });
+
   test("a batch names an item that would leave raw braces beside one that matches nothing", () => {
     writeFileSync(doc, HEADING_DOC);
     writeFileSync(

@@ -810,6 +810,7 @@ async function planRound(
   errors.push(...buried.map((index) => `${name(index)}: another item opens a code block over it, so it would show as code`));
   if (buriesOld) errors.push("together these items put a comment or suggestion already in the document inside a code block");
   // Each direct change was checked alone; pieces of a marker can also come from several.
+  // Not covered: a marker spelled out by direct changes and a decision together.
   const clashing = new Set(conflicts.flat());
   const direct = plans.flatMap((plan, index) => (plan.direct && !clashing.has(index) ? plan.edits : []));
   try {
@@ -817,18 +818,13 @@ async function planRound(
   } catch (err) {
     errors.push(`the --direct items together: ${(err as Error).message}`);
   }
-  /** The markup problems each item makes on its own, under its name. */
-  const itemProblems = () =>
-    plans.flatMap(({ edits }, index) =>
-      writeProblems(before, applyRangedEdits(before, edits)).map((problem) => `${name(index)}: ${problemLine(problem)}`),
-    );
-  if (errors.length > 0) refuse([...errors, ...itemProblems()]);
-  const problems = writeProblems(before, after);
-  if (problems.length > 0) {
-    const named = itemProblems();
-    // Items can also only break the markup together: then no one item is to blame.
-    refuse(named.length >= problems.length ? named : problems.map(problemLine));
+  for (const [index, { edits }] of plans.entries()) {
+    const own = writeProblems(before, applyRangedEdits(before, edits));
+    errors.push(...own.map((problem) => `${name(index)}: ${problemLine(problem)}`));
   }
+  // Items can also only break the markup together: then no one item is to blame.
+  if (errors.length === 0) errors.push(...writeProblems(before, after).map(problemLine));
+  if (errors.length > 0) refuse(errors);
 
   const skipped = plans.flatMap((plan, index) => (plan.edits.length === 0 || repeated.includes(index) ? [name(index)] : []));
   let note = `applied ${items.length - skipped.length}/${items.length} in one write`;
