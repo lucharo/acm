@@ -35,7 +35,13 @@ import type { DecorationSet, ViewUpdate } from "@codemirror/view";
 import { Facet, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
 import type { EditorState, Extension, Range, RangeSet } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
-import { groupThreads, scanTokens, suggestCards, threadAnchorHighlightFor } from "../lib/criticmarkup";
+import {
+  groupThreads,
+  replacementForm,
+  scanTokens,
+  suggestCards,
+  threadAnchorHighlightFor,
+} from "../lib/criticmarkup";
 import type { CommentToken } from "../lib/types";
 import type { SuggestCard } from "../lib/criticmarkup";
 import { appendRichBlocks } from "./richMarkdown";
@@ -220,6 +226,23 @@ class StandaloneInsertionWidget extends WidgetType {
 function selectionTouches(element: Element): boolean {
   const selection = element.ownerDocument.getSelection();
   return !!selection && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(element);
+}
+
+/** Points from the old text to the new between the halves of a replace pair, which has
+ *  no `~>` of its own to draw as an arrow. */
+class PairArrowWidget extends WidgetType {
+  constructor(readonly glyph: "→" | "←") {
+    super();
+  }
+  eq(other: PairArrowWidget) {
+    return other.glyph === this.glyph;
+  }
+  toDOM() {
+    const arrow = document.createElement("span");
+    arrow.className = "cm-md-sub-arrow";
+    arrow.textContent = this.glyph;
+    return arrow;
+  }
 }
 
 /** ✓ / ✗ controls rendered after a suggestion. Carries the node [from,to). */
@@ -477,6 +500,7 @@ function buildMarks(view: EditorView): DecorationSet {
   const delMark = Decoration.mark({ class: "cm-crit-del" });
   const subOld = Decoration.mark({ class: "cm-crit-sub-old" });
   const subNew = Decoration.mark({ class: "cm-crit-sub-new" });
+  const pairs = view.state.field(replacePairsField);
   const hlState = view.state.field(critHighlightField, false);
   // Anchor highlights of SUGGEST: pairs render as a substitution's struck "old"
   // half (the proposed wording is shown by the inline widget), not yellow.
@@ -492,10 +516,10 @@ function buildMarks(view: EditorView): DecorationSet {
         if (node.name === "CMInsert" && standaloneInsertions.has(node.from)) return false;
         switch (node.name) {
           case "CMInsert":
-            ranges.push(insMark.range(node.from, node.to));
+            ranges.push((pairs.has(node.from) ? subNew : insMark).range(node.from, node.to));
             return false;
           case "CMDelete":
-            ranges.push(delMark.range(node.from, node.to));
+            ranges.push((pairs.has(node.from) ? subOld : delMark).range(node.from, node.to));
             return false;
           case "CMHighlight": {
             // A SUGGEST: anchor → strike it like a substitution's old half (unified
@@ -570,6 +594,36 @@ const markPlugin = ViewPlugin.fromClass(
   },
 );
 
+/** A deletion touching an insertion, read as one replacement (scanTokens). */
+interface ReplacePair {
+  readonly from: number;
+  readonly to: number;
+  readonly deletionFirst: boolean;
+}
+
+/** The replace pairs of a document, under the offset of each of their two halves, which
+ *  are separate nodes in the syntax tree. */
+function replacePairs(content: string): Map<number, ReplacePair> {
+  const pairs = new Map<number, ReplacePair>();
+  for (const token of scanTokens(content)) {
+    if (token.type !== "substitute") continue;
+    const form = replacementForm(token);
+    if (form === "substitution") continue;
+    const deletionFirst = form === "deletion-first";
+    const pair = { from: token.from, to: token.to, deletionFirst };
+    pairs.set(token.from, pair);
+    pairs.set(token.from + (deletionFirst ? token.oldText : token.newText).length + 6, pair);
+  }
+  return pairs;
+}
+
+const replacePairsField = StateField.define<Map<number, ReplacePair>>({
+  create: (state) => replacePairs(state.doc.toString()),
+  update(value, tr) {
+    return tr.docChanged ? replacePairs(tr.newDoc.toString()) : value;
+  },
+});
+
 /** Offsets of the POINT comments: comments with no anchoring highlight, by
  * the same rules every card uses (a stray space or a reply's thread root still
  * anchors). Derived per document, like the suggestion cards. */
@@ -642,6 +696,8 @@ function buildWidgets(view: EditorView): DecorationSet {
     (view.state.field(suggestCardsField, false) ?? []).map((s) => [s.commentFrom, s]),
   );
 
+  const pairs = view.state.field(replacePairsField);
+
   for (const { from: vFrom, to: vTo } of view.visibleRanges) {
     syntaxTree(view.state).iterate({
       from: vFrom,
@@ -652,10 +708,21 @@ function buildWidgets(view: EditorView): DecorationSet {
           case "CMInsert":
           case "CMDelete":
           case "CMSubstitute": {
+            // A replace pair has one ✓ / ✗, after its second half, and an arrow between.
+            const pair = pairs.get(node.from);
+            if (pair && node.from === pair.from) {
+              ranges.push(
+                Decoration.widget({
+                  widget: new PairArrowWidget(pair.deletionFirst ? "→" : "←"),
+                  side: 1,
+                }).range(node.to),
+              );
+              return false;
+            }
             // Widget sits at the node's end, side 1 (after the markup).
             ranges.push(
               Decoration.widget({
-                widget: new AcceptRejectWidget(node.from, node.to),
+                widget: new AcceptRejectWidget(pair?.from ?? node.from, node.to),
                 side: 1,
               }).range(node.to),
             );
@@ -799,7 +866,7 @@ const widgetPlugin = ViewPlugin.fromClass(
 function trackedChangeAt(state: EditorState, pos: number): { from: number; to: number } | null {
   for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1); node; node = node.parent) {
     if (node.name === "CMInsert" || node.name === "CMDelete" || node.name === "CMSubstitute") {
-      return { from: node.from, to: node.to };
+      return state.field(replacePairsField).get(node.from) ?? { from: node.from, to: node.to };
     }
   }
   return null;
@@ -872,6 +939,7 @@ export function criticMarkupExtension(): Extension {
   return [
     critHighlightField,
     suggestCardsField,
+    replacePairsField,
     pointCommentsField,
     commentStacksField,
     standaloneInsertionPreviewField,

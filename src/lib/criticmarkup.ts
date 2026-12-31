@@ -10,7 +10,7 @@
 // the other pieces are written against — keep them stable.
 
 import type { CritToken, CommentToken, CommentThread, SidebarCard } from "./types";
-import type { SuggestionToken } from "./types";
+import type { InsertToken, SubstituteToken, SuggestionToken } from "./types";
 import { markdownLiteralRanges, positionInRanges } from "./markdownLiteralRanges";
 import type { SourceRange } from "./markdownLiteralRanges";
 
@@ -97,6 +97,7 @@ export function isStandaloneInsertion(
  *   • all five constructs: {++ ++}, {-- --}, {~~ ~> ~~}, {== ==}, {>> <<}
  *   • adjacent / stacked comments at the same or overlapping anchor (e.g.
  *     `{==x==}{>>@a: ..<<}{>>@b: ..<<}`) — each is its own token; ids stay unique
+ *   • a deletion touching an insertion, in either order → ONE substitute token
  *   • `@author:` prefixes inside comments (author + body split out)
  *   • whole-line insertion blocks containing headings, lists, and blank lines
  *   • dangling / half-typed markup (`{++` with no close) → simply not matched
@@ -130,9 +131,17 @@ export function scanTokens(text: string): CritToken[] {
       continue;
     }
 
-    const n = occurrences.get(match.raw) ?? 0;
-    occurrences.set(match.raw, n + 1);
-    tokens.push(buildToken(n === 0 ? hashId(match.raw) : `${hashId(match.raw)}.${n}`, match));
+    const pair = matchReplacePair(text, match);
+    const raw = pair?.raw ?? match.raw;
+    const n = occurrences.get(raw) ?? 0;
+    occurrences.set(raw, n + 1);
+    const id = n === 0 ? hashId(raw) : `${hashId(raw)}.${n}`;
+    if (pair) {
+      tokens.push({ id, ...pair });
+      i = pair.to;
+      continue;
+    }
+    tokens.push(buildToken(id, match));
     // A highlight wrapping tracked changes: re-enter its inner so the nested
     // {++/--/~~} constructs get their own (contained) tokens too. Everything
     // else continues strictly after the match — no overlap.
@@ -202,6 +211,55 @@ function matchConstructAt(text: string, from: number): ConstructMatch | null {
     return { type, from, to: candidateTo, raw: text.slice(from, candidateTo), inner };
   }
   return null;
+}
+
+/** The replacement that `first` starts when it is a deletion touching an insertion, in
+ *  either order: one change written as two constructs (#120). Anything between them, a
+ *  space included, keeps them apart. The file keeps its form; only the reading is one. */
+function matchReplacePair(text: string, first: ConstructMatch): Omit<SubstituteToken, "id"> | null {
+  if (first.type !== "insert" && first.type !== "delete") return null;
+  const second = matchConstructAt(text, first.to);
+  if (!second || second.type !== (first.type === "insert" ? "delete" : "insert")) return null;
+  const [deletion, insertion] = first.type === "delete" ? [first, second] : [second, first];
+  return {
+    type: "substitute",
+    from: first.from,
+    to: second.to,
+    raw: first.raw + second.raw,
+    oldText: deletion.inner,
+    newText: insertion.inner,
+  };
+}
+
+/** How a replacement is written: `{~~old~>new~~}`, or as a touching pair with its
+ *  deletion or its insertion first. */
+export function replacementForm(token: SubstituteToken): "substitution" | "deletion-first" | "insertion-first" {
+  if (token.raw.startsWith("{~~")) return "substitution";
+  return token.raw.startsWith("{--") ? "deletion-first" : "insertion-first";
+}
+
+function writeReplacement(token: SubstituteToken, newText: string): string {
+  switch (replacementForm(token)) {
+    case "substitution":
+      return `{~~${token.oldText}~>${newText}~~}`;
+    case "deletion-first":
+      return `{--${token.oldText}--}{++${newText}++}`;
+    case "insertion-first":
+      return `{++${newText}++}{--${token.oldText}--}`;
+  }
+}
+
+/** Offset of the proposed wording inside a suggestion's own markup. */
+export function proposedTextOffset(token: InsertToken | SubstituteToken): number {
+  if (token.type === "insert") return 3;
+  switch (replacementForm(token)) {
+    case "substitution":
+      return 3 + token.oldText.length + 2;
+    case "deletion-first":
+      return 3 + token.oldText.length + 6;
+    case "insertion-first":
+      return 3;
+  }
 }
 
 /**
@@ -453,7 +511,8 @@ export function suggestionProposalEdit(
   if (suggestion.type === "delete") {
     return { ok: false, reason: "unsupported" };
   }
-  const close = suggestion.type === "insert" ? "++}" : "~~}";
+  const close =
+    suggestion.type === "substitute" && replacementForm(suggestion) === "substitution" ? "~~}" : "++}";
   if (!validInlineSuggestionText(proposal, close)) {
     return { ok: false, reason: "invalid-markup" };
   }
@@ -465,7 +524,7 @@ export function suggestionProposalEdit(
       insert:
         suggestion.type === "insert"
           ? `{++${proposal}++}`
-          : `{~~${suggestion.oldText}~>${proposal}~~}`,
+          : writeReplacement(suggestion, proposal),
     },
   };
 }
@@ -1683,9 +1742,12 @@ export function widenToLiterals(content: string, from: number, to: number): { fr
  *   applySuggestion("{--x--}",     "reject") -> "x"     // keep text
  *   applySuggestion("{~~a~>b~~}",  "accept") -> "b"     // take new
  *   applySuggestion("{~~a~>b~~}",  "reject") -> "a"     // keep old
+ *   applySuggestion("{--a--}{++b++}", …)                 // as {~~a~>b~~}, in either order
  */
 export function applySuggestion(raw: string, mode: "accept" | "reject"): string {
   const match = matchConstructAt(raw, 0);
+  const pair = match && matchReplacePair(raw, match);
+  if (pair?.to === raw.length) return mode === "accept" ? pair.newText : pair.oldText;
   if (!match || match.to !== raw.length) {
     throw new Error(`applySuggestion: not a single complete construct: ${JSON.stringify(raw)}`);
   }

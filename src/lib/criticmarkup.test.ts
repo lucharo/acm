@@ -154,6 +154,65 @@ describe("standalone insertions", () => {
   });
 });
 
+// ── a deletion touching an insertion (#120) ─────────────────────────────────
+
+describe("a deletion touching an insertion", () => {
+  test.each([
+    ["deletion first", "{--old--}{++new++}"],
+    ["insertion first", "{++new++}{--old--}"],
+  ])("%s: one replacement, and one card that holds the comments after it", (_order, pair) => {
+    const content = `Say ${pair}{>>@Sam: better<<} here.`;
+    const tokens = scanTokens(content);
+
+    expect(tokens.map((token) => token.type)).toEqual(["substitute", "comment"]);
+    expect(tokens[0]).toMatchObject({ raw: pair, from: 4, to: 4 + pair.length, oldText: "old", newText: "new" });
+    const cards = groupCards(tokens, content);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({ kind: "suggestion", suggestion: { type: "substitute" } });
+    expect(cards[0].comments.map((comment) => comment.body)).toEqual(["better"]);
+  });
+
+  test("accept takes the new text and reject the old, in either order", () => {
+    for (const pair of ["{--old--}{++new++}", "{++new++}{--old--}"]) {
+      expect(applySuggestion(pair, "accept")).toBe("new");
+      expect(applySuggestion(pair, "reject")).toBe("old");
+    }
+  });
+
+  test.each([
+    ["a space", "{--old--} {++new++}"],
+    ["a comment", "{--old--}{>>@Sam: why?<<}{++new++}"],
+    ["a line break", "{--old--}\n{++new++}"],
+  ])("%s between them keeps them apart", (_gap, content) => {
+    const types = scanTokens(content).map((token) => token.type);
+    expect(types.filter((type) => type !== "comment")).toEqual(["delete", "insert"]);
+  });
+
+  test("two of the same kind are not a pair, and a third change stays its own", () => {
+    expect(scanTokens("{++a++}{++b++}").map((token) => token.type)).toEqual(["insert", "insert"]);
+    expect(scanTokens("{--a--}{++b++}{--c--}").map((token) => token.raw)).toEqual(["{--a--}{++b++}", "{--c--}"]);
+  });
+
+  test("is found inside commented text", () => {
+    const tokens = scanTokens("{==Say {--old--}{++new++} here==}{>>@Sam: tone<<}");
+    expect(tokens.map((token) => token.type)).toEqual(["highlight", "substitute", "comment"]);
+  });
+
+  test("an edit changes only the new wording and keeps the way the file is written", () => {
+    for (const [pair, edited] of [
+      ["{--old--}{++new++}", "{--old--}{++newer++}"],
+      ["{++new++}{--old--}", "{++newer++}{--old--}"],
+    ]) {
+      const [token] = scanTokens(pair) as [SuggestionToken];
+      expect(suggestionProposalEdit(token, "newer")).toEqual({
+        ok: true,
+        change: { from: 0, to: pair.length, insert: edited },
+      });
+      expect(suggestionProposalEdit(token, "a ++} b")).toEqual({ ok: false, reason: "invalid-markup" });
+    }
+  });
+});
+
 // ── @author parsing edge cases ────────────────────────────────────────────────
 
 describe("scanTokens — @author parsing", () => {
@@ -230,12 +289,10 @@ describe("scanTokens — stacked comments", () => {
 
 describe("scanTokens — adjacency & embedded delimiters", () => {
   test("adjacent constructs do not over-match", () => {
-    const text = "{++a++}{--b--}{==c==}";
+    const text = "{++a++}{==c==}{--b--}";
     const tokens = scanTokens(text);
-    expect(tokens.map((t) => t.type)).toEqual(["insert", "delete", "highlight"]);
-    expect(tokens[0].raw).toBe("{++a++}");
-    expect(tokens[1].raw).toBe("{--b--}");
-    expect(tokens[2].raw).toBe("{==c==}");
+    expect(tokens.map((t) => t.type)).toEqual(["insert", "highlight", "delete"]);
+    expect(tokens.map((t) => t.raw)).toEqual(["{++a++}", "{==c==}", "{--b--}"]);
   });
 
   test("non-greedy: earliest close wins, body following text not absorbed", () => {

@@ -217,3 +217,27 @@ describe("a suggestion's own text in a line (#115)", () => {
     expect(calls).toEqual([]);
   });
 });
+
+describe("a deletion touching an insertion in the text (#120)", () => {
+  test.each([
+    ["{--old--}{++new++}", "→"],
+    ["{++new++}{--old--}", "←"],
+  ])("%s is drawn as one replacement, with one pair of buttons for both halves", (pair, arrow) => {
+    const { view, calls } = draw(`Say ${pair} here.\n`);
+
+    expect(part(view, ".cm-crit-sub-old").textContent).toContain("old");
+    expect(part(view, ".cm-crit-sub-new").textContent).toContain("new");
+    expect(view.contentDOM.querySelectorAll(".cm-crit-ins, .cm-crit-del")).toHaveLength(0);
+    expect(part(view, ".cm-md-sub-arrow").textContent).toBe(arrow);
+    expect(view.contentDOM.querySelectorAll(".cm-crit-controls")).toHaveLength(1);
+
+    part(view, ".cm-crit-sub-old").click();
+    part(view, ".cm-crit-sub-new").click();
+    part(view, ".cm-crit-accept").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    expect(calls).toEqual([
+      ["onSuggestionClick", pair],
+      ["onSuggestionClick", pair],
+      ["onAccept", pair],
+    ]);
+  });
+});

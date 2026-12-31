@@ -156,6 +156,29 @@ describe("range provenance", () => {
     ]);
   });
 
+  test.each([
+    ["{--old--}{++fresh++}", 14],
+    ["{++fresh++}{--old--}", 5],
+  ])("accepting %s keeps the authors of its new text", (pair, newFrom) => {
+    const before = `A ${pair} ending`;
+    const token = scanTokens(before)[0];
+    if (!token || token.type !== "substitute") throw new Error("expected one replacement");
+    const current = [
+      { from: 0, to: newFrom, ...unknown },
+      { from: newFrom, to: newFrom + 2, ...claude },
+      { from: newFrom + 2, to: newFrom + 5, ...codex },
+      { from: newFrom + 5, to: before.length, ...unknown },
+    ];
+    const decision = inlineSuggestionDecision(token, "accept", "Luis", "gui");
+
+    const segments = applyProvenanceChange(before, "A fresh ending", current, luis, [decision]);
+
+    expect(provenanceForRange(segments, 2, 7).map(({ from, to, author }) => ({ from, to, author }))).toEqual([
+      { from: 2, to: 4, author: "Claude" },
+      { from: 4, to: 7, author: "Codex" },
+    ]);
+  });
+
   test("accepted structured suggestion uses its exact repeated-text anchor", () => {
     const before = "old and {==old==}{>>@Claude: SUGGEST: new<<} then new";
     const comment = scanTokens(before).find((token) => token.type === "comment");
