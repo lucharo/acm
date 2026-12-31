@@ -1510,13 +1510,16 @@ function Workspace({
     (card: SidebarCard, text: string) => {
       const v = editor.viewRef.current;
       if (!v) return;
+      const before = v.state.doc.toString();
+      const index = groupCards(scanTokens(before), before).findIndex((c) => c.from === card.from);
       v.dispatch({ changes: { from: card.to, insert: formatComment(settings.author, text) } });
       const content = v.state.doc.toString();
       const afterTokens = scanTokens(content);
       const afterCards = groupCards(afterTokens, content);
       const afterRanges = cardAnchorRanges(content, afterCards, afterTokens);
-      // The reply went in at the card's end, so the card still starts where it did.
-      const grown = afterCards.find((c) => c.from === card.from) ?? card;
+      // A reply adds no card, so its card keeps its place among them. Its offset can
+      // move: the editor renumbers lists in the same step.
+      const grown = afterCards[index] ?? card;
       const next = withCardSeen(seen, grown, true);
       setSeen(next);
       // Advance to the next still-unseen thread (inbox flow). Use the re-scanned
