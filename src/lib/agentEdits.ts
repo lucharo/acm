@@ -97,7 +97,7 @@ export function findPending(content: string, phrase: string): Pending {
       const card = groupCards(tokens, content).find(
         (c) => c.kind === "suggestion" && c.comments.some((cm) => cm.id === thread.id),
       );
-      if (card?.kind === "suggestion") hits = [card.suggestion];
+      if (card?.kind === "suggestion") hits = pending.filter((p) => p.id === card.suggestion.id);
     }
   } else {
     hits = pending.filter((p) => proposed(p).includes(phrase));
