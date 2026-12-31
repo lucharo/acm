@@ -125,16 +125,20 @@ export function withCardSeen(seen: ReadonlySet<string>, card: SidebarCard, mark:
 }
 
 /** The seen set with one of a document's cards unmarked. An accept that was undone leaves
- * the plain key of a suggestion's comments behind, and a redo would bring that back: it
- * goes too, unless a thread in the document has it now. */
+ * keys for where a suggestion's comments went, and a redo would bring that state back:
+ * every key of theirs goes, unless another card has it now. */
 export function withCardUnseen(
   seen: ReadonlySet<string>,
   card: SidebarCard,
   cards: readonly SidebarCard[],
 ): Set<string> {
   const next = withCardSeen(seen, card, false);
-  const inUse = new Set(cards.filter((c) => c.kind === "comment").flatMap((c) => c.comments.map(commentKey)));
-  for (const key of card.comments.map(commentKey)) if (!inUse.has(key)) next.delete(key);
+  const others = cards.filter((c) => c.id !== card.id);
+  const inUse = new Set(others.flatMap((c) => c.comments.map((comment) => cardCommentKey(c, comment))));
+  for (const comment of card.comments) {
+    const key = commentKey(comment);
+    for (const k of next) if ((k === key || k.startsWith(`${key}\u0000`)) && !inUse.has(k)) next.delete(k);
+  }
   return next;
 }
 

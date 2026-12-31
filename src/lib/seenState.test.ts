@@ -185,6 +185,16 @@ describe("seen state of a suggestion card", () => {
     expect(seenBySam(withTwin, withCardUnseen(restored, both[0], both))).toEqual([false, true]);
   });
 
+  test("the same redo leaves the thread unseen when its reply had gone to the suggestion next to it", () => {
+    const before = "{++first++}{>>@Sam: one<<}{--second--}{>>@Sam: two<<}";
+    const after = "{++first++}{>>@Sam: one<<}{>>@Sam: two<<}";
+    const cards = cardsOf(before);
+    const both = withCardSeen(withCardSeen(new Set(), cards[0], true), cards[1], true);
+    const unmarked = withCardUnseen(decide(before, after, both, 1), cards[1], cards);
+    expect(seenBySam(before, unmarked)).toEqual([true, false]);
+    expect(seenBySam(after, unmarked)).toEqual([false]);
+  });
+
   test("comments that end up on the suggestion next to the decided one keep their state there", () => {
     const before = "1. {++first++}{>>@Sam: one<<}{--second--}{>>@Sam: two<<}\n9. x";
     const after = "1. {++first++}{>>@Sam: one<<}{>>@Sam: two<<}\n10. x"; // and a list renumbered
