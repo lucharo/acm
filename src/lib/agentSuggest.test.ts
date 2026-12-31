@@ -84,11 +84,11 @@ describe("adding text", () => {
   });
 
   test.each([
-    ["a span in a code block", "```\nrun it\n```\n", "run", " x", "is in a code block"],
+    ["a span in a code block", "```\nrun it\n```\n", "run", " x", "inside a code block"],
     ["a code block with no end above a comment", "One.\n\n{==a==}{>>@luis: hm<<}\n", "One", "\n\nRun:\n```\nx", "never closes it"],
-    ["a block after an unclosed code block", "```\nrun", "run", "\n\nThen.", "is in a code block"],
-    ["an example of markup in a code block", "```\n{==demo==}\n```\n", "demo", " x", "is in a code block"],
-    ["a span that ends an unclosed code block", "```\nrun", "run", " x", "is in a code block"],
+    ["a block after an unclosed code block", "```\nrun", "run", "\n\nThen.", "inside a code block"],
+    ["an example of markup in a code block", "```\n{==demo==}\n```\n", "demo", " x", "inside a code block"],
+    ["a span that ends an unclosed code block", "```\nrun", "run", " x", "inside a code block"],
     ["a span that is not there", "One.\n", "Two", " x", "occurs 0 times"],
     ["a span that is there twice", "One, One.\n", "One", " x", "occurs 2 times"],
     ["a span only in a comment", "A {==b==}{>>@luis: grit<<}.\n", "grit", " x", "occurs 0 times"],
@@ -150,6 +150,12 @@ test("a reworded section that ends in a code block keeps it closed", () => {
   expect(out).toBe("One.\n\n{++Run:\n```\nx\n```\n++}\n\n{==a==}{>>@luis: hm<<}\n");
 });
 
+test("a backtick that would pair with one further on is refused", () => {
+  const doc = "A{++ old++} {==wet==}{>>@luis: hm<<} `tail`.";
+  expect(() => reword(doc, "old", " `")).toThrow("inside a code block");
+  expect(reword(doc, "old", " `new`")).toBe("A{++ `new`++} {==wet==}{>>@luis: hm<<} `tail`.");
+});
+
 describe("withdrawing or accepting inline markup", () => {
   const DOC = "The bed{++ often++} drains {--very --}slowly by the {~~wall~>fence~~}.";
   test.each([
@@ -186,6 +192,11 @@ describe("withdrawing or accepting inline markup", () => {
     expect(() => resolveSuggestion(doc, "x", "accept")).toThrow("inside a code block");
   });
 
+  test("accepting a card whose code block would swallow the reply it keeps is refused", () => {
+    const doc = "A {==bed==}{>>@claude: ~acm1~SUGGEST: bed\\n\\n```\\nx<<}{>>@luis: hm<<}\n";
+    expect(() => resolveSuggestion(doc, "x", "accept")).toThrow("inside a code block");
+  });
+
   test("a phrase in both a card and an inline addition is refused", () => {
     const doc = "A {==wet==}{>>@claude: SUGGEST: damp<<} bed{++ and damp++}.";
     expect(() => resolveSuggestion(doc, "damp", "reject")).toThrow("matched 2 suggestions");
@@ -201,6 +212,7 @@ describe("a direct change", () => {
   test.each([
     ["text in a pending suggestion", "A {++wet++} bed.", "wet", "dry", "occurs 0 times"],
     ["all of a commented span, with nothing", "A {==wet==}{>>@luis: hm<<} bed.", "wet", "", "resolve its thread first"],
+    ["when what it names is only a gap", "A {==wet==}  {>>@claude: SUGGEST: damp<<} bed.", "  ", " very ", "is blank"],
     ["so that it closes the commented span early", "A {==wet=tail more==}{>>@luis: hm<<}", "tail", "=}", "part of a marker"],
     ["so that a comment below ends up in a code block", "Fence\n\nA {==wet==}{>>@luis: hm<<} bed.", "Fence", "```", "opens a code block"],
     ["so that it joins the comment's marker", "A {==wet==}{>>@luis: hm<<} bed.", "wet", "pair {", "part of a marker"],
