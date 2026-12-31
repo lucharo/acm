@@ -11,6 +11,8 @@ import type { RangedEdit } from "./agentEdits";
 export interface Plan {
   edits: RangedEdit[];
   events: DecisionEvent[];
+  /** Changes the document's own words at once (`acm suggest --direct`). */
+  direct?: boolean;
 }
 
 const growth = (e: RangedEdit) => e.insert.length - (e.to - e.from);
@@ -21,7 +23,9 @@ const isReply = (e: RangedEdit) => e.from === e.to && e.insert.startsWith("{>>")
  * order of the plans, except that a reply goes ahead of added text, or it would attach
  * to that text instead of its thread; the same reply twice in one thread is written once,
  * and a later plan with nothing else to do is listed in `repeated`. `conflicts` holds each pair of plans, by index,
- * that change the same text; nothing is applied when there are any. `buried` holds the
+ * that change the same text, or where a direct change touches what the other changes: each
+ * was checked alone, and only touching ones can together join two threads, empty a
+ * commented span or form a marker. Nothing is applied when there are any. `buried` holds the
  * plans whose own comment or suggestion ends up in a code block another one opens, and
  * `buriesOld` says whether together they put one already in the document in code.
  */
@@ -64,7 +68,13 @@ export function combinePlans(
         next.edit.from === last.edit.to &&
         content.slice(0, last.edit.to).endsWith("<<}") &&
         !last.edit.insert.endsWith("<<}");
-      if (overlap || orphan) conflicts.push([Math.min(last.index, next.index), Math.max(last.index, next.index)]);
+      const replaced = next.edit.from < next.edit.to;
+      const gap = content.slice(last.edit.to, next.edit.from);
+      const touches =
+        replaced &&
+        (plans[last.index].direct || plans[next.index].direct) &&
+        (gap === "" || (!gap.trim() && !last.edit.insert.trim() && !next.edit.insert.trim()));
+      if (overlap || orphan || touches) conflicts.push([Math.min(last.index, next.index), Math.max(last.index, next.index)]);
     }
     if (next.edit.from < next.edit.to && (!last || next.edit.to > last.edit.to)) last = next;
   }

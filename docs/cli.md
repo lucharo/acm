@@ -139,7 +139,7 @@ acm reply --batch round.json
 ```
 
 - Each item is a command as a list of its words: `reply`, `comment`, `suggest`, `accept`, `reject` or `resolve`, with their own options.
-- Either every item is written or none is. Items that can't be made are all named, and the command exits 1. That includes two items that change the same text, and an item that would leave markup the editor can't show or apply.
+- Either every item is written or none is. Items that can't be made are all named, and the command exits 1. That includes two items that change the same text, a `--direct` change that touches another item's change, and an item that would leave markup the editor can't show or apply.
 - Every item is matched and checked against the document as it was before the file ran, so an item can't match what another one adds. What someone else changes in that moment is merged, and a problem it causes is a warning, as for every command.
 - An item can also be `{ "id": "bridge", "match": "Which bridge", "insert": "{>>@claude: The one by the lock.<<}" }`: a reply given as markup, author included.
 - A reply that is already there is skipped.

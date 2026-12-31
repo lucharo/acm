@@ -1295,13 +1295,23 @@ describe("acm reply --batch with a whole round", () => {
     expect(r.err).toContain("#2 suggest Target: another item opens a code block over it");
   });
 
-  test("direct changes that would only together join two comments are refused", () => {
-    const text = "{==bed==}{>>@luis: first<<}xy{>>@luis: second<<}\n";
+  test.each([
+    ["join two comments", "{==bed==}{>>@luis: first<<}xy{>>@luis: second<<}\n", [["suggest", "--direct", "x", ""], ["suggest", "--direct", "y", ""]]],
+    ["join them with a decision", "{==bed==}{>>@luis: first<<}x{--y--}{>>@luis: second<<}\n", [["suggest", "--direct", "x", ""], ["accept", "y"]]],
+    ["empty a commented span", "{==wet bed==}{>>@luis: note<<}\n", [["suggest", "--direct", "wet", ""], ["suggest", "--direct", "bed", ""]]],
+  ])("direct changes that would only together %s are refused", (_, text, items) => {
     writeFileSync(doc, text);
-    writeFileSync(edits, JSON.stringify([["suggest", "--direct", "x", ""], ["suggest", "--direct", "y", ""]]));
+    writeFileSync(edits, JSON.stringify(items));
     const r = run("reply", "--batch", edits);
     expect({ code: r.code, doc: readFileSync(doc, "utf8") }).toEqual({ code: 1, doc: text });
-    expect(r.err).toContain("the --direct items together: that is all that keeps two comments apart");
+    expect(r.err).toContain("change the same text, or text that touches");
+  });
+
+  test("two direct changes to words side by side land together", () => {
+    writeFileSync(doc, "The wet bed.\n");
+    writeFileSync(edits, JSON.stringify([["suggest", "--direct", "wet", "dry"], ["suggest", "--direct", "bed", "path"]]));
+    expect(run("reply", "--batch", edits).code).toBe(0);
+    expect(readFileSync(doc, "utf8")).toBe("The dry path.\n");
   });
 
   test("the same reply twice is written once, and said so", () => {

@@ -34,7 +34,7 @@ import {
   type WriteProblem,
 } from "../lib/agentEdits";
 import { combinePlans, type Plan } from "../lib/agentRound";
-import { additionEdit, assertMarkupKept, directEdit, gluedAdditionWarning, rewordEdits } from "../lib/agentSuggest";
+import { additionEdit, directEdit, gluedAdditionWarning, rewordEdits } from "../lib/agentSuggest";
 import {
   applicableSuggestionIds,
   applyRangedEdits,
@@ -691,8 +691,6 @@ const isReviewVerb = (cmd: string): cmd is ReviewVerb => (REVIEW_VERBS as readon
 
 interface VerbPlan extends Plan {
   note: string;
-  /** Changes the document's own words at once (`acm suggest --direct`). */
-  direct?: boolean;
 }
 
 function checkMode(cmd: string, f: Flags): void {
@@ -808,18 +806,9 @@ async function planRound(
     }
   }
   const { content: after, events, conflicts, repeated, buried, buriesOld } = combinePlans(before, plans);
-  errors.push(...conflicts.map(([a, b]) => `${name(a)} and ${name(b)} change the same text`));
+  errors.push(...conflicts.map(([a, b]) => `${name(a)} and ${name(b)} change the same text, or text that touches`));
   errors.push(...buried.map((index) => `${name(index)}: another item opens a code block over it, so it would show as code`));
   if (buriesOld) errors.push("together these items put a comment or suggestion already in the document inside a code block");
-  if (conflicts.length === 0) {
-    try {
-      // Each was checked alone; two together can still join comments or form a marker.
-      const direct = plans.flatMap((plan) => (plan.direct ? plan.edits : []));
-      assertMarkupKept(before, direct.sort((a, b) => a.from - b.from));
-    } catch (err) {
-      errors.push(`the --direct items together: ${(err as Error).message}`);
-    }
-  }
   /** The markup problems each item makes on its own, under its name. */
   const itemProblems = () =>
     plans.flatMap(({ edits }, index) =>
