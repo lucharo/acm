@@ -8,8 +8,8 @@ import { ChangeSet, Prec, StateEffect, StateField } from "@codemirror/state";
 import type { EditorState, Extension, Text } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, keymap } from "@codemirror/view";
 import type { DecorationSet } from "@codemirror/view";
-import { anchorHighlightFor, scanTokens } from "../lib/criticmarkup";
-import { markdownLiteralRanges, positionInRanges, type SourceRange } from "../lib/markdownLiteralRanges";
+import { anchorHighlightFor, criticAwareLiteralRanges, scanTokens } from "../lib/criticmarkup";
+import { positionInRanges, type SourceRange } from "../lib/markdownLiteralRanges";
 import { isComment } from "../lib/types";
 import { unfoldDetailsAt } from "./detailsFold";
 import { tokensInLine } from "./footnotes";
@@ -39,6 +39,44 @@ function noteLabelLine(doc: Text, lineNumber: number): number | null {
   let n = lineNumber;
   while (n > 1 && !isNoteLabel(text(n)) && (blank(n) || indented(n))) n -= 1;
   return isNoteLabel(text(n)) ? n : null;
+}
+
+/** Code, link addresses, HTML tags and escaped characters, from the whole document and not
+ *  just what the editor has parsed so far. A `[^1]` in them is not a mark. Comments are left
+ *  out, and a note's indented lines are read without their indent, as the print view reads
+ *  them: to Markdown alone they are a code block. */
+function literalRanges(doc: Text): SourceRange[] {
+  let read = "";
+  const cuts: { at: number; removed: number }[] = []; // in `read`, with all removed so far
+  let removed = 0;
+  for (let n = 1; n <= doc.lines; n += 1) {
+    const { text } = doc.line(n);
+    const label = isNoteLabel(text);
+    const indent = label ? null : /^(?: {4}|\t)/.exec(text);
+    if (n > 1) read += "\n";
+    if (indent && noteLabelLine(doc, n) !== null) {
+      removed += indent[0].length;
+      cuts.push({ at: read.length, removed });
+      read += text.slice(indent[0].length);
+    } else {
+      // `[^1]: word` would be a link definition with `word` as its address.
+      read += label ? text.replace("[", "x") : text;
+    }
+  }
+  const source = (pos: number, end = false) => {
+    let shift = 0;
+    for (const cut of cuts) {
+      if (end ? cut.at >= pos : cut.at > pos) break;
+      shift = cut.removed;
+    }
+    return pos + shift;
+  };
+  return criticAwareLiteralRanges(read, { linkTargets: true }).map((r) => ({
+    ...r,
+    from: source(r.from),
+    to: source(r.to, true),
+    ...(r.widenFrom !== undefined && { widenFrom: source(r.widenFrom) }),
+  }));
 }
 
 /** Where a mark can go for a cursor at `at`: past a mark it touches or a link whose text
@@ -94,9 +132,7 @@ export function footnoteEdit(
 ): FootnoteEdit | null {
   const { doc } = state;
   const cursor = state.selection.main.to;
-  // Code, link addresses, HTML tags and escaped characters, from the whole document and
-  // not just what the editor has parsed so far. A `[^1]` in them is not a mark.
-  const literals = markdownLiteralRanges(doc.toString(), { linkTargets: true });
+  const literals = literalRanges(doc);
   const at = markPosition(state, literals, cursor);
   if (at === null) return null;
   // A typed command gives way to the mark, or goes on its own when the mark lands later.
@@ -138,9 +174,15 @@ export function footnoteEdit(
       .slice(0, changes.indexOf(change))
       .reduce((pos, c) => pos + c.insert.length - (c.to - c.from), change.from);
   const edit = { changes, mark: landing(markChange) + mark.length, note: landing(noteChange) + label.length };
-  const after = markdownLiteralRanges(ChangeSet.of(changes, doc.length).apply(doc).toString());
-  // A bare web address runs on through a mark right after it.
-  if (positionInRanges(edit.mark - 1, after)) return space ? null : footnoteEdit(state, replaceFrom, " ");
+  const after = literalRanges(ChangeSet.of(changes, doc.length).apply(doc));
+  // A bare web address runs on through a mark right after it, a backslash before one takes
+  // its bracket as text, and `[text]` that is a link would take the mark as its target.
+  const swallowed = [edit.mark - 1, edit.mark - `[^${number}]`.length].some((pos) => positionInRanges(pos, after));
+  const afterShortLink = literals.some(
+    (r) => r.widenFrom !== undefined && r.to === at && doc.sliceString(r.to - 1, r.to) === "]" && !doc.sliceString(r.from, r.to).includes("]["),
+  );
+  if (!space && (swallowed || afterShortLink)) return footnoteEdit(state, replaceFrom, " ");
+  if (swallowed) return null;
   // A document that ends in an unfinished code block has no place for a note at its end.
   return positionInRanges(edit.note - 3, after) ? null : edit;
 }

@@ -50,6 +50,32 @@ describe("insert footnote", () => {
     expect(insertAt("|")).toBe("[^1]<\n\n[^1]: |");
   });
 
+  test("a link written as its label alone stays a link, with the mark after it", () => {
+    const definition = "\n\n[Guide]: https://example.com";
+    expect(insertAt(`See [gu|ide] now${definition}`)).toBe(`See [guide] [^1]< now${definition}\n\n[^1]: |`);
+    expect(insertAt(`See [guide]| now${definition}`)).toBe(`See [guide] [^1]< now${definition}\n\n[^1]: |`);
+    expect(insertAt("An [as|ide]")).toBe("An [as[^1]<ide]\n\n[^1]: |");
+  });
+
+  test("a backslash before the mark does not turn it into plain text", () => {
+    expect(insertAt("Text \\|")).toBe("Text \\ [^1]<\n\n[^1]: |");
+    expect(insertAt("Text \\\\|")).toBe("Text \\\\[^1]<\n\n[^1]: |");
+  });
+
+  test("marks between two comments that each hold one backtick move up with their notes", () => {
+    expect(insertAt("|A[^1]{>>@Sam: `one<<} b[^2]{>>@Sam: two`<<}\n\n[^1]: x\n[^2]: y")).toBe(
+      "[^1]<A[^2]{>>@Sam: `one<<} b[^3]{>>@Sam: two`<<}\n\n[^1]: |\n[^2]: x\n[^3]: y",
+    );
+  });
+
+  test("marks inside notes move up too, on the first line and in later paragraphs, but not in a note's code", () => {
+    expect(
+      insertAt("|A[^1] B[^2]\n\n[^1]: See[^2]\n\n    And [^2].\n\n    `[^2]`\n\n        code [^2]\n\n[^2]: y"),
+    ).toBe(
+      "[^1]<A[^2] B[^3]\n\n[^1]: |\n[^2]: See[^3]\n\n    And [^3].\n\n    `[^2]`\n\n        code [^2]\n\n[^3]: y",
+    );
+  });
+
   test("after the others it follows them, spaced as they are", () => {
     expect(insertAt("A[^1] b|.\n\n[^1]: first")).toBe("A[^1] b[^2]<.\n\n[^1]: first\n[^2]: |");
     expect(insertAt("A[^1] b[^2] c|\n\n[^1]: x\n\n[^2]: y\n")).toBe(

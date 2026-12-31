@@ -43,17 +43,31 @@ function parseMarkdown(source: string): Tree {
   return tree;
 }
 
+/** Labels match whatever their case and spacing. */
+const linkLabel = (label: string) => label.replace(/\s+/g, " ").toLowerCase();
+
 /** Markdown regions whose bytes are examples/transport rather than review prose.
  * CriticMarkup-shaped text inside these ranges must stay literal for export and
  * reference discovery. */
 export function markdownLiteralRanges(
   source: string,
   /** `linkTargets` adds everything after a link's text, `](url "title")` or `][ref]`,
-   *  with the link's start as its `widenFrom`. */
+   *  with the link's start as its `widenFrom`. For `[text]` that a definition makes a
+   *  link, that is its `]`. */
   options: { wholeLinks?: boolean; linkTargets?: boolean } = {},
 ): SourceRange[] {
   const ranges: SourceRange[] = [];
-  parseMarkdown(source).iterate({
+  const tree = parseMarkdown(source);
+  const defined = new Set<string>();
+  if (options.linkTargets) {
+    tree.iterate({
+      enter({ node }) {
+        const label = node.name === "LinkReference" && node.getChild("LinkLabel");
+        if (label) defined.add(linkLabel(source.slice(label.from, label.to)));
+      },
+    });
+  }
+  tree.iterate({
     enter(node) {
       // For annotation placement a link's destination is not a span of its own:
       // wrapping or splitting `](url)`, `]()` or `][ref]` breaks the link, so a
@@ -76,6 +90,9 @@ export function markdownLiteralRanges(
         // `[^1][^2]` parses as a reference link and is two footnote marks.
         if (textEnd && node.to > textEnd.to && !source.startsWith("[^", textEnd.to)) {
           ranges.push({ from: textEnd.from, to: node.to, widenFrom: node.from });
+        } else if (textEnd && node.to === textEnd.to && !source.startsWith("[^", node.from)) {
+          const text = source.slice(source.indexOf("[", node.from), node.to);
+          if (defined.has(linkLabel(text))) ranges.push({ from: textEnd.from, to: node.to, widenFrom: node.from });
         }
       }
       if (!LITERAL_NODES.has(node.name)) return;
