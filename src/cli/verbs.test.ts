@@ -1221,3 +1221,19 @@ test("a direct write keeps the comments it drops, and a log that fails never und
   ).toEqual({ status: "written", content: proposed });
   expect(readFileSync(doc, "utf8")).toBe(proposed);
 });
+
+test("a direct write that stays although its decision could not be recorded still keeps the comments it drops (#108)", async () => {
+  const before = "The {==old mill==}{>>@Luis: Which one?<<} closed.\n";
+  const kept: DecisionEvent[] = [];
+  writeFileSync(doc, before);
+  const result = await writeDirectWithAudit(doc, before, "The mill closed.\n", [DECISION], async (_doc, events) => {
+    if (events.some((event) => event.id === DECISION.id)) {
+      writeFileSync(doc, "The mill closed for good.\n"); // so the write cannot be taken back
+      throw new Error("audit blocked");
+    }
+    kept.push(...events);
+    return { appended: events.length };
+  });
+  expect(result).toMatchObject({ status: "audit-failed", restored: false });
+  expect(kept.map((event) => event.anchor)).toEqual(["old mill"]);
+});

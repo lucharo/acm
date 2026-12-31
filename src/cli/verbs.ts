@@ -459,7 +459,8 @@ export async function writeDirectWithAudit(
       }
     },
   );
-  if (result.status === "written" && undecided.length > 0) {
+  const stayed = result.status === "written" || (result.status === "audit-failed" && !result.restored);
+  if (stayed && undecided.length > 0) {
     // Not a decision, so unlike one it never undoes the write it came with.
     try {
       await persistDecisionEvents(documentPath, undecided);
