@@ -36,7 +36,13 @@ import { threadEditRequested } from "./commentGroups";
  *  must resolve the ambiguity rather than guess. */
 export class AmbiguityError extends Error {}
 
-function applyEdit(content: string, e: { from: number; to: number; insert: string }): string {
+export interface RangedEdit {
+  from: number;
+  to: number;
+  insert: string;
+}
+
+function applyEdit(content: string, e: RangedEdit): string {
   return content.slice(0, e.from) + e.insert + content.slice(e.to);
 }
 
@@ -261,6 +267,23 @@ export function addSuggestionsAt(
   return { content: out, skipped };
 }
 
+/** Whether `edits` would leave a comment or suggestion they don't touch inside code, by
+ *  opening a code block above it: it would show as code, and no command could find it. */
+export function buriesMarkup(content: string, edits: readonly RangedEdit[]): boolean {
+  const after = applyRangedEdits(content, edits);
+  return scanTokens(content).some((t) => {
+    if (inLiteral(content, t.from) || edits.some((e) => e.from <= t.from && t.from < e.to)) return false;
+    const shift = edits.reduce((sum, e) => (e.to <= t.from ? sum + e.insert.length - (e.to - e.from) : sum), 0);
+    return inLiteral(after, t.from + shift);
+  });
+}
+
+export function refuseBuried(content: string, edits: readonly RangedEdit[]): void {
+  if (buriesMarkup(content, edits)) {
+    throw new AmbiguityError("that would put comments or suggestions further down inside a code block, so nothing was written");
+  }
+}
+
 /** Accept or reject EVERY member of suggestion group `groupId` in one write.
  *  Throws when the group has no applyable members. Members that can't resolve
  *  (or would contradict an earlier member on the same thread) are skipped. */
@@ -278,6 +301,7 @@ export function resolveSuggestionGroup(
   if (edits.length === 0) {
     throw new AmbiguityError(`group "${groupId}" has no applyable suggestions`);
   }
+  refuseBuried(content, edits);
   return { content: applyRangedEdits(content, edits), applied: edits.length, skipped };
 }
 
@@ -286,12 +310,14 @@ export function resolveSuggestionGroup(
 export function resolveSuggestion(content: string, phrase: string, mode: "accept" | "reject"): string {
   const c = findPending(content, phrase);
   if (c.type !== "comment") {
-    const out = applyEdit(content, { from: c.from, to: c.to, insert: applySuggestion(c.raw, mode) });
+    const inline = { from: c.from, to: c.to, insert: applySuggestion(c.raw, mode) };
+    const out = applyEdit(content, inline);
     // A brace at the edge of the kept text can join the markup around it.
     const broken = (text: string) => validateMarkup(text).filter((d) => d.kind === "dangling-open" || d.kind === "stray-close");
     if (broken(out).length > broken(content).length) {
       throw new AmbiguityError(`"${phrase.slice(0, 48)}": to ${mode} it would break the markup around it, so nothing changed`);
     }
+    refuseBuried(content, [inline]);
     return out;
   }
   const edit = suggestionThreadEdit(content, c, mode);
@@ -304,6 +330,7 @@ export function resolveSuggestion(content: string, phrase: string, mode: "accept
     }
     throw new AmbiguityError(`"${phrase.slice(0, 48)}" is not an anchored suggestion`);
   }
+  refuseBuried(content, [edit]);
   return applyEdit(content, edit);
 }
 

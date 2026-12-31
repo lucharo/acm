@@ -37,6 +37,8 @@ describe("adding text", () => {
     ["after a comment set off by a space", "The {==bed==} {>>@luis: which?<<} drains.\n", "bed", " here", "The {==bed==} {>>@luis: which?<<}{++ here++} drains.\n"],
     ["under a heading with text right below it", "# Bed\nText.\n", "Bed", "\n\nIntro.", "# Bed\n\n{++Intro.++}\n\nText.\n"],
     ["after a code span, when its words are named", "Use `tool` here.\n", "tool", " twice", "Use `tool`{++ twice++} here.\n"],
+    ["as a section that ends in a code block", "One.\n\n{==a==}{>>@luis: hm<<}\n", "One", "\n\nRun:\n```\nx\n```", "One.\n\n{++Run:\n```\nx\n```\n++}\n\n{==a==}{>>@luis: hm<<}\n"],
+    ["as a code block alone", "One.\n\nTwo.\n", "One", "\n\n```\nx\n```", "One.\n\n{++\n```\nx\n```\n++}\n\nTwo.\n"],
     ["after a code span that shows markup", "Use `{==demo==}` here.\n", "demo", " again", "Use `{==demo==}`{++ again++} here.\n"],
     ["after a code span that shows a commented span", "Use `{==demo==}{>>@a: hm<<}` here.\n", "demo", " again", "Use `{==demo==}{>>@a: hm<<}`{++ again++} here.\n"],
     ["in a file with Windows line endings", "One.\r\n\r\nTwo.\r\n", "One", "\n\nNew.", "One.\r\n\r\n{++New.++}\r\n\r\nTwo.\r\n"],
@@ -83,6 +85,7 @@ describe("adding text", () => {
 
   test.each([
     ["a span in a code block", "```\nrun it\n```\n", "run", " x", "is in a code block"],
+    ["a code block with no end above a comment", "One.\n\n{==a==}{>>@luis: hm<<}\n", "One", "\n\nRun:\n```\nx", "never closes it"],
     ["a block after an unclosed code block", "```\nrun", "run", "\n\nThen.", "is in a code block"],
     ["an example of markup in a code block", "```\n{==demo==}\n```\n", "demo", " x", "is in a code block"],
     ["a span that ends an unclosed code block", "```\nrun", "run", " x", "is in a code block"],
@@ -142,6 +145,11 @@ describe("rewording a pending suggestion", () => {
   });
 });
 
+test("a reworded section that ends in a code block keeps it closed", () => {
+  const out = applyRangedEdits("One.\n\n{++Old++}\n\n{==a==}{>>@luis: hm<<}\n", rewordEdits("One.\n\n{++Old++}\n\n{==a==}{>>@luis: hm<<}\n", "Old", "claude", "Run:\n```\nx\n```").edits);
+  expect(out).toBe("One.\n\n{++Run:\n```\nx\n```\n++}\n\n{==a==}{>>@luis: hm<<}\n");
+});
+
 describe("withdrawing or accepting inline markup", () => {
   const DOC = "The bed{++ often++} drains {--very --}slowly by the {~~wall~>fence~~}.";
   test.each([
@@ -171,6 +179,11 @@ describe("withdrawing or accepting inline markup", () => {
     const doc = "A {=={~~wet~>pair {~~}==}{>>@luis: note<<} bed.";
     expect(() => resolveSuggestion(doc, "pair", "accept")).toThrow("would break the markup around it");
     expect(resolveSuggestion(doc, "pair", "reject")).toBe("A {==wet==}{>>@luis: note<<} bed.");
+  });
+
+  test("accepting text that opens a code block over a comment is refused", () => {
+    const doc = "One.\n\n{++```\nx++}\n\n{==a==}{>>@luis: hm<<}\n";
+    expect(() => resolveSuggestion(doc, "x", "accept")).toThrow("inside a code block");
   });
 
   test("a phrase in both a card and an inline addition is refused", () => {

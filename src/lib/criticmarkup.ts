@@ -2569,7 +2569,7 @@ export function suggestionGroupEdits(
  *  offsets stay valid). The string-side mirror of a single CM transaction. */
 export function applyRangedEdits(
   content: string,
-  edits: { from: number; to: number; insert: string }[],
+  edits: readonly { from: number; to: number; insert: string }[],
 ): string {
   let out = content;
   for (const e of [...edits].sort((a, b) => b.from - a.from)) {
