@@ -9,8 +9,9 @@ import type { EditorState, Extension, Text } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, keymap } from "@codemirror/view";
 import type { DecorationSet } from "@codemirror/view";
 import { anchorHighlightFor, criticAwareLiteralRanges, scanTokens } from "../lib/criticmarkup";
+import { blankRanges, footnoteDefinitions, type FootnoteSource } from "../lib/footnoteDefinitions";
 import { positionInRanges, type SourceRange } from "../lib/markdownLiteralRanges";
-import { isComment } from "../lib/types";
+import { isComment, type CritToken } from "../lib/types";
 import { unfoldDetailsAt } from "./detailsFold";
 import { tokensInLine } from "./footnotes";
 
@@ -41,56 +42,50 @@ function noteLabelLine(doc: Text, lineNumber: number): number | null {
   return isNoteLabel(text(n)) ? n : null;
 }
 
-/** Code, link addresses, HTML tags and escaped characters, from the whole document and not
- *  just what the editor has parsed so far. A `[^1]` in them is not a mark. Comments are left
- *  out, and a note's indented lines are read without their indent, as the print view reads
- *  them: to Markdown alone they are a code block. */
-function literalRanges(doc: Text): SourceRange[] {
-  let read = "";
-  const cuts: { at: number; removed: number }[] = []; // in `read`, with all removed so far
-  let removed = 0;
-  for (let n = 1; n <= doc.lines; n += 1) {
-    const { text } = doc.line(n);
-    const label = isNoteLabel(text);
-    const indent = label ? null : /^(?: {4}|\t)/.exec(text);
-    if (n > 1) read += "\n";
-    if (indent && noteLabelLine(doc, n) !== null) {
-      removed += indent[0].length;
-      cuts.push({ at: read.length, removed });
-      read += text.slice(indent[0].length);
-    } else {
-      // `[^1]: word` would be a link definition with `word` as its address.
-      read += label ? text.replace("[", "x") : text;
+interface Reading {
+  notes: FootnoteSource[];
+  /** Code, link addresses, HTML tags and escaped characters. A `[^1]` in them is no mark. */
+  literals: SourceRange[];
+  /** CriticMarkup outside them. */
+  tokens: CritToken[];
+}
+
+/** The whole document and not just what the editor has parsed so far. The text and each
+ *  note are read on their own, as the print view reads them. */
+function read(content: string): Reading {
+  const notes = footnoteDefinitions(content);
+  const literals = criticAwareLiteralRanges(blankRanges(content, notes), { linkTargets: true });
+  for (const { lines } of notes) {
+    const starts: number[] = []; // of each line, in the note's own text
+    let text = "";
+    for (const line of lines) {
+      if (starts.length > 0) text += "\n";
+      starts.push(text.length);
+      text += line.text;
+    }
+    const inDocument = (pos: number, end = false) => {
+      const i = Math.max(0, starts.findLastIndex((start) => (end ? start < pos : start <= pos)));
+      return lines[i].from + pos - starts[i];
+    };
+    for (const r of criticAwareLiteralRanges(text)) {
+      literals.push({ from: inDocument(r.from), to: inDocument(r.to, true), block: r.block });
     }
   }
-  const source = (pos: number, end = false) => {
-    let shift = 0;
-    for (const cut of cuts) {
-      if (end ? cut.at >= pos : cut.at > pos) break;
-      shift = cut.removed;
-    }
-    return pos + shift;
-  };
-  return criticAwareLiteralRanges(read, { linkTargets: true }).map((r) => ({
-    ...r,
-    from: source(r.from),
-    to: source(r.to, true),
-    ...(r.widenFrom !== undefined && { widenFrom: source(r.widenFrom) }),
-  }));
+  const tokens = scanTokens(content).filter((t) => !positionInRanges(t.from, literals));
+  return { notes, literals, tokens };
 }
 
 /** Where a mark can go for a cursor at `at`: past a mark it touches or a link whose text
  *  it is in (a mark there would end the link), never inside markup delimiters, and after a comment thread rather than between the thread and
  *  the text it is about. Null inside code or a link's address, a comment or a note. */
-function markPosition(state: EditorState, literals: readonly SourceRange[], at: number): number | null {
+function markPosition(state: EditorState, { notes, literals, tokens }: Reading, at: number): number | null {
   const line = state.doc.lineAt(at);
   // Right beside inline code is fine; right beside a code block is still its last line.
   if (literals.some((r) => (r.block ? at >= r.from && at <= r.to : at > r.from && at < r.to))) return null;
-  if (noteLabelLine(state.doc, line.number) !== null) return null;
+  if (notes.some((n) => line.from >= n.from && line.from < n.to)) return null;
   const link = literals.find((r) => r.widenFrom !== undefined && at > r.widenFrom && at <= r.from);
   let pos = link ? link.to : at;
   const content = state.doc.toString();
-  const tokens = scanTokens(content);
   for (const t of tokens) {
     if (pos <= t.from || pos >= t.to) continue;
     if (isComment(t)) return null;
@@ -109,8 +104,9 @@ function markPosition(state: EditorState, literals: readonly SourceRange[], at: 
 
 /** Where the note goes and the line breaks around it: before the next note when that is
  *  written out, else at the end. Notes with blank lines between them stay so. */
-function notePosition(doc: Text, nextLabel: number | null): { at: number; before: string; after: string } {
-  const isNote = (n: number) => n > 0 && isNoteLabel(doc.line(n).text);
+function notePosition(doc: Text, notes: readonly FootnoteSource[], nextLabel: number | null): { at: number; before: string; after: string } {
+  const labels = new Set(notes.map((note) => note.from));
+  const isNote = (n: number) => n > 0 && labels.has(doc.line(n).from);
   const isBlank = (n: number) => doc.line(n).text.trim() === "";
   let spaced = false;
   for (let n = 3; n <= doc.lines && !spaced; n += 1) spaced = isNote(n) && isBlank(n - 1) && isNote(n - 2);
@@ -132,14 +128,16 @@ export function footnoteEdit(
 ): FootnoteEdit | null {
   const { doc } = state;
   const cursor = state.selection.main.to;
-  const literals = literalRanges(doc);
-  const at = markPosition(state, literals, cursor);
+  const reading = read(doc.toString());
+  const at = markPosition(state, reading, cursor);
   if (at === null) return null;
   // A typed command gives way to the mark, or goes on its own when the mark lands later.
   const typed = replaceFrom < cursor ? { from: replaceFrom, to: cursor, insert: "" } : null;
   const from = typed && at === cursor ? replaceFrom : at;
 
-  const comments = scanTokens(doc.toString()).filter(isComment);
+  const { notes, literals } = reading;
+  const comments = reading.tokens.filter(isComment);
+  const labels = new Set(notes.map((note) => doc.lineAt(note.from).number));
   const numbered = [];
   for (let n = 1; n <= doc.lines; n += 1) {
     const line = doc.line(n);
@@ -147,7 +145,7 @@ export function footnoteEdit(
       // `[^01]` is a name of its own.
       if (!/^(0|[1-9]\d*)$/.test(t.id) || positionInRanges(t.from, literals)) continue;
       if (comments.some((c) => t.from >= c.from && t.to <= c.to)) continue;
-      numbered.push({ ...t, number: Number(t.id) });
+      numbered.push({ ...t, kind: t.kind === "def" && labels.has(n) ? "def" : "ref", number: Number(t.id) });
     }
   }
   const number = 1 + Math.max(0, ...numbered.filter((t) => t.kind === "ref" && t.to <= from).map((t) => t.number));
@@ -156,7 +154,7 @@ export function footnoteEdit(
   const nextNote = numbered
     .filter((t) => t.kind === "def" && t.number >= number)
     .sort((a, b) => a.number - b.number)[0];
-  const place = notePosition(doc, nextNote?.from ?? null);
+  const place = notePosition(doc, notes, nextNote?.from ?? null);
   const mark = `${space}[^${number}]`;
   const label = `${place.before}[^${number}]: `;
   const markChange = { from, to: at, insert: mark };
@@ -174,7 +172,7 @@ export function footnoteEdit(
       .slice(0, changes.indexOf(change))
       .reduce((pos, c) => pos + c.insert.length - (c.to - c.from), change.from);
   const edit = { changes, mark: landing(markChange) + mark.length, note: landing(noteChange) + label.length };
-  const after = literalRanges(ChangeSet.of(changes, doc.length).apply(doc));
+  const after = read(ChangeSet.of(changes, doc.length).apply(doc).toString()).literals;
   // A bare web address runs on through a mark right after it, a backslash before one takes
   // its bracket as text, and `[text]` that is a link would take the mark as its target.
   const swallowed = [edit.mark - 1, edit.mark - `[^${number}]`.length].some((pos) => positionInRanges(pos, after));

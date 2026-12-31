@@ -145,6 +145,12 @@ describe("print document preparation", () => {
     ]);
   });
 
+  test("a backtick in one note and one in the next leave both notes", () => {
+    const { footnoteLabels, endnotes } = preparePrintDocument("A[^1] B[^2]\n\n[^1]: `one\n[^2]: two`", "simple", true);
+    expect(footnoteLabels).toEqual({ "1": "1", "2": "2" });
+    expect(endnotes.map((note) => note.markdown)).toEqual(["`one", "two`"]);
+  });
+
   test("preserves UTF-16 offsets when an emoji appears before a footnote definition", () => {
     const source = "Emoji 😀 body[^one].\n\n[^one]: Note.";
 

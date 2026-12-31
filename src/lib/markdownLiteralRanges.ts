@@ -43,8 +43,18 @@ function parseMarkdown(source: string): Tree {
   return tree;
 }
 
-/** Labels match whatever their case and spacing. */
-const linkLabel = (label: string) => label.replace(/\s+/g, " ").toLowerCase();
+/** CommonMark §4.7 label normalisation: trim, collapse whitespace runs, and
+ *  Unicode case-fold. Splitting on `ı` (U+0131) keeps Turkish dotless i distinct
+ *  from ASCII `i` (the sole Unicode equivalence-class collision of
+ *  lower→upper→lower) while preserving `ß`/`ẞ` → `ss` and final sigma `ς` → `σ`. */
+export function normalizeLinkLabel(label: string): string {
+  return label
+    .trim()
+    .replace(/\s+/g, " ")
+    .split("\u0131")
+    .map((part) => part.toLowerCase().toUpperCase().toLowerCase())
+    .join("\u0131");
+}
 
 /** Markdown regions whose bytes are examples/transport rather than review prose.
  * CriticMarkup-shaped text inside these ranges must stay literal for export and
@@ -63,7 +73,7 @@ export function markdownLiteralRanges(
     tree.iterate({
       enter({ node }) {
         const label = node.name === "LinkReference" && node.getChild("LinkLabel");
-        if (label) defined.add(linkLabel(source.slice(label.from, label.to)));
+        if (label) defined.add(normalizeLinkLabel(source.slice(label.from + 1, label.to - 1)));
       },
     });
   }
@@ -81,7 +91,7 @@ export function markdownLiteralRanges(
       }
       // A reference definition (`[ref]: url`) is a block for annotation: any
       // text after its URL stops it parsing, so nothing may be placed inside (#114).
-      if (options.wholeLinks && node.name === "LinkReference") {
+      if ((options.wholeLinks || options.linkTargets) && node.name === "LinkReference") {
         ranges.push({ from: node.from, to: node.to, block: true });
         return false;
       }
@@ -91,8 +101,8 @@ export function markdownLiteralRanges(
         if (textEnd && node.to > textEnd.to && !source.startsWith("[^", textEnd.to)) {
           ranges.push({ from: textEnd.from, to: node.to, widenFrom: node.from });
         } else if (textEnd && node.to === textEnd.to && !source.startsWith("[^", node.from)) {
-          const text = source.slice(source.indexOf("[", node.from), node.to);
-          if (defined.has(linkLabel(text))) ranges.push({ from: textEnd.from, to: node.to, widenFrom: node.from });
+          const text = source.slice(source.indexOf("[", node.from) + 1, textEnd.from);
+          if (defined.has(normalizeLinkLabel(text))) ranges.push({ from: textEnd.from, to: node.to, widenFrom: node.from });
         }
       }
       if (!LITERAL_NODES.has(node.name)) return;

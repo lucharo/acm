@@ -1,0 +1,90 @@
+import { markdownLiteralRanges } from "./markdownLiteralRanges";
+
+interface SourceLine {
+  from: number;
+  to: number;
+  text: string;
+}
+
+export interface FootnoteSource {
+  id: string;
+  /** From the start of the label's line to the end of the note's last line, its line break
+   *  included. */
+  from: number;
+  to: number;
+  /** The note's own Markdown line by line, without its label or indent, and where each
+   *  line's text starts in the document. */
+  lines: { text: string; from: number }[];
+}
+
+function sourceLines(source: string): SourceLine[] {
+  const chunks = source.match(/[^\n]*(?:\n|$)/g) ?? [];
+  const lines: SourceLine[] = [];
+  let from = 0;
+  for (const chunk of chunks) {
+    if (!chunk) continue;
+    const rawText = chunk.endsWith("\n") ? chunk.slice(0, -1) : chunk;
+    lines.push({ from, to: from + chunk.length, text: rawText.replace(/\r$/, "") });
+    from += chunk.length;
+  }
+  return lines;
+}
+
+/** Every footnote written out in a document: `[^id]: text`, and the indented lines and
+ *  paragraphs under it. The print view and Insert footnote both read notes with this. */
+export function footnoteDefinitions(source: string): FootnoteSource[] {
+  const lines = sourceLines(source);
+  // A note starts a block of its own, so only a code or HTML block can hold its label:
+  // Markdown alone would pair a backtick in one note with one in the next.
+  const blocks = markdownLiteralRanges(source).filter((range) => range.block);
+  const notes: FootnoteSource[] = [];
+
+  for (let i = 0; i < lines.length; ) {
+    const { from, text } = lines[i];
+    const match = /^( {0,3}\[\^([^\]\s]+)\]:[ \t]*)(.*)$/.exec(text);
+    if (!match || blocks.some((r) => from + text.indexOf("[") >= r.from && from < r.to)) {
+      i += 1;
+      continue;
+    }
+    const note: FootnoteSource = {
+      id: match[2],
+      from,
+      to: lines[i].to,
+      lines: [{ text: match[3], from: from + match[1].length }],
+    };
+    const add = (line: SourceLine, indent: number) => {
+      note.lines.push({ text: line.text.slice(indent), from: line.from + indent });
+      note.to = line.to;
+    };
+    let next = i + 1;
+    while (next < lines.length) {
+      const indent = /^(?: {4}|\t)/.exec(lines[next].text);
+      if (indent) {
+        add(lines[next], indent[0].length);
+      } else {
+        let lookahead = next;
+        while (lookahead < lines.length && lines[lookahead].text.trim() === "") lookahead += 1;
+        if (lookahead === next || lookahead === lines.length || !/^(?: {4}|\t)/.test(lines[lookahead].text)) break;
+        add(lines[next], lines[next].text.length);
+      }
+      next += 1;
+    }
+    notes.push(note);
+    i = next;
+  }
+  return notes;
+}
+
+/** `source` with ranges blanked out: every offset and line break stays where it was.
+ *  Lezer and String#slice use UTF-16 code-unit offsets. split("") preserves those offsets;
+ *  spreading would collapse surrogate pairs and shift every range after an emoji or other
+ *  non-BMP character. */
+export function blankRanges(source: string, ranges: readonly { from: number; to: number }[]): string {
+  const text = source.split("");
+  for (const range of ranges) {
+    for (let i = range.from; i < range.to; i += 1) {
+      if (text[i] !== "\n" && text[i] !== "\r") text[i] = " ";
+    }
+  }
+  return text.join("");
+}

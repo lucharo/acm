@@ -76,6 +76,29 @@ describe("insert footnote", () => {
     );
   });
 
+  test("a label-only link matches its definition whatever the spacing and case, and the definition takes no mark", () => {
+    expect(insertAt("[ gu|ide ]\n\n[Guide]: https://x.com")).toBe("[ guide ] [^1]<\n\n[Guide]: https://x.com\n\n[^1]: |");
+    expect(insertAt("[STRA|SSE]\n\n[Straße]: https://x.com")).toBe("[STRASSE] [^1]<\n\n[Straße]: https://x.com\n\n[^1]: |");
+    expect(insertAt("See [guide]\n\n[gui|de]: https://x.com")).toBeNull();
+  });
+
+  test("a backtick in one note and one in the next do not hide the second note", () => {
+    expect(insertAt("|A[^1] B[^2]\n\n[^1]: `one\n[^2]: two`")).toBe(
+      "[^1]<A[^2] B[^3]\n\n[^1]: |\n[^2]: `one\n[^3]: two`",
+    );
+  });
+
+  test("comment delimiters quoted as code hide nothing between them", () => {
+    expect(insertAt("|`{>>` A[^1] `<<}`\n\n[^1]: x")).toBe("[^1]<`{>>` A[^2] `<<}`\n\n[^1]: |\n[^2]: x");
+    expect(insertAt("`{>>` A| `<<}`")).toBe("`{>>` A[^1]< `<<}`\n\n[^1]: |");
+  });
+
+  test("a note shown inside a code block is not one", () => {
+    expect(insertAt("|A[^1]\n\n    [^1]: code\n    more [^1]\n\n[^1]: x")).toBe(
+      "[^1]<A[^2]\n\n    [^1]: code\n    more [^1]\n\n[^1]: |\n[^2]: x",
+    );
+  });
+
   test("after the others it follows them, spaced as they are", () => {
     expect(insertAt("A[^1] b|.\n\n[^1]: first")).toBe("A[^1] b[^2]<.\n\n[^1]: first\n[^2]: |");
     expect(insertAt("A[^1] b[^2] c|\n\n[^1]: x\n\n[^2]: y\n")).toBe(
