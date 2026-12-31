@@ -84,6 +84,7 @@ import {
 } from "./editor/markdownPreview";
 import type { InlineEditEventDetail } from "./editor/markdownPreview";
 import { flashRange } from "./editor/footnotes";
+import { imageRangeAt, imageThread } from "./editor/imageComment";
 import { unfoldDetailsEffects } from "./editor/detailsFold";
 import {
   scanTokens,
@@ -1111,7 +1112,8 @@ function Workspace({
 
   // Clicking comment-anchored highlighted text focuses its comment (same as the
   // dot) — the whole span is a target, not just the tiny glyph. A no-op for plain
-  // highlights or normal prose, so it never interferes with cursor placement.
+  // highlights or normal prose, so it never interferes with cursor placement. An image
+  // is one target: it opens its thread, or is selected whole for a comment.
   const focusCommentAtPoint = useCallback(
     (clientX: number, clientY: number, target: HTMLElement | null = null) => {
       const v = editor.viewRef.current;
@@ -1126,6 +1128,13 @@ function Workspace({
           focusThread(thread);
           return;
         }
+      }
+      const image = imageRangeAt(v, target);
+      if (image) {
+        const thread = imageThread(image, tokens, threads);
+        if (thread) focusThread(thread);
+        else v.dispatch({ selection: { anchor: image.from, head: image.to } });
+        return;
       }
       const pos = v.posAtCoords({ x: clientX, y: clientY });
       if (pos == null) return;
@@ -1591,14 +1600,22 @@ function Workspace({
       const v = editor.viewRef.current;
       if (!v) return;
       const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
-      const tok = pos == null ? undefined : tokens.find((t) => pos >= t.from && pos <= t.to);
-      const sel = v.state.selection.main;
+      const image = imageRangeAt(v, e.target as Element);
+      const tok = image
+        ? tokens.find((t) => image.from >= t.from && image.to <= t.to)
+        : pos == null ? undefined : tokens.find((t) => pos >= t.from && pos <= t.to);
+      const imageComments = image && imageThread(image, tokens, threads);
+      let sel = v.state.selection.main;
+      if (image && !imageComments && !(tok && isSuggestion(tok)) && !(sel.from <= image.from && sel.to >= image.to)) {
+        v.dispatch({ selection: { anchor: image.from, head: image.to } });
+        sel = v.state.selection.main;
+      }
       const items: MenuItem[] = [];
       if (tok && isSuggestion(tok)) {
         items.push({ label: "Accept suggestion", onClick: () => acceptToken(tok) });
         items.push({ label: "Reject suggestion", danger: true, onClick: () => rejectToken(tok) });
-      } else if (tok && isComment(tok)) {
-        const thread = threads.find((th) => th.comments.some((c) => c.id === tok.id));
+      } else if (imageComments || (tok && isComment(tok))) {
+        const thread = imageComments ?? threads.find((th) => th.comments.some((c) => c.id === tok?.id));
         if (thread) {
           items.push({ label: "Reply", onClick: () => requestReply(thread) });
           items.push({ label: "Resolve thread", danger: true, onClick: () => resolveThread(thread) });

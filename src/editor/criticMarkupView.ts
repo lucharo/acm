@@ -32,6 +32,7 @@ import {
 import type { DecorationSet, ViewUpdate } from "@codemirror/view";
 import { Facet, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
 import type { EditorState, Extension, Range, RangeSet } from "@codemirror/state";
+import type { SyntaxNode } from "@lezer/common";
 import { groupThreads, scanTokens, suggestCards, threadAnchorHighlightFor } from "../lib/criticmarkup";
 import type { CommentToken } from "../lib/types";
 import type { SuggestCard } from "../lib/criticmarkup";
@@ -309,6 +310,8 @@ class CommentAnchorWidget extends WidgetType {
     el.setAttribute("contenteditable", "false");
     el.setAttribute("data-from", String(this.from));
     el.setAttribute("data-to", String(this.to));
+    // On an image the dots sit side by side in its corner, in reading order.
+    if (!folds) el.style.setProperty("--dots-after", String(this.stack.size - 1 - this.stack.index));
     return el; // visual is a CSS dot (theme.ts); a folded stack shows its count
   }
   ignoreEvent() {
@@ -419,6 +422,27 @@ class SuggestionInlineWidget extends WidgetType {
   }
 }
 
+/** The range that boxes an image with the comments on it, so their dots can sit in its
+ * corner instead of taking a line of their own: the highlight that holds only the image
+ * (or the image itself, for a comment written right after it) and the comments touching
+ * its end. Null when the image has none, or they wrap past its line. */
+export function commentedImageRange(state: EditorState, image: SyntaxNode): { from: number; to: number } | null {
+  const parent = image.parent;
+  const highlighted =
+    parent?.name === "CMHighlight" &&
+    state.sliceDoc(parent.from + 3, parent.to - 3).trim() === state.sliceDoc(image.from, image.to);
+  const anchor = highlighted ? parent : image;
+  const suggestions = state.field(suggestCardsField, false) ?? [];
+  let to = anchor.to;
+  for (let next = anchor.nextSibling; next?.name === "CMComment" && next.from === to; next = next.nextSibling) {
+    const from = next.from;
+    if (suggestions.some((s) => s.commentFrom === from)) return null; // drawn as text, not a dot
+    to = next.to;
+  }
+  if (to === anchor.to || state.doc.lineAt(anchor.from).to < to) return null;
+  return { from: anchor.from, to };
+}
+
 // ── MARK plugin (→ outerDecorations) ──────────────────────────────────────────
 // Pure colouring marks. By going through EditorView.outerDecorations these wrap
 // AROUND the markdown style marks, so e.g. bold-inside-insertion keeps both.
@@ -431,6 +455,7 @@ function buildMarks(view: EditorView): DecorationSet {
   const delMark = Decoration.mark({ class: "cm-crit-del" });
   const subOld = Decoration.mark({ class: "cm-crit-sub-old" });
   const subNew = Decoration.mark({ class: "cm-crit-sub-new" });
+  const imageBox = Decoration.mark({ class: "cm-crit-image-box", inclusive: true });
   const hlState = view.state.field(critHighlightField, false);
   // Anchor highlights of SUGGEST: pairs render as a substitution's struck "old"
   // half (the proposed wording is shown by the inline widget), not yellow.
@@ -445,6 +470,11 @@ function buildMarks(view: EditorView): DecorationSet {
       enter: (node) => {
         if (node.name === "CMInsert" && standaloneInsertions.has(node.from)) return false;
         switch (node.name) {
+          case "Image": {
+            const box = commentedImageRange(view.state, node.node);
+            if (box) ranges.push(imageBox.range(box.from, box.to));
+            return;
+          }
           case "CMInsert":
             ranges.push(insMark.range(node.from, node.to));
             return false;
