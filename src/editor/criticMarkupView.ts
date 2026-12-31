@@ -207,6 +207,8 @@ class StandaloneInsertionWidget extends WidgetType {
     wrap.addEventListener("click", (event) => {
       if ((event.target as Element).closest("a")) return;
       if (selectionTouches(wrap)) return;
+      // A comment around the card must not take this click as one on its own text.
+      event.stopPropagation();
       callbacks().onSuggestionClick(this.from, this.to);
     });
     return block;
@@ -783,7 +785,11 @@ const widgetPlugin = ViewPlugin.fromClass(
         }
         const mark = target.closest(".cm-crit-ins, .cm-crit-del, .cm-crit-sub-old, .cm-crit-sub-new");
         const change = mark && trackedChangeAt(view.state, view.posAtDOM(mark));
-        if (change) cb.onSuggestionClick(change.from, change.to);
+        if (change) {
+          // As on the "Added" card: the comment around this text does not get the click.
+          event.stopPropagation();
+          cb.onSuggestionClick(change.from, change.to);
+        }
         return false;
       },
     },

@@ -1502,7 +1502,9 @@ function Workspace({
       onReject: (from, to) => applyMutation(from, to, "reject"),
       onSuggestionClick: (from) => {
         const card = cards.find((c) => c.kind === "suggestion" && c.suggestion.from === from);
-        if (card) focusThread(card);
+        if (!card) return;
+        if (commentRailWideEnough) focusThread(card);
+        else focusMobileReviewCard(card);
       },
       onCommentClick: (from) => {
         const hit = tokens.find((t) => isComment(t) && t.from === from);
@@ -1526,7 +1528,7 @@ function Workspace({
         if (hit) runSuggestionEdit(hit, "reject");
       },
     };
-  }, [applyMutation, defaultApplyDiscussion, tokens, cards, commentRailWideEnough, focusThread, runSuggestionEdit]);
+  }, [applyMutation, defaultApplyDiscussion, tokens, cards, commentRailWideEnough, focusThread, focusMobileReviewCard, runSuggestionEdit]);
 
   const paletteActions = useMemo<PaletteAction[]>(() => {
     const goToLastThread = () => {

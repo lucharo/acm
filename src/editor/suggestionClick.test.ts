@@ -178,6 +178,26 @@ describe("a suggestion's own text in a line (#115)", () => {
     ]);
   });
 
+  test("a click on a suggestion inside commented text is not also a click on the comment", () => {
+    const { view, calls } = draw(
+      "{==Please {++quickly++} read this.\n{++## Heading++}\nThen stop.==}{>>@Sam: check tone<<}\n",
+    );
+    // App reads the clicks that leave the editor as clicks on commented text.
+    const left: Event[] = [];
+    view.dom.parentElement!.addEventListener("click", (event) => left.push(event));
+
+    part(view, ".cm-crit-ins").click();
+    part(view, ".cm-crit-block-content").click();
+    expect(calls).toEqual([
+      ["onSuggestionClick", "{++quickly++}"],
+      ["onSuggestionClick", "{++## Heading++}"],
+    ]);
+    expect(left).toHaveLength(0);
+
+    part(view, ".cm-line").click();
+    expect(left).toHaveLength(1);
+  });
+
   test("a click on the wording a SUGGEST comment proposes opens that comment's card", () => {
     const comment = "{>>@claude: SUGGEST: implies a cost<<}";
     const { view, calls } = draw(`Pay {==implies a sacrifice==}${comment} in the end.\n`);
