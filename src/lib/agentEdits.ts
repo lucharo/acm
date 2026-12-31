@@ -7,6 +7,7 @@
 
 import {
   scanTokens,
+  spanCommentEdit,
   groupThreads,
   groupCards,
   commentKey,
@@ -120,6 +121,11 @@ function assertSuggestionGroupId(group: string): void {
   }
 }
 
+function wrapSpan(content: string, from: number, to: number, marker: string): string {
+  const edit = spanCommentEdit(content, from, to, marker);
+  return content.slice(0, edit.from) + edit.insert + content.slice(edit.to);
+}
+
 /** Anchor a new SUGGEST: to the unique prose `span` — wraps it as
  *  `{==span==}{>>@author: SUGGEST: replacement<<}`. With `group`, the suggestion
  *  is tagged `SUGGEST[g:<group>]:` so the whole set can be accepted as one unit. */
@@ -133,8 +139,7 @@ export function addSuggestion(
   if (group) assertSuggestionGroupId(group);
   const at = uniqueProseIndex(content, span);
   const prefix = group ? `SUGGEST[g:${group}]: ` : "SUGGEST: ";
-  const marker = `{==${span}==}` + formatComment(author, prefix + replacement);
-  return content.slice(0, at) + marker + content.slice(at + span.length);
+  return wrapSpan(content, at, at + span.length, formatComment(author, prefix + replacement));
 }
 
 /** Anchor a new comment on the unique prose `span` — wraps it as
@@ -151,8 +156,7 @@ export function addAnchoredComment(
     throw new Error(`invalid group id "${group}" (no spaces or "]")`);
   }
   const at = uniqueProseIndex(content, span);
-  const marker = `{==${span}==}` + formatComment(author, group ? `NOTE[g:${group}]: ${text}` : text);
-  return content.slice(0, at) + marker + content.slice(at + span.length);
+  return wrapSpan(content, at, at + span.length, formatComment(author, group ? `NOTE[g:${group}]: ${text}` : text));
 }
 
 export interface SuggestionAt {
@@ -181,10 +185,7 @@ export function addSuggestionsAt(
   let out = content;
   // Right to left, so earlier offsets stay valid as we splice.
   for (const s of [...wrappable].sort((a, b) => b.from - a.from)) {
-    const marker =
-      `{==${content.slice(s.from, s.to)}==}` +
-      formatComment(author, `SUGGEST[g:${group}]: ${s.replacement}`);
-    out = out.slice(0, s.from) + marker + out.slice(s.to);
+    out = wrapSpan(out, s.from, s.to, formatComment(author, `SUGGEST[g:${group}]: ${s.replacement}`));
   }
   return { content: out, skipped };
 }
