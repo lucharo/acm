@@ -42,3 +42,27 @@ test("a reply to a rejected suggestion does not pass to the one right after it",
   expect(movedDrafts({ [a]: "for a" }, before, "{++b++}", changes)).toEqual({});
   expect(movedDrafts({ [a]: "for a", [b]: "for b" }, before, "{++b++}", changes)).toEqual({ [ids("{++b++}")[0]]: "for b" });
 });
+
+test("deciding a suggestion keeps the reply on the discussion that stays, also when it joins the one beside it", () => {
+  const lone = "{++a++}{>>@Sam: discuss<<}";
+  const accept = ChangeSet.of({ from: 0, to: 7, insert: "a" }, lone.length);
+  const accepted = "a{>>@Sam: discuss<<}";
+  expect(movedDrafts({ [ids(lone)[0]]: "mine" }, lone, accepted, accept)).toEqual({ [ids(accepted)[0]]: "mine" });
+
+  const pair = "{++a++}{>>@Sam: one<<}{--b--}{>>@Sam: two<<}";
+  const from = pair.indexOf("{--");
+  const joined = "{++a++}{>>@Sam: one<<}{>>@Sam: two<<}";
+  const [first, second] = ids(pair);
+  const drop = ChangeSet.of({ from, to: from + 7 }, pair.length);
+  expect(movedDrafts({ [first]: "for one", [second]: "for two" }, pair, joined, drop)).toEqual({
+    [ids(joined)[0]]: "for one\n\nfor two",
+  });
+});
+
+test("one write that resolves a comment and adds the same words elsewhere moves no reply to another discussion", () => {
+  const after = "a and {==b==}{>>@claude: typo<<} and {==c==}{>>@claude: typo<<}";
+  const tail = "==}{>>@claude: typo<<}".length;
+  const changes = ChangeSet.of({ from: 0, to: TWINS.length - tail, insert: after.slice(0, after.length - tail) }, TWINS.length);
+  const [a, b] = ids(TWINS);
+  expect(movedDrafts({ [a]: "for a", [b]: "for b" }, TWINS, after, changes)).toEqual({ [ids(after)[0]]: "for b" });
+});
