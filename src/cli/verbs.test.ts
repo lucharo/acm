@@ -1321,15 +1321,24 @@ describe("acm reply --batch with a whole round", () => {
   test("direct changes that would together write a comment are refused", () => {
     writeFileSync(doc, "Set {q>x>note<y<z}.\n");
     writeFileSync(edits, JSON.stringify(["q", "x", "y", "z"].map((s) => ["suggest", "--direct", s, ""])));
-    expect(run("reply", "--batch", edits).err).toContain("the --direct items together: that would break the markup");
+    expect(run("reply", "--batch", edits).err).toContain("together these items would turn plain text into a comment");
     expect(readFileSync(doc, "utf8")).toBe("Set {q>x>note<y<z}.\n");
   });
 
   test("direct changes and a decision that would together write a comment are refused", () => {
-    writeFileSync(doc, "Set {q>{--x--}>note<y<{--z--}}.\n");
+    // The same comment elsewhere is no reason to let this one through.
+    const text = "Set {q>{--x--}>note<y<{--z--}}.\n\nReal {>>note<<}.\n";
+    writeFileSync(doc, text);
     writeFileSync(edits, JSON.stringify([["suggest", "--direct", "q", ""], ["suggest", "--direct", "y", ""], ["accept", "x"], ["accept", "z"]]));
     expect(run("reply", "--batch", edits).err).toContain("turn plain text into a comment");
-    expect(readFileSync(doc, "utf8")).toBe("Set {q>{--x--}>note<y<{--z--}}.\n");
+    expect(readFileSync(doc, "utf8")).toBe(text);
+  });
+
+  test("a direct change inside an example in code lands", () => {
+    writeFileSync(doc, "Use `{++old++}`.\n");
+    writeFileSync(edits, JSON.stringify([["suggest", "--direct", "old", "new"]]));
+    expect(run("reply", "--batch", edits).code).toBe(0);
+    expect(readFileSync(doc, "utf8")).toBe("Use `{++new++}`.\n");
   });
 
   test("two direct changes to words side by side land together", () => {

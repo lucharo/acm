@@ -274,35 +274,60 @@ export function splice(content: string, edits: readonly RangedEdit[]): { text: s
   return { text: text + content.slice(at), starts };
 }
 
-/** The comments and suggestions `edits` would leave inside code, where they show as code
- *  and no command finds them: `own` lists the edits whose own text holds one, and `old` is
- *  whether one that was in the document already would be. Edits as for {@link splice}. An example
- *  that was in code to begin with, in the document or in an edit, is only text. */
-export function buriedMarkup(content: string, edits: readonly RangedEdit[]): { own: number[]; old: boolean } {
-  const { text, starts } = splice(content, edits);
-  const real = (source: string) => scanTokens(source).filter((t) => !inLiteral(source, t.from));
-  const own = edits.flatMap(({ insert }, i) =>
-    real(insert).some((t) => inLiteral(text, starts[i] + t.from)) ? [i] : [],
-  );
-  const old = real(content).some((t) => {
-    const i = edits.findIndex((e) => e.from <= t.from && t.from < e.to);
-    if (i >= 0) {
-      const kept = t.type === "comment" ? edits[i].insert.lastIndexOf(t.raw) : -1; // a reply a decision keeps, after the new text
-      return kept >= 0 && inLiteral(text, starts[i] + kept);
-    }
-    const shift = edits.reduce((sum, e) => (e.to <= t.from ? sum + e.insert.length - (e.to - e.from) : sum), 0);
-    return inLiteral(text, t.from + shift);
-  });
-  return { own, old };
+export interface MarkupFaults {
+  /** Edits whose own comment or suggestion would end up inside code. */
+  own: number[];
+  /** A comment or suggestion already in the document would. */
+  old: boolean;
+  /** Plain text would become markup, or a span would close early or late. */
+  formed: boolean;
 }
 
-/** `edits` in document order, refused when they would leave any markup inside code. */
-export function refuseBuried(content: string, edits: readonly RangedEdit[]): RangedEdit[] {
-  const ordered = [...edits].sort((a, b) => a.from - b.from);
-  const { own, old } = buriedMarkup(content, ordered);
-  if (own.length > 0 || old) {
-    throw new AmbiguityError("that would leave a comment or suggestion inside a code block, where it shows as code");
+/** What `edits` (as for {@link splice}) would do to markup beside what they say. Tracked by
+ *  position, since the same words can stand in a comment and in a quoted copy of it: every
+ *  piece of markup in the result must be one the document had, in its place, or lie whole
+ *  inside one edit's text. An example in code is only text, before and after. */
+export function markupFaults(content: string, edits: readonly RangedEdit[]): MarkupFaults {
+  const { text, starts } = splice(content, edits);
+  const real = (source: string) => scanTokens(source).filter((t) => !inLiteral(source, t.from));
+  const before = new Map(real(content).map((t) => [t.from, t]));
+  const after = new Map(real(text).map((t) => [t.from, t]));
+  const growth = (upTo: (e: RangedEdit) => boolean) =>
+    edits.reduce((sum, e) => (upTo(e) ? sum + e.insert.length - (e.to - e.from) : sum), 0);
+  const writer = (at: number) => edits.findIndex((e, i) => starts[i] <= at && at < starts[i] + e.insert.length);
+
+  const own = edits.flatMap(({ insert }, i) => (real(insert).some((t) => !after.has(starts[i] + t.from)) ? [i] : []));
+
+  let old = false;
+  const kept = new Map<number, number>(); // where each piece the document had starts and ends now
+  for (const t of before.values()) {
+    const i = edits.findIndex((e) => e.from <= t.from && t.from < e.to);
+    if (i < 0) {
+      const from = t.from + growth((e) => e.to <= t.from);
+      kept.set(from, t.to + growth((e) => e.from < t.to));
+      if (after.get(from)?.type !== t.type) old = true;
+      continue;
+    }
+    // A decision keeps the replies on a card: they follow its text, with only replies after.
+    const at = t.type === "comment" ? edits[i].insert.lastIndexOf(t.raw) : -1;
+    const isKept = at >= 0 && /^(?:\{>>(?:(?!<<\})[\s\S])*<<\})*$/.test(edits[i].insert.slice(at + t.raw.length));
+    if (isKept && !after.has(starts[i] + at)) old = true;
   }
+  const formed = [...after.values()].some((t) => {
+    const i = writer(t.from);
+    return i >= 0 ? t.to > starts[i] + edits[i].insert.length : kept.get(t.from) !== t.to;
+  });
+  return { own, old, formed };
+}
+
+/** `edits` in document order, refused when they would hide, break or form any markup. */
+export function refuseFaults(content: string, edits: readonly RangedEdit[]): RangedEdit[] {
+  const ordered = [...edits].sort((a, b) => a.from - b.from);
+  const { own, old, formed } = markupFaults(content, ordered);
+  if (own.length > 0 || old) {
+    throw new AmbiguityError("that would leave a comment or suggestion inside a code block, or break it");
+  }
+  if (formed) throw new AmbiguityError("that would turn plain text into markup, or break the markup around it");
   return ordered;
 }
 
@@ -323,7 +348,7 @@ export function groupDecisionEdits(
   if (edits.length === 0) {
     throw new AmbiguityError(`group "${groupId}" has no applyable suggestions`);
   }
-  refuseBuried(content, edits);
+  refuseFaults(content, edits);
   return { edits, skipped };
 }
 
@@ -341,14 +366,7 @@ export function resolveSuggestionGroup(
 export function decisionEdit(content: string, phrase: string, mode: "accept" | "reject"): RangedEdit {
   const c = findPending(content, phrase);
   if (c.type !== "comment") {
-    const edit = { from: c.from, to: c.to, insert: applySuggestion(c.raw, mode) };
-    // A brace at the edge of the kept text can join the markup around it.
-    const broken = (text: string) => validateMarkup(text).filter((d) => d.kind === "dangling-open" || d.kind === "stray-close");
-    if (broken(applyEdit(content, edit)).length > broken(content).length) {
-      throw new AmbiguityError(`"${phrase.slice(0, 48)}": to ${mode} it would break the markup around it, so nothing changed`);
-    }
-    refuseBuried(content, [edit]);
-    return edit;
+    return refuseFaults(content, [{ from: c.from, to: c.to, insert: applySuggestion(c.raw, mode) }])[0];
   }
   const edit = suggestionThreadEdit(content, c, mode);
   if (!edit) {
@@ -360,7 +378,7 @@ export function decisionEdit(content: string, phrase: string, mode: "accept" | "
     }
     throw new AmbiguityError(`"${phrase.slice(0, 48)}" is not an anchored suggestion`);
   }
-  refuseBuried(content, [edit]);
+  refuseFaults(content, [edit]);
   return edit;
 }
 

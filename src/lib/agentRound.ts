@@ -4,7 +4,7 @@
 // what another one just wrote; the plans are then applied together here, or not at all.
 
 import type { DecisionEvent } from "./decision";
-import { buriedMarkup, splice } from "./agentEdits";
+import { markupFaults, splice } from "./agentEdits";
 import type { RangedEdit } from "./agentEdits";
 
 /** What one command does to the document: its edits, and the decisions they record. */
@@ -27,7 +27,8 @@ const isReply = (e: RangedEdit) => e.from === e.to && e.insert.startsWith("{>>")
  * was checked alone, and only touching ones can together join two threads, empty a
  * commented span or form a marker. Nothing is applied when there are any. `buried` holds the
  * plans whose own comment or suggestion ends up in a code block another one opens, and
- * `buriesOld` says whether together they put one already in the document in code.
+ * `buriesOld` says whether together they put one already in the document in code, and
+ * `formed` whether together they turn plain text into one.
  */
 export function combinePlans(
   content: string,
@@ -39,6 +40,7 @@ export function combinePlans(
   repeated: number[];
   buried: number[];
   buriesOld: boolean;
+  formed: boolean;
 } {
   const rank = (e: RangedEdit) => (e.from < e.to ? 2 : isReply(e) ? 0 : 1);
   const replies = new Set<string>();
@@ -82,12 +84,12 @@ export function combinePlans(
     // Name what is wrong among the others too, so one run shows every fault.
     const clashing = new Set(conflicts.flat());
     const rest = plans.map((plan, index) => (clashing.has(index) ? { edits: [], events: [] } : plan));
-    const { buried, buriesOld } = combinePlans(content, rest);
-    return { content, events: [], conflicts, repeated, buried, buriesOld };
+    const { buried, buriesOld, formed } = combinePlans(content, rest);
+    return { content, events: [], conflicts, repeated, buried, buriesOld, formed };
   }
 
   const edits = all.map(({ edit }) => edit);
-  const { own, old: buriesOld } = buriedMarkup(content, edits);
+  const { own, old: buriesOld, formed } = markupFaults(content, edits);
   const buried = [...new Set(own.map((i) => all[i].index))].sort((a, b) => a - b);
 
   // Each decision says where its result starts, as if it were the only change.
@@ -101,5 +103,5 @@ export function combinePlans(
       return { ...event, target: { ...event.target, afterFrom: afterFrom + shift, afterTo: afterTo + shift } };
     }),
   );
-  return { content: splice(content, edits).text, events, conflicts, repeated, buried, buriesOld };
+  return { content: splice(content, edits).text, events, conflicts, repeated, buried, buriesOld, formed };
 }

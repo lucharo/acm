@@ -40,6 +40,7 @@ describe("adding text", () => {
     ["on a line after a span that ends its line", "- grit\n- loam\n", "grit\n", "\n- sand", "- {==grit==}{>>@claude: ~acm1~SUGGEST: grit\\n- sand<<}\n- loam\n"],
     ["as a section that ends in a code block", "One.\n\n{==a==}{>>@luis: hm<<}\n", "One", "\n\nRun:\n```\nx\n```", "One.\n\n{++Run:\n```\nx\n```\n++}\n\n{==a==}{>>@luis: hm<<}\n"],
     ["as a code block alone", "One.\n\nTwo.\n", "One", "\n\n```\nx\n```", "One.\n\n{++\n```\nx\n```\n++}\n\nTwo.\n"],
+    ["as a list that opens with a code block", "One.\n\nTwo.\n", "One", "\n\n- ~~~\n  x\n  ~~~", "One.\n\n{++\n- ~~~\n  x\n  ~~~\n++}\n\nTwo.\n"],
     ["after a code span that shows markup", "Use `{==demo==}` here.\n", "demo", " again", "Use `{==demo==}`{++ again++} here.\n"],
     ["after a code span that shows a commented span", "Use `{==demo==}{>>@a: hm<<}` here.\n", "demo", " again", "Use `{==demo==}{>>@a: hm<<}`{++ again++} here.\n"],
     ["in a file with Windows line endings", "One.\r\n\r\nTwo.\r\n", "One", "\n\nNew.", "One.\r\n\r\n{++New.++}\r\n\r\nTwo.\r\n"],
@@ -158,6 +159,7 @@ describe("rewording a pending suggestion", () => {
 test("spaces around the author's name do not make a card someone else's", () => {
   const doc = "A {==wet==}{>>@claude: SUGGEST: damp<<}.";
   expect(rewordEdits(doc, "damp", " claude ", "moist").edits[0].insert).toBe("{>>@claude: SUGGEST: moist<<}");
+  expect(rewordEdits(doc, "damp", " claude ", "moist").lastWord).toBeNull();
 });
 
 test("a reworded section that ends in a code block keeps it closed", () => {
@@ -198,8 +200,14 @@ describe("withdrawing or accepting inline markup", () => {
 
   test("accepting words that would join the marker of the comment around them is refused", () => {
     const doc = "A {=={~~wet~>pair {~~}==}{>>@luis: note<<} bed.";
-    expect(() => resolveSuggestion(doc, "pair", "accept")).toThrow("would break the markup around it");
+    expect(() => resolveSuggestion(doc, "pair", "accept")).toThrow("break");
     expect(resolveSuggestion(doc, "pair", "reject")).toBe("A {==wet==}{>>@luis: note<<} bed.");
+  });
+
+  test("accepting a card that quotes the request it answers takes the request out", () => {
+    const request = "{>>@luis: please suggest an edit<<}";
+    const doc = addSuggestion("A wet.", "wet", "claude", `\`${request}\``).replace("==}", `==}${request}`);
+    expect(resolveSuggestion(doc, "`{>>@luis", "accept")).toBe(`A \`${request}\`.`);
   });
 
   test("accepting text that opens a code block over a comment is refused", () => {
@@ -241,9 +249,9 @@ describe("a direct change", () => {
     ["when it is all that separates two threads", "{>>@luis: one<<} gap {>>@claude: two<<}", " gap ", "", "keeps two comments apart"],
     ["when it is all that separates a note from a highlight", "{==wet==} gap {>>@luis: note<<}", "gap", "", "keeps two comments apart"],
     ["when what it names is only a gap", "A {==wet==}  {>>@claude: SUGGEST: damp<<} bed.", "  ", " very ", "is blank"],
-    ["so that it closes the commented span early", "A {==wet=tail more==}{>>@luis: hm<<}", "tail", "=}", "part of a marker"],
+    ["so that it closes the commented span early", "A {==wet=tail more==}{>>@luis: hm<<}", "tail", "=}", "break"],
     ["so that a comment below ends up in a code block", "Fence\n\nA {==wet==}{>>@luis: hm<<} bed.", "Fence", "```", "inside a code block"],
-    ["so that it joins the comment's marker", "A {==wet==}{>>@luis: hm<<} bed.", "wet", "pair {", "part of a marker"],
+    ["so that it joins the comment's marker", "A {==wet==}{>>@luis: hm<<} bed.", "wet", "pair {", "break"],
     ["with markup", "A wet bed.", "wet", "{++dry++}", "CriticMarkup delimiters"],
   ])("refuses to change %s", (_, doc, span, text, message) => {
     expect(() => directEdit(doc, span, text)).toThrow(message);

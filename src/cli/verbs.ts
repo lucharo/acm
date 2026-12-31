@@ -805,27 +805,24 @@ async function planRound(
       plans.push({ edits: [], events: [], note: "" }); // so the others keep their places
     }
   }
-  const { content: after, events, conflicts, repeated, buried, buriesOld } = combinePlans(before, plans);
+  const { content: after, events, conflicts, repeated, buried, buriesOld, formed } = combinePlans(before, plans);
   errors.push(...conflicts.map(([a, b]) => `${name(a)} and ${name(b)} change the same text, or text that touches`));
   errors.push(...buried.map((index) => `${name(index)}: another item opens a code block over it, so it would show as code`));
+  if (formed) errors.push("together these items would turn plain text into a comment or a suggestion, or break one");
   if (buriesOld) errors.push("together these items put a comment or suggestion already in the document inside a code block");
-  // Each direct change was checked alone; pieces of a marker can also come from several.
-  const clashing = new Set(conflicts.flat());
-  const direct = plans.flatMap((plan, index) => (plan.direct && !clashing.has(index) ? plan.edits : []));
-  try {
-    assertMarkupKept(before, direct.sort((a, b) => a.from - b.from));
-  } catch (err) {
-    errors.push(`the --direct items together: ${(err as Error).message}`);
+  // Each direct change was checked alone; together they can still join two comments.
+  if (!formed && !buriesOld) {
+    const clashing = new Set(conflicts.flat());
+    const direct = plans.flatMap((plan, index) => (plan.direct && !clashing.has(index) ? plan.edits : []));
+    try {
+      assertMarkupKept(before, direct.sort((a, b) => a.from - b.from));
+    } catch (err) {
+      errors.push(`the --direct items together: ${(err as Error).message}`);
+    }
   }
   for (const [index, { edits }] of plans.entries()) {
     const own = writeProblems(before, applyRangedEdits(before, edits));
     errors.push(...own.map((problem) => `${name(index)}: ${problemLine(problem)}`));
-  }
-  // Every comment and suggestion must come whole from the document or from one item.
-  const inserts = plans.flatMap(({ edits }) => edits.map(({ insert }) => insert));
-  const whole = (raw: string) => before.includes(raw) || inserts.some((insert) => insert.includes(raw));
-  if (errors.length === 0 && scanTokens(after).some((t) => t.type !== "highlight" && !whole(t.raw))) {
-    errors.push("together these items would turn plain text into a comment or a suggestion");
   }
   // Items can also only break the markup together: then no one item is to blame.
   if (errors.length === 0) errors.push(...writeProblems(before, after).map(problemLine));
