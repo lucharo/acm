@@ -1501,7 +1501,9 @@ function Workspace({
       onAccept: (from, to) => applyMutation(from, to, "accept"),
       onReject: (from, to) => applyMutation(from, to, "reject"),
       onSuggestionClick: (from) => {
-        const card = cards.find((c) => c.kind === "suggestion" && c.suggestion.from === from);
+        const card = cards.find(
+          (c) => (c.kind === "suggestion" && c.suggestion.from === from) || c.comments.some((cc) => cc.from === from),
+        );
         if (!card) return;
         if (commentRailWideEnough) focusThread(card);
         else focusMobileReviewCard(card);

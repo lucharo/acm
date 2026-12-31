@@ -204,7 +204,7 @@ describe("a suggestion's own text in a line (#115)", () => {
 
     part(view, ".cm-crit-suggest-new").click();
 
-    expect(calls).toEqual([["onCommentClick", comment]]);
+    expect(calls).toEqual([["onSuggestionClick", comment]]);
   });
 
   test("a click on plain text, or one that ends a selection, opens nothing", () => {

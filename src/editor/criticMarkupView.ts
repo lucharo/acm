@@ -108,7 +108,8 @@ export interface CritCallbacks {
   onAccept(from: number, to: number): void;
   onReject(from: number, to: number): void;
   onCommentClick(from: number, to: number): void;
-  /** A click on a tracked change's own text, or on its "Added" card. */
+  /** A click on a suggestion's own text or its "Added" card. (from,to) is the tracked
+   *  change, or the comment range of a SUGGEST: pair. */
   onSuggestionClick(from: number, to: number): void;
   /** Accept a SUGGEST: pair — (from,to) is the comment range. */
   onAcceptSuggestion(from: number, to: number): void;
@@ -777,18 +778,15 @@ const widgetPlugin = ViewPlugin.fromClass(
       click(event, view) {
         const target = event.target as Element | null;
         if (!target || !view.state.selection.main.empty) return false;
-        const cb = view.state.facet(critCallbacksFacet);
         const proposed = target.closest(".cm-crit-suggest-new, .cm-crit-suggest-del");
-        if (proposed) {
-          cb.onCommentClick(Number(proposed.getAttribute("data-from")), Number(proposed.getAttribute("data-to")));
-          return false;
-        }
         const mark = target.closest(".cm-crit-ins, .cm-crit-del, .cm-crit-sub-old, .cm-crit-sub-new");
-        const change = mark && trackedChangeAt(view.state, view.posAtDOM(mark));
-        if (change) {
+        const suggestion = proposed
+          ? { from: Number(proposed.getAttribute("data-from")), to: Number(proposed.getAttribute("data-to")) }
+          : mark && trackedChangeAt(view.state, view.posAtDOM(mark));
+        if (suggestion) {
           // As on the "Added" card: the comment around this text does not get the click.
           event.stopPropagation();
-          cb.onSuggestionClick(change.from, change.to);
+          view.state.facet(critCallbacksFacet).onSuggestionClick(suggestion.from, suggestion.to);
         }
         return false;
       },
