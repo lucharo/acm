@@ -75,6 +75,8 @@ describe("adding text", () => {
     const accepted = resolveSuggestion(out, "Run", "accept");
     expect(accepted).toContain("```\nx\n```\n{>>@luis: note<<}");
     expect(threadsSummary(accepted)).toHaveLength(1);
+    const reworded = resolveSuggestion(reword(out, "Run", "One.\n\nRun:\n```\ny\n```"), "Run", "accept");
+    expect(reworded).toContain("```\ny\n```\n{>>@luis: note<<}");
   });
 
   test("a grouped block after a list goes on its last item alone", () => {
