@@ -29,6 +29,7 @@ import { KEEP_VERSIONS, merge3, mergeKeepingBoth, changedSpan, changedFragments 
 import { readConfig, SETTINGS_FILE, updateConfig } from "./src/server/config";
 import { registerInstance } from "./src/server/instances";
 import { recordHistory } from "./src/server/history";
+import { ReviewRounds } from "./src/server/reviewRounds";
 import { readDocText, startsWithBomChar, strictUtf8, writeDocText } from "./src/server/docText";
 import { saveAsset, assetRootFor, resolveAsset } from "./src/server/asset";
 import { IMAGE_EXTS_LABEL } from "./src/lib/imageTypes";
@@ -232,6 +233,13 @@ export function startServer(opts: StartServerOptions): AcmServer {
     return { summary: threadsSummary(content, new Set(), settings.humanAuthor), settings };
   };
   const agentWake = summarize(initialContent).then(({ summary }) => new AgentWake(summary));
+  // What was sent and when all of it was answered (#109). Nothing waits on these writes.
+  const reviewRounds = Promise.all([ReviewRounds.open(docPath), summarize(initialContent)]).then(
+    ([rounds, { summary }]) => {
+      void rounds.look(summary, initialContent);
+      return rounds;
+    },
+  );
   const listeningCount = () => wakeListeners.size + (opts.onWakeLine ? 1 : 0);
   let lastAgentMessage = "";
   let statusRevision = 0;
@@ -265,8 +273,12 @@ export function startServer(opts: StartServerOptions): AcmServer {
     if (wakeTimer) clearTimeout(wakeTimer);
     wakeTimer = setTimeout(() => {
       void (async () => {
-        const [wake, { summary, settings }] = await Promise.all([agentWake, summarize(latestContent)]);
-        for (const event of wake.detect(summary, settings.notifyEachComment)) emitWake(formatWakeLine(event));
+        const content = latestContent;
+        const [wake, rounds, { summary, settings }] = await Promise.all([agentWake, reviewRounds, summarize(content)]);
+        const events = wake.detect(summary, settings.notifyEachComment);
+        for (const event of events) emitWake(formatWakeLine(event));
+        void rounds.look(summary, content);
+        if (events.length > 0) void rounds.sent(summary, wake.pending(summary), content);
         await publishAgentStatus();
       })().catch((error) => console.error(`ACM warning: agent wake check failed: ${(error as Error).message}`));
     }, 600);
@@ -902,11 +914,15 @@ export function startServer(opts: StartServerOptions): AcmServer {
         const body = await jsonBody(req);
         if (!body) return badJson();
         if (!decisionDocumentMatches(body)) return decisionDocumentMismatch();
-        const [wake, { summary }] = await Promise.all([agentWake, summarize(latestContent)]);
+        const content = latestContent;
+        const [wake, rounds, { summary }] = await Promise.all([agentWake, reviewRounds, summarize(content)]);
         const event = wake.review(summary);
         const sent = { comments: event.comments, editRequests: event.editRequests };
         const heard = listeningCount(); // before emitting: a woken --wait listener leaves at once
-        if (sent.comments + sent.editRequests > 0) emitWake(formatWakeLine(event));
+        if (sent.comments + sent.editRequests > 0) {
+          emitWake(formatWakeLine(event));
+          void rounds.sent(summary, wake.pending(summary), content);
+        }
         void publishAgentStatus();
         return Response.json({ listening: heard, sent });
       }
