@@ -1,3 +1,5 @@
+import type { ChangeDesc } from "@codemirror/state";
+
 import { commentKey, groupCards, scanTokens } from "./criticmarkup";
 import { isComment, type CommentToken, type SidebarCard } from "./types";
 
@@ -124,24 +126,6 @@ export function withCardSeen(seen: ReadonlySet<string>, card: SidebarCard, mark:
   return next;
 }
 
-/** The seen set with one of a document's cards unmarked. An accept that was undone leaves
- * keys for where a suggestion's comments went, and a redo would bring that state back:
- * every key of theirs goes, unless another card has it now. */
-export function withCardUnseen(
-  seen: ReadonlySet<string>,
-  card: SidebarCard,
-  cards: readonly SidebarCard[],
-): Set<string> {
-  const next = withCardSeen(seen, card, false);
-  const others = cards.filter((c) => c.id !== card.id);
-  const inUse = new Set(others.flatMap((c) => c.comments.map((comment) => cardCommentKey(c, comment))));
-  for (const comment of card.comments) {
-    const key = commentKey(comment);
-    for (const k of next) if ((k === key || k.startsWith(`${key}\u0000`)) && !inUse.has(k)) next.delete(k);
-  }
-  return next;
-}
-
 /** The seen set once a suggestion is accepted or rejected, turning the text `before`
  * into `after`. Its comments stay in the document, as a thread of their own or on a
  * suggestion they now touch, and take the card's state as it is now, not one left by an
@@ -177,4 +161,22 @@ export function seenAfterDecision(
     }
   }
   return next;
+}
+
+/** The same when a redo turned `before` into `after`: a decision it repeats passes on the
+ * suggestion's state as it is now, which may have been changed since the undo. */
+export function seenAfterRedo(
+  seen: ReadonlySet<string>,
+  author: string,
+  before: string,
+  after: string,
+  changes: ChangeDesc,
+): ReadonlySet<string> {
+  const suggestions = (text: string) =>
+    groupCards(scanTokens(text), text).filter((c) => c.kind === "suggestion");
+  const cards = suggestions(before);
+  if (suggestions(after).length >= cards.length) return seen; // no decision in it
+  return cards
+    .filter((c) => c.comments.length > 0 && changes.touchesRange(c.suggestion.from + 1, c.suggestion.to - 1))
+    .reduce<ReadonlySet<string>>((state, c) => seenAfterDecision(state, c, author, before, after), seen);
 }
