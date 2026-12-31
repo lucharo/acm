@@ -156,4 +156,11 @@ describe("seen state of a suggestion card", () => {
     expect(seenBySam(accepted, seenAfterDecision(marked(), card, "Sam"))).toEqual([true]);
     expect(seenAfterDecision(new Set(), card, "Sam")).toEqual(new Set());
   });
+
+  test("an accept that was undone does not make the thread seen when the suggestion is unmarked and accepted again", () => {
+    const [card] = cardsOf(REPLIED);
+    const acceptedOnce = seenAfterDecision(marked(), card, "Sam");
+    const unmarked = withCardSeen(acceptedOnce, card, false);
+    expect(seenBySam("Walk at dawn{>>@Sam: too vague?<<} here.", seenAfterDecision(unmarked, card, "Sam"))).toEqual([false]);
+  });
 });

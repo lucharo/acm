@@ -125,7 +125,13 @@ export function withCardSeen(seen: ReadonlySet<string>, card: SidebarCard, mark:
 }
 
 /** The seen set once a suggestion is accepted or rejected. Its comments stay in the
- * document as an ordinary thread, so if the card was seen, that thread is too. */
-export function seenAfterDecision(seen: Set<string>, card: SidebarCard, author: string): Set<string> {
-  return isCardSeen(card, seen, author) ? new Set([...seen, ...card.comments.map(commentKey)]) : seen;
+ * document as an ordinary thread, which takes the card's state as it is now, not one
+ * left by an earlier decision that was undone. */
+export function seenAfterDecision(seen: ReadonlySet<string>, card: SidebarCard, author: string): Set<string> {
+  const next = new Set(seen);
+  for (const key of card.comments.map(commentKey)) {
+    if (isCardSeen(card, seen, author)) next.add(key);
+    else next.delete(key);
+  }
+  return next;
 }
