@@ -182,4 +182,11 @@ describe("seen state of a suggestion card", () => {
     expect(seenBySam(after, decide(before, after, withCardSeen(both, second, false), 1))).toEqual([false]);
     expect(seenBySam(after, decide(before, after, withCardSeen(both, first, false), 1))).toEqual([false]);
   });
+
+  test("a seen comment that lands beside the same words on an unseen suggestion does not make that one seen", () => {
+    const before = "{++first++}{>>@Sam: ok<<}{--second--}{>>@Sam: ok<<}";
+    const after = "{++first++}{>>@Sam: ok<<}{>>@Sam: ok<<}";
+    const onlySecond = withCardSeen(new Set(), cardsOf(before)[1], true);
+    expect(seenBySam(after, decide(before, after, onlySecond, 1))).toEqual([false]);
+  });
 });

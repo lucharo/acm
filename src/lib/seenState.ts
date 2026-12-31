@@ -151,7 +151,10 @@ export function seenAfterDecision(
     for (const comment of owner.comments) {
       if (!moved.has(comment.from)) continue;
       const key = cardCommentKey(owner, comment);
-      if (wasSeen) next.add(key);
+      // The same words already there and still unseen share the key: they stay unseen.
+      const unseenTwin =
+        !seen.has(key) && owner.comments.some((c) => !moved.has(c.from) && cardCommentKey(owner, c) === key);
+      if (wasSeen && !unseenTwin) next.add(key);
       else next.delete(key);
     }
   }
