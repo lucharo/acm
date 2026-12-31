@@ -1,5 +1,7 @@
 // ── The table of contents ─────────────────────────────────────────────────────
 // The document's headings as they read now, before any pending change is decided (#134).
+// The marks are taken out first and the headings read from the plain text that is left, so
+// a mark can never be mistaken for part of a heading or of a code block.
 
 import { scanTokens } from "./criticmarkup";
 import type { CritToken } from "./types";
@@ -14,65 +16,72 @@ export interface Heading {
   added: boolean;
 }
 
-/** What `[from, to)` reads now: deletions stay, additions and comments are left out. */
-function currentText(source: string, tokens: readonly CritToken[], from: number, to: number): string {
-  let text = "";
-  let at = from;
-  for (const token of tokens) {
-    if (token.to <= at || token.from >= to) continue;
-    text += source.slice(at, Math.max(at, token.from));
-    // Of a mark that starts before the heading's line or runs on past it, only what is on it.
-    const onLine = (inner: string) => inner.slice(Math.max(0, from - token.from - 3), Math.max(0, to - token.from - 3));
-    if (token.type === "delete") text += onLine(token.inner);
-    else if (token.type === "substitute") text += onLine(token.oldText);
-    else if (token.type === "highlight") {
-      const inner = onLine(token.inner);
-      text += currentText(inner, scanTokens(inner), 0, inner.length);
-    }
-    at = token.to;
-  }
-  return at < to ? text + source.slice(at, to) : text;
+/** A run of the document's text without marks: where it is, and whether it is only proposed. */
+interface Run {
+  text: string;
+  from: number;
+  added: boolean;
 }
 
-const LINE = /^(?:(?:\{(?:\+\+|--|~~))? {0,3}(`{3,}|~{3,})(.*)|((?:\{(?:\+\+|--|~~))?)(#{1,6})[ \t]+(.+))$/gm;
+/** Deleted and replaced words are still there, comments are not, added words are flagged. */
+function runsOf(source: string, tokens: readonly CritToken[], offset: number): Run[] {
+  const runs: Run[] = [];
+  const add = (text: string, from: number, added = false) => {
+    if (text) runs.push({ text, from: offset + from, added });
+  };
+  let at = 0;
+  for (const token of tokens) {
+    if (token.from < at) continue;
+    add(source.slice(at, token.from), at);
+    const inner = token.from + 3;
+    if (token.type === "delete") add(token.inner, inner);
+    else if (token.type === "insert") add(token.inner, inner, true);
+    else if (token.type === "substitute") add(token.oldText, inner);
+    else if (token.type === "highlight") runs.push(...runsOf(token.inner, scanTokens(token.inner), offset + inner));
+    at = token.to;
+  }
+  add(source.slice(at), at);
+  return runs;
+}
 
-export function documentHeadings(doc: string, tokens: readonly CritToken[]): Heading[] {
+const LINE = /^(?: {0,3}(`{3,}|~{3,})(.*)|(#{1,6})[ \t]+(.+))$/gm;
+
+/** The headings in the text of `runs`, read as plain Markdown. A heading without words is left out. */
+function headingsIn(runs: readonly Run[]): Heading[] {
+  const starts: number[] = [];
+  let length = 0;
+  for (const run of runs) {
+    starts.push(length);
+    length += run.text.length;
+  }
   const headings: Heading[] = [];
-  const blocks = tokens.filter((t) => t.type === "insert" || t.type === "delete" || t.type === "substitute");
-  // The code block being read, and where the mark it opened in ends: it never runs past that.
-  let fence: { mark: string; end: number } | null = null;
-  for (const line of doc.matchAll(LINE)) {
-    const [, mark, info, open, hashes, words] = line;
-    if (fence && line.index >= fence.end) fence = null;
+  let fence = "";
+  let first = 0; // the run the current line starts in
+  for (const line of runs.map((run) => run.text).join("").matchAll(LINE)) {
+    const [, mark, info, hashes, words] = line;
     if (mark) {
-      const after = info.replace(/(?:\+\+|--|~~)\}.*$|~>.*$/, "").trim(); // the end of a mark is no part of it
-      if (!fence) {
-        const lineEnd = line.index + line[0].length;
-        const block = blocks.find((t) => t.from <= line.index && lineEnd < t.to);
-        if (mark[0] === "~" || !after.includes("`")) fence = { mark, end: block?.to ?? Infinity };
-      } else if (mark[0] === fence.mark[0] && mark.length >= fence.mark.length && !after) fence = null;
+      if (!fence) fence = mark[0] === "~" || !info.includes("`") ? mark : "";
+      else if (mark[0] === fence[0] && mark.length >= fence.length && !info.trim()) fence = "";
       continue;
     }
-    if (fence) continue; // a `# comment` in a code block
-    const from = line.index + open.length;
-    const start = line.index + line[0].length - words.length;
+    if (fence || !words.trim()) continue; // a `# comment` in a code block
+    while (first + 1 < runs.length && starts[first + 1] <= line.index) first++;
     const end = line.index + line[0].length;
-    const block = blocks.find((t) => t.from < from && from < t.to);
-    if (open && !block) continue; // `{++# …` that is not a mark
-    if (tokens.some((t) => t.type === "comment" && t.from < from && from < t.to)) continue; // quoted in a comment
-    const add = (text: string, added: boolean) =>
-      headings.push({ level: hashes.length, text: text.trim(), from: line.index, added });
-    if (!block) {
-      const text = currentText(doc, tokens, start, end);
-      const proposed = text.trim() ? undefined : blocks.find((t) => t.type === "insert" && t.from >= start && t.from < end);
-      add(proposed?.type === "insert" ? proposed.inner.split("\n")[0] : text, !!proposed);
-      continue;
+    const start = end - words.trimStart().length;
+    let added = true;
+    for (let i = first; added && i < runs.length && starts[i] < end; i++) {
+      const part = runs[i].text.slice(Math.max(0, start - starts[i]), Math.max(0, end - starts[i]));
+      added = runs[i].added || !part.trim();
     }
-    // The heading is inside a mark that spans lines: a whole section added, removed or replaced.
-    const oldEnd = block.type === "substitute" ? block.from + 3 + block.oldText.length : block.to - 3;
-    if (from >= oldEnd) continue; // the new side of a replacement, not there yet
-    const inner = doc.slice(start, Math.min(end, oldEnd));
-    add(currentText(inner, scanTokens(inner), 0, inner.length), block.type === "insert");
+    headings.push({ level: hashes.length, text: words.trim(), from: runs[first].from + line.index - starts[first], added });
   }
   return headings;
+}
+
+export function documentHeadings(doc: string, tokens: readonly CritToken[]): Heading[] {
+  const runs = runsOf(doc, tokens, 0);
+  const there = headingsIn(runs.filter((run) => !run.added));
+  if (!runs.some((run) => run.added)) return there;
+  const proposed = headingsIn(runs).filter((heading) => heading.added);
+  return [...there, ...proposed].sort((a, b) => a.from - b.from);
 }
