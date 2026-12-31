@@ -37,6 +37,8 @@ describe("adding text", () => {
     ["after a comment set off by a space", "The {==bed==} {>>@luis: which?<<} drains.\n", "bed", " here", "The {==bed==} {>>@luis: which?<<}{++ here++} drains.\n"],
     ["under a heading with text right below it", "# Bed\nText.\n", "Bed", "\n\nIntro.", "# Bed\n\n{++Intro.++}\n\nText.\n"],
     ["after a code span, when its words are named", "Use `tool` here.\n", "tool", " twice", "Use `tool`{++ twice++} here.\n"],
+    ["after a code span that shows markup", "Use `{==demo==}` here.\n", "demo", " again", "Use `{==demo==}`{++ again++} here.\n"],
+    ["after a code span that shows a commented span", "Use `{==demo==}{>>@a: hm<<}` here.\n", "demo", " again", "Use `{==demo==}{>>@a: hm<<}`{++ again++} here.\n"],
     ["in a file with Windows line endings", "One.\r\n\r\nTwo.\r\n", "One", "\n\nNew.", "One.\r\n\r\n{++New.++}\r\n\r\nTwo.\r\n"],
   ])("%s", (_, doc, span, text, expected) => {
     const out = add(doc, span, text);
@@ -81,7 +83,8 @@ describe("adding text", () => {
 
   test.each([
     ["a span in a code block", "```\nrun it\n```\n", "run", " x", "is in a code block"],
-    ["a block after an unclosed code block", "```\nrun", "run", "\n\nThen.", "never closed"],
+    ["a block after an unclosed code block", "```\nrun", "run", "\n\nThen.", "is in a code block"],
+    ["an example of markup in a code block", "```\n{==demo==}\n```\n", "demo", " x", "is in a code block"],
     ["a span that ends an unclosed code block", "```\nrun", "run", " x", "is in a code block"],
     ["a span that is not there", "One.\n", "Two", " x", "occurs 0 times"],
     ["a span that is there twice", "One, One.\n", "One", " x", "occurs 2 times"],
