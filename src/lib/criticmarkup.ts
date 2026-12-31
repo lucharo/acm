@@ -13,6 +13,7 @@ import type { CritToken, CommentToken, CommentThread, SidebarCard } from "./type
 import type { InsertToken, SubstituteToken, SuggestionToken } from "./types";
 import { markdownLiteralRanges, positionInRanges } from "./markdownLiteralRanges";
 import type { SourceRange } from "./markdownLiteralRanges";
+import { shownChanges } from "./shownChanges";
 
 // Re-export the public token types so agents/scripts can get everything from this
 // one module (the documented entry point in skills/acm-review/SKILL.md), not types.
@@ -221,15 +222,15 @@ function matchConstructAt(text: string, from: number): ConstructMatch | null {
 }
 
 /** Read a deletion touching an insertion, in either order, as the one replacement it is
- *  (#120). Anything between them, a space included, keeps them apart. The file keeps its
- *  form; only the reading is one. */
+ *  (#120). Anything between them, a space included, keeps them apart, and both must be
+ *  changes in the editor too: its grammar is the one judge of that, so the text, the cards
+ *  and a decision never disagree. The file keeps its form; only the reading is one. */
 function joinReplacePairs(text: string, tokens: UnnamedToken[]): UnnamedToken[] {
   const out: UnnamedToken[] = [];
   for (const token of tokens) {
     const previous = out.at(-1);
     const pair = previous && replacePair(previous, token);
-    // A first half that starts in code, an escape or a URL is text to the editor.
-    if (pair && !inLiteral(text, pair.from)) out[out.length - 1] = pair;
+    if (pair && [previous, token].every((half) => shownChanges(text).get(half.from) === half.to)) out[out.length - 1] = pair;
     else out.push(token);
   }
   return out;
@@ -1684,9 +1685,8 @@ let literalCache: { content: string; ranges: SourceRange[] } | null = null;
  *  newlines kept), so a backtick inside one comment can't pair with a backtick
  *  in another and turn the markup between them into a code span (#116). */
 function criticAwareLiteralRanges(text: string, options: { wholeLinks?: boolean } = {}): SourceRange[] {
-  // Not scanTokens, which asks for these ranges itself.
-  const comments = scanConstructs(text).filter((t) => t.type === "comment");
-  const genuine = new Set<(typeof comments)[number]>();
+  const comments = scanTokens(text).filter((t): t is CommentToken => t.type === "comment");
+  const genuine = new Set<CommentToken>();
   let source = text;
   // A comment-shaped run that starts inside real code (`{>>` quoted in one code
   // span, `<<}` in another) is an example, not a comment: it stays unmasked. But

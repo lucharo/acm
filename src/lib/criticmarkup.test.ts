@@ -209,6 +209,8 @@ describe("a deletion touching an insertion", () => {
   test.each([
     ["code", "Say `{--old`--}{++new++} here.", "{++new++}"],
     ["an HTML tag", '<a title="{--old">--}{++new++}</a>', "{++new++}"],
+    ["the paragraph above a heading", "Say {--old\n# heading--}{++new++} here.", "{++new++}"],
+    ["the list item above", "- Say {--old\n- next--}{++new++} here.", "{++new++}"],
   ])("a first half that starts in %s is text, so the change after it stands alone", (_where, content, alone) => {
     const change = scanTokens(content).at(-1)!;
     expect(change).toMatchObject({ type: "insert", raw: alone });

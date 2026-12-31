@@ -245,6 +245,7 @@ describe("a deletion touching an insertion in the text (#120)", () => {
   test.each([
     ["an escaped one", "Say \\{--old--}{++new++} here.\n"],
     ["one that starts in code", "Say `{--old`--}{++new++} here.\n"],
+    ["one that runs into a heading", "Say {--old\n# heading--}{++new++} here.\n"],
   ])("a change after %s is decided alone", (_what, doc) => {
     const { view, calls } = draw(doc);
 

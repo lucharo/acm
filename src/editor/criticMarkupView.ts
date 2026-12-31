@@ -515,10 +515,10 @@ function buildMarks(view: EditorView): DecorationSet {
         if (node.name === "CMInsert" && standaloneInsertions.has(node.from)) return false;
         switch (node.name) {
           case "CMInsert":
-            ranges.push((replacePairOf(view.state, node.node) ? subNew : insMark).range(node.from, node.to));
+            ranges.push((view.state.field(replacePairsField).get(node.from) ? subNew : insMark).range(node.from, node.to));
             return false;
           case "CMDelete":
-            ranges.push((replacePairOf(view.state, node.node) ? subOld : delMark).range(node.from, node.to));
+            ranges.push((view.state.field(replacePairsField).get(node.from) ? subOld : delMark).range(node.from, node.to));
             return false;
           case "CMHighlight": {
             // A SUGGEST: anchor → strike it like a substitution's old half (unified
@@ -616,16 +616,6 @@ function replacePairs(content: string): Map<number, ReplacePair> {
   return pairs;
 }
 
-/** The replace pair `node` is half of. The other half must be a change in the syntax tree
- *  as well, so a decision never reaches text the editor shows as text. */
-function replacePairOf(state: EditorState, node: SyntaxNode): ReplacePair | null {
-  const pair = state.field(replacePairsField).get(node.from);
-  if (!pair) return null;
-  const other = node.from === pair.from ? node.nextSibling : node.prevSibling;
-  if (!other || (other.name !== "CMInsert" && other.name !== "CMDelete")) return null;
-  return Math.min(node.from, other.from) === pair.from && Math.max(node.to, other.to) === pair.to ? pair : null;
-}
-
 const replacePairsField = StateField.define<Map<number, ReplacePair>>({
   create: (state) => replacePairs(state.doc.toString()),
   update(value, tr) {
@@ -716,7 +706,7 @@ function buildWidgets(view: EditorView): DecorationSet {
           case "CMDelete":
           case "CMSubstitute": {
             // A replace pair has one ✓ / ✗, after its second half, and an arrow between.
-            const pair = replacePairOf(view.state, node.node);
+            const pair = view.state.field(replacePairsField).get(node.from);
             if (pair && node.from === pair.from) {
               ranges.push(
                 Decoration.widget({
@@ -873,7 +863,7 @@ const widgetPlugin = ViewPlugin.fromClass(
 function trackedChangeAt(state: EditorState, pos: number): { from: number; to: number } | null {
   for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1); node; node = node.parent) {
     if (node.name === "CMInsert" || node.name === "CMDelete" || node.name === "CMSubstitute") {
-      return replacePairOf(state, node) ?? { from: node.from, to: node.to };
+      return state.field(replacePairsField).get(node.from) ?? { from: node.from, to: node.to };
     }
   }
   return null;
