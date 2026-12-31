@@ -94,8 +94,15 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
     onRejectSuggestion,
   } = props;
 
-  const [draft, setDraft] = useState("");
+  // Typed replies by card, so looking at another card never loses or moves one.
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [composeMode, setComposeMode] = useState<"reply" | "suggestion">("reply");
+  const [proposal, setProposal] = useState("");
+  const draft = composeMode === "suggestion" ? proposal : ((active && drafts[active.id]) ?? "");
+  const setDraft = (text: string) => {
+    if (composeMode === "suggestion") setProposal(text);
+    else if (active) setDrafts((all) => ({ ...all, [active.id]: text }));
+  };
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
 
@@ -110,13 +117,13 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
           ? active.suggestion.newText
           : null;
 
-  // Reset the reply draft whenever the focused thread changes (e.g. "Next ›"), so a
-  // half-typed reply never bleeds onto a different thread. Keyed on the thread id,
+  // Leave any edit or suggestion being written whenever the focused thread changes
+  // (e.g. "Next ›"), so it never bleeds onto a different thread. Keyed on the thread id,
   // not the card object — `active` is rebuilt on unrelated doc edits, and resetting
   // on those would wipe a reply mid-type.
   useEffect(() => {
-    setDraft("");
     setComposeMode("reply");
+    setProposal("");
     setEditingId(null);
     setEditDraft("");
   }, [active?.id]);
@@ -278,7 +285,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
                 Cancel suggestion
               </button>
             ) : (
-              <button type="button" onClick={() => { setComposeMode("suggestion"); setDraft(""); }} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--crit-comment)]`}>
+              <button type="button" onClick={() => { setComposeMode("suggestion"); setProposal(""); }} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--crit-comment)]`}>
                 Suggest edit
               </button>
             )

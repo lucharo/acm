@@ -1131,11 +1131,13 @@ function Workspace({
   // Focus a card from its text. A seen one that is hidden comes back into view, alone,
   // for as long as it is the active card.
   const openFromText = useCallback(
-    (card: SidebarCard, focus: (card: SidebarCard) => void = focusThread) => {
+    (card: SidebarCard) => {
       if (!settings.showSeen && seenThreadIds.has(card.id)) setOpenedSeen((ids) => [...ids, card.id]);
-      focus(card);
+      // On a phone its text goes above the sheet that shows the card.
+      if (commentRailWideEnough) focusThread(card);
+      else focusMobileReviewCard(card);
     },
-    [settings.showSeen, seenThreadIds, focusThread],
+    [settings.showSeen, seenThreadIds, commentRailWideEnough, focusThread, focusMobileReviewCard],
   );
 
   // Clicking comment-anchored highlighted text focuses its comment (same as the
@@ -1147,6 +1149,7 @@ function Workspace({
     (clientX: number, clientY: number, target: HTMLElement | null = null): boolean => {
       const v = editor.viewRef.current;
       if (!v) return false;
+      if (target?.closest("button, .cm-crit-controls")) return false;
       const directFrom = Number(target?.closest<HTMLElement>("[data-comment-from]")?.dataset.commentFrom);
       if (Number.isFinite(directFrom)) {
         const direct = tokens.find((token) => isComment(token) && token.from === directFrom);
@@ -1551,7 +1554,7 @@ function Workspace({
         const hit = tokens.find((t) => isComment(t) && t.from === from);
         if (!hit) return;
         const card = cards.find((c) => c.comments.some((cc) => cc.id === hit.id));
-        if (card) openFromText(card, commentRailWideEnough ? focusThread : () => setActiveId(hit.id));
+        if (card) openFromText(card);
         else setActiveId(hit.id);
       },
       onAcceptSuggestion: (from) => {
