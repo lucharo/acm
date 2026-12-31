@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -103,6 +103,48 @@ describe("review rounds (#109)", () => {
 
     await look(rounds, "The old stone mill closed.\n");
     expect((await shape()).at(-1)).toEqual(["answered", 5, 0, 0]);
+  });
+
+  test("two sent threads that start the same both wait when both their texts are edited at once", async () => {
+    const rounds = await ReviewRounds.open(doc);
+    await send(rounds, `The {==mill==}${ASK} {==closed==}${ASK}\n`);
+    await look(rounds, `The {==old mill==}${ASK} {==shut==}${ASK}\n`);
+
+    await look(rounds, `The old mill {==shut==}${ASK}\n`);
+    expect(await shape()).toHaveLength(1);
+
+    await look(rounds, "The old mill shut\n");
+    expect((await shape()).at(-1)).toEqual(["answered", 4, 0, 0]);
+  });
+
+  test.each([
+    ["on text", "The {==mill==}{>>@Luis: Wich one?<<} closed.\n"],
+    ["on no text", "The mill{>>@Luis: Wich one?<<} closed.\n"],
+  ])("correcting a sent comment %s is not an answer", async (_where, content) => {
+    const rounds = await ReviewRounds.open(doc);
+    await send(rounds, content);
+    const corrected = content.replace("Wich", "Which");
+    await look(rounds, corrected);
+    expect(await shape()).toHaveLength(1);
+
+    await look(rounds, corrected.replace("one?<<}", "one?<<}{>>@Claude: The old one.<<}"));
+    expect((await shape()).at(-1)).toEqual(["answered", 3, 1, 0]);
+  });
+
+  test("without git a round is recorded, with no version", async () => {
+    const rounds = await ReviewRounds.open(doc);
+    await send(rounds, ASKED); // leaves a history folder behind
+    const noGit = spyOn(Bun, "spawn").mockImplementation(() => {
+      throw new Error("Executable not found: git");
+    });
+    try {
+      await look(rounds, DONE);
+      expect(noGit).toHaveBeenCalled();
+    } finally {
+      noGit.mockRestore();
+    }
+
+    expect((await readRounds(doc)).map((r) => [r.event, r.version === null])).toEqual([["sent", false], ["answered", true]]);
   });
 
   test("a new Send first ends the round whose answer came just before it", async () => {

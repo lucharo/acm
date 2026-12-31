@@ -67,7 +67,31 @@ function threadId(thread: ThreadSummary): string {
   const [first] = JSON.parse(thread.contentKey) as unknown[];
   return `${hash(first)}.${hash(thread.anchor)}`;
 }
-const firstComment = (id: string) => id.slice(0, id.indexOf("."));
+const threadHalf = (id: string) => id.slice(0, id.indexOf("."));
+const textHalf = (id: string) => id.slice(id.indexOf(".") + 1);
+
+interface Tracked {
+  id: string;
+  /** Handed over, and still the agent's turn. */
+  waiting: boolean;
+}
+
+/** The threads of `summary`, each carrying on from the one of `before` it is, one to one.
+ *  The same words on the same text come first; then a thread whose text was edited, then
+ *  one whose first comment was. Looks follow every write, so little differs between two. */
+function track(before: readonly Tracked[], summary: readonly ThreadSummary[]): Tracked[] {
+  const ids = summary.map(threadId);
+  const from: (Tracked | undefined)[] = ids.map(() => undefined);
+  const left = [...before];
+  for (const part of [(id: string) => id, threadHalf, textHalf]) {
+    ids.forEach((id, i) => {
+      if (from[i]) return;
+      const index = left.findIndex((thread) => part(thread.id) === part(id));
+      if (index >= 0) [from[i]] = left.splice(index, 1);
+    });
+  }
+  return summary.map((thread, i) => ({ id: ids[i], waiting: !!from[i]?.waiting && thread.awaitingAgent }));
+}
 
 export class ReviewRounds {
   /** Lines are written in the order things happened. */
@@ -75,54 +99,48 @@ export class ReviewRounds {
 
   private constructor(
     private readonly docPath: string,
-    private waiting: string[],
-    /** Every open thread at the last look. */
-    private known: string[],
+    private threads: Tracked[],
   ) {}
 
   /** Carries on the round the last editor left open, so an answer that came while no
    *  editor ran still ends it at the next `look`. */
   static async open(docPath: string): Promise<ReviewRounds> {
     const rounds = await readRounds(docPath).catch(() => []); // a log we can't read never stops Send
-    const last = rounds.at(-1);
-    return new ReviewRounds(docPath, last?.waiting ?? [], last?.open ?? []);
+    const waiting = [...(rounds.at(-1)?.waiting ?? [])];
+    const threads = (rounds.at(-1)?.open ?? []).map((id) => {
+      const index = waiting.indexOf(id);
+      if (index >= 0) waiting.splice(index, 1);
+      return { id, waiting: index >= 0 };
+    });
+    return new ReviewRounds(docPath, threads);
   }
 
   /** Take in the document as it is now: a round ends once nothing sent waits. */
   look(summary: ThreadSummary[], content: string): Promise<void> {
-    const before = this.waiting;
-    this.waiting = this.stillWaiting(summary);
-    this.known = summary.map(threadId);
-    if (before.length === 0) return this.writes;
-    return this.waiting.length === 0 ? this.record("answered", summary, content) : this.writes;
+    const underWay = this.waiting().length > 0;
+    this.threads = track(this.threads, summary);
+    return underWay && this.waiting().length === 0 ? this.record("answered", content) : this.writes;
   }
 
-  /** `handedOver` is everything the agent has been given and not answered. */
+  /** `handedOver`, of `summary`, is everything the agent has been given and not answered. */
   sent(summary: ThreadSummary[], handedOver: ThreadSummary[], content: string): Promise<void> {
     void this.look(summary, content); // an answer to the last round may be in it too
-    const now = handedOver.map(threadId);
-    this.waiting = [...now, ...this.waiting.filter((id) => !now.includes(id))];
-    return this.record("sent", summary, content);
+    const now = new Set(handedOver.map((thread) => thread.id));
+    this.threads = this.threads.map(({ id, waiting }, i) => ({ id, waiting: waiting || now.has(summary[i].id) }));
+    return this.record("sent", content);
   }
 
-  private stillWaiting(summary: ThreadSummary[]): string[] {
-    const present = new Set(summary.map(threadId));
-    const awaiting = summary.filter((thread) => thread.awaitingAgent).map(threadId);
-    return this.waiting.flatMap((id) => {
-      if (present.has(id)) return awaiting.includes(id) ? [id] : [];
-      // The text it is on was edited: it is the one that starts the same and was not there.
-      const moved = awaiting.find((other) => firstComment(other) === firstComment(id) && !this.known.includes(other));
-      return moved ? [moved] : [];
-    });
+  private waiting(): string[] {
+    return this.threads.filter((thread) => thread.waiting).map((thread) => thread.id);
   }
 
-  private record(event: RoundEntry["event"], summary: ThreadSummary[], content: string): Promise<void> {
+  private record(event: RoundEntry["event"], content: string): Promise<void> {
     const entry = {
       event,
       time: new Date().toISOString(),
       words: countWords(content),
-      open: summary.map(threadId),
-      waiting: this.waiting,
+      open: this.threads.map((thread) => thread.id),
+      waiting: this.waiting(),
     };
     this.writes = this.writes.then(() => this.write(entry, content)).catch((error) => {
       console.error(`ACM warning: this review round could not be recorded: ${(error as Error).message}`);
@@ -130,15 +148,20 @@ export class ReviewRounds {
     return this.writes;
   }
 
+  /** The latest version, if it holds `content`: the file may have moved on by then. */
+  private async versionOf(content: string): Promise<string | null> {
+    const version = await currentVersion(this.docPath);
+    const recorded = version && (await showVersion(this.docPath, version));
+    return recorded?.replace(/^\uFEFF/, "") === content ? version : null;
+  }
+
   private async write(entry: Omit<RoundEntry, "version">, content: string): Promise<void> {
     await recordHistory(this.docPath, entry.event);
-    const version = await currentVersion(this.docPath);
-    // The file may have moved on before it was recorded: only the text counted here will do.
-    const recorded = version && (await showVersion(this.docPath, version))?.replace(/^\uFEFF/, "");
+    const version = await this.versionOf(content).catch(() => null); // no git: a round without one
     const path = roundLogPath(this.docPath);
     await mkdir(dirname(path), { recursive: true });
     selfIgnoreAcmDir(dirname(dirname(path)));
-    const line: RoundEntry = { ...entry, version: recorded === content ? version : null };
+    const line: RoundEntry = { ...entry, version };
     // A line cut short by a crash is closed first, so it cannot take this one with it.
     const cutShort = existsSync(path) && !/(^|\n)$/.test(await readFile(path, "utf8"));
     await appendFile(path, `${cutShort ? "\n" : ""}${JSON.stringify(line)}\n`, "utf8");
