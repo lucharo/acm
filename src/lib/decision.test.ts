@@ -508,6 +508,13 @@ describe("comments that leave without a decision (#108)", () => {
     expect(gone("The mill{>>@Luis: Which one?<<}.", "The mill{>>@Claude: Cut this?<<}.")).toEqual([["The mill.", ["Which one?"]]]);
   });
 
+  test("of two threads that end with the same words, the one that went is kept whole", () => {
+    const first = "The {==mill==}{>>@Luis: Fix typo<<}{>>@Claude: Done.<<} closed.";
+    const second = "It {==reopened==}{>>@Luis: Reword<<}{>>@Claude: Done.<<} in May.";
+    expect(gone(`${first}\n\n${second}`, `The mill closed.\n\n${second}`)).toEqual([["mill", ["Fix typo", "Done."]]]);
+    expect(gone(`${first}\n\n${second}`, `${first}\n\nIt reopened.`)).toEqual([["reopened", ["Reword", "Done."]]]);
+  });
+
   test("what the write's own decisions recorded is not recorded twice", () => {
     const comments = scanTokens(THREAD).filter((t): t is CommentToken => t.type === "comment");
     const thread = groupThreads(comments, THREAD)[0];

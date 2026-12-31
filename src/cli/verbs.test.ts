@@ -1197,3 +1197,27 @@ describe("acm write lint (#27)", () => {
     );
   });
 });
+
+test("a direct write keeps the comments it drops, and a log that fails never undoes it (#108)", async () => {
+  const before = "The {==old mill==}{>>@Luis: Which one?<<} closed.\n";
+  const proposed = "The mill closed.\n";
+  const kept: DecisionEvent[] = [];
+  writeFileSync(doc, before);
+  expect(
+    await writeDirectWithAudit(doc, before, proposed, [], async (_doc, events) => {
+      kept.push(...events);
+      return { appended: events.length };
+    }),
+  ).toEqual({ status: "written", content: proposed });
+  expect(kept.map((event) => [event.action, event.anchor, event.comments])).toEqual([
+    ["delete", "old mill", [{ author: "Luis", body: "Which one?" }]],
+  ]);
+
+  writeFileSync(doc, before);
+  expect(
+    await writeDirectWithAudit(doc, before, proposed, [], async () => {
+      throw new Error("log blocked");
+    }),
+  ).toEqual({ status: "written", content: proposed });
+  expect(readFileSync(doc, "utf8")).toBe(proposed);
+});

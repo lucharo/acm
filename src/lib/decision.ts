@@ -586,12 +586,17 @@ export function undecidedRemovals(
   const was = tokens.filter(isCommentToken);
   const is = scanTokens(after).filter(isCommentToken);
   const kept = is.map(commentKey);
+  if (without(was, commentKey, kept).length === 0) return [];
+  // Of comments that read the same, those the write did not touch are the ones that stayed.
+  const hunks = textChangeHunks(before, after);
+  const touched = was.filter((comment) => hunks.some((hunk) => hunk.beforeFrom < comment.to && hunk.beforeTo > comment.from));
+  const untouched = was.filter((comment) => !touched.includes(comment)).map(commentKey);
+  const moved = without(kept, (key) => key, untouched);
   const logged = decided.flatMap((event) => event.comments ?? []).map(commentKey);
-  let gone = without(without(was, commentKey, kept), commentKey, logged);
+  let gone = without(without(touched, commentKey, moved), commentKey, logged);
   if (gone.length === 0) return [];
   const added = without(is, commentKey, was.map(commentKey));
   if (added.length > 0) {
-    const hunks = textChangeHunks(before, after);
     gone = gone.filter((comment) => {
       const index = added.findIndex(
         (candidate) =>

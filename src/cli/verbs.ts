@@ -335,21 +335,19 @@ export async function writeDirectWithAudit(
   ) => Promise<{ appended: number }> = appendDecisionEvents,
   identity: DirectWriteIdentity = { author: "Agent", operation: "agent edit" },
 ): Promise<DirectWriteResult> {
-  return withFileUpdateLock(
+  let undecided: DecisionEvent[] = [];
+  const result = await withFileUpdateLock<DirectWriteResult>(
     documentUpdateLockPath(documentPath),
     `document ${documentPath}`,
     async () => {
       const current = await readDocText(documentPath);
       const merged = merge3(proposed, before, current);
       if (!merged.clean) return { status: "conflict", content: current };
-      const decided = rebaseDecisionEventsForCommit(
+      const committedDecisionEvents = rebaseDecisionEventsForCommit(
         decisionEvents,
         { base: before, mine: proposed, theirs: current, committed: merged.result },
       );
-      const committedDecisionEvents = [
-        ...decided,
-        ...undecidedRemovals(current, merged.result, decided, identity.author, "cli"),
-      ];
+      undecided = undecidedRemovals(current, merged.result, committedDecisionEvents, identity.author, "cli");
       await writeDocText(documentPath, merged.result);
       const recordCommittedProvenance = async () => {
         try {
@@ -461,6 +459,15 @@ export async function writeDirectWithAudit(
       }
     },
   );
+  if (result.status === "written" && undecided.length > 0) {
+    // Not a decision, so unlike one it never undoes the write it came with.
+    try {
+      await persistDecisionEvents(documentPath, undecided);
+    } catch (error) {
+      console.error(`acm: warning: the removed comments could not be recorded: ${(error as Error).message}`);
+    }
+  }
+  return result;
 }
 
 export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {

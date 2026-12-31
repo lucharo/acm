@@ -27,6 +27,11 @@ describe("past threads (#108)", () => {
     expect(pastThreads(events, MILL).map((t) => t.about)).toEqual(["I walk daily."]);
   });
 
+  test("an open thread that says the same on other text does not hide a past one", () => {
+    const ask = resolve("The {==old mill==}{>>@Luis: Cut?<<} closed.", "2026-12-29T09:15:00.000Z");
+    expect(pastThreads([ask], "The old mill {==closed==}{>>@Luis: Cut?<<}.").map((t) => t.about)).toEqual(["old mill"]);
+  });
+
   test("a search needs every word, in the text, a comment, a name or the date, in any case", () => {
     const found = (...words: string[]) => pastThreads(events, "", words).map((t) => t.about);
     expect(found("MILL")).toEqual(["old mill"]);
