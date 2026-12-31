@@ -171,7 +171,8 @@ export function additionEdit(content: string, span: string, author: string, text
   const nl = content.includes("\r\n") ? "\r\n" : "\n";
   const body = text.slice(lead.length).trimEnd().replace(/\r?\n/g, nl);
   const block = breaks > 1;
-  const end = block ? blockEnd(content, spot.from, tokens) : lineEnd(content, spot.to, tokens);
+  const last = spot.from + content.slice(spot.from, spot.to).trimEnd().length - 1;
+  const end = block ? blockEnd(content, last, tokens) : lineEnd(content, spot.to, tokens);
   // A heading with its text right under it: keep the new block apart from that text.
   const gap = block && !/^(?:\r?\n[ \t]*(?:\r?\n|$)|$)/.test(content.slice(end)) ? nl : "";
   if (!block || group !== undefined) {

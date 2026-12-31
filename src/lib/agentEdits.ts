@@ -286,7 +286,13 @@ export function resolveSuggestionGroup(
 export function resolveSuggestion(content: string, phrase: string, mode: "accept" | "reject"): string {
   const c = findPending(content, phrase);
   if (c.type !== "comment") {
-    return applyEdit(content, { from: c.from, to: c.to, insert: applySuggestion(c.raw, mode) });
+    const out = applyEdit(content, { from: c.from, to: c.to, insert: applySuggestion(c.raw, mode) });
+    // A brace at the edge of the kept text can join the markup around it.
+    const broken = (text: string) => validateMarkup(text).filter((d) => d.kind === "dangling-open" || d.kind === "stray-close");
+    if (broken(out).length > broken(content).length) {
+      throw new AmbiguityError(`"${phrase.slice(0, 48)}": to ${mode} it would break the markup around it, so nothing changed`);
+    }
+    return out;
   }
   const edit = suggestionThreadEdit(content, c, mode);
   if (!edit) {
