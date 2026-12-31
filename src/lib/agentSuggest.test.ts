@@ -70,6 +70,13 @@ describe("adding text", () => {
     expect(out).toBe("I {==went==}{>>@claude: SUGGEST[g:typos]: went to<<} the shop.\n");
   });
 
+  test("a grouped code block on a commented paragraph can be accepted, and the comment stays", () => {
+    const out = add("{==One.==}{>>@luis: note<<}\n\nNext.\n", "One.", "\n\nRun:\n```\nx\n```", "g");
+    const accepted = resolveSuggestion(out, "Run", "accept");
+    expect(accepted).toContain("```\nx\n```\n{>>@luis: note<<}");
+    expect(threadsSummary(accepted)).toHaveLength(1);
+  });
+
   test("a grouped block after a list goes on its last item alone", () => {
     const doc = "- one\n\n- two\n\nEnd.\n";
     const out = add(doc, "one", "\n\nThen.", "g");
