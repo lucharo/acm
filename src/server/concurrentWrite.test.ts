@@ -136,6 +136,31 @@ describe("#38 — the agent-avoids-cursor guard", () => {
   });
 });
 
+describe("#82 — a write with several places is guarded place by place", () => {
+  const seed = "First point.\n\nThe person is here.\n\nLast point.\n";
+  const round = seed.replace("First point.", "First point.{>>@claude: a<<}").replace("Last point.", "Last point.{>>@claude: b<<}");
+
+  test("a caret in untouched text between two of its places does not block it", async () => {
+    const { url, docPath } = await boot(seed);
+    const at = seed.indexOf("person");
+    await presence(url, at, at);
+    expect((await agentWrite(url, seed, round)).status).toBe(200);
+    expect(await disk(docPath)).toBe(round);
+  });
+
+  test("a caret in the last of its places blocks all of it", async () => {
+    const { url, docPath } = await boot(seed);
+    const at = seed.indexOf("Last point.") + "Last point.".length;
+    await presence(url, at, at);
+    const aw = await agentWrite(url, seed, round);
+    expect({ status: aw.status, conflict: aw.body.conflict, disk: await disk(docPath) }).toEqual({
+      status: 409,
+      conflict: "cursor",
+      disk: seed,
+    });
+  });
+});
+
 describe("#38 — multi-region agent edit doesn't falsely 409 on a human edit between regions", () => {
   test("agent changes two separated lines while the human edits the middle → clean merge", async () => {
     const seed = "L0\nL1\nL2\nL3\nL4\n";

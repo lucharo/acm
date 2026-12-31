@@ -335,10 +335,9 @@ function containsRun(haystack: string[], needle: string[]): boolean {
 
 /**
  * The single contiguous span by which `content` differs from `base`, as a
- * shared-prefix/suffix trim. `from`/`to` are the touched range in `base` — used for
- * the cursor-overlap guard. NOTE: for an agent edit that touches SEVERAL separated
- * regions (e.g. accepting a suggestion group), this span spans the untouched text
- * between them too; use `changedFragments` for a containment check, not `inserted`.
+ * shared-prefix/suffix trim. `from`/`to` are the touched range in `base`. For an edit
+ * of SEVERAL separated regions this span covers the untouched text between them too:
+ * use `changedSpans` for a cursor guard and `changedFragments` for a containment check.
  */
 export function changedSpan(base: string, content: string): { from: number; to: number; inserted: string } {
   let p = 0;
@@ -347,6 +346,32 @@ export function changedSpan(base: string, content: string): { from: number; to: 
   let s = 0;
   while (s < max - p && base.charCodeAt(base.length - 1 - s) === content.charCodeAt(content.length - 1 - s)) s++;
   return { from: p, to: base.length - s, inserted: content.slice(p, content.length - s) };
+}
+
+/**
+ * Each separate place where `content` changes `base`, as ranges in `base`: one per run
+ * of changed lines, trimmed to what differs in it. The cursor guard compares the caret
+ * with each of these, so a write that answers comments all over a document is refused
+ * only for a caret in one of its places, not for one anywhere between the first and the
+ * last (#82). Two changes on one line stay one place: a card wrapped around a span
+ * touches the text inside it.
+ */
+export function changedSpans(base: string, content: string): { from: number; to: number }[] {
+  if (base === content) return [];
+  const o = lines(base);
+  const x = lines(content);
+  const oStarts = lineStarts(base);
+  const xStarts = lineStarts(content);
+  return diffHunks(o, x, "a").map((h) => {
+    const from = lineBoundary(base, oStarts, h.oStart);
+    const to = lineBoundary(base, oStarts, h.oStart + h.oLen);
+    const after = content.slice(
+      lineBoundary(content, xStarts, h.sideStart),
+      lineBoundary(content, xStarts, h.sideStart + h.sideLen),
+    );
+    const span = changedSpan(base.slice(from, to), after);
+    return { from: from + span.from, to: from + span.to };
+  });
 }
 
 /**

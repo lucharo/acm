@@ -753,6 +753,16 @@ function outsideMarkup(text: string, fn: (prose: string) => string): string {
   return out + fn(text.slice(at));
 }
 
+/** How long a write the caret blocks is tried again: longer than the editor guards a
+ *  caret that has stopped moving (PRESENCE_TTL_MS in server.ts). */
+const CARET_WAIT_MS = 6_000;
+
+async function refusedByCaret(res: Response): Promise<boolean> {
+  if (res.status !== 409) return false;
+  const body = (await res.clone().json().catch(() => null)) as { conflict?: unknown } | null;
+  return body?.conflict === "cursor";
+}
+
 /** Snapshot → write (through a live editor's 3-way merge if one's open, else direct)
  *  → re-parse + report. The single write authority for every mutating verb (#38), so
  *  the generic verbs and `spell replace` share one battle-tested path. No-op (with a
@@ -840,8 +850,8 @@ async function commitWrite(
     let res: Response | null = null;
     let refused = false;
     let failure: unknown;
-    try {
-      res = await fetch(`http://127.0.0.1:${live.port}/api/agent-write`, {
+    const send = () =>
+      fetch(`http://127.0.0.1:${live.port}/api/agent-write`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -857,6 +867,16 @@ async function commitWrite(
         // cost 10 real seconds); users never set it.
         signal: AbortSignal.timeout(Number(process.env.ACM_AGENT_WRITE_TIMEOUT_MS) || 10_000),
       });
+    try {
+      res = await send();
+      // Right after Send the person's caret is often still in the text they commented
+      // on. Nothing was written, so ask again until they have been still long enough for
+      // the editor to stop guarding it, rather than leave every agent to do so (#82).
+      const giveUp = Date.now() + CARET_WAIT_MS;
+      while (Date.now() < giveUp && (await refusedByCaret(res))) {
+        await Bun.sleep(500);
+        res = await send();
+      }
     } catch (err) {
       refused = isConnectionRefused(err);
       failure = err;
