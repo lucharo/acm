@@ -118,6 +118,7 @@ function additionCard(
     }
   }
   const span = content.slice(from, to);
+  // Markers shown in code count too: a card whose wording holds any can't be accepted.
   if (DELIMITER.test(span) || !wrappableSpan(content, from, to)) {
     throw new AmbiguityError(
       `${quote(span)} has markup or code in it, so text can't be suggested after it. ` +
@@ -262,10 +263,14 @@ export function directEdit(content: string, span: string, text: string): RangedE
     }
   }
   const edit = { from, to, insert: text };
-  // A brace at an edge of the new text can join the markup beside it.
-  const shape = (tokens: readonly CritToken[]) => tokens.map((t) => t.type).join();
-  if (shape(markupOf(applyRangedEdits(content, [edit]))) !== shape(tokens)) {
-    throw new Error("that text would break the markup around it: it starts or ends with part of a marker");
+  // Every piece of markup must read back as it was, but for the new text itself: part of
+  // a marker in it can close the span around it early, and a code fence can swallow the rest.
+  const expected = tokens.map((t) =>
+    t.from <= from && to <= t.to ? t.raw.slice(0, from - t.from) + text + t.raw.slice(to - t.from) : t.raw,
+  );
+  const actual = markupOf(applyRangedEdits(content, [edit])).map((t) => t.raw);
+  if (actual.length !== expected.length || actual.some((raw, i) => raw !== expected[i])) {
+    throw new Error("that text would break the markup around it: it holds part of a marker, or opens a code block");
   }
   return edit;
 }
