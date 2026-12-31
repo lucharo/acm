@@ -80,6 +80,7 @@ describe("adding text", () => {
 
   test.each([
     ["a span in a code block", "```\nrun it\n```\n", "run", " x", "is in a code block"],
+    ["a block after an unclosed code block", "```\nrun", "run", "\n\nThen.", "never closed"],
     ["a span that ends an unclosed code block", "```\nrun", "run", " x", "is in a code block"],
     ["a span that is not there", "One.\n", "Two", " x", "occurs 0 times"],
     ["a span that is there twice", "One, One.\n", "One", " x", "occurs 2 times"],

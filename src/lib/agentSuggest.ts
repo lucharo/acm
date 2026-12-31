@@ -175,7 +175,12 @@ export function additionEdit(content: string, span: string, author: string, text
     const words = line + LINE_PREFIX.exec(content.slice(line, end))![0].length;
     return additionCard(content, Math.max(spot.from, words), end, (block ? nl + nl : nl) + body + gap, author, group, tokens, threads);
   }
-  return { from: end, to: end, insert: `${nl}${nl}{++${body}++}${gap}` };
+  const edit = { from: end, to: end, insert: `${nl}${nl}{++${body}++}${gap}` };
+  // A code block that is never closed runs on through whatever is added after it.
+  if (inLiteral(applyRangedEdits(content, [edit]), end + 2 * nl.length)) {
+    throw new AmbiguityError(`${quote(span)} is in a code block that is never closed, so a suggestion after it would show as code`);
+  }
+  return edit;
 }
 
 /** A warning when an addition inside a sentence runs into the words beside it, or null. */
