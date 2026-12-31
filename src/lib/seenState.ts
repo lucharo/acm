@@ -174,8 +174,10 @@ export function seenAfterRedo(
 ): ReadonlySet<string> {
   const suggestions = (text: string) =>
     groupCards(scanTokens(text), text).filter((c) => c.kind === "suggestion");
+  const comments = (text: string) => scanTokens(text).filter(isComment).length;
   const cards = suggestions(before);
-  if (suggestions(after).length >= cards.length) return seen; // no decision in it
+  // A decision takes a suggestion away and leaves every comment; a deletion takes both.
+  if (suggestions(after).length >= cards.length || comments(after) < comments(before)) return seen;
   return cards
     .filter((c) => c.comments.length > 0 && changes.touchesRange(c.suggestion.from + 1, c.suggestion.to - 1))
     .reduce<ReadonlySet<string>>((state, c) => seenAfterDecision(state, c, author, before, after), seen);
