@@ -11,6 +11,7 @@ import {
   suggestionProposalEdit,
   suggestionGroupId,
   threadAnchorHighlightFor,
+  widenToLiterals,
   wrappableSpan,
 } from "./criticmarkup";
 import { AmbiguityError, assertSuggestionGroupId, findPending } from "./agentEdits";
@@ -119,7 +120,12 @@ export function additionEdit(content: string, span: string, author: string, text
   if (DELIMITER.test(text)) throw new Error("the text to add contains CriticMarkup delimiters");
   const tokens = scanTokens(content);
   const threads = threadsOf(content, tokens);
-  const spot = proseSpot(content, span, tokens);
+  const found = proseSpot(content, span, tokens);
+  // Words in a code span or a link: the addition goes after the whole of it.
+  const spot = found.anchor ? found : { ...widenToLiterals(content, found.from, found.to), anchor: null };
+  if (inLiteral(content, spot.to - 1) && inLiteral(content, spot.to)) {
+    throw new AmbiguityError(`${quote(span)} is in a code block, where a suggestion would show as code`);
+  }
   const lead = /^(?:[ \t]*\r?\n)*/.exec(text)![0];
   const breaks = lead.split("\n").length - 1;
 
@@ -145,11 +151,11 @@ export function additionEdit(content: string, span: string, author: string, text
   const body = text.slice(lead.length).trimEnd().replace(/\r?\n/g, nl);
   const block = breaks > 1;
   const end = endOf(content, spot.anchor ? spot.anchor.to : spot.to, block, tokens);
+  // A heading with its text right under it: keep the new block apart from that text.
+  const gap = block && !/^(?:\r?\n[ \t]*(?:\r?\n|$)|$)/.test(content.slice(end)) ? nl : "";
   if (!block || group !== undefined) {
-    return additionCard(content, spot.from, end, (block ? nl + nl : nl) + body, author, group, tokens, threads);
+    return additionCard(content, spot.from, end, (block ? nl + nl : nl) + body + gap, author, group, tokens, threads);
   }
-  const next = content.slice(end);
-  const gap = /^(?:\r?\n[ \t]*(?:\r?\n|$)|$)/.test(next) ? "" : nl; // a heading with its text right under it
   return { from: end, to: end, insert: `${nl}${nl}{++${body}++}${gap}` };
 }
 
@@ -203,7 +209,7 @@ export function rewordEdits(
   // A block added on lines of its own may hold paragraphs; the shared rule is for one line.
   const alone = /(^|\n)[ \t]*$/.test(content.slice(0, target.from)) && /^[ \t]*(\r?\n|$)/.test(content.slice(target.to));
   if (target.type === "insert" && alone && !DELIMITER.test(wording)) {
-    return { edits: [{ from: target.from, to: target.to, insert: `{++${wording.trim()}++}` }], lastWord: null };
+    return { edits: [{ from: target.from, to: target.to, insert: `{++${wording.replace(/^(?:[ \t]*\r?\n)+|\s+$/g, "")}++}` }], lastWord: null };
   }
   const edit = suggestionProposalEdit(target, wording);
   if (!edit.ok) throw new Error("that wording can't go in this suggestion: it holds a blank line or CriticMarkup delimiters");

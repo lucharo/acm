@@ -1286,7 +1286,7 @@ describe("acm heal --check", () => {
     expect({ code: r.code, doc: readFileSync(doc, "utf8") }).toEqual({ code: 1, doc: BAD });
     expect(r.out).toContain("line 3 ");
     expect(r.out).toContain("line 5, thread #");
-    expect(r.out).toContain("2 markup problems");
+    expect(r.out).toContain("2 markup problems, 2 after acm heal");
     expect(existsSync(join(dir, ".acm", "snapshots"))).toBe(false);
   });
 

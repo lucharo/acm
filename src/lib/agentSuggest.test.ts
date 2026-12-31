@@ -31,6 +31,7 @@ describe("adding text", () => {
     ],
     ["as a paragraph after a whole list", "- one\n- two\n\nEnd.\n", "one", "\n\nThen.", "- one\n- two\n\n{++Then.++}\n\nEnd.\n"],
     ["under a heading with text right below it", "# Bed\nText.\n", "Bed", "\n\nIntro.", "# Bed\n\n{++Intro.++}\n\nText.\n"],
+    ["after a code span, when its words are named", "Use `tool` here.\n", "tool", " twice", "Use `tool`{++ twice++} here.\n"],
     ["in a file with Windows line endings", "One.\r\n\r\nTwo.\r\n", "One", "\n\nNew.", "One.\r\n\r\n{++New.++}\r\n\r\nTwo.\r\n"],
   ])("%s", (_, doc, span, text, expected) => {
     const out = add(doc, span, text);
@@ -59,7 +60,15 @@ describe("adding text", () => {
     expect(out).toBe("I {==went==}{>>@claude: SUGGEST[g:typos]: went to<<} the shop.\n");
   });
 
+  test("a grouped block under a heading stays apart from the text below it", () => {
+    const doc = "# Bed\nText.\n";
+    const out = add(doc, "Bed", "\n\nIntro.", "g");
+    expect(resolveSuggestion(out, "Intro", "accept")).toBe("# Bed\n\nIntro.\n\nText.\n");
+    expect(resolveSuggestion(out, "Intro", "reject")).toBe(doc);
+  });
+
   test.each([
+    ["a span in a code block", "```\nrun it\n```\n", "run", " x", "is in a code block"],
     ["a span that is not there", "One.\n", "Two", " x", "occurs 0 times"],
     ["a span that is there twice", "One, One.\n", "One", " x", "occurs 2 times"],
     ["a span only in a comment", "A {==b==}{>>@luis: grit<<}.\n", "grit", " x", "occurs 0 times"],
@@ -99,6 +108,7 @@ describe("rewording a pending suggestion", () => {
     ["an inline addition", "The bed{++ often++} drains.", "often", " slowly", "The bed{++ slowly++} drains."],
     ["the new side of a replacement", "The {~~bed~>plot~~} drains.", "plot", "border", "The {~~bed~>border~~} drains."],
     ["a section on its own lines", "One.\n\n{++Two.++}\n", "Two", "## Two\n\nMore.", "One.\n\n{++## Two\n\nMore.++}\n"],
+    ["a block that starts with an indent", "One.\n\n{++Two.++}\n", "Two", "    code\n", "One.\n\n{++    code++}\n"],
   ])("%s", (_, doc, phrase, wording, expected) => {
     expect(reword(doc, phrase, wording)).toBe(expected);
   });
@@ -126,6 +136,12 @@ describe("withdrawing or accepting inline markup", () => {
   test("the #id of a comment on an addition names the addition", () => {
     const doc = "The bed{++ often++}{>>@luis: is that so?<<} drains.";
     expect(resolveSuggestion(doc, `#${threadsSummary(doc)[0].id}`, "reject")).toBe("The bed{>>@luis: is that so?<<} drains.");
+  });
+
+  test("an example in a code span is never decided, by its words or by an #id", () => {
+    const doc = "Write `{++demo++}{>>@luis: note<<}` for an addition.";
+    expect(() => resolveSuggestion(doc, "demo", "reject")).toThrow("matched 0 suggestions");
+    expect(() => resolveSuggestion(doc, `#${threadsSummary(doc)[0].id}`, "reject")).toThrow("matched 0 suggestions");
   });
 
   test("a phrase in both a card and an inline addition is refused", () => {

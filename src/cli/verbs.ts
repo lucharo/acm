@@ -622,8 +622,8 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
       for (const p of problems) console.log(problemLine(p));
       const left = writeProblems("", healDocument(content)).length;
       console.log(
-        `\n${problems.length} markup problem${problems.length === 1 ? "" : "s"}; ` +
-          `acm heal repairs ${Math.max(0, problems.length - left)} of them`,
+        `\n${problems.length} markup problem${problems.length === 1 ? "" : "s"}, ` +
+          `${left} after acm heal`,
       );
     }
     if (problems.length > 0) process.exit(1);
