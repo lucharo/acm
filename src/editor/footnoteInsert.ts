@@ -56,7 +56,7 @@ interface Reading {
  *  note are read on their own, as the print view reads them. */
 function read(content: string): Reading {
   const notes = footnoteDefinitions(content);
-  const literals = criticAwareLiteralRanges(blankRanges(content, notes), { linkTargets: true });
+  const { literals, maths } = readPart(blankRanges(content, notes));
   for (const { lines } of notes) {
     const starts: number[] = []; // of each line, in the note's own text
     let text = "";
@@ -69,14 +69,22 @@ function read(content: string): Reading {
       const i = Math.max(0, starts.findLastIndex((start) => (end ? start < pos : start <= pos)));
       return lines[i].from + pos - starts[i];
     };
-    for (const r of criticAwareLiteralRanges(text, { linkTargets: true })) {
+    const note = readPart(text);
+    for (const r of note.literals) {
       literals.push({ from: inDocument(r.from), to: inDocument(r.to, true), block: r.block });
     }
+    for (const r of note.maths) maths.push({ from: inDocument(r.from), to: inDocument(r.to, true) });
   }
   const tokens = scanTokens(content).filter((t) => !positionInRanges(t.from, literals));
-  // A dollar sign in one comment does not pair with one in the next.
-  const maths = findMathRanges(blankRanges(content, tokens.filter(isComment)));
   return { notes, literals, maths, tokens };
+}
+
+function readPart(text: string): Pick<Reading, "literals" | "maths"> {
+  const literals = criticAwareLiteralRanges(text, { linkTargets: true });
+  const comments = scanTokens(text).filter((t) => isComment(t) && !positionInRanges(t.from, literals));
+  // A dollar sign in one comment does not pair with one in the next.
+  const maths = findMathRanges(blankRanges(text, comments)).map(({ from, to }) => ({ from, to }));
+  return { literals, maths };
 }
 
 /** Where a mark can go for a cursor at `at`: past a mark, an equation or a link whose text
