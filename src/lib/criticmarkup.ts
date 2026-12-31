@@ -2117,16 +2117,6 @@ export function groupThreads(comments: CommentToken[], text: string): CommentThr
   return threads;
 }
 
-/** An added passage with a blank line in it is read as one addition only while it has
- *  its last line to itself, so its first reply goes on the line below. */
-const holdsParagraphs = (token: CritToken) => token.type === "insert" && BLANK_LINE.test(token.inner);
-
-/** The edit that adds `marker` (a whole comment) to the end of a card's thread. */
-export function cardReplyInsert(card: SidebarCard, marker: string): { from: number; insert: string } {
-  const below = card.kind === "suggestion" && card.comments.length === 0 && holdsParagraphs(card.suggestion);
-  return { from: card.to, insert: below ? `\n${marker}` : marker };
-}
-
 /**
  * Build the right-margin cards: a SUGGESTION card per `{++/--/~~}` (claiming any
  * comments directly adjacent after it as replies — so a suggestion can spawn a
@@ -2136,8 +2126,7 @@ export function cardReplyInsert(card: SidebarCard, marker: string): { from: numb
  *
  * Adjacency uses the same THREAD_GAP as comment threads: only whitespace / orphaned
  * highlight-close markers may sit between a suggestion and its reply, so a comment
- * anchored to a following `{==highlight==}` is NOT mis-claimed. An addition of several
- * paragraphs also claims a comment on the line right below it (see cardReplyInsert).
+ * anchored to a following `{==highlight==}` is NOT mis-claimed.
  */
 export function groupCards(tokens: CritToken[], text: string): SidebarCard[] {
   const inOrder = [...tokens].sort((a, b) => a.from - b.from);
@@ -2152,9 +2141,7 @@ export function groupCards(tokens: CritToken[], text: string): SidebarCard[] {
     for (let j = i + 1; j < inOrder.length; j++) {
       const n = inOrder[j];
       if (n.type !== "comment") break; // only adjacent comments thread onto a suggestion
-      const gap = text.slice(cursorTo, n.from);
-      const below = replies.length === 0 && holdsParagraphs(t) && /^[ \t]*\r?\n$/.test(gap);
-      if (!below && !THREAD_GAP.test(gap)) break;
+      if (!THREAD_GAP.test(text.slice(cursorTo, n.from))) break;
       replies.push(n);
       claimed.add(n.id);
       cursorTo = n.to;

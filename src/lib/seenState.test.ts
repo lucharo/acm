@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { cardReplyInsert, groupCards, scanTokens } from "./criticmarkup";
-import type { SidebarCard } from "./types";
+import { groupCards, scanTokens } from "./criticmarkup";
 import {
   canMarkSeen,
   isCardSeen,
@@ -141,23 +140,6 @@ describe("seen state of a suggestion card", () => {
     expect(cardsOf(block)[0].kind).toBe("suggestion");
     const seen = marked(block);
     expect(seenBySam(`New first line.\r\n\r\n${block.replaceAll("\n", "\r\n")}`, seen)).toEqual([true]);
-  });
-
-  test("a first reply to an addition of several paragraphs keeps it one suggestion, seen with its reply", () => {
-    const before = "Intro\n\n{++First.\n\nSecond.++}\n\nNext";
-    const [card] = cardsOf(before);
-    const reply = (text: string, on: SidebarCard) => {
-      const { from, insert } = cardReplyInsert(on, "{>>@Sam: ok<<}");
-      return text.slice(0, from) + insert + text.slice(from);
-    };
-    const once = reply(before, card);
-    const [replied, ...rest] = cardsOf(once);
-    expect(rest).toEqual([]);
-    expect(replied).toMatchObject({ kind: "suggestion", standalone: true, comments: [{ body: "ok" }] });
-    expect(isCardSeen(replied, withCardSeen(new Set(), replied, true), "Sam")).toBe(true);
-
-    const twice = cardsOf(reply(once, replied));
-    expect(twice.map((c) => [c.kind, c.comments.length])).toEqual([["suggestion", 2]]);
   });
 
   test("the same short reply on two suggestions marks only the one that was marked, and a rewrite cannot borrow the other's state", () => {

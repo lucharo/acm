@@ -88,7 +88,6 @@ import { unfoldDetailsEffects } from "./editor/detailsFold";
 import {
   scanTokens,
   applySuggestion,
-  cardReplyInsert,
   formatComment,
   groupCards,
   countWords,
@@ -1437,12 +1436,13 @@ function Workspace({
   );
 
   const replyToThread = useCallback(
-    (card: SidebarCard, text: string) => {
+    (thread: CommentThread, text: string) => {
       const v = editor.viewRef.current;
       if (!v) return;
       // Insert the reply directly at the run's end so it stays adjacent (= same
       // thread). No leading space — adjacency is what groups it.
-      v.dispatch({ changes: cardReplyInsert(card, formatComment(settings.author, text)) });
+      const marker = formatComment(settings.author, text);
+      v.dispatch({ changes: { from: thread.to, insert: marker } });
     },
     [editor.viewRef, settings.author],
   );
@@ -1458,7 +1458,7 @@ function Workspace({
       if (!v) return;
       const before = v.state.doc.toString();
       const index = groupCards(scanTokens(before), before).findIndex((c) => c.from === card.from);
-      v.dispatch({ changes: cardReplyInsert(card, formatComment(settings.author, text)) });
+      v.dispatch({ changes: { from: card.to, insert: formatComment(settings.author, text) } });
       const content = v.state.doc.toString();
       const afterTokens = scanTokens(content);
       const afterCards = groupCards(afterTokens, content);
