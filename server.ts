@@ -23,13 +23,14 @@ import { stat } from "node:fs/promises";
 import { dirname, basename, resolve } from "node:path";
 import type { ServerMessage } from "./src/lib/types";
 import { insertComment } from "./src/lib/criticmarkup";
-import { addAnchoredComment, threadsSummary } from "./src/lib/agentEdits";
+import { addAnchoredComment, threadsSummary, type ThreadSummary } from "./src/lib/agentEdits";
 import { AgentWake, formatWakeLine, readLatest, wakeSettings } from "./src/server/agentWake";
 import { KEEP_VERSIONS, merge3, mergeKeepingBoth, changedSpan, changedFragments } from "./src/lib/merge";
 import { readConfig, SETTINGS_FILE, updateConfig } from "./src/server/config";
 import { registerInstance } from "./src/server/instances";
 import { recordHistory } from "./src/server/history";
 import { ReviewRounds } from "./src/server/reviewRounds";
+import { ProgressTracker, STATUS_NOTE_MAX } from "./src/server/agentProgress";
 import { readDocText, startsWithBomChar, strictUtf8, writeDocText } from "./src/server/docText";
 import { saveAsset, assetRootFor, resolveAsset } from "./src/server/asset";
 import { IMAGE_EXTS_LABEL } from "./src/lib/imageTypes";
@@ -241,6 +242,12 @@ export function startServer(opts: StartServerOptions): AcmServer {
       return rounds;
     },
   );
+  const progress = new ProgressTracker();
+  const lookAtProgress = (wake: AgentWake, summary: ThreadSummary[]) => {
+    const pending = wake.pending(summary).map((thread) => thread.id);
+    const unsent = summary.filter((thread) => thread.awaitingAgent && !pending.includes(thread.id));
+    progress.look(pending, unsent.map((thread) => thread.id));
+  };
   const listeningCount = () => wakeListeners.size + (opts.onWakeLine ? 1 : 0);
   let lastAgentMessage = "";
   let statusRevision = 0;
@@ -250,7 +257,12 @@ export function startServer(opts: StartServerOptions): AcmServer {
     const revision = ++statusRevision;
     const [wake, { summary }] = await Promise.all([agentWake, summarize(latestContent)]);
     if (revision !== statusRevision) return;
-    const msg: ServerMessage = { type: "agent", listening: listeningCount(), toSend: wake.toSend(summary) };
+    const msg: ServerMessage = {
+      type: "agent",
+      listening: listeningCount(),
+      toSend: wake.toSend(summary),
+      progress: progress.current(),
+    };
     const text = JSON.stringify(msg);
     if (text === lastAgentMessage) return;
     lastAgentMessage = text;
@@ -277,9 +289,13 @@ export function startServer(opts: StartServerOptions): AcmServer {
         const [wake, rounds] = await Promise.all([agentWake, reviewRounds]);
         const { content, summary, settings } = await summarizeLatest();
         void rounds.look(summary, wake.pending(summary), content);
+        lookAtProgress(wake, summary);
         const events = wake.detect(summary, settings.notifyEachComment);
         for (const event of events) emitWake(formatWakeLine(event));
-        if (events.length > 0) void rounds.sent(summary, wake.pending(summary), content);
+        if (events.length > 0) {
+          void rounds.sent(summary, wake.pending(summary), content);
+          progress.handedOver(wake.pending(summary).map((thread) => thread.id));
+        }
         await publishAgentStatus();
       })().catch((error) => console.error(`ACM warning: agent wake check failed: ${(error as Error).message}`));
     }, 600);
@@ -905,6 +921,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
         return Response.json({
           listening: listeningCount(),
           toSend: wake.toSend(summary),
+          progress: progress.current(),
           notifyEachComment: settings.notifyEachComment,
           sentKeys: wake.sentKeys(summary),
         });
@@ -918,15 +935,33 @@ export function startServer(opts: StartServerOptions): AcmServer {
         const [wake, rounds] = await Promise.all([agentWake, reviewRounds]);
         const { content, summary } = await summarizeLatest();
         void rounds.look(summary, wake.pending(summary), content); // the last round's answer may be in it too
+        lookAtProgress(wake, summary);
         const event = wake.review(summary);
         const sent = { comments: event.comments, editRequests: event.editRequests };
         const heard = listeningCount(); // before emitting: a woken --wait listener leaves at once
         if (sent.comments + sent.editRequests > 0) {
           emitWake(formatWakeLine(event));
           void rounds.sent(summary, wake.pending(summary), content);
+          progress.handedOver(wake.pending(summary).map((thread) => thread.id));
         }
         void publishAgentStatus();
         return Response.json({ listening: heard, sent });
+      }
+
+      // POST /api/agent/status → `acm status`: the agent says it is still working, and on
+      // what, or that it is the person's turn. Only the CLI, as for the event stream below.
+      if (pathname === "/api/agent/status" && req.method === "POST") {
+        if (req.headers.get("x-acm-agent") !== "1") {
+          return new Response("Forbidden: agent status is for the acm CLI", { status: 403 });
+        }
+        const body = await jsonBody(req);
+        if (!body) return badJson();
+        if (!decisionDocumentMatches(body)) return decisionDocumentMismatch();
+        if (body.state !== "working" && body.state !== "ready") return badField("state must be working or ready");
+        const note = typeof body.note === "string" ? body.note.replace(/\s+/g, " ").trim().slice(0, STATUS_NOTE_MAX) : "";
+        progress.say(body.state, authorFrom(body, "agent", user), note || null);
+        void publishAgentStatus();
+        return Response.json({ progress: progress.current() });
       }
 
       // GET /api/agent/events → a text stream, one wake line each (acm edit --notify

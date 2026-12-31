@@ -71,11 +71,12 @@ async function boot() {
 }
 
 /** Run the CLI out of process (the editors live in this one, so never spawnSync). */
-async function threads(docPath: string, args: string[] = []) {
+const threads = (docPath: string, args: string[] = []) => acm("threads", docPath, args);
+async function acm(verb: string, docPath: string, args: string[] = []) {
   const env: Record<string, string | undefined> = { ...process.env, XDG_CONFIG_HOME: xdg };
   delete env.ACM_AUTHOR;
   delete env.ACM_DOC;
-  const p = Bun.spawn(["bun", CLI, "threads", "--doc", docPath, ...args], {
+  const p = Bun.spawn(["bun", CLI, verb, "--doc", docPath, ...args], {
     cwd: resolve(import.meta.dir, "../.."),
     env,
     stdout: "pipe",
@@ -179,4 +180,35 @@ test("with no editor open the file is the whole truth: everything waiting is [yo
   expect(listed.out).toContain("[your turn]");
   expect(listed.out).not.toContain("[not sent yet]");
   expect(listed.out.trim().split("\n").at(-1)).toBe("1 threads, 1 unseen, 1 your turn");
+});
+
+test("acm status tells the open page what the agent is doing, and when it is the person's turn (#119)", async () => {
+  const { base, docPath, comment, send } = await boot();
+  const progress = async () => ((await (await fetch(`${base}/api/agent`)).json()) as { progress: unknown }).progress;
+  expect(await progress()).toBeNull();
+  await comment("Too wordy?", "conference hall");
+  await send();
+  expect(await progress()).toMatchObject({ state: "working", sent: 1, answered: 0, by: null });
+
+  const working = await acm("status", docPath, ["working", "redrawing  the charts"]);
+  expect([working.code, working.out.trim()]).toEqual([0, "the page says you are working: redrawing  the charts"]);
+  expect(await progress()).toMatchObject({ state: "working", sent: 1, by: "claude", note: "redrawing the charts" });
+
+  expect((await acm("status", docPath, ["ready"])).code).toBe(0);
+  expect(await progress()).toMatchObject({ state: "ready", sent: 1, answered: 0, note: null });
+  expect((await acm("status", docPath, ["busy"])).code).toBe(1);
+});
+
+test("acm status with no editor open says so and is no failure", async () => {
+  const { docPath, stop } = await boot();
+  stop();
+  const said = await acm("status", docPath, ["ready"]);
+  expect([said.code, said.out]).toEqual([0, ""]);
+  expect(said.err).toContain("no local editor is open");
+});
+
+test("a page cannot speak for the agent: the status route takes only the CLI", async () => {
+  const { base, docPath } = await boot();
+  const res = await fetch(`${base}/api/agent/status`, { method: "POST", headers: J, body: JSON.stringify({ documentPath: docPath, state: "ready" }) });
+  expect(res.status).toBe(403);
 });

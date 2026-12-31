@@ -200,6 +200,7 @@ describe("the event stream acm edit --notify attaches to", () => {
     expect(await status()).toEqual({
       listening: 0,
       toSend: { comments: 1, editRequests: 0 },
+      progress: null,
       notifyEachComment: false,
       sentKeys: [],
     });
@@ -232,7 +233,7 @@ describe("the event stream acm edit --notify attaches to", () => {
     settings({ author: "Luis" });
     const { base, comment } = await boot();
     const ws = new WebSocket(`${base.replace("http", "ws")}/ws`);
-    const messages: { type: string; listening?: number; toSend?: unknown }[] = [];
+    const messages: { type: string; listening?: number; toSend?: unknown; progress?: unknown }[] = [];
     ws.onmessage = (ev) => messages.push(JSON.parse(String(ev.data)));
     await new Promise((done) => (ws.onopen = done));
 
@@ -245,6 +246,7 @@ describe("the event stream acm edit --notify attaches to", () => {
       type: "agent",
       listening: 0,
       toSend: { comments: 1, editRequests: 0 },
+      progress: null,
     });
   });
 });
@@ -400,3 +402,35 @@ describe("the review rounds the editor records (#109)", () => {
     expect(await rounds(docPath, 1)).toEqual(["sent"]);
   }, 20_000);
 });
+
+test("the page hears each answer to what was sent, and the last one makes it the person's turn (#119)", async () => {
+  settings({ author: "Luis" });
+  const { base, docPath, comment, sendReview, status } = await boot();
+  await comment("Luis", "Too wordy?");
+  await comment("Luis", "How loud?", "It was loud");
+  await sendReview();
+  const heard: string[] = [];
+  const ws = new WebSocket(`${base.replace("http", "ws")}/ws`);
+  ws.onmessage = (ev) => {
+    const { type, progress } = JSON.parse(String(ev.data));
+    if (type === "agent" && progress) heard.push(`${progress.state} ${progress.answered} of ${progress.sent}`);
+  };
+  await new Promise((done) => (ws.onopen = done));
+  expect((await status()).progress).toMatchObject({ state: "working", sent: 2, answered: 0 });
+
+  for (const [asked, answer] of [["Too wordy?", "Shorter now."], ["How loud?", "Eighty decibels."]]) {
+    const { content, version, serverEpoch } = await (await fetch(`${base}/api/doc`)).json();
+    const saved = await fetch(`${base}/api/doc`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ documentPath: docPath, content: content.replace(`${asked}<<}`, `${asked}<<}{>>@claude: ${answer}<<}`), baseVersion: version, serverEpoch }),
+    });
+    expect(saved.status).toBe(200);
+    const count = heard.length;
+    const deadline = Date.now() + 5000;
+    while (heard.length === count && Date.now() < deadline) await Bun.sleep(50);
+  }
+  ws.close();
+
+  expect(heard.slice(-2)).toEqual(["working 1 of 2", "ready 2 of 2"]);
+}, 20_000);

@@ -101,6 +101,10 @@ Lists every comment thread, SUGGEST cards included: id, message count, authors, 
 - `[not sent yet]` marks a thread whose latest comment is yours but that you have not sent to the agent: you are still writing, so an agent leaves it alone. It is counted on its own in the last line, never as `[your turn]`. The sent state lives in the open editor's memory, so with no editor open on the document every waiting thread reads as `[your turn]`, and after the editor restarts you press **Send** again. An editor that is open but does not answer makes every waiting thread read as `[not sent yet]`, with the reason on stderr: unknown never means the agent's turn.
 - `--json` prints the same list as JSON; a thread not sent yet has `awaitingSend: true` and `awaitingAgent: false`.
 
+## acm status { data-toc-label="status" }
+
+Tells the page open on the document how the agent is getting on: `acm status working "redrawing the charts"` while it is at it, `acm status ready` when it is your turn. ACM counts the answers to what you sent by itself; this adds what the document can't show, since an agent often writes all its answers at once, or is still at work after the last one. The note is optional and kept to 80 characters. Nothing is written to the document, and with no editor open the command says so and does nothing.
+
 ## acm comment { data-toc-label="comment" }
 
 Adds a new comment on a span of prose: `acm comment "<span>" "<text>"`.

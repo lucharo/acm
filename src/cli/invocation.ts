@@ -116,6 +116,8 @@ Usage:
 Agent verbs (doc resolution: --doc <file.md> > $ACM_DOC > the doc open in the
 running ACM editor; snapshot before every write):
   acm threads [--json]              List threads: anchor, authors, count, [SUGGEST]
+  acm status working ["<what>"]     Say on the open page that you are still at it; then
+                                     acm status ready when it is the person's turn
   acm comment "<span>" "<text>"     New comment anchored on the unique prose <span>
   acm reply "<phrase>" "<text>"     Reply to the thread matching <phrase> (= comment -r)
   acm suggest "<span>" "<new>"      Anchor a SUGGEST: on the unique prose <span>

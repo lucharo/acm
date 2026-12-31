@@ -125,11 +125,26 @@ export interface DocState {
   path: string;
 }
 
+/** How far the agent is with what was sent to it (#119). */
+export interface AgentProgress {
+  state: "working" | "ready";
+  /** Threads handed over in this round, and how many of them the agent has answered. */
+  sent: number;
+  answered: number;
+  /** Who said so with `acm status`, and what they are doing; null until they do. */
+  by: string | null;
+  note: string | null;
+  /** When anything last moved: a Send, an answer, or word from the agent. */
+  since: string;
+}
+
 /** Agent wake status (#31): listeners attached, and the threads waiting on the
  *  agent that have not been sent to it yet (what Send would hand over). */
 export interface AgentStatus {
   listening: number;
   toSend: { comments: number; editRequests: number };
+  /** How far the agent is with what was sent (#119); null when nothing is under way. */
+  progress?: AgentProgress | null;
 }
 
 /** Messages pushed from the Bun server to the browser over the WebSocket.
