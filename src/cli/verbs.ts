@@ -84,6 +84,7 @@ interface Flags {
   yourTurn: boolean;
   /** `acm suggest`: what to do instead of replacing a span. */
   mode?: SuggestMode;
+  check: boolean;
   positional: string[];
 }
 const SUGGEST_MODES = ["after", "edit", "direct"] as const;
@@ -94,7 +95,7 @@ const VALUE_FLAGS = ["doc", "author", "group", "batch"] as const;
  *  write to ACM_DOC instead. After a bare `--`, every word is positional, so
  *  text that looks like an option (`acm suggest -- "--verbose" …`) still works. */
 function parseFlags(argv: string[]): Flags {
-  const f: Flags = { json: false, reply: false, yourTurn: false, positional: [] };
+  const f: Flags = { json: false, reply: false, yourTurn: false, check: false, positional: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--") {
@@ -114,6 +115,7 @@ function parseFlags(argv: string[]): Flags {
     } else if (a === "--json") f.json = true;
     else if (a === "--reply" || a === "-r") f.reply = true;
     else if (a === "--your-turn") f.yourTurn = true;
+    else if (a === "--check") f.check = true;
     else if ((SUGGEST_MODES as readonly (string | null)[]).includes(name) && !eq) {
       if (f.mode && f.mode !== name) {
         console.error(`acm: --${f.mode} and --${name} can't go together`);
@@ -121,7 +123,7 @@ function parseFlags(argv: string[]): Flags {
       }
       f.mode = name as SuggestMode;
     } else if (/^--[a-z]/i.test(a)) {
-      console.error(`acm: unknown option "${a.split("=")[0]}" (options: --doc --author --group --batch --json --reply --your-turn --after --edit --direct; put \`--\` before text that starts with --)`);
+      console.error(`acm: unknown option "${a.split("=")[0]}" (options: --doc --author --group --batch --json --reply --your-turn --after --edit --direct --check; put \`--\` before text that starts with --)`);
       process.exit(1);
     } else f.positional.push(a);
   }
@@ -478,6 +480,10 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
     console.error(`acm ${cmd}: --${f.mode} goes with acm suggest only`);
     process.exit(1);
   }
+  if (f.check && cmd !== "heal") {
+    console.error(`acm ${cmd}: --check goes with acm heal only`);
+    process.exit(1);
+  }
 
   // ── Import: docx → CriticMarkup .md — the ONE verb that needs no ACM_DOC ────
   if (cmd === "import") {
@@ -595,6 +601,26 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
     const notSent = summary.filter((t) => t.awaitingSend).length;
     const waiting = notSent > 0 ? `, ${notSent} not sent yet` : "";
     console.log(`\n${summary.length} threads, ${unseen} unseen, ${yourTurn} your turn${waiting}`);
+    return;
+  }
+
+  if (cmd === "heal" && f.check) {
+    // Every problem in the document, whoever wrote it: what a write reports, against nothing.
+    const content = await readDocText(docPath);
+    const problems = writeProblems("", content);
+    if (f.json) {
+      console.log(JSON.stringify(problems.map(({ key: _, ...p }) => p), null, 2));
+    } else if (problems.length === 0) {
+      console.log("acm heal: no markup problems");
+    } else {
+      for (const p of problems) console.log(problemLine(p));
+      const left = writeProblems("", healDocument(content)).length;
+      console.log(
+        `\n${problems.length} markup problem${problems.length === 1 ? "" : "s"}; ` +
+          `acm heal repairs ${Math.max(0, problems.length - left)} of them`,
+      );
+    }
+    if (problems.length > 0) process.exit(1);
     return;
   }
 
@@ -1083,14 +1109,17 @@ function reportWriteProblems(cmd: string, problems: WriteProblem[]): void {
     `acm ${cmd}: warning: this write added ${n} problem${n === 1 ? "" : "s"} the editor will flag. ` +
       `It is written; fix ${n === 1 ? "it" : "them"} before the person reviews ${n === 1 ? "it" : "them"}:`,
   );
-  for (const p of problems) {
-    let where = `line ${p.line}`;
-    if (p.threadId !== null) {
-      where += `, thread #${p.threadId}${p.anchor !== null ? ` on ⟦${p.anchor}⟧` : " (point comment, no span)"}`;
-      if (p.commentId !== p.threadId) where += `, comment #${p.commentId}`;
-    }
-    console.error(`  ${where} "${p.preview}": ${p.reason}`);
+  for (const p of problems) console.error(`  ${problemLine(p)}`);
+}
+
+/** One problem as a line: where it is, whose text it is in, and why. */
+function problemLine(p: WriteProblem): string {
+  let where = `line ${p.line}`;
+  if (p.threadId !== null) {
+    where += `, thread #${p.threadId}${p.anchor !== null ? ` on ⟦${p.anchor}⟧` : " (point comment, no span)"}`;
+    if (p.commentId !== p.threadId) where += `, comment #${p.commentId}`;
   }
+  return `${where} "${p.preview}": ${p.reason}`;
 }
 
 /** The summary line's count of what this write added that won't work. */

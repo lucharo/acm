@@ -219,6 +219,8 @@ Checks spelling with the variant (British or American) and personal dictionary s
 
 Heals markup that renders as raw braces or a SUGGEST card that cannot apply (a comment nested in another or trapped inside an inline suggestion, a comment inside an anchor's span, an anchor spanning paragraphs) and reports how many issues remain. Snapshots first.
 
+`acm heal --check` lists every problem with its line, thread and reason, and writes nothing. It exits 1 when there are any. `--json` prints them as JSON.
+
 ## acm wrap { data-toc-label="wrap" }
 
 Hard-wraps prose at `[width]` columns (default 88, minimum 20). Markup is never split across lines, so threads and seen state survive.
