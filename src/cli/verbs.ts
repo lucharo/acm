@@ -805,9 +805,18 @@ async function planRound(
   }
   const { content: after, events, conflicts, repeated } = combinePlans(before, plans);
   errors.push(...conflicts.map(([a, b]) => `${name(a)} and ${name(b)} change the same text`));
-  if (errors.length > 0) refuse(errors);
+  /** The markup problems each item makes on its own, under its name. */
+  const itemProblems = () =>
+    plans.flatMap(({ edits }, index) =>
+      writeProblems(before, applyRangedEdits(before, edits)).map((problem) => `${name(index)}: ${problemLine(problem)}`),
+    );
+  if (errors.length > 0) refuse([...errors, ...itemProblems()]);
   const problems = writeProblems(before, after);
-  if (problems.length > 0) refuse(problems.map(problemLine));
+  if (problems.length > 0) {
+    const named = itemProblems();
+    // Items can also only break the markup together: then no one item is to blame.
+    refuse(named.length >= problems.length ? named : problems.map(problemLine));
+  }
 
   const skipped = plans.flatMap((plan, index) => (plan.edits.length === 0 || repeated.includes(index) ? [name(index)] : []));
   let note = `applied ${items.length - skipped.length}/${items.length} in one write`;

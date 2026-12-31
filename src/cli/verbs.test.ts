@@ -1081,9 +1081,23 @@ describe("acm write lint (#27)", () => {
     expect({ code: r.code, doc: readFileSync(doc, "utf8") }).toEqual({ code: 1, doc: HEADING_DOC });
     expect(r.err).toBe(
       "acm reply: nothing written, 1 to fix:\n" +
-        '  ✗ line 3 "## {==Wrapping up==}{>>@luis: this heading is weak<<} {==half an anchor": ' +
+        '  ✗ t1: line 3 "## {==Wrapping up==}{>>@luis: this heading is weak<<} {==half an anchor": ' +
         "highlight doesn't close in this paragraph — its {== renders raw\n",
     );
+  });
+
+  test("a batch names an item that would leave raw braces beside one that matches nothing", () => {
+    writeFileSync(doc, HEADING_DOC);
+    writeFileSync(
+      edits,
+      JSON.stringify([["reply", "gone", "ok"], { id: "t2", match: "this heading is weak", insert: " {==half an anchor" }]),
+    );
+
+    const r = run("reply", "--batch", edits);
+
+    expect(r.err).toContain("nothing written, 2 to fix:");
+    expect(r.err).toContain('#1 reply gone: "gone" matched 0 threads');
+    expect(r.err).toContain("t2: line 3");
   });
 
   test("problems already in the doc are not reported for a clean write", () => {
@@ -1153,7 +1167,7 @@ describe("acm write lint (#27)", () => {
     expect(r.code).toBe(1);
     expect(r.err).toBe(
       "acm reply: nothing written, 1 to fix:\n" +
-        '  ✗ line 1 "First {==one==}{>>@luis: early<<} {++oops end.": {++ never closes in this paragraph\n',
+        '  ✗ t1: line 1 "First {==one==}{>>@luis: early<<} {++oops end.": {++ never closes in this paragraph\n',
     );
   });
 
