@@ -515,6 +515,13 @@ describe("comments that leave without a decision (#108)", () => {
     expect(gone(`${first}\n\n${second}`, `${first}\n\nIt reopened.`)).toEqual([["reopened", ["Reword", "Done."]]]);
   });
 
+  test("of two threads in one rewritten line that say the same, the one whose text went is the one kept", () => {
+    const ask = "{>>@Luis: please suggest an edit<<}";
+    const line = `The {==mill==}${ask} closed in {==May==}${ask}.`;
+    expect(gone(line, `In the end the {==mill==}${ask} shut.`)).toEqual([["May", ["please suggest an edit"]]]);
+    expect(gone(line, `In {==May==}${ask} it all shut.`)).toEqual([["mill", ["please suggest an edit"]]]);
+  });
+
   test("what the write's own decisions recorded is not recorded twice", () => {
     const comments = scanTokens(THREAD).filter((t): t is CommentToken => t.type === "comment");
     const thread = groupThreads(comments, THREAD)[0];

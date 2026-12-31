@@ -572,6 +572,16 @@ function without<T>(items: readonly T[], key: (item: T) => string, taken: readon
   });
 }
 
+/** What a comment says and the text its thread is on, to tell apart those that say the same. */
+function placedKey(content: string): (comment: CommentToken) => string {
+  const tokens = scanTokens(content);
+  const threads = groupThreads(tokens.filter(isCommentToken), content);
+  return (comment) => {
+    const highlight = threadAnchorHighlightFor(content, comment, tokens, threads);
+    return `${commentKey(comment)}\u0000${highlight?.type === "highlight" ? highlight.inner : ""}`;
+  };
+}
+
 /** One event per thread that lost comments between `before` and `after` with no decision
  * to show for it: an agent rewrote the file, a paragraph went with its comments. `decided`
  * are the write's own decisions. A comment whose words were changed in place is not lost. */
@@ -585,15 +595,19 @@ export function undecidedRemovals(
   const tokens = scanTokens(before);
   const was = tokens.filter(isCommentToken);
   const is = scanTokens(after).filter(isCommentToken);
-  const kept = is.map(commentKey);
-  if (without(was, commentKey, kept).length === 0) return [];
-  // Of comments that read the same, those the write did not touch are the ones that stayed.
+  if (without(was, commentKey, is.map(commentKey)).length === 0) return [];
+  // Of comments that say the same, those still on the same text are the ones that stayed,
+  // then those the write did not touch.
   const hunks = textChangeHunks(before, after);
-  const touched = was.filter((comment) => hunks.some((hunk) => hunk.beforeFrom < comment.to && hunk.beforeTo > comment.from));
-  const untouched = was.filter((comment) => !touched.includes(comment)).map(commentKey);
-  const moved = without(kept, (key) => key, untouched);
+  const touched = (comment: CommentToken) =>
+    hunks.some((hunk) => hunk.beforeFrom < comment.to && hunk.beforeTo > comment.from);
+  const untouchedFirst = [...was.filter((comment) => !touched(comment)), ...was.filter(touched)];
+  const wasPlaced = placedKey(before);
+  const isPlaced = placedKey(after);
+  const left = without(untouchedFirst, wasPlaced, is.map(isPlaced));
+  const moved = without(is, isPlaced, was.map(wasPlaced));
   const logged = decided.flatMap((event) => event.comments ?? []).map(commentKey);
-  let gone = without(without(touched, commentKey, moved), commentKey, logged);
+  let gone = without(without(left, commentKey, moved.map(commentKey)), commentKey, logged);
   if (gone.length === 0) return [];
   const added = without(is, commentKey, was.map(commentKey));
   if (added.length > 0) {
