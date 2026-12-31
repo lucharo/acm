@@ -363,10 +363,15 @@ export function changedSpans(base: string, content: string): { from: number; to:
   const oStarts = lineStarts(base);
   const xStarts = lineStarts(content);
   return diffHunks(o, x, "a").map((h) => {
-    const from = lineBoundary(base, oStarts, h.oStart);
+    // A last line has no newline of its own: what adds or removes one is the newline
+    // before it, so a change that reaches the end takes that newline in.
+    const atEnd = h.oStart + h.oLen === o.length && h.oStart > 0 && h.sideStart > 0;
+    const start = (text: string, starts: number[], line: number) =>
+      atEnd && line < starts.length ? starts[line] - 1 : lineBoundary(text, starts, line);
+    const from = start(base, oStarts, h.oStart);
     const to = lineBoundary(base, oStarts, h.oStart + h.oLen);
     const after = content.slice(
-      lineBoundary(content, xStarts, h.sideStart),
+      start(content, xStarts, h.sideStart),
       lineBoundary(content, xStarts, h.sideStart + h.sideLen),
     );
     const span = changedSpan(base.slice(from, to), after);

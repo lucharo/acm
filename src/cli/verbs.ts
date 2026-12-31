@@ -875,6 +875,7 @@ async function commitWrite(
       const giveUp = Date.now() + CARET_WAIT_MS;
       while (Date.now() < giveUp && (await refusedByCaret(res))) {
         await Bun.sleep(500);
+        res = null; // the refusal says nothing about how this next attempt ends
         res = await send();
       }
     } catch (err) {

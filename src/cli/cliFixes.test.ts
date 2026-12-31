@@ -277,22 +277,31 @@ describe("#101 a timed-out live write reports an unknown outcome", () => {
 });
 
 describe("#101 a live write whose response is cut off reports an unknown outcome", () => {
-  test("headers arrive, the body never finishes: no 'Nothing written'", async () => {
+  // Headers, then a partial JSON body that never ends.
+  const cutOff = () =>
+    new Response(
+      new ReadableStream({
+        start(c) {
+          c.enqueue(new TextEncoder().encode('{"version":'));
+        },
+      }),
+      { headers: { "content-type": "application/json" } },
+    );
+  const underCaret = () => Response.json({ conflict: "cursor" }, { status: 409 });
+  const noAnswer = () => new Promise<Response>(() => {});
+
+  test.each([
+    ["headers arrive, the body never finishes", [cutOff]],
+    ["refused for the caret, then the next attempt gets no answer", [underCaret, noAnswer]],
+  ])("%s: no 'Nothing written'", async (_, answers) => {
     const docPath = join(mkdtempSync(join(tmpdir(), "acm-clifix-doc-")), "doc.md");
     writeFileSync(docPath, THREAD);
-    // Answers the probe, then sends 200 + a partial JSON body that never ends.
+    let writes = 0;
     const editor = Bun.serve({
       port: 0,
       fetch: (req) =>
         new URL(req.url).pathname === "/api/agent-write"
-          ? new Response(
-              new ReadableStream({
-                start(c) {
-                  c.enqueue(new TextEncoder().encode('{"version":'));
-                },
-              }),
-              { headers: { "content-type": "application/json" } },
-            )
+          ? answers[Math.min(writes++, answers.length - 1)]()
           : Response.json({}),
     });
     const cfg = join(xdg, "acm");
