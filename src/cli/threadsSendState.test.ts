@@ -7,7 +7,7 @@
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { startServer, type AcmServer } from "../../server";
 
 setDefaultTimeout(30_000); // each test boots a server and spawns the CLI
@@ -218,6 +218,11 @@ test("acm threads --resolved reads back what left the document: decided, deleted
     ["resolve", "claude", "conference hall", "Too wordy?"],
   ]);
   expect((await past("loud")).length).toBe(1);
+  // A log line that cannot be read is said, not silently missing from the list.
+  const log = join(dirname(docPath), ".acm", "decisions", `${basename(docPath)}.jsonl`);
+  writeFileSync(log, `${await Bun.file(log).text()}not a record\n`);
+  const damaged = await threads(docPath, ["--resolved", "--json"]);
+  expect([JSON.parse(damaged.out).length, /acm threads: warning: /.test(damaged.err)]).toEqual([3, true]);
   const text = await threads(docPath, ["--resolved", "wordy"]);
   expect(text.out).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d UTC  resolved by claude\n  ⟦conference hall⟧\n  @Luis: Too wordy\?\n\n1 past thread matching "wordy"\n$/);
 });

@@ -560,8 +560,8 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
     if (f.resolved) {
       const history = await readDecisionHistory(docPath);
       const past = pastThreads(history.decisionEvents, content, f.positional);
-      if (f.json) return void console.log(JSON.stringify(past, null, 2));
       for (const issue of history.issues) console.error(`acm threads: warning: ${issue.message}`);
+      if (f.json) return void console.log(JSON.stringify(past, null, 2));
       for (const thread of past) console.log(`${formatPastThread(thread)}\n`);
       const matching = f.positional.length > 0 ? ` matching ${JSON.stringify(f.positional.join(" "))}` : "";
       console.log(`${past.length} past thread${past.length === 1 ? "" : "s"}${matching}`);
