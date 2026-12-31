@@ -1208,7 +1208,7 @@ function Workspace({
   const addFootnote = useCallback(() => {
     const v = editor.viewRef.current;
     if (!v) return;
-    if (!insertFootnote(v)) pushToast("A footnote cannot go inside code, a comment or another footnote.", "error");
+    if (!insertFootnote(v)) pushToast("A footnote cannot go inside code, a link address, a comment or another footnote.", "error");
     v.focus();
   }, [editor.viewRef, pushToast]);
 

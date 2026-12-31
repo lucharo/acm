@@ -10,6 +10,7 @@ import { CriticMarkup } from "./criticMarkupParser";
 import { foldedDetailsBlockAt } from "./detailsFold";
 import { footnoteEdit, footnoteInsert, insertFootnote } from "./footnoteInsert";
 import { documentPreviewExtension } from "./previewMode";
+import { listRenumber } from "./listRenumber";
 import { taskListKeymap } from "./taskList";
 
 let registeredDom = false;
@@ -99,6 +100,22 @@ describe("insert footnote", () => {
 
   test("nothing happens inside code, a comment or a note", () => {
     expect(["`a|b`", "```\na|b\n```", "a{>>@Sam: b|c<<}", "a[^1]\n\n[^1]: x|"].map(insertAt)).toEqual([null, null, null, null]);
+    for (const [where, text] of [
+      ["the end of a code block", "```\na\n```|"],
+      ["a link's address", "[a](https://x.com/b|c)"],
+      ["a note's second line", "a[^1]\n\n[^1]: x\n    y|z"],
+      ["a note's second paragraph", "a[^1]\n\n[^1]: x\n\n    y|z"],
+      ["the gap before it", "a[^1]\n\n[^1]: x\n|\n    y"],
+      ["a document ending in an unfinished code block", "a|\n\n```\nb"],
+    ]) expect([where, insertAt(text)]).toEqual([where, null]);
+    expect(insertAt("a[^1]\n\n[^1]: x\n\nb|")).toBe("a[^1]\n\n[^1]: x\n\nb[^2]<\n\n[^2]: |");
+  });
+
+  test("right beside inline code is outside it, and a link's address keeps its text", () => {
+    expect(insertAt("Use `a`| now")).toBe("Use `a`[^1]< now\n\n[^1]: |");
+    expect(insertAt("|A [b](https://x.com/[^1]) c[^1]\n\n[^1]: x")).toBe(
+      "[^1]<A [b](https://x.com/[^1]) c[^2]\n\n[^1]: |\n[^2]: x",
+    );
   });
 });
 
@@ -117,6 +134,7 @@ describe("insert footnote in the drawn editor", () => {
           markdown({ base: markdownLanguage, extensions: [CriticMarkup, DetailsMarkup] }),
           documentPreviewExtension(true),
           footnoteInsert,
+          listRenumber(() => false),
         ],
       }),
     });
@@ -140,6 +158,24 @@ describe("insert footnote in the drawn editor", () => {
       expect(view.state.doc.toString()).toBe(`${start}A /footnote`);
       view.destroy();
     }
+  });
+
+  test("/footnote as a line's first word keeps the list, checklist, quote or heading", () => {
+    for (const start of ["- ", "- [ ] ", "1. ", "> ", "> - ", "## "]) {
+      const view = mount(`${start}/footnote|`);
+      press(view, "Enter");
+      expect(shown(view)).toBe(`${start}[^1]\n\n[^1]: |`);
+      view.destroy();
+    }
+  });
+
+  test("a list renumbered by the same edit does not move the cursor off the note, or Esc off the mark", () => {
+    const view = mount("9. A| text\n100. B");
+    expect(insertFootnote(view)).toBe(true);
+    expect(shown(view)).toBe("9. A[^1] text\n10. B\n\n[^1]: |");
+    press(view, "Escape");
+    expect(shown(view)).toBe("9. A[^1]| text\n10. B\n\n[^1]: ");
+    view.destroy();
   });
 
   test("Enter elsewhere is untouched", () => {

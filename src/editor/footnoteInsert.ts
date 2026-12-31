@@ -4,17 +4,15 @@
 // being written a "Back to text" button sits after it, and Esc does the same.
 // Reached from the palette, the toolbar and `/footnote` + Enter.
 
-import { ensureSyntaxTree } from "@codemirror/language";
-import { Prec, StateEffect, StateField } from "@codemirror/state";
+import { ChangeSet, Prec, StateEffect, StateField } from "@codemirror/state";
 import type { EditorState, Extension, Text } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, keymap } from "@codemirror/view";
 import type { DecorationSet } from "@codemirror/view";
-import type { Tree } from "@lezer/common";
 import { scanTokens } from "../lib/criticmarkup";
+import { markdownLiteralRanges, positionInRanges, type SourceRange } from "../lib/markdownLiteralRanges";
 import { isComment } from "../lib/types";
 import { unfoldDetailsAt } from "./detailsFold";
 import { tokensInLine } from "./footnotes";
-import { isInsideCode } from "./tableInsert";
 
 const SLASH = "/footnote";
 
@@ -25,12 +23,32 @@ export interface FootnoteEdit {
   note: number;
 }
 
+const isNoteLabel = (text: string) => tokensInLine(text, 0).some((t) => t.kind === "def");
+
+/** Whether a line belongs to a note: its label line, or an indented line or paragraph
+ *  under it, as the print view reads notes. */
+function isInNote(doc: Text, lineNumber: number): boolean {
+  const text = (n: number) => doc.line(n).text;
+  const blank = (n: number) => text(n).trim() === "";
+  const indented = (n: number) => /^(?: {4}|\t)/.test(text(n));
+  if (blank(lineNumber)) {
+    let below = lineNumber;
+    while (below < doc.lines && blank(below)) below += 1;
+    if (!indented(below)) return false;
+  }
+  let n = lineNumber;
+  while (n > 1 && !isNoteLabel(text(n)) && (blank(n) || indented(n))) n -= 1;
+  return isNoteLabel(text(n));
+}
+
 /** Where a mark can go for a cursor at `at`: past a mark it touches, never inside
  *  markup delimiters, and after a comment thread rather than between the thread and
- *  the text it is about. Null inside code, a comment or a note. */
-function markPosition(state: EditorState, tree: Tree, at: number): number | null {
+ *  the text it is about. Null inside code or a link's address, a comment or a note. */
+function markPosition(state: EditorState, literals: readonly SourceRange[], at: number): number | null {
   const line = state.doc.lineAt(at);
-  if (isInsideCode(state, at, tree) || tokensInLine(line.text, line.from).some((t) => t.kind === "def")) return null;
+  // Right beside inline code is fine; right beside a code block is still its last line.
+  if (literals.some((r) => (r.block ? at >= r.from && at <= r.to : at > r.from && at < r.to))) return null;
+  if (isInNote(state.doc, line.number)) return null;
   let pos = at;
   const tokens = scanTokens(state.doc.toString());
   for (const t of tokens) {
@@ -49,7 +67,7 @@ function markPosition(state: EditorState, tree: Tree, at: number): number | null
 /** Where the note goes and the line breaks around it: before the next note when that is
  *  written out, else at the end. Notes with blank lines between them stay so. */
 function notePosition(doc: Text, nextLabel: number | null): { at: number; before: string; after: string } {
-  const isNote = (n: number) => n > 0 && tokensInLine(doc.line(n).text, 0).some((t) => t.kind === "def");
+  const isNote = (n: number) => n > 0 && isNoteLabel(doc.line(n).text);
   const isBlank = (n: number) => doc.line(n).text.trim() === "";
   let spaced = false;
   for (let n = 3; n <= doc.lines && !spaced; n += 1) spaced = isNote(n) && isBlank(n - 1) && isNote(n - 2);
@@ -67,11 +85,10 @@ function notePosition(doc: Text, nextLabel: number | null): { at: number; before
 export function footnoteEdit(state: EditorState, replaceFrom = state.selection.main.to): FootnoteEdit | null {
   const { doc } = state;
   const cursor = state.selection.main.to;
-  // The whole document, not just what the editor has parsed so far: marks in code
-  // further down must be known as code before anything is renumbered.
-  const tree = ensureSyntaxTree(state, doc.length, 1000);
-  if (!tree) return null;
-  const at = markPosition(state, tree, cursor);
+  // Code, link addresses, HTML tags and escaped characters, from the whole document and
+  // not just what the editor has parsed so far. A `[^1]` in them is not a mark.
+  const literals = markdownLiteralRanges(doc.toString());
+  const at = markPosition(state, literals, cursor);
   if (at === null) return null;
   const from = replaceFrom < cursor ? replaceFrom : at;
 
@@ -80,9 +97,8 @@ export function footnoteEdit(state: EditorState, replaceFrom = state.selection.m
   for (let n = 1; n <= doc.lines; n += 1) {
     const line = doc.line(n);
     for (const t of tokensInLine(line.text, line.from)) {
-      // `[^01]` is a name of its own, and `\[^1]` is not a mark.
-      if (!/^(0|[1-9]\d*)$/.test(t.id) || isInsideCode(state, t.from + 1, tree)) continue;
-      if (/(^|[^\\])(\\\\)*\\$/.test(line.text.slice(0, t.from - line.from))) continue;
+      // `[^01]` is a name of its own.
+      if (!/^(0|[1-9]\d*)$/.test(t.id) || positionInRanges(t.from, literals)) continue;
       if (comments.some((c) => t.from >= c.from && t.to <= c.to)) continue;
       numbered.push({ ...t, number: Number(t.id) });
     }
@@ -109,11 +125,16 @@ export function footnoteEdit(state: EditorState, replaceFrom = state.selection.m
     changes
       .slice(0, changes.indexOf(change))
       .reduce((pos, c) => pos + c.insert.length - (c.to - c.from), change.from);
-  return { changes, mark: landing(markChange) + mark.length, note: landing(noteChange) + label.length };
+  const edit = { changes, mark: landing(markChange) + mark.length, note: landing(noteChange) + label.length };
+  // A document that ends in an unfinished code block has no place for a note at its end.
+  const after = ChangeSet.of(changes, doc.length).apply(doc).toString();
+  return positionInRanges(edit.note - 3, markdownLiteralRanges(after)) ? null : edit;
 }
 
 // ── The way back ──────────────────────────────────────────────────────────────
-const setReturn = StateEffect.define<{ mark: number; note: number } | null>();
+const setReturn = StateEffect.define<{ mark: number; note: number } | null>({
+  map: (value, changes) => value && { mark: changes.mapPos(value.mark), note: changes.mapPos(value.note) },
+});
 
 class BackWidget extends WidgetType {
   eq() {
@@ -170,27 +191,32 @@ export function insertFootnote(view: EditorView, replaceFrom?: number): boolean 
   if (!edit) return false;
   // Not an "input" event: the edit is checked here as a whole, and the guard for typing
   // near a folded section would drop only the parts of it inside one.
-  view.dispatch({ changes: edit.changes, userEvent: "insert.footnote" });
-  unfoldDetailsAt(view, edit.note);
+  view.dispatch({ changes: edit.changes, effects: setReturn.of(edit), userEvent: "insert.footnote" });
+  // Read back, since the editor may have renumbered a list in the same step.
+  const placed = view.state.field(returnField);
+  if (!placed) return true;
+  unfoldDetailsAt(view, placed.note);
   view.dispatch({
-    selection: { anchor: edit.note },
-    effects: [
-      setReturn.of({ mark: edit.mark, note: edit.note }),
-      EditorView.scrollIntoView(edit.note, { y: "center" }),
-    ],
+    selection: { anchor: placed.note },
+    effects: [setReturn.of(placed), EditorView.scrollIntoView(placed.note, { y: "center" })],
   });
   return true;
 }
 
+// The list, checklist, quote and heading marks a line opens with, and their spaces.
+const LINE_PREFIX = /^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?|#{1,6}[ \t]+|>[ \t]*)*$/;
+
 /** Enter right after a typed `/footnote`: the mark takes the command's place, against
- *  the word before it. */
+ *  the word before it when there is one. */
 function insertFromSlash(view: EditorView): boolean {
   const { main } = view.state.selection;
   if (!main.empty) return false;
   const line = view.state.doc.lineAt(main.head);
-  const typed = line.text.slice(0, main.head - line.from).match(/(?:^|[ \t]+)\/footnote$/);
-  if (!typed || !typed[0].endsWith(SLASH)) return false;
-  return insertFootnote(view, main.head - typed[0].length);
+  const typed = line.text.slice(0, main.head - line.from);
+  if (!typed.endsWith(SLASH)) return false;
+  const before = typed.slice(0, -SLASH.length);
+  if (LINE_PREFIX.test(before)) return insertFootnote(view, line.from + before.length);
+  return /[ \t]$/.test(before) && insertFootnote(view, line.from + before.trimEnd().length);
 }
 
 export const footnoteInsert: Extension = [
