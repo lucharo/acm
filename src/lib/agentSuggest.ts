@@ -4,6 +4,8 @@
 // unique text match (or a `#id`), and anything else throws before a byte changes.
 
 import {
+  anchorThreadEnd,
+  applyRangedEdits,
   formatComment,
   groupThreads,
   inLiteral,
@@ -14,6 +16,7 @@ import {
   widenToLiterals,
   wrappableSpan,
 } from "./criticmarkup";
+import { markdownBlockEnd } from "./markdownLiteralRanges";
 import { AmbiguityError, assertSuggestionGroupId, findPending } from "./agentEdits";
 import type { RangedEdit } from "./agentEdits";
 import { threadEditRequested } from "./commentGroups";
@@ -56,24 +59,37 @@ function proseSpot(content: string, span: string, tokens: readonly CritToken[]):
   return spots[0];
 }
 
-/** Where the comments that start at `at` end, or `at` when none do. */
-function afterThread(at: number, threads: readonly CommentThread[]): number {
-  return threads.find((th) => th.from === at)?.to ?? at;
+/** Where text added right after `spot` goes: past the comments on it, which would
+ *  otherwise attach to the added text instead. */
+function afterComments(content: string, spot: Spot, tokens: readonly CritToken[], threads: readonly CommentThread[]): number {
+  if (spot.anchor) return anchorThreadEnd(content, spot.anchor.to, tokens);
+  const next = threads.find((th) => th.from >= spot.to);
+  return next && /^[ \t]*$/.test(content.slice(spot.to, next.from)) ? next.to : spot.to;
 }
 
-/** The end of the line `at` is on, or with `block` the end of its paragraph or list (a
- *  heading is a block of its own). Never inside markup or a fenced code block. */
-function endOf(content: string, at: number, block: boolean, tokens: readonly CritToken[]): number {
-  const lineStart = content.lastIndexOf("\n", at - 1) + 1;
-  const heading = /^ {0,3}#{1,6}[ \t]/.test(content.slice(lineStart, at));
-  const end = block && !heading ? /\r?\n[ \t]*(?=\r?\n|$)/g : /\r?\n/g;
-  end.lastIndex = at;
-  for (let m = end.exec(content); m; m = end.exec(content)) {
-    const i = m.index;
-    if (!tokens.some((t) => t.from < i && i < t.to) && !inLiteral(content, i)) return i;
+/** The end of the line `at` is on, never inside markup. */
+function lineEnd(content: string, at: number, tokens: readonly CritToken[]): number {
+  for (const m of content.matchAll(/\r?\n/g)) {
+    if (m.index >= at && !tokens.some((t) => t.from < m.index && m.index < t.to)) return m.index;
   }
   return content.length;
 }
+
+/** The end of the paragraph, heading, table or whole list `at` is in. Markup is read as
+ *  plain words, so what a comment or a suggestion holds never looks like a block. */
+function blockEnd(content: string, at: number, tokens: readonly CritToken[]): number {
+  let masked = "";
+  for (const t of tokens) {
+    if (t.type === "highlight" || t.from < masked.length || inLiteral(content, t.from)) continue;
+    masked += content.slice(masked.length, t.from) + "x".repeat(t.to - t.from);
+  }
+  let end = markdownBlockEnd(masked + content.slice(masked.length), at);
+  if (content[end - 1] === "\r") end -= 1; // the parser counts a CRLF's \r as text
+  return end + /^[ \t]*/.exec(content.slice(end))![0].length;
+}
+
+// What a line starts with before its words: quote marks, a list marker, a checkbox.
+const LINE_PREFIX = /^[ \t]*(?:>[ \t]?)*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:\[[ xX]\][ \t]+)?/;
 
 /** Suggest replacing `[from,to)`, or the commented span whose thread ends at `to`, with
  *  itself plus `added`: an addition that can join a group, and leaves the file exactly as
@@ -99,7 +115,7 @@ function additionCard(
   const span = content.slice(from, to);
   if (DELIMITER.test(span) || !wrappableSpan(content, from, to)) {
     throw new AmbiguityError(
-      `${quote(span)} already has markup in it, so text can't be suggested after it. ` +
+      `${quote(span)} has markup or code in it, so text can't be suggested after it. ` +
         `Reply in its thread with "SUGGEST: <the whole new wording>" instead`,
     );
   }
@@ -123,9 +139,6 @@ export function additionEdit(content: string, span: string, author: string, text
   const found = proseSpot(content, span, tokens);
   // Words in a code span or a link: the addition goes after the whole of it.
   const spot = found.anchor ? found : { ...widenToLiterals(content, found.from, found.to), anchor: null };
-  if (inLiteral(content, spot.to - 1) && inLiteral(content, spot.to)) {
-    throw new AmbiguityError(`${quote(span)} is in a code block, where a suggestion would show as code`);
-  }
   const lead = /^(?:[ \t]*\r?\n)*/.exec(text)![0];
   const breaks = lead.split("\n").length - 1;
 
@@ -142,7 +155,10 @@ export function additionEdit(content: string, span: string, author: string, text
           `Reply in its thread with "SUGGEST: <the whole new wording>" instead`,
       );
     }
-    const at = afterThread(anchor ? anchor.to : spot.to, threads);
+    if (!anchor && inLiteral(content, spot.to - 1) && !wrappableSpan(content, spot.from, spot.to)) {
+      throw new AmbiguityError(`${quote(span)} is in a code block, where a suggestion would show as code`);
+    }
+    const at = afterComments(content, spot, tokens, threads);
     if (group !== undefined) return additionCard(content, spot.from, at, text, author, group, tokens, threads);
     return { from: at, to: at, insert: `{++${text}++}` };
   }
@@ -150,22 +166,24 @@ export function additionEdit(content: string, span: string, author: string, text
   const nl = content.includes("\r\n") ? "\r\n" : "\n";
   const body = text.slice(lead.length).trimEnd().replace(/\r?\n/g, nl);
   const block = breaks > 1;
-  const end = endOf(content, spot.anchor ? spot.anchor.to : spot.to, block, tokens);
+  const end = block ? blockEnd(content, spot.from, tokens) : lineEnd(content, spot.to, tokens);
   // A heading with its text right under it: keep the new block apart from that text.
   const gap = block && !/^(?:\r?\n[ \t]*(?:\r?\n|$)|$)/.test(content.slice(end)) ? nl : "";
   if (!block || group !== undefined) {
-    return additionCard(content, spot.from, end, (block ? nl + nl : nl) + body + gap, author, group, tokens, threads);
+    // The card goes on the last line's words, not on everything from `span` down.
+    const line = content.lastIndexOf("\n", end - 1) + 1;
+    const words = line + LINE_PREFIX.exec(content.slice(line, end))![0].length;
+    return additionCard(content, Math.max(spot.from, words), end, (block ? nl + nl : nl) + body + gap, author, group, tokens, threads);
   }
   return { from: end, to: end, insert: `${nl}${nl}{++${body}++}${gap}` };
 }
 
 /** A warning when an addition inside a sentence runs into the words beside it, or null. */
-export function gluedAdditionWarning(content: string, edit: RangedEdit): string | null {
-  const added = /^\{\+\+([\s\S]*)\+\+\}$/.exec(edit.insert)?.[1];
-  if (added === undefined) return null;
+export function gluedAdditionWarning(content: string, span: string, text: string, edit: RangedEdit): string | null {
   const word = /[\p{L}\p{N}]/u;
-  const before = word.test(content[edit.from - 1] ?? "") && word.test(added[0]);
-  const after = word.test(content[edit.from] ?? "") && word.test(added.at(-1)!);
+  const last = content[edit.to - 1] ?? "";
+  const before = word.test(last === "}" ? span.at(-1)! : last) && word.test(text[0]);
+  const after = word.test(content[edit.to] ?? "") && word.test(text.at(-1)!);
   if (!before && !after) return null;
   return `the added text has no space between it and the word ${before ? "before" : "after"} it`;
 }
@@ -220,7 +238,8 @@ export function rewordEdits(
  *  agreed to, such as a new picture's path. The comment on a commented span stays. */
 export function directEdit(content: string, span: string, text: string): RangedEdit {
   if (DELIMITER.test(text)) throw new Error("the new text contains CriticMarkup delimiters");
-  const { from, to, anchor } = proseSpot(content, span, scanTokens(content));
+  const tokens = scanTokens(content);
+  const { from, to, anchor } = proseSpot(content, span, tokens);
   if (anchor) {
     const inner = content.slice(anchor.from + HL, from) + text + content.slice(to, anchor.to - HL);
     if (!inner.trim() || /\r?\n[ \t]*\r?\n/.test(inner)) {
@@ -229,5 +248,11 @@ export function directEdit(content: string, span: string, text: string): RangedE
       );
     }
   }
-  return { from, to, insert: text };
+  const edit = { from, to, insert: text };
+  // A brace at an edge of the new text can join the markup beside it.
+  const shape = (tokens: readonly CritToken[]) => tokens.map((t) => t.type).join();
+  if (shape(scanTokens(applyRangedEdits(content, [edit]))) !== shape(tokens)) {
+    throw new Error("that text would break the markup around it: it starts or ends with part of a marker");
+  }
+  return edit;
 }

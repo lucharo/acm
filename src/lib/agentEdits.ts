@@ -90,7 +90,8 @@ export function findPending(content: string, phrase: string): Pending {
   const threads = groupThreads(tokens.filter(isComment), content);
   const pending = tokens.filter(
     (t): t is Pending =>
-      t.type === "comment" ? suggestionReplacement(t.body) !== null : isSuggestion(t) && !inLiteral(content, t.from),
+      (t.type === "comment" ? suggestionReplacement(t.body) !== null : isSuggestion(t)) &&
+      !inLiteral(content, t.from), // an example in code is text, never a suggestion
   );
   const own = pending.find((p) => `#${p.id}` === phrase);
   if (own) return own;

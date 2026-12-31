@@ -30,6 +30,10 @@ describe("adding text", () => {
       "First.\n\nLast.\n\n{++## Tools\n\nA spade.++}\n",
     ],
     ["as a paragraph after a whole list", "- one\n- two\n\nEnd.\n", "one", "\n\nThen.", "- one\n- two\n\n{++Then.++}\n\nEnd.\n"],
+    ["as a paragraph after a whole loose list", "- one\n\n- two\n\nEnd.\n", "one", "\n\nThen.", "- one\n\n- two\n\n{++Then.++}\n\nEnd.\n"],
+    ["before a heading right under the paragraph", "First.\n# Next\nOther.\n", "First", "\n\nThen.", "First.\n\n{++Then.++}\n\n# Next\nOther.\n"],
+    ["as a paragraph after a code block", "```\nrun it\n```\n\nEnd.\n", "run", "\n\nThen.", "```\nrun it\n```\n\n{++Then.++}\n\nEnd.\n"],
+    ["after a comment set off by a space", "The {==bed==} {>>@luis: which?<<} drains.\n", "bed", " here", "The {==bed==} {>>@luis: which?<<}{++ here++} drains.\n"],
     ["under a heading with text right below it", "# Bed\nText.\n", "Bed", "\n\nIntro.", "# Bed\n\n{++Intro.++}\n\nText.\n"],
     ["after a code span, when its words are named", "Use `tool` here.\n", "tool", " twice", "Use `tool`{++ twice++} here.\n"],
     ["in a file with Windows line endings", "One.\r\n\r\nTwo.\r\n", "One", "\n\nNew.", "One.\r\n\r\n{++New.++}\r\n\r\nTwo.\r\n"],
@@ -60,6 +64,13 @@ describe("adding text", () => {
     expect(out).toBe("I {==went==}{>>@claude: SUGGEST[g:typos]: went to<<} the shop.\n");
   });
 
+  test("a grouped block after a list goes on its last item alone", () => {
+    const doc = "- one\n\n- two\n\nEnd.\n";
+    const out = add(doc, "one", "\n\nThen.", "g");
+    expect(out).toContain("- one\n\n- {==two==}");
+    expect(resolveSuggestion(out, "Then", "accept")).toBe("- one\n\n- two\n\nThen.\n\nEnd.\n");
+  });
+
   test("a grouped block under a heading stays apart from the text below it", () => {
     const doc = "# Bed\nText.\n";
     const out = add(doc, "Bed", "\n\nIntro.", "g");
@@ -69,12 +80,13 @@ describe("adding text", () => {
 
   test.each([
     ["a span in a code block", "```\nrun it\n```\n", "run", " x", "is in a code block"],
+    ["a span that ends an unclosed code block", "```\nrun", "run", " x", "is in a code block"],
     ["a span that is not there", "One.\n", "Two", " x", "occurs 0 times"],
     ["a span that is there twice", "One, One.\n", "One", " x", "occurs 2 times"],
     ["a span only in a comment", "A {==b==}{>>@luis: grit<<}.\n", "grit", " x", "occurs 0 times"],
     ["a span only in a pending suggestion", "A {++grit++}.\n", "grit", " x", "occurs 0 times"],
     ["the middle of a commented span", "A {==wet bed==}{>>@luis: hm<<}.\n", "wet", " x", "would break the comment"],
-    ["a line that ends in a pending suggestion", "- grit{++ y++}\n- loam\n", "grit", "\n- x", "already has markup"],
+    ["a line that ends in a pending suggestion", "- grit{++ y++}\n- loam\n", "grit", "\n- x", "has markup or code in it"],
     ["line breaks further in", "One.\n", "One", " a\nb", "has line breaks in it"],
     ["markup in the text", "One.\n", "One", " {++x++}", "CriticMarkup delimiters"],
     ["no text", "One.\n", "One", "\n\n", "no text to add"],
@@ -83,9 +95,11 @@ describe("adding text", () => {
   });
 
   test("warns when it runs into the word before or after it", () => {
-    const warn = (doc: string, span: string, text: string) => gluedAdditionWarning(doc, additionEdit(doc, span, "claude", text));
+    const warn = (doc: string, span: string, text: string, group?: string) => gluedAdditionWarning(doc, span, text, additionEdit(doc, span, "claude", text, group));
     expect(warn("The bed drains.", "bed", "by")).toContain("the word before it");
     expect(warn("The bed drains.", "bed ", "often")).toContain("the word after it");
+    expect(warn("The bed drains.", "bed", "by", "g")).toContain("the word before it");
+    expect(warn("The {==bed==}{>>@luis: hm<<} drains.", "bed", "by")).toContain("the word before it");
     expect(warn("The bed drains.", "bed", " often")).toBeNull();
   });
 });
@@ -144,6 +158,10 @@ describe("withdrawing or accepting inline markup", () => {
     expect(() => resolveSuggestion(doc, `#${threadsSummary(doc)[0].id}`, "reject")).toThrow("matched 0 suggestions");
   });
 
+  test("an example card in a code span is refused too", () => {
+    expect(() => resolveSuggestion("Write `{==wet==}{>>@claude: SUGGEST: damp<<}`.", "damp", "accept")).toThrow("matched 0 suggestions");
+  });
+
   test("a phrase in both a card and an inline addition is refused", () => {
     const doc = "A {==wet==}{>>@claude: SUGGEST: damp<<} bed{++ and damp++}.";
     expect(() => resolveSuggestion(doc, "damp", "reject")).toThrow("matched 2 suggestions");
@@ -159,6 +177,7 @@ describe("a direct change", () => {
   test.each([
     ["text in a pending suggestion", "A {++wet++} bed.", "wet", "dry", "occurs 0 times"],
     ["all of a commented span, with nothing", "A {==wet==}{>>@luis: hm<<} bed.", "wet", "", "resolve its thread first"],
+    ["so that it joins the comment's marker", "A {==wet==}{>>@luis: hm<<} bed.", "wet", "pair {", "part of a marker"],
     ["with markup", "A wet bed.", "wet", "{++dry++}", "CriticMarkup delimiters"],
   ])("refuses to change %s", (_, doc, span, text, message) => {
     expect(() => directEdit(doc, span, text)).toThrow(message);
