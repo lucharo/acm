@@ -46,6 +46,8 @@ interface Spot {
 /** The one place `span` occurs in the document's own words: plain prose, or the text
  *  of a commented span. Text in a comment or a pending suggestion does not count. */
 function proseSpot(content: string, span: string, tokens: readonly CritToken[]): Spot {
+  // Blank text can be the gap that holds a comment to its span.
+  if (!span.trim()) throw new AmbiguityError("the text to find is blank");
   const spots: Spot[] = [];
   for (let from = span ? content.indexOf(span) : -1; from >= 0; from = content.indexOf(span, from + 1)) {
     const to = from + span.length;
@@ -152,14 +154,7 @@ function additionCard(
  * rejecting one on a line of its own leaves a gap in the list.
  */
 export function additionEdit(content: string, span: string, author: string, text: string, group?: string): RangedEdit {
-  const edit = placeAddition(content, span, author, text, group);
-  // Checked in the finished text, since a code block that is never closed runs on
-  // through whatever is added after it.
-  if (inLiteral(applyRangedEdits(content, [edit]), edit.from + edit.insert.indexOf("{"))) {
-    throw new AmbiguityError(`${quote(span)} is in a code block, where a suggestion would show as code`);
-  }
-  refuseBuried(content, [edit]);
-  return edit;
+  return refuseBuried(content, [placeAddition(content, span, author, text, group)])[0];
 }
 
 function placeAddition(content: string, span: string, author: string, text: string, group?: string): RangedEdit {
@@ -231,6 +226,16 @@ export function rewordEdits(
   author: string,
   wording: string,
 ): { edits: RangedEdit[]; lastWord: string | null } {
+  const { edits, lastWord } = planReword(content, phrase, author, wording);
+  return { edits: refuseBuried(content, edits), lastWord };
+}
+
+function planReword(
+  content: string,
+  phrase: string,
+  author: string,
+  wording: string,
+): { edits: RangedEdit[]; lastWord: string | null } {
   assertCodeCloses(wording);
   const target = findPending(content, phrase);
   if (target.type === "comment") {
@@ -260,9 +265,7 @@ export function rewordEdits(
   const alone = /(^|\n)[ \t]*$/.test(content.slice(0, target.from)) && /^[ \t]*(\r?\n|$)/.test(content.slice(target.to));
   if (target.type === "insert" && alone && !DELIMITER.test(wording)) {
     const block = addedBlock(wording.replace(/^(?:[ \t]*\r?\n)+|\s+$/g, ""), content.includes("\r\n") ? "\r\n" : "\n");
-    const edits = [{ from: target.from, to: target.to, insert: block }];
-    refuseBuried(content, edits);
-    return { edits, lastWord: null };
+    return { edits: [{ from: target.from, to: target.to, insert: block }], lastWord: null };
   }
   const edit = suggestionProposalEdit(target, wording);
   if (!edit.ok) throw new Error("that wording can't go in this suggestion: it holds a blank line or CriticMarkup delimiters");

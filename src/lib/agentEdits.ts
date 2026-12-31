@@ -259,21 +259,51 @@ export function addSuggestionsAt(
   return { content: out, skipped };
 }
 
-/** Whether `edits` would leave a comment or suggestion they don't touch inside code, by
- *  opening a code block above it: it would show as code, and no command could find it. */
-export function buriesMarkup(content: string, edits: readonly RangedEdit[]): boolean {
-  const after = applyRangedEdits(content, edits);
-  return scanTokens(content).some((t) => {
-    if (inLiteral(content, t.from) || edits.some((e) => e.from <= t.from && t.from < e.to)) return false;
-    const shift = edits.reduce((sum, e) => (e.to <= t.from ? sum + e.insert.length - (e.to - e.from) : sum), 0);
-    return inLiteral(after, t.from + shift);
-  });
+/** `content` with `edits` made (in document order, none overlapping), and where each one's
+ *  text starts in the result. */
+export function splice(content: string, edits: readonly RangedEdit[]): { text: string; starts: number[] } {
+  let text = "";
+  let at = 0;
+  const starts: number[] = [];
+  for (const edit of edits) {
+    text += content.slice(at, edit.from);
+    starts.push(text.length);
+    text += edit.insert;
+    at = edit.to;
+  }
+  return { text: text + content.slice(at), starts };
 }
 
-export function refuseBuried(content: string, edits: readonly RangedEdit[]): void {
-  if (buriesMarkup(content, edits)) {
-    throw new AmbiguityError("that would put comments or suggestions further down inside a code block, so nothing was written");
+/** The comments and suggestions `edits` would leave inside code, where they show as code
+ *  and no command finds them: `own` lists the edits whose own text holds one, and `old` is
+ *  whether one that was in the document already would be. Edits as for {@link splice}. An example
+ *  that was in code to begin with, in the document or in an edit, is only text. */
+export function buriedMarkup(content: string, edits: readonly RangedEdit[]): { own: number[]; old: boolean } {
+  const { text, starts } = splice(content, edits);
+  const real = (source: string) => scanTokens(source).filter((t) => !inLiteral(source, t.from));
+  const own = edits.flatMap(({ insert }, i) =>
+    real(insert).some((t) => inLiteral(text, starts[i] + t.from)) ? [i] : [],
+  );
+  const old = real(content).some((t) => {
+    const i = edits.findIndex((e) => e.from <= t.from && t.from < e.to);
+    if (i >= 0) {
+      const kept = edits[i].insert.indexOf(t.raw); // a reply a decision keeps
+      return kept >= 0 && inLiteral(text, starts[i] + kept);
+    }
+    const shift = edits.reduce((sum, e) => (e.to <= t.from ? sum + e.insert.length - (e.to - e.from) : sum), 0);
+    return inLiteral(text, t.from + shift);
+  });
+  return { own, old };
+}
+
+/** `edits` in document order, refused when they would leave any markup inside code. */
+export function refuseBuried(content: string, edits: readonly RangedEdit[]): RangedEdit[] {
+  const ordered = [...edits].sort((a, b) => a.from - b.from);
+  const { own, old } = buriedMarkup(content, ordered);
+  if (own.length > 0 || old) {
+    throw new AmbiguityError("that would leave a comment or suggestion inside a code block, where it shows as code");
   }
+  return ordered;
 }
 
 /** Accept or reject EVERY member of suggestion group `groupId` in one write.
