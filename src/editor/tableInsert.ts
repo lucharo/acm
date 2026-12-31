@@ -1,7 +1,7 @@
 import { syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
 import type { EditorView, KeyBinding } from "@codemirror/view";
-import type { SyntaxNode } from "@lezer/common";
+import type { SyntaxNode, Tree } from "@lezer/common";
 
 /** The two-column table inserted by the `/table` completion. */
 export const TABLE_TEMPLATE = "| Column 1 | Column 2 |\n| --- | --- |\n|  |  |";
@@ -14,8 +14,8 @@ export interface TableSlashEdit {
   head: number;
 }
 
-export function isInsideCode(state: EditorState, position: number): boolean {
-  let node: SyntaxNode | null = syntaxTree(state).resolveInner(position, -1);
+export function isInsideCode(state: EditorState, position: number, tree: Tree = syntaxTree(state)): boolean {
+  let node: SyntaxNode | null = tree.resolveInner(position, -1);
   while (node) {
     if (node.name === "FencedCode" || node.name === "CodeBlock" || node.name === "InlineCode") {
       return true;

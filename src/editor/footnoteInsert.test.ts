@@ -1,9 +1,27 @@
-import { describe, expect, test } from "bun:test";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { history, undo } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 
+import { DetailsMarkup } from "../lib/detailsBlocks";
 import { CriticMarkup } from "./criticMarkupParser";
-import { footnoteEdit } from "./footnoteInsert";
+import { foldedDetailsBlockAt } from "./detailsFold";
+import { footnoteEdit, footnoteInsert, insertFootnote } from "./footnoteInsert";
+import { documentPreviewExtension } from "./previewMode";
+import { taskListKeymap } from "./taskList";
+
+let registeredDom = false;
+beforeAll(() => {
+  if (typeof globalThis.document === "undefined") {
+    GlobalRegistrator.register();
+    registeredDom = true;
+  }
+});
+afterAll(() => {
+  if (registeredDom) GlobalRegistrator.unregister();
+});
 
 /** The document after the command with the cursor at `|`; `<` is where Esc returns to
  *  and `|` where typing starts. Null where a footnote cannot go. */
@@ -57,6 +75,19 @@ describe("insert footnote", () => {
     );
   });
 
+  test("a zero-padded label is a name, and an escaped bracket is not a mark", () => {
+    expect(insertAt("|A[^1] b[^01] \\[^1] \\\\[^1]\n\n[^1]: x\n[^01]: y")).toBe(
+      "[^1]<A[^2] b[^01] \\[^1] \\\\[^2]\n\n[^1]: |\n[^2]: x\n[^01]: y",
+    );
+  });
+
+  test("code far below what the editor has parsed is still code", () => {
+    const filler = "A paragraph of ordinary words to read.\n\n".repeat(3000);
+    expect(insertAt(`|A[^1]\n\n${filler}\`\`\`\n[^1]\n\`\`\`\n\n[^1]: x`)).toBe(
+      `[^1]<A[^2]\n\n${filler}\`\`\`\n[^1]\n\`\`\`\n\n[^1]: |\n[^2]: x`,
+    );
+  });
+
   test("a mark never splits markup, a comment from its text, or another mark", () => {
     expect(insertAt("{++new|++}")).toBe("{++new[^1]<++}\n\n[^1]: |");
     expect(insertAt("{+|+new++} x")).toBe("[^1]<{++new++} x\n\n[^1]: |");
@@ -68,5 +99,65 @@ describe("insert footnote", () => {
 
   test("nothing happens inside code, a comment or a note", () => {
     expect(["`a|b`", "```\na|b\n```", "a{>>@Sam: b|c<<}", "a[^1]\n\n[^1]: x|"].map(insertAt)).toEqual([null, null, null, null]);
+  });
+});
+
+describe("insert footnote in the drawn editor", () => {
+  function mount(marked: string): EditorView {
+    const at = marked.indexOf("|");
+    return new EditorView({
+      parent: document.body.appendChild(document.createElement("div")),
+      state: EditorState.create({
+        doc: marked.replace("|", ""),
+        selection: { anchor: at },
+        // The order the editor installs them in.
+        extensions: [
+          history(),
+          taskListKeymap,
+          markdown({ base: markdownLanguage, extensions: [CriticMarkup, DetailsMarkup] }),
+          documentPreviewExtension(true),
+          footnoteInsert,
+        ],
+      }),
+    });
+  }
+  const press = (view: EditorView, key: string) =>
+    view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  const shown = (view: EditorView) => {
+    const text = view.state.doc.toString();
+    const { head } = view.state.selection.main;
+    return `${text.slice(0, head)}|${text.slice(head)}`;
+  };
+
+  test("/footnote and Enter works in a list, a checklist and a quote; Esc goes back; one undo removes both halves", () => {
+    for (const start of ["- ", "- [ ] ", "> ", ""]) {
+      const view = mount(`${start}A /footnote|`);
+      press(view, "Enter");
+      expect(shown(view)).toBe(`${start}A[^1]\n\n[^1]: |`);
+      press(view, "Escape");
+      expect(shown(view)).toBe(`${start}A[^1]|\n\n[^1]: `);
+      undo(view);
+      expect(view.state.doc.toString()).toBe(`${start}A /footnote`);
+      view.destroy();
+    }
+  });
+
+  test("Enter elsewhere is untouched", () => {
+    const view = mount("- see/footnote|");
+    press(view, "Enter");
+    expect(view.state.doc.toString()).toBe("- see/footnote\n- ");
+    view.destroy();
+  });
+
+  test("notes in a folded section move up whole, and the section opens at the new one", () => {
+    const section = (notes: string) => `<details>\n<summary>Notes</summary>\n\n${notes}\n\n</details>\n`;
+    const view = mount(`A| b[^1]\n\n${section("[^1]: x")}`);
+    expect(foldedDetailsBlockAt(view.state, view.state.doc.toString().indexOf("[^1]: x"))).not.toBeNull();
+
+    expect(insertFootnote(view)).toBe(true);
+
+    expect(shown(view)).toBe(`A[^1] b[^2]\n\n${section("[^1]: |\n[^2]: x")}`);
+    expect(foldedDetailsBlockAt(view.state, view.state.selection.main.head)).toBeNull();
+    view.destroy();
   });
 });

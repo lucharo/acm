@@ -9,8 +9,10 @@ import { Prec, StateEffect, StateField } from "@codemirror/state";
 import type { EditorState, Extension, Text } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, keymap } from "@codemirror/view";
 import type { DecorationSet } from "@codemirror/view";
+import type { Tree } from "@lezer/common";
 import { scanTokens } from "../lib/criticmarkup";
 import { isComment } from "../lib/types";
+import { unfoldDetailsAt } from "./detailsFold";
 import { tokensInLine } from "./footnotes";
 import { isInsideCode } from "./tableInsert";
 
@@ -26,9 +28,9 @@ export interface FootnoteEdit {
 /** Where a mark can go for a cursor at `at`: past a mark it touches, never inside
  *  markup delimiters, and after a comment thread rather than between the thread and
  *  the text it is about. Null inside code, a comment or a note. */
-function markPosition(state: EditorState, at: number): number | null {
+function markPosition(state: EditorState, tree: Tree, at: number): number | null {
   const line = state.doc.lineAt(at);
-  if (isInsideCode(state, at) || tokensInLine(line.text, line.from).some((t) => t.kind === "def")) return null;
+  if (isInsideCode(state, at, tree) || tokensInLine(line.text, line.from).some((t) => t.kind === "def")) return null;
   let pos = at;
   const tokens = scanTokens(state.doc.toString());
   for (const t of tokens) {
@@ -65,17 +67,22 @@ function notePosition(doc: Text, nextLabel: number | null): { at: number; before
 export function footnoteEdit(state: EditorState, replaceFrom = state.selection.main.to): FootnoteEdit | null {
   const { doc } = state;
   const cursor = state.selection.main.to;
-  const at = markPosition(state, cursor);
+  // The whole document, not just what the editor has parsed so far: marks in code
+  // further down must be known as code before anything is renumbered.
+  const tree = ensureSyntaxTree(state, doc.length, 1000);
+  if (!tree) return null;
+  const at = markPosition(state, tree, cursor);
   if (at === null) return null;
   const from = replaceFrom < cursor ? replaceFrom : at;
-  ensureSyntaxTree(state, doc.length, 200);
 
   const comments = scanTokens(doc.toString()).filter(isComment);
   const numbered = [];
   for (let n = 1; n <= doc.lines; n += 1) {
     const line = doc.line(n);
     for (const t of tokensInLine(line.text, line.from)) {
-      if (!/^\d+$/.test(t.id) || isInsideCode(state, t.from + 1)) continue;
+      // `[^01]` is a name of its own, and `\[^1]` is not a mark.
+      if (!/^(0|[1-9]\d*)$/.test(t.id) || isInsideCode(state, t.from + 1, tree)) continue;
+      if (/(^|[^\\])(\\\\)*\\$/.test(line.text.slice(0, t.from - line.from))) continue;
       if (comments.some((c) => t.from >= c.from && t.to <= c.to)) continue;
       numbered.push({ ...t, number: Number(t.id) });
     }
@@ -161,14 +168,16 @@ function returnToMark(view: EditorView): boolean {
 export function insertFootnote(view: EditorView, replaceFrom?: number): boolean {
   const edit = footnoteEdit(view.state, replaceFrom);
   if (!edit) return false;
+  // Not an "input" event: the edit is checked here as a whole, and the guard for typing
+  // near a folded section would drop only the parts of it inside one.
+  view.dispatch({ changes: edit.changes, userEvent: "insert.footnote" });
+  unfoldDetailsAt(view, edit.note);
   view.dispatch({
-    changes: edit.changes,
     selection: { anchor: edit.note },
     effects: [
       setReturn.of({ mark: edit.mark, note: edit.note }),
       EditorView.scrollIntoView(edit.note, { y: "center" }),
     ],
-    userEvent: "input.complete",
   });
   return true;
 }
@@ -186,7 +195,8 @@ function insertFromSlash(view: EditorView): boolean {
 
 export const footnoteInsert: Extension = [
   returnField,
-  Prec.high(keymap.of([
+  // Before the list, checklist and quote handling of Enter, which would continue the line.
+  Prec.highest(keymap.of([
     { key: "Enter", run: insertFromSlash },
     { key: "Escape", run: returnToMark },
   ])),
