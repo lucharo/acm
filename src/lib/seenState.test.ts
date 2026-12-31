@@ -149,18 +149,31 @@ describe("seen state of a suggestion card", () => {
     expect(seenBySam("{++b++}{>>@Sam: ok<<}", both)).toEqual([false]);
   });
 
+  const decide = (before: string, after: string, seen: Set<string>, index = 0) => {
+    const card = cardsOf(before).filter((c) => c.kind === "suggestion")[index];
+    return seenAfterDecision(seen, card, "Sam", before, after);
+  };
+
   test("deciding a seen suggestion leaves its comments seen; deciding an unseen one does not", () => {
     const accepted = "Walk at dawn{>>@Sam: too vague?<<} here.";
-    const [card] = cardsOf(REPLIED);
     expect(seenBySam(accepted, marked())).toEqual([false]);
-    expect(seenBySam(accepted, seenAfterDecision(marked(), card, "Sam"))).toEqual([true]);
-    expect(seenAfterDecision(new Set(), card, "Sam")).toEqual(new Set());
+    expect(seenBySam(accepted, decide(REPLIED, accepted, marked()))).toEqual([true]);
+    expect(decide(REPLIED, accepted, new Set())).toEqual(new Set());
   });
 
   test("an accept that was undone does not make the thread seen when the suggestion is unmarked and accepted again", () => {
-    const [card] = cardsOf(REPLIED);
-    const acceptedOnce = seenAfterDecision(marked(), card, "Sam");
-    const unmarked = withCardSeen(acceptedOnce, card, false);
-    expect(seenBySam("Walk at dawn{>>@Sam: too vague?<<} here.", seenAfterDecision(unmarked, card, "Sam"))).toEqual([false]);
+    const accepted = "Walk at dawn{>>@Sam: too vague?<<} here.";
+    const unmarked = withCardSeen(decide(REPLIED, accepted, marked()), cardsOf(REPLIED)[0], false);
+    expect(seenBySam(accepted, decide(REPLIED, accepted, unmarked))).toEqual([false]);
+  });
+
+  test("comments that end up on the suggestion next to the decided one keep their state there", () => {
+    const before = "1. {++first++}{>>@Sam: one<<}{--second--}{>>@Sam: two<<}\n9. x";
+    const after = "1. {++first++}{>>@Sam: one<<}{>>@Sam: two<<}\n10. x"; // and a list renumbered
+    const [first, second] = cardsOf(before);
+    const both = withCardSeen(withCardSeen(new Set(), first, true), second, true);
+    expect(seenBySam(after, decide(before, after, both, 1))).toEqual([true]);
+    expect(seenBySam(after, decide(before, after, withCardSeen(both, second, false), 1))).toEqual([false]);
+    expect(seenBySam(after, decide(before, after, withCardSeen(both, first, false), 1))).toEqual([false]);
   });
 });

@@ -1,5 +1,5 @@
-import { commentKey } from "./criticmarkup";
-import type { CommentToken, SidebarCard } from "./types";
+import { commentKey, groupCards, scanTokens } from "./criticmarkup";
+import { isComment, type CommentToken, type SidebarCard } from "./types";
 
 export type SeenByDocument = Record<string, string[]>;
 
@@ -124,14 +124,36 @@ export function withCardSeen(seen: ReadonlySet<string>, card: SidebarCard, mark:
   return next;
 }
 
-/** The seen set once a suggestion is accepted or rejected. Its comments stay in the
- * document as an ordinary thread, which takes the card's state as it is now, not one
- * left by an earlier decision that was undone. */
-export function seenAfterDecision(seen: ReadonlySet<string>, card: SidebarCard, author: string): Set<string> {
+/** The seen set once a suggestion is accepted or rejected, turning the text `before`
+ * into `after`. Its comments stay in the document, as a thread of their own or on a
+ * suggestion they now touch, and take the card's state as it is now, not one left by an
+ * earlier decision that was undone. */
+export function seenAfterDecision(
+  seen: ReadonlySet<string>,
+  card: SidebarCard & { kind: "suggestion" },
+  author: string,
+  before: string,
+  after: string,
+): Set<string> {
   const next = new Set(seen);
-  for (const key of card.comments.map(commentKey)) {
-    if (isCardSeen(card, seen, author)) next.add(key);
-    else next.delete(key);
+  const wasSeen = isCardSeen(card, seen, author);
+  // The same comments in the new text, counted from the side of the suggestion they are
+  // on: renumbered lists may shift every offset, and an accepted text may hold comments.
+  const old = scanTokens(before).filter(isComment);
+  const now = scanTokens(after).filter(isComment);
+  const moved = new Set(
+    card.comments.map((c) => {
+      const i = old.findIndex((o) => o.from === c.from);
+      return now[c.from < card.suggestion.from ? i : i + now.length - old.length]?.from;
+    }),
+  );
+  for (const owner of groupCards(scanTokens(after), after)) {
+    for (const comment of owner.comments) {
+      if (!moved.has(comment.from)) continue;
+      const key = cardCommentKey(owner, comment);
+      if (wasSeen) next.add(key);
+      else next.delete(key);
+    }
   }
   return next;
 }
