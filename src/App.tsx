@@ -18,7 +18,7 @@ import type { SaveState } from "./client/useDocSync";
 import { fetchAcmSession } from "./client/session";
 import type { AcmSession } from "./client/session";
 import { runSuggestionDecision } from "./editor/suggestionApply";
-import { decisionAnnotations, useCodeMirror } from "./editor/useCodeMirror";
+import { decisionAnnotations, decisionEventsFromTransactions, useCodeMirror } from "./editor/useCodeMirror";
 import type { CritCallbacks } from "./editor/criticMarkupView";
 import CommentSidebar, { MOD } from "./components/CommentSidebar";
 import MobileCommentSheet, { mobileReviewEntryLabel } from "./components/MobileCommentSheet";
@@ -115,7 +115,7 @@ import {
   keptOpenedCards,
   visibleReviewCards,
 } from "./lib/visibleReviewCards";
-import { isCardSeen, seenAfterDecision, seenAfterRedo, withCardSeen } from "./lib/seenState";
+import { isCardSeen, seenAfterDecisions, withCardSeen } from "./lib/seenState";
 import {
   commentResolveDecision,
   inlineSuggestionDecision,
@@ -455,9 +455,10 @@ function Workspace({
   );
 
   const onUpdate = useCallback((u: ViewUpdate) => {
-    if (u.docChanged && u.transactions.some((tr) => tr.isUserEvent("redo"))) {
+    const decided = decisionEventsFromTransactions(u.transactions);
+    if (decided.length > 0) {
       const [before, after] = [u.startState.doc.toString(), u.state.doc.toString()];
-      setSeen((p) => new Set(seenAfterRedo(p, settings.author, before, after, u.changes)));
+      setSeen((p) => new Set(seenAfterDecisions(p, decided, settings.author, before, after)));
     }
     // Re-anchor the sidebar only on geometry changes that are NOT from a doc edit
     // (resize/reflow/font). geometryChanged fires on nearly every keystroke (content
@@ -953,14 +954,9 @@ function Workspace({
         changes: { from, to, insert },
         annotations: decisionAnnotations([event]),
       });
-      const card = groupCards(contentTokens, content).find((c) => c.id === token.id);
-      const after = v.state.doc.toString();
-      if (card?.kind === "suggestion") {
-        setSeen((p) => seenAfterDecision(p, card, settings.author, content, after));
-      }
       setActiveId(null);
     },
-    [editor.viewRef, settings.author, setSeen],
+    [editor.viewRef, settings.author],
   );
 
   const resolveComment = useCallback(
