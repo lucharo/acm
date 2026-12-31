@@ -627,7 +627,9 @@ function Workspace({
       const action = selectionAuthoringShortcut(event);
       if (!action) return;
       const current = editor.viewRef.current;
-      if (!current?.hasFocus || current.state.selection.main.empty) return;
+      // A clicked image is selected with the focus on its pencil.
+      const focused = current?.hasFocus || document.activeElement?.closest(".cm-md-image");
+      if (!current || !focused || current.state.selection.main.empty) return;
       event.preventDefault();
       if (action === "comment") openComposer();
       else openSuggestionComposer();
@@ -1131,7 +1133,7 @@ function Workspace({
       }
       const image = imageRangeAt(v, target);
       if (image) {
-        const thread = imageThread(image, tokens, threads);
+        const thread = imageThread(image, v.state.doc.toString(), tokens, threads);
         if (thread) focusThread(thread);
         else v.dispatch({ selection: { anchor: image.from, head: image.to } });
         return;
@@ -1604,7 +1606,7 @@ function Workspace({
       const tok = image
         ? tokens.find((t) => image.from >= t.from && image.to <= t.to)
         : pos == null ? undefined : tokens.find((t) => pos >= t.from && pos <= t.to);
-      const imageComments = image && imageThread(image, tokens, threads);
+      const imageComments = image && imageThread(image, v.state.doc.toString(), tokens, threads);
       let sel = v.state.selection.main;
       if (image && !imageComments && !(tok && isSuggestion(tok)) && !(sel.from <= image.from && sel.to >= image.to)) {
         v.dispatch({ selection: { anchor: image.from, head: image.to } });

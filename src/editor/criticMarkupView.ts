@@ -33,7 +33,7 @@ import type { DecorationSet, ViewUpdate } from "@codemirror/view";
 import { Facet, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
 import type { EditorState, Extension, Range, RangeSet } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
-import { groupThreads, scanTokens, suggestCards, threadAnchorHighlightFor } from "../lib/criticmarkup";
+import { ANCHOR_GAP, groupThreads, scanTokens, suggestCards, threadAnchorHighlightFor } from "../lib/criticmarkup";
 import type { CommentToken } from "../lib/types";
 import type { SuggestCard } from "../lib/criticmarkup";
 import { appendRichBlocks } from "./richMarkdown";
@@ -434,8 +434,11 @@ export function commentedImageRange(state: EditorState, image: SyntaxNode): { fr
   const anchor = highlighted ? parent : image;
   const suggestions = state.field(suggestCardsField, false) ?? [];
   let to = anchor.to;
-  for (let next = anchor.nextSibling; next?.name === "CMComment" && next.from === to; next = next.nextSibling) {
-    const from = next.from;
+  for (let next = anchor.nextSibling; next?.name === "CMComment"; next = next.nextSibling) {
+    const { from } = next;
+    // A stray space before the first comment still leaves it on the highlight.
+    const gap = state.sliceDoc(to, from);
+    if (gap && !(highlighted && to === anchor.to && ANCHOR_GAP.test(gap))) break;
     if (suggestions.some((s) => s.commentFrom === from)) return null; // drawn as text, not a dot
     to = next.to;
   }

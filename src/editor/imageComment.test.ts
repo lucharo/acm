@@ -63,9 +63,10 @@ describe("clicking an image", () => {
     const body = (text: string) => {
       const tokens = scanTokens(text);
       const from = text.indexOf(image);
-      return imageThread({ from, to: from + image.length }, tokens, groupThreads(tokens.filter(isComment), text))?.comments[0].body ?? null;
+      return imageThread({ from, to: from + image.length }, text, tokens, groupThreads(tokens.filter(isComment), text))?.comments[0].body ?? null;
     };
     expect(body(`{==${image}==}{>>@Sam: bigger<<}`)).toBe("bigger");
+    expect(body(`{==${image}==} {>>@Sam: spaced<<}`)).toBe("spaced");
     expect(body(`{==See ${image} here==}{>>@Sam: move it<<}`)).toBe("move it");
     expect(body(`${image}{>>@Sam: here<<}`)).toBe("here");
     expect(body(`${image} {==text==}{>>@Sam: not this<<}`)).toBeNull();
@@ -85,6 +86,7 @@ describe("clicking an image", () => {
       return boxes;
     };
     expect(box(`a {==${image}==}{>>@Sam: one<<}{>>@Sam: two<<} b`)).toEqual([{ images: 1, dots: ["1", "0"], text: "" }]);
+    expect(box(`{==${image}==} {>>@Sam: one<<}`)).toEqual([{ images: 1, dots: ["0"], text: " " }]);
     expect(box(`${image}{>>@Sam: one<<}b`)).toEqual([{ images: 1, dots: ["0"], text: "" }]);
     expect(box(`${image} {==b==}{>>@Sam: one<<}`)).toEqual([]);
     expect(box(`{==See ${image}==}{>>@Sam: one<<}`)).toEqual([]);

@@ -1107,10 +1107,19 @@ export const acmTheme: Extension = EditorView.theme(
       opacity: "1",
       zIndex: "2",
     },
-    ".cm-crit-image-box > .cm-crit-comment-anchor.cm-crit-comment-anchor--count, .cm-crit-image-box > .cm-crit-comment-anchor.cm-crit-comment-anchor--point": {
+    ".cm-crit-image-box > .cm-crit-comment-anchor.cm-crit-comment-anchor--count": {
       width: "auto",
       height: "auto",
       border: "0",
+    },
+    // A comment written right after an image is on the image: a dot, not a "Note" pill.
+    ".cm-crit-image-box > .cm-crit-comment-anchor.cm-crit-comment-anchor--point": {
+      width: "18px",
+      height: "18px",
+      padding: "0",
+    },
+    ".cm-crit-image-box > .cm-crit-comment-anchor--point::before": {
+      content: "none",
     },
     // A file that did not load is a line of text: its dot follows it, as in text.
     ".cm-crit-image-box:has(.cm-md-image-missing) > .cm-crit-comment-anchor": {
