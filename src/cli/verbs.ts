@@ -34,7 +34,7 @@ import {
   type WriteProblem,
 } from "../lib/agentEdits";
 import { combinePlans, type Plan } from "../lib/agentRound";
-import { additionEdit, directEdit, gluedAdditionWarning, rewordEdits } from "../lib/agentSuggest";
+import { additionEdit, assertMarkupKept, directEdit, gluedAdditionWarning, rewordEdits } from "../lib/agentSuggest";
 import {
   applicableSuggestionIds,
   applyRangedEdits,
@@ -809,6 +809,14 @@ async function planRound(
   errors.push(...conflicts.map(([a, b]) => `${name(a)} and ${name(b)} change the same text, or text that touches`));
   errors.push(...buried.map((index) => `${name(index)}: another item opens a code block over it, so it would show as code`));
   if (buriesOld) errors.push("together these items put a comment or suggestion already in the document inside a code block");
+  // Each direct change was checked alone; pieces of a marker can also come from several.
+  const clashing = new Set(conflicts.flat());
+  const direct = plans.flatMap((plan, index) => (plan.direct && !clashing.has(index) ? plan.edits : []));
+  try {
+    assertMarkupKept(before, direct.sort((a, b) => a.from - b.from));
+  } catch (err) {
+    errors.push(`the --direct items together: ${(err as Error).message}`);
+  }
   /** The markup problems each item makes on its own, under its name. */
   const itemProblems = () =>
     plans.flatMap(({ edits }, index) =>

@@ -1307,6 +1307,13 @@ describe("acm reply --batch with a whole round", () => {
     expect(r.err).toContain("change the same text, or text that touches");
   });
 
+  test("direct changes that would together write a comment are refused", () => {
+    writeFileSync(doc, "Set {q>x>note<y<z}.\n");
+    writeFileSync(edits, JSON.stringify(["q", "x", "y", "z"].map((s) => ["suggest", "--direct", s, ""])));
+    expect(run("reply", "--batch", edits).err).toContain("the --direct items together: that would break the markup");
+    expect(readFileSync(doc, "utf8")).toBe("Set {q>x>note<y<z}.\n");
+  });
+
   test("two direct changes to words side by side land together", () => {
     writeFileSync(doc, "The wet bed.\n");
     writeFileSync(edits, JSON.stringify([["suggest", "--direct", "wet", "dry"], ["suggest", "--direct", "bed", "path"]]));
