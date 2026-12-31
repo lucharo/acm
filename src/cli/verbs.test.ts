@@ -1287,6 +1287,14 @@ describe("acm reply --batch with a whole round", () => {
     expect(r.err).toContain("#1 resolve nice and #3 reply nice change the same text");
   });
 
+  test("an item that opens a code block over another's suggestion is refused", () => {
+    writeFileSync(doc, "Fence\n\nTarget.\n");
+    writeFileSync(edits, JSON.stringify([["suggest", "--direct", "Fence", "```"], ["suggest", "Target", "Goal"]]));
+    const r = run("reply", "--batch", edits);
+    expect({ code: r.code, doc: readFileSync(doc, "utf8") }).toEqual({ code: 1, doc: "Fence\n\nTarget.\n" });
+    expect(r.err).toContain("inside a code block");
+  });
+
   test("the same reply twice is written once, and said so", () => {
     const r = round([["reply", "nice", "Thanks."], ["reply", "nice", "Thanks."]]);
     expect(r.out).toContain("applied 1/2 in one write, skipped 1 (idempotent): #2 reply nice");

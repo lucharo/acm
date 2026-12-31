@@ -41,6 +41,7 @@ import {
   canonicalizeCommentMarker,
   hardWrap,
   healDocument,
+  inLiteral,
   scanTokens,
   validateMarkup,
 } from "../lib/criticmarkup";
@@ -775,7 +776,9 @@ function planItem(before: string, item: unknown, author: string): VerbPlan {
 }
 
 /** Every change in the batch file as one edit. Throws, naming each item at fault, when
- *  any of them can't be made or would leave markup the editor flags: then none is. */
+ *  any of them can't be made or would leave markup the editor flags: then none is.
+ *  Checked on the document as read; what someone else changes before the write lands is
+ *  merged and warned about after, as for every command. */
 async function planRound(
   before: string,
   file: string,
@@ -811,6 +814,11 @@ async function planRound(
       writeProblems(before, applyRangedEdits(before, edits)).map((problem) => `${name(index)}: ${problemLine(problem)}`),
     );
   if (errors.length > 0) refuse([...errors, ...itemProblems()]);
+  // One item can open a code block over another's suggestion, which then shows as code.
+  const inCode = (text: string) => scanTokens(text).filter((t) => inLiteral(text, t.from)).length;
+  const added = (text: string) => inCode(text) - inCode(before); // an item may quote an example of its own
+  if (added(after) > plans.reduce((sum, { edits }) => sum + added(applyRangedEdits(before, edits)), 0))
+    refuse(["together these changes put a comment or a suggestion inside a code block"]);
   const problems = writeProblems(before, after);
   if (problems.length > 0) {
     const named = itemProblems();
