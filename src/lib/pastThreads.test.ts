@@ -23,6 +23,10 @@ describe("past threads (#108)", () => {
     ]);
   });
 
+  test("one recorded late is still listed by when it happened", () => {
+    expect(pastThreads([...events].reverse(), "").map((t) => t.about)).toEqual(["I walk daily.", "old mill"]);
+  });
+
   test("a thread that is back in the document is not past", () => {
     expect(pastThreads(events, MILL).map((t) => t.about)).toEqual(["I walk daily."]);
   });

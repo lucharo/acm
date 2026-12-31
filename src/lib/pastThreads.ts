@@ -55,7 +55,9 @@ export function pastThreads(events: readonly DecisionEvent[], content: string, s
         .toLowerCase();
       return words.every((word) => text.includes(word));
     })
-    .reverse();
+    .reverse()
+    // A record that was written late, after a failed attempt, still goes where it belongs.
+    .sort((a, b) => b.time.localeCompare(a.time));
 }
 
 const DONE: Record<DecisionAction, string> = {

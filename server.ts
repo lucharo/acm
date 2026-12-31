@@ -388,11 +388,14 @@ export function startServer(opts: StartServerOptions): AcmServer {
         } catch (error) {
           console.error(`ACM warning: provenance could not be recorded: ${(error as Error).message}`);
         }
+        // An edit made outside that the watcher has not reported yet: it never will now.
+        const unreported = Bun.hash(theirs) === lastKnownHash ? undefined : contentByVersion.get(version);
         lastKnownHash = Bun.hash(toWrite); // hash the BYTES WRITTEN so the watcher drops our echo
         version++;
         recordVersion(toWrite);
         pushUpdate(toWrite); // broadcast the FINAL (possibly merged) bytes to every client
         recordHistorySoon("edit");
+        if (unreported !== undefined) await logUndecidedRemovals(unreported, theirs, [], "External edit", "cli");
         await logUndecidedRemovals(theirs, toWrite, decisionEvents, attribution.author, identity.source === "human" ? "gui" : "cli");
         return { ok: true, content: toWrite, version, decisionEvents };
       },

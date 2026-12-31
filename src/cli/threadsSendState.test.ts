@@ -221,3 +221,20 @@ test("acm threads --resolved reads back what left the document: decided, deleted
   const text = await threads(docPath, ["--resolved", "wordy"]);
   expect(text.out).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d UTC  resolved by claude\n  ⟦conference hall⟧\n  @Luis: Too wordy\?\n\n1 past thread matching "wordy"\n$/);
 });
+
+test("a save that lands before an outside rewrite is noticed still keeps the comments the rewrite dropped (#108)", async () => {
+  const { base, docPath, comment } = await boot();
+  await comment("Too wordy?", "conference hall");
+  const { content, version, serverEpoch } = await (await fetch(`${base}/api/doc`)).json();
+  writeFileSync(docPath, content.replace(/\{==conference hall==\}\{>>.*?<<\}/, "hall"));
+  const saved = await fetch(`${base}/api/doc`, {
+    method: "PUT",
+    headers: J,
+    body: JSON.stringify({ documentPath: docPath, author: "Luis", content: content.replace("Title", "Hall"), baseVersion: version, serverEpoch }),
+  });
+  expect(saved.status).toBe(200);
+  const disk = await Bun.file(docPath).text();
+  expect([disk.includes("# Hall"), disk.includes("Too wordy?")]).toEqual([true, false]);
+  const past = JSON.parse((await threads(docPath, ["--resolved", "--json"])).out);
+  expect(past.map((t: { by: string; about: string }) => [t.by, t.about])).toEqual([["External edit", "conference hall"]]);
+});
