@@ -124,6 +124,29 @@ export function appendToThread(content: string, phrase: string, marker: string):
   return { content: content.slice(0, pos) + marker + content.slice(pos), skipped: false };
 }
 
+/** {@link appendToThread} for several replies at once, each matched against `content` as
+ *  it was given: a `#id` or phrase never lands on what an earlier reply just added. Two
+ *  replies to one thread keep their order. Returns what became of each, or its error. */
+export function appendEach(
+  content: string,
+  replies: readonly { match: string; marker: string }[],
+): { content: string; results: ("applied" | "skipped" | Error)[] } {
+  const added = new Map<number, string[]>(); // thread end → its new replies
+  const results = replies.map(({ match, marker }) => {
+    try {
+      const th = findThread(content, match);
+      const here = added.get(th.to) ?? [];
+      if (here.includes(marker) || th.comments.some((c) => c.raw === marker)) return "skipped";
+      added.set(th.to, [...here, marker]);
+      return "applied";
+    } catch (err) {
+      return err as Error;
+    }
+  });
+  const edits = [...added].map(([at, markers]) => ({ from: at, to: at, insert: markers.join("") }));
+  return { content: applyRangedEdits(content, edits), results };
+}
+
 /** Reply to the thread matched by `phrase` with a plain comment by `author`. A
  *  `text` that is itself one whole comment marker (`{>>@claude: SUGGEST: <<}`, the
  *  form the skill documents for batches) is written as that comment, canonicalised,

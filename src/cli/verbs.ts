@@ -15,7 +15,7 @@ import { listHistory, showVersion, recordHistory } from "../server/history";
 import { readConfig, updateConfig } from "../server/config";
 import {
   AmbiguityError,
-  appendToThread,
+  appendEach,
   addComment,
   addAnchoredComment,
   addSuggestion,
@@ -603,22 +603,20 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
           match: string;
           insert: string;
         }[];
-        let content = before;
         const applied: string[] = [];
         const skipped: string[] = [];
         const errors: string[] = [];
+        const replies: { id: string; match: string; marker: string }[] = [];
         for (const [index, e] of edits.entries()) {
           const id = typeof e?.id === "string" && e.id ? e.id : `#${index + 1}`;
-          try {
-            if (typeof e?.match !== "string" || typeof e?.insert !== "string")
-              throw new Error('needs string "match" and "insert"');
-            const marker = canonicalizeCommentMarker(e.insert);
-            const r = appendToThread(content, e.match, marker); // re-scans each time → offsets fresh
-            content = r.content;
-            (r.skipped ? skipped : applied).push(id);
-          } catch (err) {
-            errors.push(`${id}: ${(err as Error).message}`);
-          }
+          if (typeof e?.match !== "string" || typeof e?.insert !== "string") errors.push(`${id}: needs string "match" and "insert"`);
+          else replies.push({ id, match: e.match, marker: canonicalizeCommentMarker(e.insert) });
+        }
+        const { content, results } = appendEach(before, replies);
+        for (const [index, r] of results.entries()) {
+          const { id } = replies[index];
+          if (r instanceof Error) errors.push(`${id}: ${r.message}`);
+          else (r === "skipped" ? skipped : applied).push(id);
         }
         after = content;
         batchFailed = errors.length > 0;

@@ -35,7 +35,8 @@ they can't press **Send**.
 
 1. Run `acm threads --your-turn --json` and read each thread's `comments` in full. Go by what it lists, not by the
    line's words.
-2. Answer every one, `editRequested` ones first, with a `SUGGEST:`. Even a "nice!" needs a reply or a resolve.
+2. Answer every one, `editRequested` ones first. Those take a reply with a `SUGGEST:`; the rest, even a "nice!", need
+   a reply or a resolve.
 3. Go back to listening.
 
 **Leave `[not sent yet]` threads alone**, and the text they sit on: the person is still writing.
