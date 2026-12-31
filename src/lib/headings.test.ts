@@ -46,6 +46,7 @@ describe("the table of contents shows each heading as it reads now (#134)", () =
     expect(list("{++## New\n\n```sh\n# x\n```++}\n\n# Next")).toEqual(["2 New +", "1 Next"]);
     expect(list("{++```sh\n# x++}\n\n# Next")).toEqual(["1 Next"]);
     expect(list("```sh\n# x\n{--# y--}\n```\n\n# Next")).toEqual(["1 Next"]);
+    expect(list("```{~~js~>ts~~}\n# x\n```\n\n# Next")).toEqual(["1 Next"]);
     expect(list("```inline``` code\n\n# Next")).toEqual(["1 Next"]);
   });
 

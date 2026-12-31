@@ -48,7 +48,7 @@ export function documentHeadings(doc: string, tokens: readonly CritToken[]): Hea
       const after = info.replace(/(?:\+\+|--|~~)\}.*$|~>.*$/, "").trim(); // the end of a mark is no part of it
       if (!fence) {
         const lineEnd = line.index + line[0].length;
-        const block = blocks.find((t) => t.from < lineEnd && line.index < t.to);
+        const block = blocks.find((t) => t.from <= line.index && lineEnd < t.to);
         if (mark[0] === "~" || !after.includes("`")) fence = { mark, end: block?.to ?? Infinity };
       } else if (mark[0] === fence.mark[0] && mark.length >= fence.mark.length && !after) fence = null;
       continue;
