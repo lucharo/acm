@@ -83,6 +83,8 @@ describe("insert footnote", () => {
     expect(insertAt("So $a|b$ holds")).toBe("So $ab$[^1]< holds\n\n[^1]: |");
     expect(insertAt("A{>>@Sam: $x<<} b| {>>@Sam: y$<<}")).toBe("A{>>@Sam: $x<<} b[^1]< {>>@Sam: y$<<}\n\n[^1]: |");
     expect(insertAt("|A[^1]\n\n[^1]: $x[^1]$")).toBe("[^1]<A[^2]\n\n[^1]: |\n[^2]: $x[^1]$");
+    expect(insertAt("{>>@Sam: note<<}$x|y$")).toBe("{>>@Sam: note<<}$xy$[^1]<\n\n[^1]: |");
+    expect(insertAt("|![Chart [^1]](chart.png) A[^1]\n\n[^1]: x")).toBe("[^1]<![Chart [^1]](chart.png) A[^2]\n\n[^1]: |\n[^2]: x");
     expect(insertAt("|[link](https://x.com)")).toBe("[^1]< [link](https://x.com)\n\n[^1]: |");
     expect(insertAt("{=={++new++}|==}{>>@a: note<<}")).toBe("{=={++new++}==}{>>@a: note<<}[^1]<\n\n[^1]: |");
     expect(insertAt("|A[^1] $x[^1]$\n\n[^1]: x")).toBe("[^1]<A[^2] $x[^1]$\n\n[^1]: |\n[^2]: x");

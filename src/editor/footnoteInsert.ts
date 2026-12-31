@@ -82,8 +82,10 @@ function read(content: string): Reading {
 function readPart(text: string): Pick<Reading, "literals" | "maths"> {
   const literals = criticAwareLiteralRanges(text, { linkTargets: true });
   const comments = scanTokens(text).filter((t) => isComment(t) && !positionInRanges(t.from, literals));
-  // A dollar sign in one comment does not pair with one in the next.
-  const maths = findMathRanges(blankRanges(text, comments)).map(({ from, to }) => ({ from, to }));
+  // A dollar sign in one comment does not pair with one in the next. The delimiters stay:
+  // blanks alone at the start of a line would read as indented code.
+  const words = comments.map((t) => ({ from: t.from + 3, to: t.to - 3 }));
+  const maths = findMathRanges(blankRanges(text, words)).map(({ from, to }) => ({ from, to }));
   return { literals, maths };
 }
 
@@ -161,12 +163,16 @@ export function footnoteEdit(
   const { notes, literals, maths } = reading;
   const comments = reading.tokens.filter(isComment);
   const labels = new Set(notes.map((note) => doc.lineAt(note.from).number));
+  // An image's description is plain text.
+  const described = literals.flatMap((r) =>
+    r.widenFrom !== undefined && doc.sliceString(r.widenFrom, r.widenFrom + 1) === "!" ? [{ from: r.widenFrom, to: r.from }] : [],
+  );
   const numbered = [];
   for (let n = 1; n <= doc.lines; n += 1) {
     const line = doc.line(n);
     for (const t of tokensInLine(line.text, line.from)) {
       // `[^01]` is a name of its own.
-      if (!/^(0|[1-9]\d*)$/.test(t.id) || positionInRanges(t.from, literals) || positionInRanges(t.from, maths)) continue;
+      if (!/^(0|[1-9]\d*)$/.test(t.id) || [literals, maths, described].some((ranges) => positionInRanges(t.from, ranges))) continue;
       if (comments.some((c) => t.from >= c.from && t.to <= c.to)) continue;
       numbered.push({ ...t, kind: t.kind === "def" && labels.has(n) ? "def" : "ref", number: Number(t.id) });
     }
