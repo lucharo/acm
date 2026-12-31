@@ -113,7 +113,7 @@ import {
   nextVisibleReviewCard,
   visibleReviewCards,
 } from "./lib/visibleReviewCards";
-import { isCardSeen, seenAfterDecision, withCardSeen, withCardUnseen } from "./lib/seenState";
+import { isCardSeen, seenAfterDecision, seenAfterRedo, withCardSeen } from "./lib/seenState";
 import {
   commentResolveDecision,
   inlineSuggestionDecision,
@@ -431,6 +431,10 @@ function Workspace({
   );
 
   const onUpdate = useCallback((u: ViewUpdate) => {
+    if (u.docChanged && u.transactions.some((tr) => tr.isUserEvent("redo"))) {
+      const [before, after] = [u.startState.doc.toString(), u.state.doc.toString()];
+      setSeen((p) => new Set(seenAfterRedo(p, settings.author, before, after, u.changes)));
+    }
     // Re-anchor the sidebar only on geometry changes that are NOT from a doc edit
     // (resize/reflow/font). geometryChanged fires on nearly every keystroke (content
     // height changes), but doc edits are already covered by the sidebar's `threads`
@@ -468,7 +472,7 @@ function Workspace({
           : null;
       });
     }
-  }, [reportSelection]);
+  }, [reportSelection, setSeen, settings.author]);
 
   // The keyboard-shortcuts cheat sheet — opened from the palette, settings, and
   // ⌘/. Declared here (ahead of useCodeMirror) so the editor's ⌘/ keybinding can
@@ -1081,7 +1085,7 @@ function Workspace({
   const toggleSeen = useCallback(
     (card: SidebarCard) => {
       const wasSeen = isCardSeen(card, seen, settings.author);
-      const next = wasSeen ? withCardUnseen(seen, card, cards) : withCardSeen(seen, card, true);
+      const next = withCardSeen(seen, card, !wasSeen);
       setSeen(next);
       if (!wasSeen) {
         // Just marked seen → advance to the NEXT still-unseen thread (inbox style):
