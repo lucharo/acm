@@ -113,7 +113,11 @@ function notePosition(doc: Text, notes: readonly FootnoteSource[], nextLabel: nu
   let spaced = false;
   for (let n = 3; n <= doc.lines && !spaced; n += 1) spaced = isNote(n) && isBlank(n - 1) && isNote(n - 2);
   const between = spaced ? "\n\n" : "\n";
-  if (nextLabel !== null) return { at: doc.lineAt(nextLabel).from, before: "", after: between };
+  if (nextLabel !== null) {
+    // With the next note's indent, which keeps both in the list item they are written in.
+    const line = doc.lineAt(nextLabel);
+    return { at: line.from, before: line.text.slice(0, nextLabel - line.from), after: between };
+  }
   let last = doc.lines;
   while (last > 1 && isBlank(last)) last -= 1;
   return { at: doc.line(last).to, before: isNote(last) ? between : "\n\n", after: "" };

@@ -133,7 +133,9 @@ export function markdownLiteralRanges(
   const merged: SourceRange[] = [];
   for (const range of ranges) {
     const previous = merged.at(-1);
-    if (previous && range.from <= previous.to) {
+    // Code right beside a link is not part of it: the link's own end says where a mark goes.
+    const ownEnd = options.linkTargets && (previous?.widenFrom ?? range.widenFrom) !== undefined;
+    if (previous && (ownEnd ? range.from < previous.to : range.from <= previous.to)) {
       previous.to = Math.max(previous.to, range.to);
       if (range.widenFrom !== undefined) {
         previous.widenFrom = Math.min(previous.widenFrom ?? previous.from, range.widenFrom);

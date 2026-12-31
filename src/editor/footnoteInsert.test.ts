@@ -64,6 +64,17 @@ describe("insert footnote", () => {
     );
   });
 
+  test("code touching a link is not taken for part of it", () => {
+    expect(insertAt("[li|nk](https://x.com)`code`")).toBe("[link](https://x.com)[^1]<`code`\n\n[^1]: |");
+    expect(insertAt("[`code`|](https://x.com) b")).toBe("[`code`](https://x.com)[^1]< b\n\n[^1]: |");
+  });
+
+  test("among notes written inside a list item it stays in that item", () => {
+    expect(insertAt("- A[^1] b| c[^2]\n\n  [^1]: x\n  [^2]: y\n\n  More")).toBe(
+      "- A[^1] b[^2]< c[^3]\n\n  [^1]: x\n  [^2]: |\n  [^3]: y\n\n  More",
+    );
+  });
+
   test("a backslash before the mark does not turn it into plain text", () => {
     expect(insertAt("Text \\|")).toBe("Text \\ [^1]<\n\n[^1]: |");
     expect(insertAt("Text \\\\|")).toBe("Text \\\\[^1]<\n\n[^1]: |");
