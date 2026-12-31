@@ -85,6 +85,9 @@ describe("insert footnote", () => {
     expect(insertAt("|A[^1]\n\n[^1]: $x[^1]$")).toBe("[^1]<A[^2]\n\n[^1]: |\n[^2]: $x[^1]$");
     expect(insertAt("{>>@Sam: note<<}$x|y$")).toBe("{>>@Sam: note<<}$xy$[^1]<\n\n[^1]: |");
     expect(insertAt("|![Chart [^1]](chart.png) A[^1]\n\n[^1]: x")).toBe("[^1]<![Chart [^1]](chart.png) A[^2]\n\n[^1]: |\n[^2]: x");
+    expect(insertAt("|A[^1]\n\n[^1]: y\n\n    ![Chart [^1]](chart.png)")).toBe(
+      "[^1]<A[^2]\n\n[^1]: |\n[^2]: y\n\n    ![Chart [^1]](chart.png)",
+    );
     expect(insertAt("|[link](https://x.com)")).toBe("[^1]< [link](https://x.com)\n\n[^1]: |");
     expect(insertAt("{=={++new++}|==}{>>@a: note<<}")).toBe("{=={++new++}==}{>>@a: note<<}[^1]<\n\n[^1]: |");
     expect(insertAt("|A[^1] $x[^1]$\n\n[^1]: x")).toBe("[^1]<A[^2] $x[^1]$\n\n[^1]: |\n[^2]: x");
@@ -283,7 +286,7 @@ describe("insert footnote in the drawn editor", () => {
   test("the way back stays through a note's further lines, and ends on leaving it", () => {
     const view = mount("A|\n\nB");
     insertFootnote(view);
-    view.dispatch(view.state.replaceSelection("first\n    second"));
+    view.dispatch(view.state.replaceSelection(" first\n    [^example]: second"));
     press(view, "Escape");
     expect(view.state.selection.main.head).toBe("A[^1]".length);
 

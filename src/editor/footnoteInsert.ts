@@ -25,24 +25,6 @@ export interface FootnoteEdit {
   note: number;
 }
 
-const isNoteLabel = (text: string) => tokensInLine(text, 0).some((t) => t.kind === "def");
-
-/** The label line of the note a line belongs to, or null: the line itself, or the one an
- *  indented line or paragraph is under, as the print view reads notes. */
-function noteLabelLine(doc: Text, lineNumber: number): number | null {
-  const text = (n: number) => doc.line(n).text;
-  const blank = (n: number) => text(n).trim() === "";
-  const indented = (n: number) => /^(?: {4}|\t)/.test(text(n));
-  if (blank(lineNumber)) {
-    let below = lineNumber;
-    while (below < doc.lines && blank(below)) below += 1;
-    if (!indented(below)) return null;
-  }
-  let n = lineNumber;
-  while (n > 1 && !isNoteLabel(text(n)) && (blank(n) || indented(n))) n -= 1;
-  return isNoteLabel(text(n)) ? n : null;
-}
-
 interface Reading {
   notes: FootnoteSource[];
   /** Code, link addresses, HTML tags and escaped characters. A `[^1]` in them is no mark. */
@@ -71,7 +53,7 @@ function read(content: string): Reading {
     };
     const note = readPart(text);
     for (const r of note.literals) {
-      literals.push({ from: inDocument(r.from), to: inDocument(r.to, true), block: r.block });
+      literals.push({ from: inDocument(r.from), to: inDocument(r.to, true), block: r.block, widenFrom: r.widenFrom === undefined ? undefined : inDocument(r.widenFrom) });
     }
     for (const r of note.maths) maths.push({ from: inDocument(r.from), to: inDocument(r.to, true) });
   }
@@ -247,10 +229,10 @@ const returnField = StateField.define<{ mark: number; note: number } | null>({
     if (!value) return null;
     const next = { mark: tr.changes.mapPos(value.mark, -1), note: tr.changes.mapPos(value.note, -1) };
     const { head } = tr.state.selection.main;
-    const line = tr.state.doc.lineAt(next.note);
-    const written = line.text.slice(0, next.note - line.from).endsWith("]: "); // gone after an undo
-    const inNote = noteLabelLine(tr.state.doc, tr.state.doc.lineAt(head).number) === line.number;
-    return written && head >= next.note && inNote ? next : null;
+    if (head < next.note) return null;
+    // Also gone once an undo has taken the note away.
+    const note = footnoteDefinitions(tr.state.doc.toString()).find((n) => n.from < next.note && next.note <= n.lines[0].from);
+    return note && head <= tr.state.doc.lineAt(note.lines.at(-1)!.from).to ? next : null;
   },
   provide: (field) =>
     EditorView.decorations.from(field, (value) => (view): DecorationSet =>
