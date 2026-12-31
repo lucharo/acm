@@ -133,12 +133,13 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
 
   function submit(markSeen: boolean) {
     const text = draft;
+    // Cleared first: posting changes the document, and the other drafts move with it.
+    setDraft("");
+    setComposeMode("reply");
     if (text.trim() && active) {
       if (composeMode === "suggestion") onSuggestEdit(active, text);
       else (markSeen ? onReplyAndSeen : onReply)(active, text);
     }
-    setDraft("");
-    setComposeMode("reply");
   }
 
   return (

@@ -115,6 +115,7 @@ import {
   keptOpenedCards,
   visibleReviewCards,
 } from "./lib/visibleReviewCards";
+import { movedDrafts } from "./lib/cardDrafts";
 import { isCardSeen, seenAfterDecision, withCardSeen, withCardUnseen } from "./lib/seenState";
 import {
   commentResolveDecision,
@@ -463,6 +464,10 @@ function Workspace({
   );
 
   const onUpdate = useCallback((u: ViewUpdate) => {
+    if (u.docChanged && Object.keys(phoneRepliesRef.current).length > 0) {
+      phoneRepliesRef.current = movedDrafts(phoneRepliesRef.current, u.startState.doc.toString(), u.state.doc.toString(), u.changes);
+      setPhoneReplies(phoneRepliesRef.current);
+    }
     // Re-anchor the sidebar only on geometry changes that are NOT from a doc edit
     // (resize/reflow/font). geometryChanged fires on nearly every keystroke (content
     // height changes), but doc edits are already covered by the sidebar's `threads`
@@ -1160,7 +1165,6 @@ function Workspace({
     (clientX: number, clientY: number, target: HTMLElement | null = null): boolean => {
       const v = editor.viewRef.current;
       if (!v) return false;
-      if (target?.closest("button, .cm-crit-controls")) return false;
       const directFrom = Number(target?.closest<HTMLElement>("[data-comment-from]")?.dataset.commentFrom);
       if (Number.isFinite(directFrom)) {
         const direct = tokens.find((token) => isComment(token) && token.from === directFrom);
@@ -1172,6 +1176,7 @@ function Workspace({
           return true;
         }
       }
+      if (target?.closest("button, .cm-crit-controls")) return false;
       const pos = v.posAtCoords({ x: clientX, y: clientY });
       if (pos == null) return false;
       const hl = tokens.find((t) => t.type === "highlight" && pos >= t.from && pos <= t.to);
@@ -2133,7 +2138,10 @@ function Workspace({
             richPreview={settings.richPreview}
             nextOpen={nextMobileCard}
             drafts={phoneReplies}
-            onDraftsChange={setPhoneReplies}
+            onDraftsChange={(drafts) => {
+              phoneRepliesRef.current = drafts;
+              setPhoneReplies(drafts);
+            }}
             onClose={() => setActiveId(null)}
             onGoTo={focusMobileReviewCard}
             onReply={replyToThread}
