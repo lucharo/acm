@@ -188,6 +188,8 @@ describe("a direct change", () => {
   test.each([
     ["text in a pending suggestion", "A {++wet++} bed.", "wet", "dry", "occurs 0 times"],
     ["all of a commented span, with nothing", "A {==wet==}{>>@luis: hm<<} bed.", "wet", "", "resolve its thread first"],
+    ["so that it closes the commented span early", "A {==wet=tail more==}{>>@luis: hm<<}", "tail", "=}", "part of a marker"],
+    ["so that a comment below ends up in a code block", "Fence\n\nA {==wet==}{>>@luis: hm<<} bed.", "Fence", "```", "opens a code block"],
     ["so that it joins the comment's marker", "A {==wet==}{>>@luis: hm<<} bed.", "wet", "pair {", "part of a marker"],
     ["with markup", "A wet bed.", "wet", "{++dry++}", "CriticMarkup delimiters"],
   ])("refuses to change %s", (_, doc, span, text, message) => {
