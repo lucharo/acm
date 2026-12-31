@@ -512,7 +512,8 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
     }
     for (const event of events) {
       const target = `${event.target.kind}:${event.target.id}`;
-      const anchor = event.anchor ? ` — ${event.anchor.slice(0, 60)}` : "";
+      const about = event.anchor || event.paragraph;
+      const anchor = about ? ` — ${about.slice(0, 60)}` : "";
       console.log(`${event.timestamp}  ${event.actor}  ${event.action}  ${target}${anchor}`);
     }
     return;

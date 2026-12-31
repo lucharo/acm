@@ -444,6 +444,12 @@ test("decisions --json reads the complete persisted event on a cold CLI start", 
   });
 });
 
+test("decisions names the paragraph of a comment that was on no highlight", async () => {
+  await appendDecisionEvent(doc, { ...DECISION, anchor: "", paragraph: "The mill closed." });
+
+  expect(run("decisions").out).toEndWith(" — The mill closed.\n");
+});
+
 test("decisions --json returns valid events plus complete corruption diagnostics", async () => {
   await appendDecisionEvent(doc, DECISION);
   appendFileSync(decisionLogPath(doc), "{broken\n");
@@ -571,6 +577,7 @@ test("accept persists a complete CLI decision only after the edit lands", async 
       proposedText: "new words",
       resultingText: "new words",
       proposer: "maya",
+      comments: [{ author: "maya", body: "SUGGEST: new words" }],
     },
   ]);
 });
@@ -620,6 +627,7 @@ test("resolve persists the removed thread markup and retained anchor prose", asy
       originalText: "{==wording==}{>>@maya: Discuss this<<}",
       proposedText: null,
       resultingText: "wording",
+      comments: [{ author: "maya", body: "Discuss this" }],
     },
   ]);
 });
@@ -657,6 +665,7 @@ test("reject persists the declined proposal and retained original wording", asyn
       proposedText: "new words",
       resultingText: "old words",
       proposer: "maya",
+      comments: [{ author: "maya", body: "SUGGEST: new words" }],
     },
   ]);
 });
@@ -697,6 +706,7 @@ test("accepting a suggestion group records every applied member with its group i
       proposedText: index === 0 ? "new one" : "new two",
       resultingText: index === 0 ? "new one" : "new two",
       proposer: "maya",
+      comments: [{ author: "maya", body: comment.body }],
     })),
   );
 });
