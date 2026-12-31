@@ -276,6 +276,7 @@ function planReword(
  *  it: part of a marker can close a span early, a code fence can swallow what follows, and
  *  the words between two threads, or a highlight and a note, are what keeps them apart. */
 export function assertMarkupKept(content: string, edits: readonly RangedEdit[]): void {
+  refuseBuried(content, edits);
   const after = splice(content, edits).text;
   const tokens = markupOf(content);
   const expected = tokens.map((t) => {
