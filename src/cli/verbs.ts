@@ -762,7 +762,7 @@ function suggestVerb(before: string, f: Flags, author: string): { after: string;
 
   if (f.mode === "after") {
     const edit = additionEdit(before, target, author, text, f.group);
-    const glued = gluedAdditionWarning(before, edit);
+    const glued = gluedAdditionWarning(before, target, text, edit);
     return {
       after: applyRangedEdits(before, [edit]),
       note: `suggested adding text after ${about}${f.group ? ` [g:${f.group}]` : ""}${glued ? `\n  ⚠ ${glued}` : ""}`,
