@@ -142,6 +142,12 @@ describe("seen state of a suggestion card", () => {
     expect(seenBySam(`New first line.\r\n\r\n${block.replaceAll("\n", "\r\n")}`, seen)).toEqual([true]);
   });
 
+  test("a reply to an addition of several paragraphs leaves it one suggestion, seen with its reply", () => {
+    const cards = cardsOf("Intro\n\n{++First.\n\nSecond.++}{>>@Sam: ok<<}\n\nNext");
+    expect(cards.map((c) => [c.kind, c.comments.length])).toEqual([["suggestion", 1]]);
+    expect(isCardSeen(cards[0], withCardSeen(new Set(), cards[0], true), "Sam")).toBe(true);
+  });
+
   test("the same short reply on two suggestions marks only the one that was marked, and a rewrite cannot borrow the other's state", () => {
     const seen = marked("{++a++}{>>@Sam: ok<<}");
     expect(seenBySam("{++a++}{>>@Sam: ok<<} and {++b++}{>>@Sam: ok<<}", seen)).toEqual([true, false]);
