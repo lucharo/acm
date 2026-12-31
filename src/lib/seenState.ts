@@ -1,6 +1,5 @@
-import type { ChangeDesc } from "@codemirror/state";
-
 import { commentKey, groupCards, scanTokens } from "./criticmarkup";
+import type { DecisionEvent } from "./decision";
 import { isComment, type CommentToken, type SidebarCard } from "./types";
 
 export type SeenByDocument = Record<string, string[]>;
@@ -163,22 +162,24 @@ export function seenAfterDecision(
   return next;
 }
 
-/** The same when a redo turned `before` into `after`: a decision it repeats passes on the
- * suggestion's state as it is now, which may have been changed since the undo. */
-export function seenAfterRedo(
+/** The same for every decision in an edit that turned `before` into `after`, one being
+ * redone included: it passes on the suggestion's state as it is now, not as it was when it
+ * was first decided. */
+export function seenAfterDecisions(
   seen: ReadonlySet<string>,
+  events: readonly DecisionEvent[],
   author: string,
   before: string,
   after: string,
-  changes: ChangeDesc,
 ): ReadonlySet<string> {
-  const suggestions = (text: string) =>
-    groupCards(scanTokens(text), text).filter((c) => c.kind === "suggestion");
-  const comments = (text: string) => scanTokens(text).filter(isComment).length;
-  const cards = suggestions(before);
-  // A decision takes a suggestion away and leaves every comment; a deletion takes both.
-  if (suggestions(after).length >= cards.length || comments(after) < comments(before)) return seen;
-  return cards
-    .filter((c) => c.comments.length > 0 && changes.touchesRange(c.suggestion.from + 1, c.suggestion.to - 1))
-    .reduce<ReadonlySet<string>>((state, c) => seenAfterDecision(state, c, author, before, after), seen);
+  let next = seen;
+  for (const card of groupCards(scanTokens(before), before)) {
+    if (card.kind !== "suggestion" || card.comments.length === 0) continue;
+    const { from, to } = card.suggestion;
+    const decided = events.some(
+      ({ target }) => target.kind === "suggestion" && target.beforeFrom === from && target.beforeTo === to,
+    );
+    if (decided) next = seenAfterDecision(next, card, author, before, after);
+  }
+  return next;
 }

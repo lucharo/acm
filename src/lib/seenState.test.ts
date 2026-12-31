@@ -1,13 +1,13 @@
 import type { SidebarCard } from "./types";
-import { ChangeSet } from "@codemirror/state";
 import { describe, expect, test } from "bun:test";
 
+import { inlineSuggestionDecision } from "./decision";
 import { groupCards, scanTokens } from "./criticmarkup";
 import {
   canMarkSeen,
   isCardSeen,
   seenAfterDecision,
-  seenAfterRedo,
+  seenAfterDecisions,
   withCardSeen,
   legacySeenQuarantinePatch,
   mergeConfigPatch,
@@ -178,9 +178,9 @@ describe("seen state of a suggestion card", () => {
 
   test("redoing an accept passes on what the suggestion was marked since the undo, and no more", () => {
     const redo = (before: string, after: string, seen: Set<string>, index = 0) => {
-      const { from, to } = (cardsOf(before)[index] as SidebarCard & { kind: "suggestion" }).suggestion;
-      const insert = after.slice(from, to + after.length - before.length);
-      return new Set(seenAfterRedo(seen, "Sam", before, after, ChangeSet.of({ from, to, insert }, before.length)));
+      const { suggestion } = cardsOf(before)[index] as SidebarCard & { kind: "suggestion" };
+      const event = inlineSuggestionDecision(suggestion, "accept", "Sam", "gui");
+      return new Set(seenAfterDecisions(seen, [event], "Sam", before, after));
     };
     const accepted = "Walk at dawn{>>@Sam: too vague?<<} here.";
     const [card] = cardsOf(REPLIED);
@@ -195,15 +195,7 @@ describe("seen state of a suggestion card", () => {
     const unmarked = withCardSeen(decide(before, after, both, 1), second, false);
     expect(seenBySam(after, redo(before, after, unmarked, 1))).toEqual([false]);
     expect(seenBySam(after, redo(before, after, both, 1))).toEqual([true]);
-    expect(redo(REPLIED, REPLIED.replace("at dawn", "at dusk"), both)).toEqual(both);
-  });
-
-  test("redoing the deletion of a seen suggestion and its reply leaves other threads as they were", () => {
-    const before = "{==x==}{>>@Sam: first<<} {++y++}{>>@Sam: second<<}";
-    const after = "{==x==}{>>@Sam: first<<} ";
-    const seen = withCardSeen(new Set(), cardsOf(before)[1], true);
-    const changes = ChangeSet.of({ from: after.length, to: before.length }, before.length);
-    expect(seenBySam(after, new Set(seenAfterRedo(seen, "Sam", before, after, changes)))).toEqual([false]);
+    expect(new Set(seenAfterDecisions(both, [], "Sam", before, after))).toEqual(both);
   });
 
   test("comments that end up on the suggestion next to the decided one keep their state there", () => {
