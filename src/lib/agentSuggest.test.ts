@@ -1,7 +1,7 @@
 // `acm suggest --after | --edit | --direct` (lib/agentSuggest) and the decisions on
 // inline markup (lib/agentEdits), as document in, document out.
 import { describe, expect, test } from "bun:test";
-import { resolveSuggestion, threadsSummary, writeProblems } from "./agentEdits";
+import { addSuggestion, resolveSuggestion, threadsSummary, writeProblems } from "./agentEdits";
 import { additionEdit, directEdit, gluedAdditionWarning, rewordEdits } from "./agentSuggest";
 import { applyRangedEdits } from "./criticmarkup";
 
@@ -146,6 +146,11 @@ describe("rewording a pending suggestion", () => {
   });
 });
 
+test("spaces around the author's name do not make a card someone else's", () => {
+  const doc = "A {==wet==}{>>@claude: SUGGEST: damp<<}.";
+  expect(rewordEdits(doc, "damp", " claude ", "moist").edits[0].insert).toBe("{>>@claude: SUGGEST: moist<<}");
+});
+
 test("a reworded section that ends in a code block keeps it closed", () => {
   const out = applyRangedEdits("One.\n\n{++Old++}\n\n{==a==}{>>@luis: hm<<}\n", rewordEdits("One.\n\n{++Old++}\n\n{==a==}{>>@luis: hm<<}\n", "Old", "claude", "Run:\n```\nx\n```").edits);
   expect(out).toBe("One.\n\n{++Run:\n```\nx\n```\n++}\n\n{==a==}{>>@luis: hm<<}\n");
@@ -196,6 +201,11 @@ describe("withdrawing or accepting inline markup", () => {
   test("accepting a card whose code block would swallow the reply it keeps is refused", () => {
     const doc = "A {==bed==}{>>@claude: ~acm1~SUGGEST: bed\\n\\n```\\nx<<}{>>@luis: hm<<}\n";
     expect(() => resolveSuggestion(doc, "x", "accept")).toThrow("inside a code block");
+  });
+
+  test("a card that proposes its own span as an example in code can be accepted", () => {
+    const doc = addSuggestion("A wet.", "wet", "claude", "`{==wet==}`");
+    expect(resolveSuggestion(doc, "wet", "accept")).toBe("A `{==wet==}`.");
   });
 
   test("a phrase in both a card and an inline addition is refused", () => {
