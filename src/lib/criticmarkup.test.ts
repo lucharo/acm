@@ -1351,7 +1351,11 @@ describe("commenting on words that end where another thread starts (#129)", () =
   test("a thread that already stands apart is left where it is", () => {
     const apart = `Bring a {==coat==}{>>@Sam: Which?<<} {>>@Sam: Or two.<<} today.`;
     expect(comment(apart, "Bring a ").text).toBe(`{==Bring a ==}${NEW}${apart.slice(8)}`);
-    expect(comment(`Bring a coat ${FIRST} today.`, "coat").text).toBe(`Bring a {==coat==}${NEW} ${FIRST} today.`);
+    // One space is enough to keep two threads apart.
+    expect(comment(`Bring a coat ${FIRST} today.`, "coat")).toEqual({
+      text: `Bring a {==coat==}${NEW} ${FIRST} today.`,
+      cards: [["New comment."], ["First thread.", "Reply."]],
+    });
   });
 
   test("where moving it would join it to something else, the new comment goes last, not on top", () => {
