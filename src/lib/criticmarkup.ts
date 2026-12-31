@@ -1576,7 +1576,7 @@ export function pointCommentInsert(
  *  comment yet. The root attaches by the anchor rule (ANCHOR_GAP); each reply
  *  after it by the thread rule (THREAD_GAP), the same one groupThreads uses, so a
  *  whitespace-separated comment that is its own card is not crossed. */
-function anchorThreadEnd(content: string, closeEnd: number, tokens: CritToken[]): number {
+export function anchorThreadEnd(content: string, closeEnd: number, tokens: readonly CritToken[]): number {
   const comments = tokens.filter((t) => t.type === "comment" && t.from >= closeEnd);
   let end = closeEnd;
   for (const c of comments) {
