@@ -208,6 +208,11 @@ describe("withdrawing or accepting inline markup", () => {
     expect(resolveSuggestion(doc, "wet", "accept")).toBe("A `{==wet==}`.");
   });
 
+  test("a card that quotes the reply after it can be accepted, and the reply stays", () => {
+    const doc = addSuggestion("A wet.", "wet", "claude", "`{>>@luis: note<<}`").replace("<<}.", "<<}{>>@luis: note<<}.");
+    expect(resolveSuggestion(doc, "`{>>@luis", "accept")).toContain("`{>>@luis: note<<}`");
+  });
+
   test("a phrase in both a card and an inline addition is refused", () => {
     const doc = "A {==wet==}{>>@claude: SUGGEST: damp<<} bed{++ and damp++}.";
     expect(() => resolveSuggestion(doc, "damp", "reject")).toThrow("matched 2 suggestions");
@@ -223,11 +228,12 @@ describe("a direct change", () => {
   test.each([
     ["text in a pending suggestion", "A {++wet++} bed.", "wet", "dry", "occurs 0 times"],
     ["all of a commented span, with nothing", "A {==wet==}{>>@luis: hm<<} bed.", "wet", "", "resolve its thread first"],
+    ["so that a comment swaps places with its quoted twin", "Use `start {>>@luis: note<<}` and {>>@luis: note<<} tail`.", "start", "start`", "inside a code block"],
     ["when it is all that separates two threads", "{>>@luis: one<<} gap {>>@claude: two<<}", " gap ", "", "keeps two comments apart"],
     ["when it is all that separates a note from a highlight", "{==wet==} gap {>>@luis: note<<}", "gap", "", "keeps two comments apart"],
     ["when what it names is only a gap", "A {==wet==}  {>>@claude: SUGGEST: damp<<} bed.", "  ", " very ", "is blank"],
     ["so that it closes the commented span early", "A {==wet=tail more==}{>>@luis: hm<<}", "tail", "=}", "part of a marker"],
-    ["so that a comment below ends up in a code block", "Fence\n\nA {==wet==}{>>@luis: hm<<} bed.", "Fence", "```", "opens a code block"],
+    ["so that a comment below ends up in a code block", "Fence\n\nA {==wet==}{>>@luis: hm<<} bed.", "Fence", "```", "inside a code block"],
     ["so that it joins the comment's marker", "A {==wet==}{>>@luis: hm<<} bed.", "wet", "pair {", "part of a marker"],
     ["with markup", "A wet bed.", "wet", "{++dry++}", "CriticMarkup delimiters"],
   ])("refuses to change %s", (_, doc, span, text, message) => {
