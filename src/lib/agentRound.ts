@@ -18,17 +18,29 @@ const isReply = (e: RangedEdit) => e.from === e.to && e.insert.startsWith("{>>")
 /**
  * Apply `plans`, all made against `content`, as one edit. Changes at one place keep the
  * order of the plans, except that a reply goes ahead of added text, or it would attach
- * to that text instead of its thread. `conflicts` holds each pair of plans, by index,
+ * to that text instead of its thread; the same reply twice in one thread is written once,
+ * and the later plan listed in `repeated`. `conflicts` holds each pair of plans, by index,
  * that change the same text; nothing is applied when there are any.
  */
 export function combinePlans(
   content: string,
   plans: readonly Plan[],
-): { content: string; events: DecisionEvent[]; conflicts: [number, number][] } {
+): { content: string; events: DecisionEvent[]; conflicts: [number, number][]; repeated: number[] } {
   const rank = (e: RangedEdit) => (e.from < e.to ? 2 : isReply(e) ? 0 : 1);
+  const repeated: number[] = [];
+  const replies = new Set<string>();
   const all = plans
     .flatMap((plan, index) => plan.edits.map((edit) => ({ edit, index })))
-    .sort((a, b) => a.edit.from - b.edit.from || rank(a.edit) - rank(b.edit) || a.index - b.index);
+    .sort((a, b) => a.edit.from - b.edit.from || rank(a.edit) - rank(b.edit) || a.index - b.index)
+    .filter(({ edit, index }) => {
+      const key = `${edit.from} ${edit.insert}`;
+      if (!isReply(edit) || !replies.has(key)) {
+        if (isReply(edit)) replies.add(key);
+        return true;
+      }
+      repeated.push(index);
+      return false;
+    });
 
   const conflicts: [number, number][] = [];
   let last: (typeof all)[number] | null = null; // the replaced range that reaches furthest
@@ -45,7 +57,7 @@ export function combinePlans(
     }
     if (next.edit.from < next.edit.to && (!last || next.edit.to > last.edit.to)) last = next;
   }
-  if (conflicts.length > 0) return { content, events: [], conflicts };
+  if (conflicts.length > 0) return { content, events: [], conflicts, repeated };
 
   let out = "";
   let at = 0;
@@ -66,5 +78,5 @@ export function combinePlans(
       return { ...event, target: { ...event.target, afterFrom: afterFrom + shift, afterTo: afterTo + shift } };
     }),
   );
-  return { content: out, events, conflicts };
+  return { content: out, events, conflicts, repeated };
 }

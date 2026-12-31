@@ -44,7 +44,14 @@ describe("combinePlans", () => {
     ["a reply to a thread that is resolved", (doc: string) => [reply(doc, "where?", "ok"), plan(resolveEdit(doc, "where?"))]],
   ])("refuses %s, naming both", (_, plans) => {
     const doc = "A {==bed==}{>>@luis: where?<<} by the wall drains well.";
-    expect(combinePlans(doc, plans(doc))).toEqual({ content: doc, events: [], conflicts: [[0, 1]] });
+    expect(combinePlans(doc, plans(doc))).toMatchObject({ content: doc, events: [], conflicts: [[0, 1]] });
+  });
+
+  test("the same reply twice in one thread is written once", () => {
+    const doc = "{==a==}{>>@luis: hm<<} {==b==}{>>@luis: hey<<}.";
+    const { content, repeated } = combinePlans(doc, [reply(doc, "hm", "ok"), reply(doc, "hey", "ok"), reply(doc, "hm", "ok")]);
+    expect(content).toBe("{==a==}{>>@luis: hm<<}{>>@claude: ok<<} {==b==}{>>@luis: hey<<}{>>@claude: ok<<}.");
+    expect(repeated).toEqual([2]);
   });
 
   test("a decision's recorded place allows for the changes before it", () => {

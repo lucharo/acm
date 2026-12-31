@@ -1262,14 +1262,25 @@ describe("acm reply --batch with a whole round", () => {
     expect(r.err).toContain('#2 reply gone: "gone" matched 0 threads');
     expect(r.err).toMatch(/#3 suggest e: "e" occurs \d+ times/);
     expect(r.err).toContain("#4 wrap 40: a batch takes reply, comment, suggest, accept, reject, resolve");
-    expect(r.err).toContain("#5 suggest --afterr: acm: unknown option");
+    expect(r.err).toContain("#5 suggest --afterr went: acm: unknown option");
     expect(r.err).toContain("#6 resolve nice: an item takes the command's own words");
   });
 
   test("two items on the same text are refused, naming both", () => {
-    const r = round([["resolve", "nice"], ["reply", "nice", "Thanks."]]);
+    const r = round([["resolve", "nice"], ["wrap"], ["reply", "nice", "Thanks."]]);
     expect({ code: r.code, doc: readFileSync(doc, "utf8") }).toEqual({ code: 1, doc: ROUND_DOC });
-    expect(r.err).toContain("#1 resolve nice and #2 reply nice change the same text");
+    expect(r.err).toContain("nothing written, 2 to fix:");
+    expect(r.err).toContain("#1 resolve nice and #3 reply nice change the same text");
+  });
+
+  test("the same reply twice is written once, and said so", () => {
+    const r = round([["reply", "nice", "Thanks."], ["reply", "nice", "Thanks."]]);
+    expect(r.out).toContain("applied 1/2 in one write, skipped 1 (idempotent): #2 reply nice");
+    expect(readFileSync(doc, "utf8").split("Thanks.")).toHaveLength(2);
+  });
+
+  test("an item after a flag is named by its words", () => {
+    expect(round([["suggest", "--after", "gone", "x"]]).err).toContain('#1 suggest --after gone: "gone" occurs 0 times');
   });
 
   test("a file that is not a list is refused", () => {

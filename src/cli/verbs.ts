@@ -785,7 +785,7 @@ async function planRound(
   if (!Array.isArray(items) || items.length === 0) throw new Error(`${file} must hold a list of changes`);
   const name = (index: number): string => {
     const item = items[index] as unknown;
-    if (Array.isArray(item)) return `#${index + 1} ${item.slice(0, 2).join(" ").replace(/\s+/g, " ").slice(0, 60)}`;
+    if (Array.isArray(item)) return `#${index + 1} ${item.slice(0, 2 + item.slice(1).findIndex((word) => !String(word).startsWith("--"))).join(" ").replace(/\s+/g, " ").slice(0, 60)}`;
     const id = (item as { id?: unknown } | null)?.id;
     return typeof id === "string" && id ? id : `#${index + 1}`;
   };
@@ -800,16 +800,16 @@ async function planRound(
       plans.push(planItem(before, item, author));
     } catch (err) {
       errors.push(`${name(index)}: ${(err as Error).message}`);
+      plans.push({ edits: [], events: [], note: "" }); // so the others keep their places
     }
   }
+  const { content: after, events, conflicts, repeated } = combinePlans(before, plans);
+  errors.push(...conflicts.map(([a, b]) => `${name(a)} and ${name(b)} change the same text`));
   if (errors.length > 0) refuse(errors);
-
-  const { content: after, events, conflicts } = combinePlans(before, plans);
-  if (conflicts.length > 0) refuse(conflicts.map(([a, b]) => `${name(a)} and ${name(b)} change the same text`));
   const problems = writeProblems(before, after);
   if (problems.length > 0) refuse(problems.map(problemLine));
 
-  const skipped = plans.flatMap((plan, index) => (plan.edits.length === 0 ? [name(index)] : []));
+  const skipped = plans.flatMap((plan, index) => (plan.edits.length === 0 || repeated.includes(index) ? [name(index)] : []));
   let note = `applied ${items.length - skipped.length}/${items.length} in one write`;
   if (skipped.length > 0) note += `, skipped ${skipped.length} (idempotent): ${skipped.join(", ")}`;
   // What a single command would have warned about, under the item it belongs to.
