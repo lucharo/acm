@@ -572,15 +572,24 @@ function without<T>(items: readonly T[], key: (item: T) => string, taken: readon
   });
 }
 
-/** What a comment says and the text its thread is on, to tell apart those that say the same. */
-function placedKey(content: string): (comment: CommentToken) => string {
+/** Each thread in `content` with the place it is about, as its event records it: the text it
+ * is on, or its paragraph when it is on none. Tells apart threads that say the same. */
+export function threadPlaces(content: string): { thread: CommentThread; anchor: string; place: string }[] {
   const tokens = scanTokens(content);
   const threads = groupThreads(tokens.filter(isCommentToken), content);
-  return (comment) => {
-    const highlight = threadAnchorHighlightFor(content, comment, tokens, threads);
-    return `${commentKey(comment)}\u0000${highlight?.type === "highlight" ? highlight.inner : ""}`;
-  };
+  return threads.map((thread) => {
+    const highlight = threadAnchorHighlightFor(content, thread.comments[0], tokens, threads);
+    const anchor = highlight?.type === "highlight" ? highlight.inner : "";
+    return { thread, anchor, place: anchor || paragraphAround(content, thread.from, thread.to) };
+  });
 }
+
+/** The place of a recorded event, to compare with `threadPlaces`. */
+export function eventPlace(event: DecisionEvent): string {
+  return event.anchor || event.paragraph || "";
+}
+
+const placedKey = (comment: DecisionComment, place: string) => `${commentKey(comment)}\u0000${place}`;
 
 /** One event per thread that lost comments between `before` and `after` with no decision
  * to show for it: an agent rewrote the file, a paragraph went with its comments. `decided`
@@ -592,22 +601,31 @@ export function undecidedRemovals(
   actor: string,
   source: DecisionSource,
 ): DecisionEvent[] {
-  const tokens = scanTokens(before);
-  const was = tokens.filter(isCommentToken);
+  const was = scanTokens(before).filter(isCommentToken);
   const is = scanTokens(after).filter(isCommentToken);
   if (without(was, commentKey, is.map(commentKey)).length === 0) return [];
-  // Of comments that say the same, those still on the same text are the ones that stayed,
-  // then those the write did not touch.
+  const threads = threadPlaces(before);
+  const keysById = (places: ReturnType<typeof threadPlaces>) => {
+    const keys = new Map(
+      places.flatMap(({ thread, place }) => thread.comments.map((c) => [c.id, placedKey(c, place)] as const)),
+    );
+    return (comment: CommentToken) => keys.get(comment.id) ?? "";
+  };
+  const wasPlaced = keysById(threads);
+  const isPlaced = keysById(threadPlaces(after));
+  // Of comments that say the same, those the write decided on, or that are still there, are
+  // told by their place first, then by whether the write touched them.
   const hunks = textChangeHunks(before, after);
   const touched = (comment: CommentToken) =>
     hunks.some((hunk) => hunk.beforeFrom < comment.to && hunk.beforeTo > comment.from);
   const untouchedFirst = [...was.filter((comment) => !touched(comment)), ...was.filter(touched)];
-  const wasPlaced = placedKey(before);
-  const isPlaced = placedKey(after);
-  const left = without(untouchedFirst, wasPlaced, is.map(isPlaced));
-  const moved = without(is, isPlaced, was.map(wasPlaced));
-  const logged = decided.flatMap((event) => event.comments ?? []).map(commentKey);
-  let gone = without(without(left, commentKey, moved.map(commentKey)), commentKey, logged);
+  const logged = decided.flatMap((event) =>
+    (event.comments ?? []).map((comment) => ({ key: commentKey(comment), placed: placedKey(comment, eventPlace(event)) })),
+  );
+  const accounted = [...logged, ...is.map((comment) => ({ key: commentKey(comment), placed: isPlaced(comment) }))];
+  const left = without(untouchedFirst, wasPlaced, accounted.map((c) => c.placed));
+  const elsewhere = without(accounted, (c) => c.placed, was.map(wasPlaced));
+  let gone = without(left, commentKey, elsewhere.map((c) => c.key));
   if (gone.length === 0) return [];
   const added = without(is, commentKey, was.map(commentKey));
   if (added.length > 0) {
@@ -626,12 +644,10 @@ export function undecidedRemovals(
     });
   }
   const lost = new Set(gone.map((comment) => comment.id));
-  const threads = groupThreads(was, before);
-  return threads.flatMap((thread) => {
+  return threads.flatMap(({ thread, anchor }) => {
     const comments = thread.comments.filter((comment) => lost.has(comment.id));
     if (comments.length === 0) return [];
-    const highlight = threadAnchorHighlightFor(before, thread.comments[0], tokens, threads);
-    const record = removalRecord(before, highlight?.type === "highlight" ? highlight.inner : "", {
+    const record = removalRecord(before, anchor, {
       from: thread.from,
       to: thread.to,
       insert: "",

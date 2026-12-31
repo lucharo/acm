@@ -522,6 +522,14 @@ describe("comments that leave without a decision (#108)", () => {
     expect(gone(line, `In {==May==}${ask} it all shut.`)).toEqual([["mill", ["please suggest an edit"]]]);
   });
 
+  test("a write that resolves one thread and drops another that says the same keeps the dropped one", () => {
+    const ask = "{>>@Luis: please suggest an edit<<}";
+    const text = `The {==mill==}${ask} closed.\n\nIt {==reopened==}${ask} in May.`;
+    const comments = scanTokens(text).filter((t): t is CommentToken => t.type === "comment");
+    const resolved = threadResolveDecision(text, groupThreads(comments, text)[1], "Luis", "gui");
+    expect(gone(text, "The mill closed.\n\nIt reopened in May.", [resolved])).toEqual([["mill", ["please suggest an edit"]]]);
+  });
+
   test("what the write's own decisions recorded is not recorded twice", () => {
     const comments = scanTokens(THREAD).filter((t): t is CommentToken => t.type === "comment");
     const thread = groupThreads(comments, THREAD)[0];

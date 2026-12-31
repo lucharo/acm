@@ -36,6 +36,13 @@ describe("past threads (#108)", () => {
     expect(pastThreads([ask], "The old mill {==closed==}{>>@Luis: Cut?<<}.").map((t) => t.about)).toEqual(["old mill"]);
   });
 
+  test("nor does one on no text, in another paragraph", () => {
+    const before = "The mill closed.{>>@Luis: Cut?<<}\n\nIt reopened.{>>@Luis: Cut?<<}";
+    const [ask] = undecidedRemovals(before, "The mill closed.\n\nIt reopened.{>>@Luis: Cut?<<}", [], "Luis", "gui");
+    expect(pastThreads([ask], "The mill closed.\n\nIt reopened.{>>@Luis: Cut?<<}").map((t) => t.about)).toEqual(["The mill closed."]);
+    expect(pastThreads([ask], before)).toEqual([]);
+  });
+
   test("a search needs every word, in the text, a comment, a name or the date, in any case", () => {
     const found = (...words: string[]) => pastThreads(events, "", words).map((t) => t.about);
     expect(found("MILL")).toEqual(["old mill"]);

@@ -2,9 +2,8 @@
 // The discussions that are no longer in the document, read from its decision log: what each
 // was about and every comment in it. Used by `acm threads --resolved`.
 
-import { commentKey, groupThreads, scanTokens, threadAnchorHighlightFor } from "./criticmarkup";
-import type { DecisionAction, DecisionComment, DecisionEvent } from "./decision";
-import type { CommentToken } from "./types";
+import { commentKey, scanTokens } from "./criticmarkup";
+import { eventPlace, threadPlaces, type DecisionAction, type DecisionComment, type DecisionEvent } from "./decision";
 
 export interface PastThread {
   id: string;
@@ -24,17 +23,12 @@ function commentsOf(event: DecisionEvent): DecisionComment[] {
   );
 }
 
-/** Whether an event's comments are in the document again, together and on the same text:
+/** Whether an event's comments are in the document again, together and in the same place:
  *  many threads hold the same few words ("please suggest an edit"). */
 function reopened(content: string): (event: DecisionEvent, comments: DecisionComment[]) => boolean {
-  const tokens = scanTokens(content);
-  const threads = groupThreads(tokens.filter((token): token is CommentToken => token.type === "comment"), content);
-  const open = threads.map((thread) => {
-    const highlight = threadAnchorHighlightFor(content, thread.comments[0], tokens, threads);
-    return { anchor: highlight?.type === "highlight" ? highlight.inner : "", keys: thread.comments.map(commentKey) };
-  });
+  const open = threadPlaces(content).map(({ thread, place }) => ({ place, keys: thread.comments.map(commentKey) }));
   return (event, comments) =>
-    open.some(({ anchor, keys }) => anchor === event.anchor && comments.every((c) => keys.includes(commentKey(c))));
+    open.some(({ place, keys }) => place === eventPlace(event) && comments.every((c) => keys.includes(commentKey(c))));
 }
 
 /** Newest first. A thread that is back in the document (undone, or put back) is not past;
@@ -46,7 +40,7 @@ export function pastThreads(events: readonly DecisionEvent[], content: string, s
     .flatMap((event) => {
       const comments = commentsOf(event);
       if (comments.length === 0 || isOpen(event, comments)) return [];
-      const about = event.anchor || event.paragraph || "";
+      const about = eventPlace(event);
       return [{ id: event.id, time: event.timestamp, action: event.action, by: event.actor, about, comments }];
     })
     .filter((thread) => {
