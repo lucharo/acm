@@ -810,7 +810,6 @@ async function planRound(
   errors.push(...buried.map((index) => `${name(index)}: another item opens a code block over it, so it would show as code`));
   if (buriesOld) errors.push("together these items put a comment or suggestion already in the document inside a code block");
   // Each direct change was checked alone; pieces of a marker can also come from several.
-  // Not covered: a marker spelled out by direct changes and a decision together.
   const clashing = new Set(conflicts.flat());
   const direct = plans.flatMap((plan, index) => (plan.direct && !clashing.has(index) ? plan.edits : []));
   try {
@@ -821,6 +820,12 @@ async function planRound(
   for (const [index, { edits }] of plans.entries()) {
     const own = writeProblems(before, applyRangedEdits(before, edits));
     errors.push(...own.map((problem) => `${name(index)}: ${problemLine(problem)}`));
+  }
+  // Every comment and suggestion must come whole from the document or from one item.
+  const inserts = plans.flatMap(({ edits }) => edits.map(({ insert }) => insert));
+  const whole = (raw: string) => before.includes(raw) || inserts.some((insert) => insert.includes(raw));
+  if (errors.length === 0 && scanTokens(after).some((t) => t.type !== "highlight" && !whole(t.raw))) {
+    errors.push("together these items would turn plain text into a comment or a suggestion");
   }
   // Items can also only break the markup together: then no one item is to blame.
   if (errors.length === 0) errors.push(...writeProblems(before, after).map(problemLine));

@@ -1325,6 +1325,13 @@ describe("acm reply --batch with a whole round", () => {
     expect(readFileSync(doc, "utf8")).toBe("Set {q>x>note<y<z}.\n");
   });
 
+  test("direct changes and a decision that would together write a comment are refused", () => {
+    writeFileSync(doc, "Set {q>{--x--}>note<y<{--z--}}.\n");
+    writeFileSync(edits, JSON.stringify([["suggest", "--direct", "q", ""], ["suggest", "--direct", "y", ""], ["accept", "x"], ["accept", "z"]]));
+    expect(run("reply", "--batch", edits).err).toContain("turn plain text into a comment");
+    expect(readFileSync(doc, "utf8")).toBe("Set {q>{--x--}>note<y<{--z--}}.\n");
+  });
+
   test("two direct changes to words side by side land together", () => {
     writeFileSync(doc, "The wet bed.\n");
     writeFileSync(edits, JSON.stringify([["suggest", "--direct", "wet", "dry"], ["suggest", "--direct", "bed", "path"]]));
