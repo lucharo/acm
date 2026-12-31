@@ -273,7 +273,9 @@ describe("cross-process file update lock", () => {
   // The number of a crashed owner can belong to another program by now (#128).
   test.each(["owner.json", "takeover.json"])("a crashed process named in %s loses the lock once its pid is another's", async (file) => {
     const path = lockPath();
-    const crashed = { ...(await ownerRecord(path)), token: "crashed", createdAt: 0 };
+    const record = await ownerRecord(path);
+    // Two processes can start in the same second, which is as fine as `ps` tells.
+    const crashed = { ...record, start: `before ${record.start}`, token: "crashed", createdAt: 0 };
     const other = Bun.spawn(["sleep", "30"]);
     try {
       mkdirSync(path);
