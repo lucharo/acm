@@ -72,13 +72,13 @@ A thread you have written in but not sent is marked `[not sent yet]` instead, an
 
 The header pill shows whether an agent is listening and how many threads **Send** would hand over; it counts only threads not sent yet, so it reads **Nothing to send** once the agent has them. **Send** and **Ask agent to edit** are on only while an agent listens, and greyed out otherwise. Click the pill's status for the **Notify agent on each comment** toggle: while no agent listens it is greyed out too (your setting is kept), and the popover shows the command to give your agent, `acm edit <this file> --notify`, with the open document's path filled in. A `--wait` agent stops listening while it works on what it received, so an agent that the person drives from the page should use `--notify`. If the editor is already open on the file, `--notify` attaches to it instead of starting a second editor, so your clicks in that page reach the agent.
 
-In Claude Code, run the listener under the Monitor tool, which wakes the agent on each stdout line:
+In Claude Code, run it under the Monitor tool with `persistent: true`, which wakes the agent on each stdout line for as long as the session lasts:
 
 ```text
-Monitor: acm edit essay.md --notify --no-open
+Monitor (persistent: true): acm edit essay.md --no-open
 ```
 
-A Monitor watch ends after at most 30 minutes. When it ends, start it again: if it started the editor, the editor stops with it and the next `--notify` starts a fresh one, so start the editor once in the background (`acm edit essay.md --no-open --no-notify`) and point the Monitor at `--notify`, which then only attaches. The background editor needs `--no-notify`: without it, it would listen by default too, and the header would keep saying an agent listens after the Monitor has ended.
+In Pi, run the same command as a background process that wakes the agent on lines starting `acm: `. If the command stops, the editor it started stops with it: run it again.
 
 For a harness that wakes only when a command finishes, use `acm edit <file.md> --wait`: it exits with the first line, or at once when work you sent is still unanswered, and leaves the editor running (it starts one in the background if none is open). Act on the work, then run `--wait` again.
 
