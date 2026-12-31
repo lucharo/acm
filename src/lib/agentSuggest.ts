@@ -108,10 +108,11 @@ function assertCodeCloses(text: string): void {
 /** `body` as an added block. A code block at either end keeps its fence on a line of its
  *  own: a marker beside the fence would leave it open, or never open it. */
 function addedBlock(body: string, nl: string): string {
-  const fence = /^[ \t]*(`{3,}|~{3,})/;
-  const lines = body.split(/\r?\n/);
-  return `{++${fence.test(lines[0]) ? nl : ""}${body}${fence.test(lines.at(-1)!) ? nl : ""}++}`;
+  return `{++${FENCE.test(body) ? nl : ""}${body}${endsInFence(body) ? nl : ""}++}`;
 }
+
+const FENCE = /^[ \t]*(`{3,}|~{3,})/;
+const endsInFence = (body: string) => FENCE.test(body.slice(body.lastIndexOf("\n") + 1));
 
 /** Suggest replacing `[from,to)`, or the commented span whose thread ends at `to`, with
  *  itself plus `added`: an addition that can join a group, and leaves the file exactly as
@@ -199,7 +200,9 @@ function placeAddition(content: string, span: string, author: string, text: stri
     // The card goes on the last line's words, not on everything from `span` down.
     const line = content.lastIndexOf("\n", end - 1) + 1;
     const words = line + LINE_PREFIX.exec(content.slice(line, end))![0].length;
-    return additionCard(content, Math.max(spot.from, words), end, (block ? nl + nl : nl) + body + gap, author, group, tokens, threads);
+    // Accepted, the comments the card keeps come right after it: not on the fence's line.
+    const tail = gap || (endsInFence(body) ? nl : "");
+    return additionCard(content, Math.max(spot.from, words), end, (block ? nl + nl : nl) + body + tail, author, group, tokens, threads);
   }
   return { from: end, to: end, insert: `${nl}${nl}${addedBlock(body, nl)}${gap}` };
 }
