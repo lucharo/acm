@@ -193,6 +193,12 @@ describe("a deletion touching an insertion", () => {
     expect(scanTokens("{--a--}{++b++}{--c--}").map((token) => token.raw)).toEqual(["{--a--}{++b++}", "{--c--}"]);
   });
 
+  test("text after a change that only looks like the inside of another stays text", () => {
+    for (const [change, rest] of [["{--old--}", "x++new++}"], ["{++new++}", "x--old--}"]]) {
+      expect(scanTokens(change + rest).map((token) => token.raw)).toEqual([change]);
+    }
+  });
+
   test("is found inside commented text", () => {
     const tokens = scanTokens("{==Say {--old--}{++new++} here==}{>>@Sam: tone<<}");
     expect(tokens.map((token) => token.type)).toEqual(["highlight", "substitute", "comment"]);

@@ -174,6 +174,7 @@ type ConstructMatch = {
  * the start of a complete construct.
  */
 function matchConstructAt(text: string, from: number): ConstructMatch | null {
+  if (text[from] !== "{") return null;
   for (const type of Object.keys(DELIMS) as (keyof typeof DELIMS)[]) {
     const { open, close } = DELIMS[type];
     const openAt = from + 1; // just past `{`
