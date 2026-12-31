@@ -1527,7 +1527,7 @@ function Workspace({
       setSeen(next);
       // Advance to the next still-unseen thread (inbox flow). Use the re-scanned
       // cards — ids/offsets shift after the insert.
-      const target = nextUnseenCard(afterCards, card.from, next, settings.author);
+      const target = nextUnseenCard(afterCards, grown.from, next, settings.author);
       setActiveId(target ? target.comments[0].id : null);
       if (target) {
         const targetPos = tokenAnchorPos(target, afterCards, afterRanges);
