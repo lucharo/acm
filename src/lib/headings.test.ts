@@ -18,6 +18,11 @@ describe("the table of contents shows each heading as it reads now (#134)", () =
     expect(list("## Coats{>>@Sam: SUGGEST: Jackets<<}")).toEqual(["2 Coats"]);
   });
 
+  test("a highlight or comment that starts a line earlier brings none of its words along", () => {
+    expect(list("{==Intro text\n## Heading==}{>>@Sam: Both?<<}")).toEqual(["2 Heading"]);
+    expect(list("Text{>>@Sam: see\n# x<<}\n\n# Real")).toEqual(["1 Real"]);
+  });
+
   test("a heading that is only proposed shows its words, marked", () => {
     expect(list("### {++New section++}")).toEqual(["3 New section +"]);
     expect(list("Text.\n\n{++## New section\n\nWords.\n\n### Part++}\n\n## Next")).toEqual([

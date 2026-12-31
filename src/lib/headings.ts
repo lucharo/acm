@@ -21,12 +21,12 @@ function currentText(source: string, tokens: readonly CritToken[], from: number,
   for (const token of tokens) {
     if (token.to <= at || token.from >= to) continue;
     text += source.slice(at, Math.max(at, token.from));
-    // A mark that runs on past the heading's line counts up to the end of the line.
-    const upTo = (inner: string) => inner.slice(0, Math.max(0, to - token.from - 3));
-    if (token.type === "delete") text += upTo(token.inner);
-    else if (token.type === "substitute") text += upTo(token.oldText);
+    // Of a mark that starts before the heading's line or runs on past it, only what is on it.
+    const onLine = (inner: string) => inner.slice(Math.max(0, from - token.from - 3), Math.max(0, to - token.from - 3));
+    if (token.type === "delete") text += onLine(token.inner);
+    else if (token.type === "substitute") text += onLine(token.oldText);
     else if (token.type === "highlight") {
-      const inner = upTo(token.inner);
+      const inner = onLine(token.inner);
       text += currentText(inner, scanTokens(inner), 0, inner.length);
     }
     at = token.to;
@@ -53,6 +53,7 @@ export function documentHeadings(doc: string, tokens: readonly CritToken[]): Hea
     const end = line.index + line[0].length;
     const block = blocks.find((t) => t.from < from && from < t.to);
     if (open && !block) continue; // `{++# …` that is not a mark
+    if (tokens.some((t) => t.type === "comment" && t.from < from && from < t.to)) continue; // quoted in a comment
     const add = (text: string, added: boolean) =>
       headings.push({ level: hashes.length, text: text.trim(), from: line.index, added });
     if (!block) {
