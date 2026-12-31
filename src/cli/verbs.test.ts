@@ -1295,6 +1295,15 @@ describe("acm reply --batch with a whole round", () => {
     expect(r.err).toContain("#2 suggest Target: another item opens a code block over it");
   });
 
+  test("direct changes that would only together join two comments are refused", () => {
+    const text = "{==bed==}{>>@luis: first<<}xy{>>@luis: second<<}\n";
+    writeFileSync(doc, text);
+    writeFileSync(edits, JSON.stringify([["suggest", "--direct", "x", ""], ["suggest", "--direct", "y", ""]]));
+    const r = run("reply", "--batch", edits);
+    expect({ code: r.code, doc: readFileSync(doc, "utf8") }).toEqual({ code: 1, doc: text });
+    expect(r.err).toContain("the --direct items together: that is all that keeps two comments apart");
+  });
+
   test("the same reply twice is written once, and said so", () => {
     const r = round([["reply", "nice", "Thanks."], ["reply", "nice", "Thanks."]]);
     expect(r.out).toContain("applied 1/2 in one write, skipped 1 (idempotent): #2 reply nice");

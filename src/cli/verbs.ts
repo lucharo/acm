@@ -34,7 +34,7 @@ import {
   type WriteProblem,
 } from "../lib/agentEdits";
 import { combinePlans, type Plan } from "../lib/agentRound";
-import { additionEdit, directEdit, gluedAdditionWarning, rewordEdits } from "../lib/agentSuggest";
+import { additionEdit, assertMarkupKept, directEdit, gluedAdditionWarning, rewordEdits } from "../lib/agentSuggest";
 import {
   applicableSuggestionIds,
   applyRangedEdits,
@@ -691,6 +691,8 @@ const isReviewVerb = (cmd: string): cmd is ReviewVerb => (REVIEW_VERBS as readon
 
 interface VerbPlan extends Plan {
   note: string;
+  /** Changes the document's own words at once (`acm suggest --direct`). */
+  direct?: boolean;
 }
 
 function checkMode(cmd: string, f: Flags): void {
@@ -809,6 +811,15 @@ async function planRound(
   errors.push(...conflicts.map(([a, b]) => `${name(a)} and ${name(b)} change the same text`));
   errors.push(...buried.map((index) => `${name(index)}: another item opens a code block over it, so it would show as code`));
   if (buriesOld) errors.push("together these items put a comment or suggestion already in the document inside a code block");
+  if (conflicts.length === 0) {
+    try {
+      // Each was checked alone; two together can still join comments or form a marker.
+      const direct = plans.flatMap((plan) => (plan.direct ? plan.edits : []));
+      assertMarkupKept(before, direct.sort((a, b) => a.from - b.from));
+    } catch (err) {
+      errors.push(`the --direct items together: ${(err as Error).message}`);
+    }
+  }
   /** The markup problems each item makes on its own, under its name. */
   const itemProblems = () =>
     plans.flatMap(({ edits }, index) =>
@@ -835,7 +846,7 @@ async function planRound(
 
 /** `acm suggest`: replace a span, or with a mode flag add text after one, reword a
  *  pending suggestion, or change agreed text at once. */
-function suggestVerb(before: string, f: Flags, author: string): { edits: RangedEdit[]; note: string } {
+function suggestVerb(before: string, f: Flags, author: string): Omit<VerbPlan, "events"> {
   const [target, text] = f.positional;
   const usage = {
     after: '--after "<span>" "<text to add>" [--group <id>]',
@@ -867,7 +878,8 @@ function suggestVerb(before: string, f: Flags, author: string): { edits: RangedE
     };
   }
   if (f.mode === "direct") {
-    return { edits: [directEdit(before, target, text)], note: `changed ${about} in the text, with no suggestion` };
+    const edits = [directEdit(before, target, text)];
+    return { edits, note: `changed ${about} in the text, with no suggestion`, direct: true };
   }
   const whitespace = suggestionWhitespaceWarning(target, text);
   return {
