@@ -113,6 +113,7 @@ import {
   nextVisibleReviewCard,
   visibleReviewCards,
 } from "./lib/visibleReviewCards";
+import { mentionPeople } from "./lib/mentions";
 import {
   commentResolveDecision,
   inlineSuggestionDecision,
@@ -129,6 +130,7 @@ import type {
   CommentThread,
   SidebarCard,
 } from "./lib/types";
+import { MentionContext } from "./components/Mentions";
 import AgentPill, { agentAvailable, askFeedback, saveStatusOf } from "./components/AgentPill";
 import { composerKeyOutsideBox } from "./components/commentKeys";
 
@@ -358,6 +360,14 @@ function Workspace({
     anchoredCardIds,
     anchorRangeByCardId,
   } = useDocDerived(doc);
+
+  // Who `@` offers in a comment box, and the names drawn as such in comment text (#99).
+  const authorNames = JSON.stringify([...new Set(tokens.filter(isComment).map((c) => c.author?.trim() ?? ""))]);
+  const listeningNames = JSON.stringify(agentStatus?.names ?? []);
+  const mentions = useMemo(() => {
+    const people = mentionPeople(JSON.parse(authorNames), JSON.parse(listeningNames), settings.author);
+    return { people, names: [...people.map((p) => p.name), settings.author.trim()] };
+  }, [authorNames, listeningNames, settings.author]);
 
   // "Seen" tracking — content-keyed, non-destructive (state + persistence in
   // useConfigState).
@@ -1821,6 +1831,7 @@ function Workspace({
   }, [mobileCards, activeCard]);
 
   return (
+    <MentionContext value={mentions}>
     <div className="acm-workspace flex h-full flex-col bg-[var(--bg)]">
       <Header
         documentPath={documentPath}
@@ -2126,5 +2137,6 @@ function Workspace({
         alternateSides={settings.printAlternateSides}
       />
     </div>
+    </MentionContext>
   );
 }

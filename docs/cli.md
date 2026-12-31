@@ -226,7 +226,7 @@ Converts a Google Doc or Word file into a CriticMarkup document: `acm import <Go
 | Variable | Used by | Meaning |
 | --- | --- | --- |
 | `ACM_DOC` | review commands, `bun run start` | The document, when `--doc` is not given (`bun run start` refuses to start without it) |
-| `ACM_AUTHOR` | review commands | The default `--author` |
+| `ACM_AUTHOR` | review commands, `acm edit --notify` and `--wait` | The default `--author`, and the name a listening agent has in the page's `@` list (else `claude`) |
 | `ACM_PORT` | `bun run start` | Port for the source-mode server |
 | `ACM_INSTALL_DIR` | `install.sh`, `bun run setup` | Where to install the `acm` binary |
 | `ACM_NO_OPEN` | `acm edit`, `bun run dev` | `1` skips opening a browser tab |

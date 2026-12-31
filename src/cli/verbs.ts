@@ -64,6 +64,7 @@ import {
 } from "../lib/decision";
 import { merge3 } from "../lib/merge";
 import { recordProvenanceWrite } from "../server/provenance";
+import { agentAuthor } from "./agentListen";
 import { applySendState, wakeSettings } from "../server/agentWake";
 
 const VERBS = new Set(["reply", "apply", "comment", "suggest", "accept", "reject", "resolve", "threads", "wrap", "import", "heal", "history", "decisions", "restore", "spell"]);
@@ -457,7 +458,7 @@ export async function writeDirectWithAudit(
 
 export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
   const f = parseFlags(argv);
-  const author = f.author ?? process.env.ACM_AUTHOR ?? "claude";
+  const author = f.author ?? agentAuthor();
 
   // ── Import: docx → CriticMarkup .md — the ONE verb that needs no ACM_DOC ────
   if (cmd === "import") {

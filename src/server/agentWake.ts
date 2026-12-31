@@ -23,6 +23,16 @@ export type WakeEvent =
   | { event: "comment" | "ask" | "pending"; threadId: string; author: string; anchor: string | null }
   | ({ event: "review" } & WaitingCounts);
 
+/** The name a listener sent for itself, as one short line; "" when it sent none
+ *  (an older acm) or it does not decode. */
+export function listenerName(header: string | null): string {
+  try {
+    return decodeURIComponent(header ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+  } catch {
+    return "";
+  }
+}
+
 const ANCHOR_MAX = 60;
 
 function plural(n: number, word: string): string {

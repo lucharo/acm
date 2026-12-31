@@ -199,6 +199,7 @@ describe("the event stream acm edit --notify attaches to", () => {
     expect(await status()).toEqual({
       listening: 0,
       toSend: { comments: 1, editRequests: 0 },
+      names: [],
       notifyEachComment: false,
       sentKeys: [],
     });
@@ -227,11 +228,31 @@ describe("the event stream acm edit --notify attaches to", () => {
     expect((await status()).sentKeys).toHaveLength(1);
   });
 
+  test("the status names each listening agent once, and an unnamed one stays unnamed", async () => {
+    const { base, status } = await boot();
+    const listen = async (name?: string) => {
+      const controller = new AbortController();
+      const headers = name === undefined ? AGENT : { ...AGENT, "X-ACM-Agent-Name": name };
+      await fetch(`${base}/api/agent/events`, { headers, signal: controller.signal });
+      return () => controller.abort();
+    };
+    const stopZoe = await listen(encodeURIComponent("Zoë\nreview"));
+    const stops = [await listen("claude"), await listen("claude"), await listen(), await listen("%E0%A4%A")];
+
+    expect(await status()).toMatchObject({ listening: 5, names: ["Zoë review", "claude"] });
+
+    stopZoe();
+    const deadline = Date.now() + 4000;
+    while ((await status()).listening !== 4 && Date.now() < deadline) await Bun.sleep(50);
+    expect((await status()).names).toEqual(["claude"]);
+    for (const stop of stops) stop();
+  });
+
   test("the page hears listener and waiting changes over its socket", async () => {
     settings({ author: "Luis" });
     const { base, comment } = await boot();
     const ws = new WebSocket(`${base.replace("http", "ws")}/ws`);
-    const messages: { type: string; listening?: number; toSend?: unknown }[] = [];
+    const messages: { type: string; listening?: number; toSend?: unknown; names?: string[] }[] = [];
     ws.onmessage = (ev) => messages.push(JSON.parse(String(ev.data)));
     await new Promise((done) => (ws.onopen = done));
 
@@ -244,6 +265,7 @@ describe("the event stream acm edit --notify attaches to", () => {
       type: "agent",
       listening: 0,
       toSend: { comments: 1, editRequests: 0 },
+      names: [],
     });
   });
 });
