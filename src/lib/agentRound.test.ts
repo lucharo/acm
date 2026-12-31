@@ -1,0 +1,60 @@
+// Many changes as one edit (lib/agentRound): what `acm reply --batch` applies.
+import { describe, expect, test } from "bun:test";
+import { decisionEdit, findPending, replyEdit, resolveEdit, suggestionEdit, threadsSummary } from "./agentEdits";
+import type { RangedEdit } from "./agentEdits";
+import { combinePlans } from "./agentRound";
+import { additionEdit, rewordEdits } from "./agentSuggest";
+import { structuredSuggestionDecision } from "./decision";
+import type { CommentToken } from "./types";
+
+const plan = (...edits: (RangedEdit | null)[]) => ({ edits: edits.filter((e) => e !== null), events: [] });
+const reply = (doc: string, phrase: string, text: string) => plan(replyEdit(doc, phrase, "claude", text));
+
+describe("combinePlans", () => {
+  test("every item is matched against the document as it was read", () => {
+    // The first reply repeats the words of the two later threads, so their ids shift.
+    const doc = "{==a==}{>>@luis: hm<<} {==b==}{>>@claude: ack<<} {==c==}{>>@claude: ack<<}.";
+    const third = `#${threadsSummary(doc)[2].id}`;
+    const { content } = combinePlans(doc, [reply(doc, "hm", "ack"), reply(doc, third, "one"), reply(doc, third, "two")]);
+    expect(content).toBe(
+      "{==a==}{>>@luis: hm<<}{>>@claude: ack<<} {==b==}{>>@claude: ack<<} {==c==}{>>@claude: ack<<}{>>@claude: one<<}{>>@claude: two<<}.",
+    );
+  });
+
+  test("a reworded card and the reply about it share a thread", () => {
+    const doc = "A {==wet==}{>>@claude: SUGGEST: sodden<<} bed.";
+    const { content } = combinePlans(doc, [
+      reply(doc, "sodden", "Softer now."),
+      plan(...rewordEdits(doc, "sodden", "claude", "damp").edits),
+    ]);
+    expect(content).toBe("A {==wet==}{>>@claude: SUGGEST: damp<<}{>>@claude: Softer now.<<} bed.");
+  });
+
+  test("a reply stays with its thread when text is added at the same place", () => {
+    const doc = "A {==bed==}{>>@luis: where?<<} drains.";
+    const { content } = combinePlans(doc, [plan(additionEdit(doc, "bed", "claude", " by the wall")), reply(doc, "where?", "Added.")]);
+    expect(content).toBe("A {==bed==}{>>@luis: where?<<}{>>@claude: Added.<<}{++ by the wall++} drains.");
+  });
+
+  test.each([
+    ["two suggestions on overlapping words", (doc: string) => [
+      plan(suggestionEdit(doc, "wall drains", "claude", "x")),
+      plan(suggestionEdit(doc, "drains well", "claude", "y")),
+    ]],
+    ["a reply to a thread that is resolved", (doc: string) => [reply(doc, "where?", "ok"), plan(resolveEdit(doc, "where?"))]],
+  ])("refuses %s, naming both", (_, plans) => {
+    const doc = "A {==bed==}{>>@luis: where?<<} by the wall drains well.";
+    expect(combinePlans(doc, plans(doc))).toEqual({ content: doc, events: [], conflicts: [[0, 1]] });
+  });
+
+  test("a decision's recorded place allows for the changes before it", () => {
+    const doc = "{==One==}{>>@luis: hm<<} then {==wet==}{>>@claude: SUGGEST: damp<<}.";
+    const card = findPending(doc, "damp") as CommentToken;
+    const event = structuredSuggestionDecision(doc, card, "accept", "accept", "claude", "cli")!;
+    const { content, events } = combinePlans(doc, [
+      reply(doc, "hm", "a longer answer"),
+      { edits: [decisionEdit(doc, "damp", "accept")], events: [event] },
+    ]);
+    expect(content.slice(events[0].target.afterFrom, events[0].target.afterTo)).toBe("damp");
+  });
+});

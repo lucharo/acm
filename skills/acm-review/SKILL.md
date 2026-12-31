@@ -36,8 +36,10 @@ they can't press **Send**.
 1. Run `acm threads --your-turn --json` and read each thread's `comments` in full. Go by what it lists, not by the
    line's words.
 2. Answer every one, `editRequested` ones first. Those take a reply with a `SUGGEST:`; the rest, even a "nice!", need
-   a reply or a resolve.
-3. Go back to listening.
+   a reply or a resolve. For more than two or three, put all of it in one `acm reply --batch` file.
+3. Run `acm heal --check` and `acm threads --your-turn`: both should come back empty. After a large round, look at
+   the page they see too, if you can open a browser.
+4. Go back to listening.
 
 **Leave `[not sent yet]` threads alone**, and the text they sit on: the person is still writing.
 By default nothing reaches you until they press **Send**, edit requests included. Don't answer
@@ -98,7 +100,7 @@ acm suggest --direct "<span>" "<new>"    # change text they told you to, with no
 acm accept|reject "<phrase>"      # by the proposed wording; for a deletion, by the text it removes
 acm resolve "<phrase>"            # remove the matching thread
 acm accept|reject --group <id>    # a whole group at once
-acm reply --batch <edits.json>    # many replies: [{id, match, insert}], insert is full markup "{>>@you: …<<}"
+acm reply --batch <round.json>    # a whole round in one write, below
 acm spell --json                  # list misspelled words
 acm import <Google-Docs-URL|file.docx> [out.md]  # with comments and tracked changes
 acm wrap [width]                  # hard-wrap prose, markup-safe
@@ -106,6 +108,18 @@ acm heal --check                  # list what shows raw or can't be applied; wri
 acm heal                          # repair markup that shows raw
 acm history [n] / acm restore <sha>              # versions
 ```
+
+**A whole round in one file:** a list of commands, each a list of its words. It is all written at once, or nothing is
+and every item at fault is named; fix those and run it again. Each item is matched against the document as you read it.
+
+```json
+[["reply", "which year?", "2024."],
+ ["suggest", "--after", "last words of the item", "\n- New item"],
+ ["suggest", "--direct", "old.png", "new.png"],
+ ["resolve", "#1x2y3z"]]
+```
+
+It takes `reply`, `comment`, `suggest`, `accept`, `reject` and `resolve`.
 
 - **Which document:** `--doc <file.md>`, else `ACM_DOC`, else the one open editor. With several open, name it.
 - **Who signs:** `--author <name>` (default `claude`). ACM writes the `@author:` itself, so never start your
@@ -204,24 +218,14 @@ A comment directly after another's `<<}` is a reply. A space or newline between 
 Never write the file directly while an editor is open: it can wipe what the person is typing. With none open, check
 `acm history 3` first: an `edit:` entry from the last two minutes means they are still in it.
 
-For a scripted change with an editor open, use its HTTP API. Copy `path` from `GET /api/doc` as `documentPath`:
+For a change no command makes, use the open editor's HTTP API. Copy `path` from `GET /api/doc` as `documentPath`:
 
 - `GET /api/doc` → `{content, version, path, serverEpoch}`
 - `POST /api/agent-write` `{documentPath, base, content}`: merges your `content`, made from `base`, with the
   person's typing. `409` means it touched their cursor or the same text: read again and retry.
-- `POST /api/comment` `{documentPath, anchor, text, author}`: `anchor` is a unique span, or a character offset.
 
-`PUT /api/doc` is the person's editor saving. Don't use it.
-
-To find positions in a script, use ACM's parser, not a regex:
-
-```ts
-import { scanTokens, groupThreads } from "<acm>/src/lib/criticmarkup";
-const comments = scanTokens(text).filter((t) => t.type === "comment"); // from, to, author, body
-const threads = groupThreads(comments, text); // a reply goes at thread.to
-```
-
-Run `acm heal --check` before and after. If it lists more, restore your backup rather than write more.
+`PUT /api/doc` is the person's editor saving. Don't use it. Run `acm heal --check` before and after: if it lists more,
+restore your backup rather than write more.
 
 ## Voice
 

@@ -14,15 +14,10 @@ import {
   wrappableSpan,
 } from "./criticmarkup";
 import { AmbiguityError, assertSuggestionGroupId, findPending } from "./agentEdits";
+import type { RangedEdit } from "./agentEdits";
 import { threadEditRequested } from "./commentGroups";
 import { isComment } from "./types";
 import type { CommentThread, CommentToken, CritToken, HighlightToken } from "./types";
-
-export interface RangedEdit {
-  from: number;
-  to: number;
-  insert: string;
-}
 
 const HL = 3; // the length of `{==` and of `==}`
 const DELIMITER = /\{(\+\+|--|~~|==|>>)|(\+\+|--|~~|==|<<)\}/;

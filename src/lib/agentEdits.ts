@@ -36,7 +36,13 @@ import { threadEditRequested } from "./commentGroups";
  *  must resolve the ambiguity rather than guess. */
 export class AmbiguityError extends Error {}
 
-function applyEdit(content: string, e: { from: number; to: number; insert: string }): string {
+export interface RangedEdit {
+  from: number;
+  to: number;
+  insert: string;
+}
+
+function applyEdit(content: string, e: RangedEdit): string {
   return content.slice(0, e.from) + e.insert + content.slice(e.to);
 }
 
@@ -136,51 +142,36 @@ function uniqueProseIndex(content: string, span: string): number {
 }
 
 /** Append `marker` (raw CriticMarkup the agent composed) at the end of the thread
- *  matched by `phrase`, so it threads + inherits the anchor. Idempotent: if that
- *  thread already carries the exact marker, returns the document unchanged. (Only
- *  that thread: a short marker such as an empty deletion `SUGGEST:` legitimately
- *  repeats on other threads, #47.) */
-export function appendToThread(content: string, phrase: string, marker: string): { content: string; skipped: boolean } {
+ *  matched by `phrase`, so it threads + inherits the anchor. Idempotent: null when that
+ *  thread already carries the exact marker. (Only that thread: a short marker such as an
+ *  empty deletion `SUGGEST:` legitimately repeats on other threads, #47.) */
+export function appendEdit(content: string, phrase: string, marker: string): RangedEdit | null {
   const th = findThread(content, phrase);
-  if (th.comments.some((c) => c.raw === marker)) return { content, skipped: true };
-  const pos = Math.max(...th.comments.map((c) => c.to)); // thread end
-  return { content: content.slice(0, pos) + marker + content.slice(pos), skipped: false };
+  if (th.comments.some((c) => c.raw === marker)) return null;
+  return { from: th.to, to: th.to, insert: marker };
 }
 
-/** {@link appendToThread} for several replies at once, each matched against `content` as
- *  it was given: a `#id` or phrase never lands on what an earlier reply just added. Two
- *  replies to one thread keep their order. Returns what became of each, or its error. */
-export function appendEach(
-  content: string,
-  replies: readonly { match: string; marker: string }[],
-): { content: string; results: ("applied" | "skipped" | Error)[] } {
-  const added = new Map<number, string[]>(); // thread end → its new replies
-  const results = replies.map(({ match, marker }) => {
-    try {
-      const th = findThread(content, match);
-      const here = added.get(th.to) ?? [];
-      if (here.includes(marker) || th.comments.some((c) => c.raw === marker)) return "skipped";
-      added.set(th.to, [...here, marker]);
-      return "applied";
-    } catch (err) {
-      return err as Error;
-    }
-  });
-  const edits = [...added].map(([at, markers]) => ({ from: at, to: at, insert: markers.join("") }));
-  return { content: applyRangedEdits(content, edits), results };
+export function appendToThread(content: string, phrase: string, marker: string): { content: string; skipped: boolean } {
+  const edit = appendEdit(content, phrase, marker);
+  return { content: edit ? applyEdit(content, edit) : content, skipped: edit === null };
 }
 
-/** Reply to the thread matched by `phrase` with a plain comment by `author`. A
- *  `text` that is itself one whole comment marker (`{>>@claude: SUGGEST: <<}`, the
- *  form the skill documents for batches) is written as that comment, canonicalised,
- *  rather than escaped into the body of a new one (#47). */
-export function addComment(content: string, phrase: string, author: string, text: string): string {
+/** Reply to the thread matched by `phrase` with a plain comment by `author`, or null when
+ *  it is there already. A `text` that is itself one whole comment marker
+ *  (`{>>@claude: SUGGEST: <<}`) is written as that comment, canonicalised, rather than
+ *  escaped into the body of a new one (#47). */
+export function replyEdit(content: string, phrase: string, author: string, text: string): RangedEdit | null {
   const raw = text.trim();
   const marker =
     raw.startsWith("{>>") && raw.endsWith("<<}") && raw.indexOf("<<}") === raw.length - 3
       ? canonicalizeCommentMarker(raw)
       : formatComment(author, text);
-  return appendToThread(content, phrase, marker).content;
+  return appendEdit(content, phrase, marker);
+}
+
+export function addComment(content: string, phrase: string, author: string, text: string): string {
+  const edit = replyEdit(content, phrase, author, text);
+  return edit ? applyEdit(content, edit) : content;
 }
 
 /** Refuse a group id the SUGGEST grammar can't read back (#105): the id must
@@ -194,36 +185,43 @@ export function assertSuggestionGroupId(group: string): void {
 /** Anchor a new SUGGEST: to the unique prose `span` — wraps it as
  *  `{==span==}{>>@author: SUGGEST: replacement<<}`. With `group`, the suggestion
  *  is tagged `SUGGEST[g:<group>]:` so the whole set can be accepted as one unit. */
-export function addSuggestion(
+export function suggestionEdit(
   content: string,
   span: string,
   author: string,
   replacement: string,
   group?: string,
-): string {
+): RangedEdit {
   if (group) assertSuggestionGroupId(group);
   const at = uniqueProseIndex(content, span);
   const prefix = group ? `SUGGEST[g:${group}]: ` : "SUGGEST: ";
-  const marker = `{==${span}==}` + formatComment(author, prefix + replacement);
-  return content.slice(0, at) + marker + content.slice(at + span.length);
+  return { from: at, to: at + span.length, insert: `{==${span}==}` + formatComment(author, prefix + replacement) };
+}
+
+export function addSuggestion(content: string, span: string, author: string, replacement: string, group?: string): string {
+  return applyEdit(content, suggestionEdit(content, span, author, replacement, group));
 }
 
 /** Anchor a new comment on the unique prose `span` — wraps it as
  *  `{==span==}{>>@author: text<<}` (a new thread, not a reply). With `group`, the
  *  body is tagged `NOTE[g:<group>]: text` so related notes travel as one set (#77). */
-export function addAnchoredComment(
+export function anchoredCommentEdit(
   content: string,
   span: string,
   author: string,
   text: string,
   group?: string,
-): string {
+): RangedEdit {
   if (group !== undefined && !/^[^\]\s]+$/.test(group)) {
     throw new Error(`invalid group id "${group}" (no spaces or "]")`);
   }
   const at = uniqueProseIndex(content, span);
-  const marker = `{==${span}==}` + formatComment(author, group ? `NOTE[g:${group}]: ${text}` : text);
-  return content.slice(0, at) + marker + content.slice(at + span.length);
+  const comment = formatComment(author, group ? `NOTE[g:${group}]: ${text}` : text);
+  return { from: at, to: at + span.length, insert: `{==${span}==}${comment}` };
+}
+
+export function addAnchoredComment(content: string, span: string, author: string, text: string, group?: string): string {
+  return applyEdit(content, anchoredCommentEdit(content, span, author, text, group));
 }
 
 export interface SuggestionAt {
@@ -263,11 +261,11 @@ export function addSuggestionsAt(
 /** Accept or reject EVERY member of suggestion group `groupId` in one write.
  *  Throws when the group has no applyable members. Members that can't resolve
  *  (or would contradict an earlier member on the same thread) are skipped. */
-export function resolveSuggestionGroup(
+export function groupDecisionEdits(
   content: string,
   groupId: string,
   mode: "accept" | "reject",
-): { content: string; applied: number; skipped: number } {
+): { edits: RangedEdit[]; skipped: number } {
   const { edits, skipped, unanchored } = suggestionGroupEdits(content, groupId, mode);
   if (unanchored > 0) {
     throw new AmbiguityError(
@@ -277,16 +275,23 @@ export function resolveSuggestionGroup(
   if (edits.length === 0) {
     throw new AmbiguityError(`group "${groupId}" has no applyable suggestions`);
   }
+  return { edits, skipped };
+}
+
+export function resolveSuggestionGroup(
+  content: string,
+  groupId: string,
+  mode: "accept" | "reject",
+): { content: string; applied: number; skipped: number } {
+  const { edits, skipped } = groupDecisionEdits(content, groupId, mode);
   return { content: applyRangedEdits(content, edits), applied: edits.length, skipped };
 }
 
 /** Accept (keep replacement) or reject (keep span) the suggestion matched by `phrase`:
  *  a SUGGEST card, or inline markup as its card's ✓ and ✗ decide it. */
-export function resolveSuggestion(content: string, phrase: string, mode: "accept" | "reject"): string {
+export function decisionEdit(content: string, phrase: string, mode: "accept" | "reject"): RangedEdit {
   const c = findPending(content, phrase);
-  if (c.type !== "comment") {
-    return applyEdit(content, { from: c.from, to: c.to, insert: applySuggestion(c.raw, mode) });
-  }
+  if (c.type !== "comment") return { from: c.from, to: c.to, insert: applySuggestion(c.raw, mode) };
   const edit = suggestionThreadEdit(content, c, mode);
   if (!edit) {
     const repl = suggestionReplacement(c.body);
@@ -297,14 +302,22 @@ export function resolveSuggestion(content: string, phrase: string, mode: "accept
     }
     throw new AmbiguityError(`"${phrase.slice(0, 48)}" is not an anchored suggestion`);
   }
-  return applyEdit(content, edit);
+  return edit;
+}
+
+export function resolveSuggestion(content: string, phrase: string, mode: "accept" | "reject"): string {
+  return applyEdit(content, decisionEdit(content, phrase, mode));
 }
 
 /** Strip the whole thread matched by `phrase` (anchor + all comments), keeping the
  *  span prose. */
-export function resolveThread(content: string, phrase: string): string {
+export function resolveEdit(content: string, phrase: string): RangedEdit {
   const th = findThread(content, phrase);
-  return applyEdit(content, resolveAnchorEdit(content, th.from, th.to));
+  return resolveAnchorEdit(content, th.from, th.to);
+}
+
+export function resolveThread(content: string, phrase: string): string {
+  return applyEdit(content, resolveEdit(content, phrase));
 }
 
 export interface ThreadSummary {

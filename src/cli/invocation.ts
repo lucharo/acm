@@ -131,7 +131,8 @@ running ACM editor; snapshot before every write):
   acm accept "<phrase>"             Accept the suggestion matching <phrase>
   acm reject "<phrase>"             Reject it (keep the original span)
   acm resolve "<phrase>"            Strip the thread matching <phrase>
-  acm reply --batch <edits.json>    Batch reply-append (idempotent); [{id,match,insert}]
+  acm reply --batch <round.json>    A whole round in one write, or none of it:
+                                    [["reply","<phrase>","<text>"],["resolve","…"],…]
   acm wrap [width]                  Hard-wrap prose (default 88); markup-safe
   acm heal                          Repair markup that renders raw; snapshot-first
   acm heal --check [--json]         List the markup problems; writes nothing
@@ -178,7 +179,7 @@ const VERB_OPTIONS = `Options:
   --doc <file.md>    The document (else $ACM_DOC, else the doc open in the running ACM editor)
   --author <name>    Who the comment or decision is from (default: $ACM_AUTHOR, else claude)
   --group <id>       comment, suggest: tag a set; accept, reject: act on the whole set
-  --json             threads, spell list, decisions: machine-readable output
+  --json             threads, spell list, decisions, heal --check: machine-readable output
   --                 End of options: text after it may start with --
   (--doc, --author and --group also take --flag=value; every write snapshots the doc first)`;
 
