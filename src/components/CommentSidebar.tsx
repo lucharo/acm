@@ -63,6 +63,8 @@ interface CommentSidebarProps {
   showSeen: boolean;
   /** Seen cards opened from their text while the others stay hidden. */
   openedSeenIds?: ReadonlySet<string>;
+  /** A reply box closed, its text posted or dropped. */
+  onReplyClosed?: () => void;
   /** Unseen cards remaining — drives the zero-inbox counter. */
   unseenCount: number;
   /** The person's name: a suggestion they have commented on can be marked seen. */
@@ -246,6 +248,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     seenIds,
     showSeen,
     openedSeenIds = NO_IDS,
+    onReplyClosed,
     unseenCount,
     author,
     onToggleSeen,
@@ -364,6 +367,9 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   const [pageEdgeX, setPageEdgeX] = useState(0);
 
   const [replyingId, setReplyingId] = useState<string | null>(null);
+  useEffect(() => {
+    if (replyingId === null) onReplyClosed?.();
+  }, [replyingId, onReplyClosed]);
   const [replyDraft, setReplyDraft] = useState("");
   const [replyMode, setReplyMode] = useState<"reply" | "suggestion">("reply");
   const [editingId, setEditingId] = useState<string | null>(null);

@@ -88,6 +88,7 @@ import { unfoldDetailsEffects } from "./editor/detailsFold";
 import {
   scanTokens,
   applySuggestion,
+  anchorHighlightFor,
   formatComment,
   groupCards,
   countWords,
@@ -422,12 +423,14 @@ function Workspace({
   cardsRef.current = cards;
   const phoneRepliesRef = useRef(phoneReplies);
   phoneRepliesRef.current = phoneReplies;
-  // Once another card, or none, is active, an opened seen card hides again.
-  useLayoutEffect(() => {
+  // Once another card, or none, is active, an opened seen card hides again, unless it
+  // holds a typed reply; then it does when that reply is posted or dropped.
+  const hideInactiveSeen = useCallback(() => {
     setOpenedSeen((ids) =>
       ids.length ? keptOpenedCards(ids, cardsRef.current, activeId, (id) => cardHasDraft(id, phoneRepliesRef.current)) : ids,
     );
   }, [activeId]);
+  useLayoutEffect(hideInactiveSeen, [hideInactiveSeen]);
   const visibleCards = useMemo(
     () => visibleReviewCards(cards, seenThreadIds, settings.showSeen, openedSeenIds),
     [cards, seenThreadIds, settings.showSeen, openedSeenIds],
@@ -1172,7 +1175,7 @@ function Workspace({
       const pos = v.posAtCoords({ x: clientX, y: clientY });
       if (pos == null) return false;
       const hl = tokens.find((t) => t.type === "highlight" && pos >= t.from && pos <= t.to);
-      const comment = hl && tokens.find((t) => isComment(t) && t.from === hl.to);
+      const comment = hl && tokens.find((t) => isComment(t) && anchorHighlightFor(doc, t, [hl]));
       const card = comment
         ? cards.find((c) => c.comments.some((cc) => cc.id === comment.id))
         : cards.find(
@@ -1184,7 +1187,7 @@ function Workspace({
       openFromText(card);
       return true;
     },
-    [editor.viewRef, tokens, cards, openFromText, settings.showSeen, seenThreadIds],
+    [editor.viewRef, doc, tokens, cards, openFromText, settings.showSeen, seenThreadIds],
   );
 
   // Put a seen card opened from its text away again, unless it holds an unposted reply.
@@ -2008,6 +2011,7 @@ function Workspace({
                     seenIds={seenThreadIds}
                     showSeen={settings.showSeen}
                     openedSeenIds={openedSeenIds}
+                    onReplyClosed={hideInactiveSeen}
                     unseenCount={unseenCount}
                     author={settings.author}
                     onToggleSeen={toggleSeen}
