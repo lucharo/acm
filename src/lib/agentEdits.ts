@@ -38,35 +38,60 @@ function applyEdit(content: string, e: { from: number; to: number; insert: strin
   return content.slice(0, e.from) + e.insert + content.slice(e.to);
 }
 
-/** The single thread some of whose comment bodies contain `phrase`. Throws unless
- *  exactly one matches. */
+/** The thread `phrase` names by an id as `acm threads` prints it (`#1x2y3z`, or the id
+ *  of any comment in it), or undefined: a phrase that only looks like an id is text. */
+function threadById(threads: readonly CommentThread[], phrase: string): CommentThread | undefined {
+  const id = /^#(\S+)$/.exec(phrase)?.[1];
+  return id === undefined ? undefined : threads.find((th) => th.comments.some((c) => c.id === id));
+}
+
+/** The single thread `phrase` names by id, or some of whose comment bodies contain it.
+ *  Throws unless exactly one matches. */
 export function findThread(content: string, phrase: string): CommentThread {
   const comments = scanTokens(content).filter((t): t is CommentToken => t.type === "comment");
   const threads = groupThreads(comments, content);
+  const named = threadById(threads, phrase);
+  if (named) return named;
   const hits = threads.filter((th) => th.comments.some((c) => c.body.includes(phrase)));
   if (hits.length !== 1) {
-    throw new AmbiguityError(`"${phrase.slice(0, 48)}" matched ${hits.length} threads (need exactly 1)`);
+    throw new AmbiguityError(`"${phrase.slice(0, 48)}" matched ${hits.length} threads (need exactly 1)${whichIds(hits.map((th) => th.id))}`);
   }
   return hits[0];
 }
 
-/** The single SUGGEST card matched by `phrase`. Prefer the comment body (the
- *  proposed wording); when that yields no match, fall back to the anchor prose.
- *  The fallback is what makes an empty-replacement deletion addressable. */
+/** The end of an ambiguity message: the matches by id, so the caller can name one. */
+function whichIds(ids: readonly string[]): string {
+  if (ids.length < 2) return "";
+  const shown = ids.slice(0, 6).map((id) => `#${id}`).join(", ");
+  return `: ${shown}${ids.length > 6 ? ", …" : ""}. Use the #id in place of the text`;
+}
+
+/** The single SUGGEST card matched by `phrase`. A `#id` names the card itself or the
+ *  thread it is in. Otherwise prefer the comment body (the proposed wording); when that
+ *  yields no match, fall back to the anchor prose. The fallback is what makes an
+ *  empty-replacement deletion addressable. */
 export function findSuggestionComment(content: string, phrase: string): CommentToken {
   const tokens = scanTokens(content);
   const suggestions = tokens.filter(
     (t): t is CommentToken => t.type === "comment" && suggestionReplacement(t.body) !== null,
   );
+  const thread = threadById(
+    groupThreads(tokens.filter((t): t is CommentToken => t.type === "comment"), content),
+    phrase,
+  );
+  const named = suggestions.find((comment) => `#${comment.id}` === phrase);
+  if (named) return named;
   const bodyHits = suggestions.filter((comment) => comment.body.includes(phrase));
-  const hits = bodyHits.length > 0
+  const hits = thread
+    ? suggestions.filter((comment) => thread.comments.includes(comment))
+    : bodyHits.length > 0
     ? bodyHits
     : suggestions.filter((comment) => {
         const anchor = threadAnchorHighlightFor(content, comment, tokens);
         return anchor?.type === "highlight" && anchor.inner.includes(phrase);
       });
   if (hits.length !== 1) {
-    throw new AmbiguityError(`"${phrase.slice(0, 48)}" matched ${hits.length} suggestions (need exactly 1)`);
+    throw new AmbiguityError(`"${phrase.slice(0, 48)}" matched ${hits.length} suggestions (need exactly 1)${whichIds(hits.map((c) => c.id))}`);
   }
   return hits[0];
 }
@@ -248,6 +273,7 @@ export interface ThreadSummary {
   awaitingAgent: boolean; // the person (the editor's author name) has the last word: the agent's turn (#31)
   awaitingSend?: boolean; // the person has the last word but has not pressed Send: not the agent's turn yet
   preview: string; // first comment, trimmed
+  comments: { author: string | null; body: string }[]; // the whole conversation, in full
 }
 
 /** Read/verify surface: every thread with its anchor span, authors, count, and
@@ -298,6 +324,7 @@ export function threadsSummary(
       contentKey: JSON.stringify(th.comments.map((c) => [c.author ?? "", c.body])),
       awaitingAgent: lastAuthor === humanAuthor,
       preview: (th.comments[0]?.body ?? "").replace(/\s+/g, " ").trim().slice(0, 80),
+      comments: th.comments.map((c) => ({ author: c.author, body: c.body })),
     };
   });
 }

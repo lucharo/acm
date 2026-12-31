@@ -78,6 +78,7 @@ interface Flags {
   batch?: string;
   json: boolean;
   reply: boolean;
+  yourTurn: boolean;
   positional: string[];
 }
 const VALUE_FLAGS = ["doc", "author", "group", "batch"] as const;
@@ -86,7 +87,7 @@ const VALUE_FLAGS = ["doc", "author", "group", "batch"] as const;
  *  write to ACM_DOC instead. After a bare `--`, every word is positional, so
  *  text that looks like an option (`acm suggest -- "--verbose" …`) still works. */
 function parseFlags(argv: string[]): Flags {
-  const f: Flags = { json: false, reply: false, positional: [] };
+  const f: Flags = { json: false, reply: false, yourTurn: false, positional: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--") {
@@ -105,8 +106,9 @@ function parseFlags(argv: string[]): Flags {
       f[name as (typeof VALUE_FLAGS)[number]] = value;
     } else if (a === "--json") f.json = true;
     else if (a === "--reply" || a === "-r") f.reply = true;
+    else if (a === "--your-turn") f.yourTurn = true;
     else if (/^--[a-z]/i.test(a)) {
-      console.error(`acm: unknown option "${a.split("=")[0]}" (options: --doc --author --group --batch --json --reply; put \`--\` before text that starts with --)`);
+      console.error(`acm: unknown option "${a.split("=")[0]}" (options: --doc --author --group --batch --json --reply --your-turn; put \`--\` before text that starts with --)`);
       process.exit(1);
     } else f.positional.push(a);
   }
@@ -553,12 +555,13 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
       threadsSummary(content, seenKeys, wakeSettings(cfg).humanAuthor),
       await sentThreadKeys(docPath),
     );
+    const listed = f.yourTurn ? summary.filter((t) => t.awaitingAgent) : summary;
     if (f.json) {
       // contentKey repeats every comment in full: internal bookkeeping, left out.
-      console.log(JSON.stringify(summary.map(({ contentKey: _, ...t }) => t), null, 2));
+      console.log(JSON.stringify(listed.map(({ contentKey: _, ...t }) => t), null, 2));
       return;
     }
-    for (const t of summary) {
+    for (const t of listed) {
       const anchor = t.anchor ? `⟦${t.anchor.slice(0, 40)}⟧ ` : "";
       // seen: true → [seen]; null (suggestion-attached, no seen state) → [suggestion],
       // so an unmarked line always means genuinely unseen and matches the count below.
