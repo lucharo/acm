@@ -1,47 +1,53 @@
 import { readFile } from "node:fs/promises";
 
-/** Seconds in the elapsed time `ps` prints, `[[days-]hours:]minutes:seconds`. */
-export function elapsedSeconds(text: string): number | null {
-  const match = /^\s*(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)\s*$/.exec(text);
-  if (!match) return null;
-  const [days, hours, minutes, seconds] = match.slice(1).map((part) => Number(part ?? 0));
-  return ((days * 24 + hours) * 60 + minutes) * 60 + seconds;
-}
-
-export async function startedAtFromPs(pid: number): Promise<number | null> {
+/** The start `ps` prints. macOS keeps it from the moment the process began, so a later
+ *  change of the clock does not move it. */
+export async function startFromPs(pid: number): Promise<string | null> {
   try {
-    const ps = Bun.spawn(["ps", "-o", "etime=", "-p", String(pid)], { stdout: "pipe", stderr: "ignore" });
-    const elapsed = elapsedSeconds(await new Response(ps.stdout).text());
-    return elapsed === null ? null : Date.now() - elapsed * 1000;
+    const ps = Bun.spawn(["ps", "-o", "lstart=", "-p", String(pid)], {
+      env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+    return (await new Response(ps.stdout).text()).trim() || null;
   } catch {
     return null; // no `ps` here
   }
 }
 
-/** Linux keeps the start in clock ticks after boot (100 a second for every program).
- *  Small containers have this but no `ps`. */
-async function startedAtFromProc(pid: number): Promise<number | null> {
+/** Linux counts a start in clock ticks after boot, so the boot is part of it. `ps` works
+ *  the date out from the clock there, and small containers have no `ps`. */
+async function startFromProc(pid: number): Promise<string | null> {
   try {
-    const [stat, system] = await Promise.all([readFile(`/proc/${pid}/stat`, "utf8"), readFile("/proc/stat", "utf8")]);
+    const [stat, boot] = await Promise.all([
+      readFile(`/proc/${pid}/stat`, "utf8"),
+      readFile("/proc/sys/kernel/random/boot_id", "utf8"),
+    ]);
     // The name, in brackets, may hold spaces and brackets; the start is the 20th field after it.
-    const ticks = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
-    const boot = Number(/^btime (\d+)$/m.exec(system)?.[1]);
-    return Number.isFinite(ticks) && Number.isFinite(boot) ? (boot + ticks / 100) * 1000 : null;
+    const ticks = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+    return ticks ? `${boot.trim()} ${ticks}` : null;
   } catch {
     return null;
   }
 }
 
 const REMEMBER_MS = 1_000;
-let last: { pid: number; at: number; startedAt: Promise<number | null> } | null = null;
+let last: { pid: number; at: number; start: Promise<string | null> } | null = null;
 
-/** When process `pid` started, in epoch milliseconds to within a few seconds, or null when
- *  that cannot be told. Remembered for a second: a caller waiting on a lock asks a hundred
- *  times a second, and `ps` is a process of its own. */
-export function processStartedAt(pid: number): Promise<number | null> {
-  if (last?.pid !== pid || Date.now() - last.at > REMEMBER_MS) {
-    const startedAt = process.platform === "linux" ? startedAtFromProc(pid) : startedAtFromPs(pid);
-    last = { pid, at: Date.now(), startedAt };
+/** When process `pid` started, as text to compare: with the number it names one process,
+ *  though the number is reused and the clock is changed. Null when it cannot be told.
+ *  Remembered for a second: a caller waiting on a lock asks a hundred times a second, and
+ *  `ps` is a process of its own. */
+export function processStart(pid: number): Promise<string | null> {
+  const now = performance.now();
+  if (last?.pid !== pid || now - last.at > REMEMBER_MS) {
+    last = { pid, at: now, start: process.platform === "linux" ? startFromProc(pid) : startFromPs(pid) };
   }
-  return last.startedAt;
+  return last.start;
+}
+
+/** This process's own start, which never changes. */
+let own: Promise<string | null> | undefined;
+export function ownStart(): Promise<string | null> {
+  return (own ??= processStart(process.pid));
 }

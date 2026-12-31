@@ -11,12 +11,14 @@ import {
 } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 
-import { processStartedAt } from "./processStart";
+import { ownStart, processStart } from "./processStart";
 
 interface FileLockOwner {
   version: 1;
   token: string;
   pid: number;
+  /** When that process started: a pid alone may belong to another program by now. */
+  start?: string;
   createdAt: number;
 }
 
@@ -60,22 +62,19 @@ function processIsAlive(pid: number): boolean {
   }
 }
 
-// Both times are rounded, and the owner starts before it takes a lock.
-const START_SLACK_MS = 5_000;
-
-/** Whether the process that wrote `owner` is still running. Its number alone cannot tell:
- *  after a crash another program may have it (#128), and that one started later than the
- *  lock. A start time that cannot be read counts as the owner still running. Only an old
- *  lock is looked at that closely, so waiting on a busy one stays cheap. */
+/** Whether the process that wrote `owner` is still running. After a crash another program
+ *  may have its number (#128), and that one has another start. An owner without a start (an
+ *  older ACM's), or one whose start cannot be read, counts as running. Only an old lock is
+ *  looked at that closely, so waiting on a busy one stays cheap. */
 async function ownerIsAlive(
   owner: FileLockOwner,
   staleMs: number,
   isProcessAlive: (pid: number) => boolean,
 ): Promise<boolean> {
   if (!isProcessAlive(owner.pid)) return false;
-  if (Date.now() - owner.createdAt <= staleMs) return true;
-  const startedAt = await processStartedAt(owner.pid);
-  return startedAt === null || startedAt <= owner.createdAt + START_SLACK_MS;
+  if (typeof owner.start !== "string" || Date.now() - owner.createdAt <= staleMs) return true;
+  const start = await processStart(owner.pid);
+  return start === null || start === owner.start;
 }
 
 function parseOwner(value: unknown): FileLockOwner | null {
@@ -235,6 +234,7 @@ async function tryTakeOverDeadLock(
     version: 1,
     token,
     pid: process.pid,
+    start: (await ownStart()) ?? undefined,
     createdAt: Date.now(),
   };
   let claimFile = TAKEOVER_FILE;
@@ -375,6 +375,7 @@ export async function withFileUpdateLock<T>(
     version: 1,
     token,
     pid: process.pid,
+    start: (await ownStart()) ?? undefined,
     createdAt: Date.now(),
   };
   await mkdir(dirname(lockPath), { recursive: true });
