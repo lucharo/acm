@@ -122,8 +122,8 @@ you proposed shows as a suggestion, not as plain text.
   `"SUGGEST:"` to delete. A comment with no span has nothing to replace.
 - **A swap is one card, never two.** When new words take the place of old ones, write `{~~old~>new~~}` (or `acm suggest`),
   not `{--old--}` beside `{++new++}`: that pair shows as a Delete card and an Add card, and the person can accept one
-  without the other. Before you hand back, search the file for a deletion and an addition
-  side by side, with or without a space between them (`--\}\s*\{\+\+` and `\+\+\}\s*\{--`).
+  without the other. Before you hand back, run
+  `rg -e '[-]-\}\s*\{\+\+' -e '\+\+\}\s*\{--' <file>`: it must find nothing.
 - **Add text:** `{++new text++}` in the file, one insertion per line or list item.
 - **A `SUGGEST:` comment holds only the new wording.** Put the reason in a separate comment first. A
   comment touching the card is deleted with it when it is applied, so a note that should stay needs prose in between.
