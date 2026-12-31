@@ -48,17 +48,21 @@ const SUBSTITUTE_ARROW = "~>";
 const BLANK_LINE = /\r?\n[ \t]*\r?\n/;
 const NESTED_OPEN = /\{(\+\+|--|~~|==|>>)/;
 
+/** Whether [from,to) has its line(s) to itself. The comments that reply to it follow it
+ *  directly and belong to it, so they do not count as text on its line. */
 function standaloneInsertionRange(content: string, from: number, to: number): boolean {
   if (from < 0 || to < from || to > content.length) return false;
 
   const lineStart = content.lastIndexOf("\n", from - 1) + 1;
-  const lineEnd = content.indexOf("\n", to);
-  const after = lineEnd === -1 ? content.length : lineEnd;
+  if (!/^[ \t\r]*$/.test(content.slice(lineStart, from))) return false;
 
-  return (
-    /^[ \t\r]*$/.test(content.slice(lineStart, from)) &&
-    /^[ \t\r]*$/.test(content.slice(to, after))
-  );
+  for (let at = to; ; ) {
+    while (at < content.length && " \t\r".includes(content[at])) at += 1;
+    if (at === content.length || content[at] === "\n") return true;
+    const reply = content.startsWith("{>>", at) ? matchConstructAt(content, at) : null;
+    if (!reply) return false;
+    at = reply.to;
+  }
 }
 
 // One line of plain added prose or one plain list item reads as an inline green
