@@ -15,10 +15,30 @@ export function visibleReviewCards(
   cards: readonly SidebarCard[],
   seenIds: ReadonlySet<string>,
   showSeen: boolean,
-  exiting: ReadonlySet<string> = new Set(),
+  kept: ReadonlySet<string> = new Set(),
 ): SidebarCard[] {
   if (showSeen) return [...cards];
-  return cards.filter((card) => !seenIds.has(card.id) || exiting.has(card.id));
+  return cards.filter((card) => !seenIds.has(card.id) || kept.has(card.id));
+}
+
+/** The seen card the person opened from its text while seen cards are hidden, as the
+ * set of ids to keep in view. It stays only while it is the active card, so choosing
+ * another card, or none, hides it again. */
+export function openedSeenCards(
+  cards: readonly SidebarCard[],
+  openedId: string | null,
+  activeId: string | null,
+): ReadonlySet<string> {
+  if (openedId === null) return new Set();
+  return new Set(
+    cards
+      .filter((card) => hasReviewId(card, openedId) && hasReviewId(card, activeId))
+      .map((card) => card.id),
+  );
+}
+
+function hasReviewId(card: SidebarCard, id: string | null): boolean {
+  return card.id === id || card.comments.some((comment) => comment.id === id);
 }
 
 /** Where the review goes once the card at `from` is marked seen: the next card with
@@ -57,11 +77,8 @@ export function activeVisibleReviewCard(
   seenIds: ReadonlySet<string>,
   showSeen: boolean,
   activeId: string | null,
+  kept: ReadonlySet<string> = new Set(),
 ): SidebarCard | null {
-  const visible = visibleReviewCards(cards, seenIds, showSeen);
-  return (
-    visible.find(
-      (card) => card.id === activeId || card.comments.some((comment) => comment.id === activeId),
-    ) ?? null
-  );
+  const visible = visibleReviewCards(cards, seenIds, showSeen, kept);
+  return visible.find((card) => hasReviewId(card, activeId)) ?? null;
 }

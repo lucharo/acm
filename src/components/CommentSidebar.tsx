@@ -48,6 +48,8 @@ import CommentComposer from "./CommentComposer";
 import { handleCommentKey, mayDiscardDraft } from "./commentKeys";
 import ReviewTextEditor, { closeReviewEditorAfterSuccessfulSave } from "./ReviewTextEditor";
 
+const NO_IDS: ReadonlySet<string> = new Set();
+
 interface CommentSidebarProps {
   view: EditorView | null;
   /** Comment threads AND suggestions, as one ordered set (see groupCards). */
@@ -59,6 +61,8 @@ interface CommentSidebarProps {
   seenIds: Set<string>;
   /** Reveal seen threads (dimmed). When false, seen threads are hidden entirely. */
   showSeen: boolean;
+  /** The seen card opened from its text while the others stay hidden. */
+  openedSeenIds?: ReadonlySet<string>;
   /** Unseen cards remaining — drives the zero-inbox counter. */
   unseenCount: number;
   /** The person's name: a suggestion they have commented on can be marked seen. */
@@ -241,6 +245,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     activeId,
     seenIds,
     showSeen,
+    openedSeenIds = NO_IDS,
     unseenCount,
     author,
     onToggleSeen,
@@ -310,7 +315,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   // Threads actually shown: seen ones are HIDDEN by default (zero-inbox), revealed
   // (dimmed) only when "Show seen" is on. Cards mid-exit-animation stay rendered so
   // they can fade. Used for BOTH layout and render so hidden cards take no space.
-  const visibleCards = visibleReviewCards(cards, seenIds, showSeen, exiting);
+  const visibleCards = visibleReviewCards(cards, seenIds, showSeen, new Set([...exiting, ...openedSeenIds]));
 
   const composerRange = composerOpen ? readComposerRange(view) : { from: 0, to: 0 };
   const layoutItems = [
@@ -621,7 +626,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     // openControl: opening a group popover can change a card's height, so the
     // greedy stack must re-measure or following cards overlap.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, structureKey, repositionKey, replyingId, activeId, showSeen, seenIds, openControl, composerOpen, composerDraft]);
+  }, [view, structureKey, repositionKey, replyingId, activeId, showSeen, openedSeenIds, seenIds, openControl, composerOpen, composerDraft]);
 
   // Wheel over the comment column scrolls the DOCUMENT. The column is a sibling
   // panel with no scrollable content of its own (cards are absolutely positioned
@@ -868,6 +873,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                 return (
                   <div
                     key={card.id}
+                    data-review-card
                     ref={(el) => {
                       if (el) cardRefs.current.set(card.id, el);
                       else cardRefs.current.delete(card.id);

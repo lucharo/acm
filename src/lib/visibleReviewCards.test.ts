@@ -4,6 +4,7 @@ import {
   mobileReviewScrollOptions,
   nextUnseenCard,
   nextVisibleReviewCard,
+  openedSeenCards,
   visibleReviewCards,
 } from "./visibleReviewCards";
 import { groupCards, scanTokens } from "./criticmarkup";
@@ -59,6 +60,33 @@ describe("visibleReviewCards", () => {
     const cards = [comment("seen")];
 
     expect(visibleReviewCards(cards, new Set(["seen"]), false, new Set(["seen"]))).toEqual(cards);
+  });
+});
+
+describe("openedSeenCards", () => {
+  const text = "{==a==}{>>@claude: one<<}{>>@Sam: ok<<} {==b==}{>>@claude: two<<} {++c++}{>>@Sam: three<<}";
+  const cards = groupCards(scanTokens(text), text);
+  const [first, second, suggested] = cards;
+  const allSeen = new Set(cards.map((card) => card.id));
+  const shown = (opened: string | null, active: string | null) => {
+    const kept = openedSeenCards(cards, opened, active);
+    return {
+      rail: visibleReviewCards(cards, allSeen, false, kept).map((card) => card.id),
+      sheet: activeVisibleReviewCard(cards, allSeen, false, active, kept)?.id ?? null,
+    };
+  };
+
+  test("a seen card opened from its text shows alone, on the rail and on a phone", () => {
+    for (const card of [first, second, suggested]) {
+      const active = card.comments.at(-1)!.id;
+      expect(shown(card.id, active)).toEqual({ rail: [card.id], sheet: card.id });
+    }
+  });
+
+  test("it hides once another card, or none, is active, and being active alone never opens one", () => {
+    expect(shown(first.id, second.comments[0].id)).toEqual({ rail: [], sheet: null });
+    expect(shown(first.id, null)).toEqual({ rail: [], sheet: null });
+    expect(shown(null, first.comments[0].id)).toEqual({ rail: [], sheet: null });
   });
 });
 

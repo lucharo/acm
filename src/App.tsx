@@ -111,6 +111,7 @@ import {
   mobileReviewScrollOptions,
   nextUnseenCard,
   nextVisibleReviewCard,
+  openedSeenCards,
   visibleReviewCards,
 } from "./lib/visibleReviewCards";
 import { isCardSeen, seenAfterDecision, withCardSeen } from "./lib/seenState";
@@ -310,6 +311,8 @@ function Workspace({
   // `doc` mirrors the editor buffer so review surfaces can scan tokens.
   const [doc, setDoc] = useState(initialDoc);
   const [activeId, setActiveId] = useState<string | null>(null);
+  // The review id of a seen card opened from its text while seen cards are hidden.
+  const [openedSeenId, setOpenedSeenId] = useState<string | null>(null);
   const [repositionKey, setRepositionKey] = useState(0);
   const [view, setView] = useState<EditorView | null>(null);
   const [tocOpen, setTocOpen] = useState(false);
@@ -403,9 +406,13 @@ function Workspace({
     return () => window.removeEventListener("focus", onFocus);
   }, [documentPath]);
   const { seenThreadIds, unseenCount } = useSeenDerived(cards, seen, settings.author);
+  const openedSeenIds = useMemo(
+    () => openedSeenCards(cards, openedSeenId, activeId),
+    [cards, openedSeenId, activeId],
+  );
   const visibleCards = useMemo(
-    () => visibleReviewCards(cards, seenThreadIds, settings.showSeen),
-    [cards, seenThreadIds, settings.showSeen],
+    () => visibleReviewCards(cards, seenThreadIds, settings.showSeen, openedSeenIds),
+    [cards, seenThreadIds, settings.showSeen, openedSeenIds],
   );
   const hasVisibleCards = visibleCards.length > 0;
   // Mutation callbacks invoked by editor widgets. They need the live view, which
@@ -1104,35 +1111,70 @@ function Workspace({
     [seen, settings.author, cards, editor.viewRef, commentRailWideEnough, revealReviewAnchor, anchorRangeByCardId],
   );
 
+  // Focus a card from its text. A seen one that is hidden comes back into view, alone,
+  // for as long as it is the active card.
+  const openFromText = useCallback(
+    (card: SidebarCard, focus: (card: SidebarCard) => void = focusThread) => {
+      setOpenedSeenId(!settings.showSeen && seenThreadIds.has(card.id) ? card.id : null);
+      focus(card);
+    },
+    [settings.showSeen, seenThreadIds, focusThread],
+  );
+
   // Clicking comment-anchored highlighted text focuses its comment (same as the
   // dot) — the whole span is a target, not just the tiny glyph. A no-op for plain
-  // highlights or normal prose, so it never interferes with cursor placement.
+  // highlights or normal prose, so it never interferes with cursor placement. A
+  // suggestion's text does the same while its card is seen and hidden: that is the
+  // only way back to it. Returns whether the click landed on such text.
   const focusCommentAtPoint = useCallback(
-    (clientX: number, clientY: number, target: HTMLElement | null = null) => {
+    (clientX: number, clientY: number, target: HTMLElement | null = null): boolean => {
       const v = editor.viewRef.current;
-      if (!v) return;
+      if (!v) return false;
       const directFrom = Number(target?.closest<HTMLElement>("[data-comment-from]")?.dataset.commentFrom);
       if (Number.isFinite(directFrom)) {
         const direct = tokens.find((token) => isComment(token) && token.from === directFrom);
-        const thread = direct
-          ? threads.find((candidate) => candidate.comments.some((comment) => comment.id === direct.id))
+        const card = direct
+          ? cards.find((candidate) => candidate.comments.some((comment) => comment.id === direct.id))
           : null;
-        if (thread) {
-          focusThread(thread);
-          return;
+        if (card) {
+          openFromText(card);
+          return true;
         }
       }
       const pos = v.posAtCoords({ x: clientX, y: clientY });
-      if (pos == null) return;
+      if (pos == null) return false;
       const hl = tokens.find((t) => t.type === "highlight" && pos >= t.from && pos <= t.to);
-      if (!hl) return;
-      const comment = tokens.find((t) => isComment(t) && t.from === hl.to);
-      if (!comment) return;
-      const thread = threads.find((th) => th.comments.some((c) => c.id === comment.id));
-      if (thread) focusThread(thread);
+      const comment = hl && tokens.find((t) => isComment(t) && t.from === hl.to);
+      const card = comment
+        ? cards.find((c) => c.comments.some((cc) => cc.id === comment.id))
+        : cards.find(
+            (c) =>
+              c.kind === "suggestion" && pos >= c.suggestion.from && pos <= c.suggestion.to &&
+              !settings.showSeen && seenThreadIds.has(c.id),
+          );
+      if (!card) return false;
+      openFromText(card);
+      return true;
     },
-    [editor.viewRef, tokens, threads, focusThread],
+    [editor.viewRef, tokens, cards, openFromText, settings.showSeen, seenThreadIds],
   );
+
+  // Put a seen card opened from its text away again, unless it holds an unposted reply.
+  const hideOpenedSeen = useCallback(() => {
+    if (openedSeenIds.size === 0) return;
+    const drafts = document.querySelectorAll<HTMLTextAreaElement>("[data-review-card] textarea");
+    if ([...drafts].some((box) => box.value.trim())) return;
+    setActiveId(null);
+  }, [openedSeenIds]);
+
+  const onReadingAreaClick = (e: React.MouseEvent) => {
+    const target = e.target as HTMLElement;
+    const inText = editor.viewRef.current?.dom.contains(target);
+    if (inText && focusCommentAtPoint(e.clientX, e.clientY, target)) return;
+    // A dot has already opened its card on mousedown.
+    if (target.closest("[data-review-card], .cm-crit-comment-anchor, button, input, textarea, [role=menu]")) return;
+    hideOpenedSeen();
+  };
 
   // Jump to the first markup defect (leaking highlight, stray close, malformed
   // comment — anything the validator flags). Reuses the diagnostics memo — same
@@ -1491,7 +1533,7 @@ function Workspace({
         const hit = tokens.find((t) => isComment(t) && t.from === from);
         if (!hit) return;
         const card = cards.find((c) => c.comments.some((cc) => cc.id === hit.id));
-        if (card && commentRailWideEnough) focusThread(card);
+        if (card) openFromText(card, commentRailWideEnough ? focusThread : () => setActiveId(hit.id));
         else setActiveId(hit.id);
       },
       onAcceptSuggestion: (from) => {
@@ -1509,7 +1551,7 @@ function Workspace({
         if (hit) runSuggestionEdit(hit, "reject");
       },
     };
-  }, [applyMutation, defaultApplyDiscussion, tokens, cards, commentRailWideEnough, focusThread, runSuggestionEdit]);
+  }, [applyMutation, defaultApplyDiscussion, tokens, cards, commentRailWideEnough, focusThread, openFromText, runSuggestionEdit]);
 
   const paletteActions = useMemo<PaletteAction[]>(() => {
     const goToLastThread = () => {
@@ -1657,6 +1699,8 @@ function Workspace({
       const el = e.target as HTMLElement | null;
       const tag = el?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      // Escape puts away a seen card opened from its text, with the cursor in the text too.
+      if (e.key === "Escape" && !e.defaultPrevented) hideOpenedSeen();
       if (editor.viewRef.current?.hasFocus || el?.isContentEditable || el?.closest(".cm-content")) {
         return;
       }
@@ -1719,7 +1763,7 @@ function Workspace({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [tokens, activeId, gotoToken, acceptToken, rejectToken, visibleCards, focusThread, focusMobileReviewCard, commentRailWideEnough]);
+  }, [tokens, activeId, gotoToken, acceptToken, rejectToken, visibleCards, focusThread, focusMobileReviewCard, commentRailWideEnough, hideOpenedSeen]);
 
   // Cmd/Ctrl+S saves the DOCUMENT (flush the pending write) — not the browser's
   // "save page as HTML". The file is the source of truth; this is the manual save.
@@ -1798,8 +1842,8 @@ function Workspace({
   // the SAME filtered visible-card set as the desktop rail, including seen comments
   // when "Show seen" is enabled.
   const activeCard = useMemo<SidebarCard | null>(
-    () => activeVisibleReviewCard(cards, seenThreadIds, settings.showSeen, activeId),
-    [cards, seenThreadIds, settings.showSeen, activeId],
+    () => activeVisibleReviewCard(cards, seenThreadIds, settings.showSeen, activeId, openedSeenIds),
+    [cards, seenThreadIds, settings.showSeen, activeId, openedSeenIds],
   );
   const mobileCards = useMemo(
     () => [...visibleCards].sort((a, b) => a.from - b.from),
@@ -1883,6 +1927,7 @@ function Workspace({
             and shifts only the minimum needed at intermediate widths. */}
         <div
           ref={readingRef}
+          onClick={onReadingAreaClick}
           className={`flex min-w-0 flex-1 ${settings.page ? "bg-[var(--desk)]" : "bg-[var(--panel)]"}`}
         >
           <div
@@ -1896,7 +1941,6 @@ function Workspace({
                 ref={editor.containerRef}
                 className="h-full w-full"
                 onContextMenu={openEditorMenu}
-                onClick={(e) => focusCommentAtPoint(e.clientX, e.clientY, e.target as HTMLElement)}
                 style={
                   railExpanded && scrollReach
                     ? ({ ["--acm-scroll-reach" as string]: `${scrollReach}px` })
@@ -1938,6 +1982,7 @@ function Workspace({
                     activeId={activeId}
                     seenIds={seenThreadIds}
                     showSeen={settings.showSeen}
+                    openedSeenIds={openedSeenIds}
                     unseenCount={unseenCount}
                     author={settings.author}
                     onToggleSeen={toggleSeen}
