@@ -34,15 +34,17 @@ function sourceLines(source: string): SourceLine[] {
  *  paragraphs under it. The print view and Insert footnote both read notes with this. */
 export function footnoteDefinitions(source: string): FootnoteSource[] {
   const lines = sourceLines(source);
-  // A note starts a block of its own, so only a code or HTML block can hold its label:
-  // Markdown alone would pair a backtick in one note with one in the next.
-  const blocks = markdownLiteralRanges(source).filter((range) => range.block);
+  const literals = markdownLiteralRanges(source);
   const notes: FootnoteSource[] = [];
 
   for (let i = 0; i < lines.length; ) {
     const { from, text } = lines[i];
     const match = /^( {0,3}\[\^([^\]\s]+)\]:[ \t]*)(.*)$/.exec(text);
-    if (!match || blocks.some((r) => from + text.indexOf("[") >= r.from && from < r.to)) {
+    const label = from + text.indexOf("[");
+    // Markdown alone pairs a backtick in one note with one in the next, but a span that
+    // starts in a note ends with it.
+    const inNote = (pos: number) => notes.some((note) => pos >= note.from && pos < note.to);
+    if (!match || literals.some((r) => label >= r.from && label < r.to && (r.block || !inNote(r.from)))) {
       i += 1;
       continue;
     }

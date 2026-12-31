@@ -151,6 +151,13 @@ describe("print document preparation", () => {
     expect(endnotes.map((note) => note.markdown)).toEqual(["`one", "two`"]);
   });
 
+  test("a note-shaped line inside code that runs over several lines stays in the text", () => {
+    const code = "Example `open\n[^literal]: keep this code\nclose`.";
+    const { rows, endnotes } = preparePrintDocument(code, "simple", true);
+    expect(rows.map((row) => row.markdown)).toEqual([code]);
+    expect(endnotes).toEqual([]);
+  });
+
   test("preserves UTF-16 offsets when an emoji appears before a footnote definition", () => {
     const source = "Emoji 😀 body[^one].\n\n[^one]: Note.";
 

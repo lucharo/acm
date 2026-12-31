@@ -67,7 +67,7 @@ function read(content: string): Reading {
       const i = Math.max(0, starts.findLastIndex((start) => (end ? start < pos : start <= pos)));
       return lines[i].from + pos - starts[i];
     };
-    for (const r of criticAwareLiteralRanges(text)) {
+    for (const r of criticAwareLiteralRanges(text, { linkTargets: true })) {
       literals.push({ from: inDocument(r.from), to: inDocument(r.to, true), block: r.block });
     }
   }
@@ -91,6 +91,7 @@ function markPosition(state: EditorState, { notes, literals, tokens }: Reading, 
     if (isComment(t)) return null;
     if (pos < t.from + 3) pos = t.from;
     else if (pos > t.to - 3) pos = t.to;
+    else if (t.type === "substitute" && content.slice(pos - 1, pos + 1) === "~>") pos -= 1; // in its arrow
   }
   for (const t of tokens) {
     if (!isComment(t) || t.from < pos) continue;

@@ -93,6 +93,16 @@ describe("insert footnote", () => {
     expect(insertAt("`{>>` A| `<<}`")).toBe("`{>>` A[^1]< `<<}`\n\n[^1]: |");
   });
 
+  test("a link's title in a note is left alone", () => {
+    expect(insertAt('|A[^1] B[^2]\n\n[^1]: [link](https://x.com "v [^2]")\n[^2]: y')).toBe(
+      '[^1]<A[^2] B[^3]\n\n[^1]: |\n[^2]: [link](https://x.com "v [^2]")\n[^3]: y',
+    );
+  });
+
+  test("the arrow of a replacement stays whole", () => {
+    expect(insertAt("{~~old~|>new~~}")).toBe("{~~old[^1]<~>new~~}\n\n[^1]: |");
+  });
+
   test("a note shown inside a code block is not one", () => {
     expect(insertAt("|A[^1]\n\n    [^1]: code\n    more [^1]\n\n[^1]: x")).toBe(
       "[^1]<A[^2]\n\n    [^1]: code\n    more [^1]\n\n[^1]: |\n[^2]: x",
