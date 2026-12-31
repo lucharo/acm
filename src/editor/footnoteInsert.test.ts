@@ -103,6 +103,8 @@ describe("insert footnote", () => {
     for (const [where, text] of [
       ["the end of a code block", "```\na\n```|"],
       ["a link's address", "[a](https://x.com/b|c)"],
+      ["the end of a link's address", "[a](https://x.com|)"],
+      ["a link's title", "[a](https://x.com 'b| c')"],
       ["a note's second line", "a[^1]\n\n[^1]: x\n    y|z"],
       ["a note's second paragraph", "a[^1]\n\n[^1]: x\n\n    y|z"],
       ["the gap before it", "a[^1]\n\n[^1]: x\n|\n    y"],
@@ -113,6 +115,9 @@ describe("insert footnote", () => {
 
   test("right beside inline code is outside it, and a link's address keeps its text", () => {
     expect(insertAt("Use `a`| now")).toBe("Use `a`[^1]< now\n\n[^1]: |");
+    expect(insertAt('|A [b](https://x.com "v [^1]") c[^1][^2]\n\n[^1]: https://x.com\n[^2]: y')).toBe(
+      '[^1]<A [b](https://x.com "v [^1]") c[^2][^3]\n\n[^1]: |\n[^2]: https://x.com\n[^3]: y',
+    );
     expect(insertAt("|A [b](https://x.com/[^1]) c[^1]\n\n[^1]: x")).toBe(
       "[^1]<A [b](https://x.com/[^1]) c[^2]\n\n[^1]: |\n[^2]: x",
     );
@@ -161,12 +166,27 @@ describe("insert footnote in the drawn editor", () => {
   });
 
   test("/footnote as a line's first word keeps the list, checklist, quote or heading", () => {
-    for (const start of ["- ", "- [ ] ", "1. ", "> ", "> - ", "## "]) {
+    for (const start of ["- ", "- [ ] ", "1. ", "a. ", "ii) ", "> ", "> - ", "## "]) {
       const view = mount(`${start}/footnote|`);
       press(view, "Enter");
       expect(shown(view)).toBe(`${start}[^1]\n\n[^1]: |`);
       view.destroy();
     }
+  });
+
+  test("the way back stays through a note's further lines, and ends on leaving it", () => {
+    const view = mount("A|\n\nB");
+    insertFootnote(view);
+    view.dispatch(view.state.replaceSelection("first\n    second"));
+    press(view, "Escape");
+    expect(view.state.selection.main.head).toBe("A[^1]".length);
+
+    view.dispatch({ selection: { anchor: "A[^1]\n\nB".length } });
+    insertFootnote(view);
+    view.dispatch({ selection: { anchor: 0 } });
+    press(view, "Escape");
+    expect(view.state.selection.main.head).toBe(0);
+    view.destroy();
   });
 
   test("a list renumbered by the same edit does not move the cursor off the note, or Esc off the mark", () => {

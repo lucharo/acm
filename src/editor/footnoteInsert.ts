@@ -25,20 +25,20 @@ export interface FootnoteEdit {
 
 const isNoteLabel = (text: string) => tokensInLine(text, 0).some((t) => t.kind === "def");
 
-/** Whether a line belongs to a note: its label line, or an indented line or paragraph
- *  under it, as the print view reads notes. */
-function isInNote(doc: Text, lineNumber: number): boolean {
+/** The label line of the note a line belongs to, or null: the line itself, or the one an
+ *  indented line or paragraph is under, as the print view reads notes. */
+function noteLabelLine(doc: Text, lineNumber: number): number | null {
   const text = (n: number) => doc.line(n).text;
   const blank = (n: number) => text(n).trim() === "";
   const indented = (n: number) => /^(?: {4}|\t)/.test(text(n));
   if (blank(lineNumber)) {
     let below = lineNumber;
     while (below < doc.lines && blank(below)) below += 1;
-    if (!indented(below)) return false;
+    if (!indented(below)) return null;
   }
   let n = lineNumber;
   while (n > 1 && !isNoteLabel(text(n)) && (blank(n) || indented(n))) n -= 1;
-  return isNoteLabel(text(n));
+  return isNoteLabel(text(n)) ? n : null;
 }
 
 /** Where a mark can go for a cursor at `at`: past a mark it touches, never inside
@@ -48,7 +48,7 @@ function markPosition(state: EditorState, literals: readonly SourceRange[], at: 
   const line = state.doc.lineAt(at);
   // Right beside inline code is fine; right beside a code block is still its last line.
   if (literals.some((r) => (r.block ? at >= r.from && at <= r.to : at > r.from && at < r.to))) return null;
-  if (isInNote(state.doc, line.number)) return null;
+  if (noteLabelLine(state.doc, line.number) !== null) return null;
   let pos = at;
   const tokens = scanTokens(state.doc.toString());
   for (const t of tokens) {
@@ -87,7 +87,7 @@ export function footnoteEdit(state: EditorState, replaceFrom = state.selection.m
   const cursor = state.selection.main.to;
   // Code, link addresses, HTML tags and escaped characters, from the whole document and
   // not just what the editor has parsed so far. A `[^1]` in them is not a mark.
-  const literals = markdownLiteralRanges(doc.toString());
+  const literals = markdownLiteralRanges(doc.toString(), { linkTargets: true });
   const at = markPosition(state, literals, cursor);
   if (at === null) return null;
   const from = replaceFrom < cursor ? replaceFrom : at;
@@ -166,7 +166,8 @@ const returnField = StateField.define<{ mark: number; note: number } | null>({
     const { head } = tr.state.selection.main;
     const line = tr.state.doc.lineAt(next.note);
     const written = line.text.slice(0, next.note - line.from).endsWith("]: "); // gone after an undo
-    return written && head >= next.note && head <= line.to ? next : null;
+    const inNote = noteLabelLine(tr.state.doc, tr.state.doc.lineAt(head).number) === line.number;
+    return written && head >= next.note && inNote ? next : null;
   },
   provide: (field) =>
     EditorView.decorations.from(field, (value) => (view): DecorationSet =>
@@ -204,7 +205,7 @@ export function insertFootnote(view: EditorView, replaceFrom?: number): boolean 
 }
 
 // The list, checklist, quote and heading marks a line opens with, and their spaces.
-const LINE_PREFIX = /^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?|#{1,6}[ \t]+|>[ \t]*)*$/;
+const LINE_PREFIX = /^[ \t]*(?:(?:[-*+]|(?:\d+|[a-zA-Z]|[ivxlcdm]+|[IVXLCDM]+)[.)])[ \t]+(?:\[[ xX]\][ \t]+)?|#{1,6}[ \t]+|>[ \t]*)*$/;
 
 /** Enter right after a typed `/footnote`: the mark takes the command's place, against
  *  the word before it when there is one. */
