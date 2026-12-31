@@ -236,7 +236,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
   // What was sent and when all of it was answered (#109). Nothing waits on these writes.
   const reviewRounds = Promise.all([ReviewRounds.open(docPath), summarize(initialContent)]).then(
     ([rounds, { summary }]) => {
-      void rounds.look(summary, initialContent);
+      void rounds.look(summary, [], initialContent);
       return rounds;
     },
   );
@@ -275,9 +275,10 @@ export function startServer(opts: StartServerOptions): AcmServer {
       void (async () => {
         const content = latestContent;
         const [wake, rounds, { summary, settings }] = await Promise.all([agentWake, reviewRounds, summarize(content)]);
+        void rounds.look(summary, wake.pending(summary), content);
         const events = wake.detect(summary, settings.notifyEachComment);
         for (const event of events) emitWake(formatWakeLine(event));
-        void (events.length > 0 ? rounds.sent(summary, wake.pending(summary), content) : rounds.look(summary, content));
+        if (events.length > 0) void rounds.sent(summary, wake.pending(summary), content);
         await publishAgentStatus();
       })().catch((error) => console.error(`ACM warning: agent wake check failed: ${(error as Error).message}`));
     }, 600);
@@ -915,6 +916,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
         if (!decisionDocumentMatches(body)) return decisionDocumentMismatch();
         const content = latestContent;
         const [wake, rounds, { summary }] = await Promise.all([agentWake, reviewRounds, summarize(content)]);
+        void rounds.look(summary, wake.pending(summary), content); // the last round's answer may be in it too
         const event = wake.review(summary);
         const sent = { comments: event.comments, editRequests: event.editRequests };
         const heard = listeningCount(); // before emitting: a woken --wait listener leaves at once

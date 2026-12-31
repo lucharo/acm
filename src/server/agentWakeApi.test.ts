@@ -376,6 +376,23 @@ describe("the review rounds the editor records (#109)", () => {
     expect(await rounds(docPath, 2)).toEqual(["sent", "answered"]);
   }, 20_000);
 
+  test("an answer and the next Send in the same moment still end the round before", async () => {
+    settings({ author: "Luis" });
+    const { base, docPath, comment, sendReview } = await boot();
+    await comment("Luis", "Too wordy?");
+    await sendReview();
+    const { content, version, serverEpoch } = await (await fetch(`${base}/api/doc`)).json();
+    const next = content.replace("{==conference hall==}{>>@Luis: Too wordy?<<}", "hall") + "\n{>>@Luis: How loud?<<}\n";
+    await fetch(`${base}/api/doc`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ documentPath: docPath, content: next, baseVersion: version, serverEpoch }),
+    });
+    await sendReview();
+
+    expect(await rounds(docPath, 3)).toEqual(["sent", "answered", "sent"]);
+  }, 20_000);
+
   test("with notify-each on, a comment is a hand-over of its own", async () => {
     settings({ author: "Luis", notifyEachComment: true });
     const { docPath, comment } = await boot();
