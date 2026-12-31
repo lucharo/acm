@@ -292,7 +292,15 @@ export function resolveSuggestionGroup(
  *  a SUGGEST card, or inline markup as its card's ✓ and ✗ decide it. */
 export function decisionEdit(content: string, phrase: string, mode: "accept" | "reject"): RangedEdit {
   const c = findPending(content, phrase);
-  if (c.type !== "comment") return { from: c.from, to: c.to, insert: applySuggestion(c.raw, mode) };
+  if (c.type !== "comment") {
+    const edit = { from: c.from, to: c.to, insert: applySuggestion(c.raw, mode) };
+    // A brace at the edge of the kept text can join the markup around it.
+    const broken = (text: string) => validateMarkup(text).filter((d) => d.kind === "dangling-open" || d.kind === "stray-close");
+    if (broken(applyEdit(content, edit)).length > broken(content).length) {
+      throw new AmbiguityError(`"${phrase.slice(0, 48)}": to ${mode} it would break the markup around it, so nothing changed`);
+    }
+    return edit;
+  }
   const edit = suggestionThreadEdit(content, c, mode);
   if (!edit) {
     const repl = suggestionReplacement(c.body);

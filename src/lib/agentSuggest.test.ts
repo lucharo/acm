@@ -31,6 +31,7 @@ describe("adding text", () => {
     ],
     ["as a paragraph after a whole list", "- one\n- two\n\nEnd.\n", "one", "\n\nThen.", "- one\n- two\n\n{++Then.++}\n\nEnd.\n"],
     ["as a paragraph after a whole loose list", "- one\n\n- two\n\nEnd.\n", "one", "\n\nThen.", "- one\n\n- two\n\n{++Then.++}\n\nEnd.\n"],
+    ["after a span of two paragraphs", "First.\n\nSecond.\n\nEnd.\n", "First.\n\nSecond.", "\n\nThird.", "First.\n\nSecond.\n\n{++Third.++}\n\nEnd.\n"],
     ["before a heading right under the paragraph", "First.\n# Next\nOther.\n", "First", "\n\nThen.", "First.\n\n{++Then.++}\n\n# Next\nOther.\n"],
     ["as a paragraph after a code block", "```\nrun it\n```\n\nEnd.\n", "run", "\n\nThen.", "```\nrun it\n```\n\n{++Then.++}\n\nEnd.\n"],
     ["after a comment set off by a space", "The {==bed==} {>>@luis: which?<<} drains.\n", "bed", " here", "The {==bed==} {>>@luis: which?<<}{++ here++} drains.\n"],
@@ -161,6 +162,12 @@ describe("withdrawing or accepting inline markup", () => {
 
   test("an example card in a code span is refused too", () => {
     expect(() => resolveSuggestion("Write `{==wet==}{>>@claude: SUGGEST: damp<<}`.", "damp", "accept")).toThrow("matched 0 suggestions");
+  });
+
+  test("accepting words that would join the marker of the comment around them is refused", () => {
+    const doc = "A {=={~~wet~>pair {~~}==}{>>@luis: note<<} bed.";
+    expect(() => resolveSuggestion(doc, "pair", "accept")).toThrow("would break the markup around it");
+    expect(resolveSuggestion(doc, "pair", "reject")).toBe("A {==wet==}{>>@luis: note<<} bed.");
   });
 
   test("a phrase in both a card and an inline addition is refused", () => {
