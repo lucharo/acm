@@ -1187,3 +1187,34 @@ describe("acm write lint (#27)", () => {
     );
   });
 });
+
+describe("acm suggest --after, --edit, --direct", () => {
+  test("adds, rewords, then withdraws an addition, and records only the withdrawal as a decision", async () => {
+    writeFileSync(doc, "The bed drains.\n");
+    expect(run("suggest", "--after", "bed", " often").code).toBe(0);
+    const reworded = run("suggest", "--edit", "often", " slowly");
+    expect({ code: reworded.code, doc: readFileSync(doc, "utf8") }).toEqual({ code: 0, doc: "The bed{++ slowly++} drains.\n" });
+
+    expect(run("reject", "slowly").code).toBe(0);
+
+    expect(readFileSync(doc, "utf8")).toBe("The bed drains.\n");
+    const events = JSON.parse(run("decisions", "--json").out).decisionEvents as DecisionEvent[];
+    expect(events.map((e) => [e.action, e.actor, e.proposedText])).toEqual([["reject", "claude", " slowly"]]);
+  });
+
+  test("a reworded card whose thread the person answered says to reply", () => {
+    writeFileSync(doc, "A {==wet==}{>>@claude: SUGGEST: sodden<<}{>>@luis: too strong<<} bed.\n");
+    expect(run("suggest", "--edit", "sodden", "damp").out).toContain("@luis has the last word there: reply to say what changed");
+  });
+
+  test.each([
+    [["comment", "--after", "Prose", "x"], "--after goes with acm suggest only"],
+    [["suggest", "--after", "--edit", "Prose", "x"], "--after and --edit can't go together"],
+    [["suggest", "--direct", "Prose", "x", "--group", "g"], "--group goes on a new suggestion"],
+    [["suggest", "--edit", "Prose"], 'usage: acm suggest --edit "<phrase>" "<new wording>"'],
+  ])("%j is refused and writes nothing", (args, message) => {
+    const r = run(...args);
+    expect({ code: r.code, doc: readFileSync(doc, "utf8") }).toEqual({ code: 1, doc: DOC });
+    expect(r.err).toContain(message);
+  });
+});

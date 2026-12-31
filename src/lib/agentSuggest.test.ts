@@ -1,0 +1,150 @@
+// `acm suggest --after | --edit | --direct` (lib/agentSuggest) and the decisions on
+// inline markup (lib/agentEdits), as document in, document out.
+import { describe, expect, test } from "bun:test";
+import { resolveSuggestion, threadsSummary, writeProblems } from "./agentEdits";
+import { additionEdit, directEdit, gluedAdditionWarning, rewordEdits } from "./agentSuggest";
+import { applyRangedEdits } from "./criticmarkup";
+
+const add = (doc: string, span: string, text: string, group?: string) =>
+  applyRangedEdits(doc, [additionEdit(doc, span, "claude", text, group)]);
+const reword = (doc: string, phrase: string, wording: string) =>
+  applyRangedEdits(doc, rewordEdits(doc, phrase, "claude", wording).edits);
+const direct = (doc: string, span: string, text: string) => applyRangedEdits(doc, [directEdit(doc, span, text)]);
+
+describe("adding text", () => {
+  test.each([
+    ["in a sentence", "The bed drains.\n", "drains", " slowly", "The bed drains{++ slowly++}.\n"],
+    [
+      "after a commented word, clear of its comment",
+      "The {==bed==}{>>@luis: which?<<} drains.\n",
+      "bed",
+      " by the wall",
+      "The {==bed==}{>>@luis: which?<<}{++ by the wall++} drains.\n",
+    ],
+    ["as a paragraph after the one named", "First one.\n\nLast.\n", "First", "\n\nNew one.", "First one.\n\n{++New one.++}\n\nLast.\n"],
+    [
+      "as a section, its own blank lines kept",
+      "First.\n\nLast.\n",
+      "Last",
+      "\n\n## Tools\n\nA spade.\n",
+      "First.\n\nLast.\n\n{++## Tools\n\nA spade.++}\n",
+    ],
+    ["as a paragraph after a whole list", "- one\n- two\n\nEnd.\n", "one", "\n\nThen.", "- one\n- two\n\n{++Then.++}\n\nEnd.\n"],
+    ["under a heading with text right below it", "# Bed\nText.\n", "Bed", "\n\nIntro.", "# Bed\n\n{++Intro.++}\n\nText.\n"],
+    ["in a file with Windows line endings", "One.\r\n\r\nTwo.\r\n", "One", "\n\nNew.", "One.\r\n\r\n{++New.++}\r\n\r\nTwo.\r\n"],
+  ])("%s", (_, doc, span, text, expected) => {
+    const out = add(doc, span, text);
+    expect(out).toBe(expected);
+    expect(writeProblems(doc, out)).toEqual([]);
+  });
+
+  test("a list item: accepting adds the line, rejecting leaves the list as it was", () => {
+    const doc = "- compost\n- grit\n- loam\n";
+    const out = add(doc, "grit", "\n- sand");
+    expect(writeProblems(doc, out)).toEqual([]);
+    expect(resolveSuggestion(out, "sand", "accept")).toBe("- compost\n- grit\n- sand\n- loam\n");
+    expect(resolveSuggestion(out, "sand", "reject")).toBe(doc);
+  });
+
+  test("a list item after a commented one joins its thread, so the comment stays", () => {
+    const doc = "- {==grit==}{>>@luis: and sand?<<}\n- loam\n";
+    const out = add(doc, "grit", "\n- sand");
+    expect(threadsSummary(out).map((t) => [t.count, t.applicable])).toEqual([[2, true]]);
+    expect(resolveSuggestion(out, "sand", "accept")).toBe("- {==grit\n- sand==}{>>@luis: and sand?<<}\n- loam\n");
+  });
+
+  test("in a group, it is applied with the group's other edits", () => {
+    const doc = "I went the shop.\n";
+    const out = add(doc, "went", " to", "typos");
+    expect(out).toBe("I {==went==}{>>@claude: SUGGEST[g:typos]: went to<<} the shop.\n");
+  });
+
+  test.each([
+    ["a span that is not there", "One.\n", "Two", " x", "occurs 0 times"],
+    ["a span that is there twice", "One, One.\n", "One", " x", "occurs 2 times"],
+    ["a span only in a comment", "A {==b==}{>>@luis: grit<<}.\n", "grit", " x", "occurs 0 times"],
+    ["a span only in a pending suggestion", "A {++grit++}.\n", "grit", " x", "occurs 0 times"],
+    ["the middle of a commented span", "A {==wet bed==}{>>@luis: hm<<}.\n", "wet", " x", "would break the comment"],
+    ["a line that ends in a pending suggestion", "- grit{++ y++}\n- loam\n", "grit", "\n- x", "already has markup"],
+    ["line breaks further in", "One.\n", "One", " a\nb", "has line breaks in it"],
+    ["markup in the text", "One.\n", "One", " {++x++}", "CriticMarkup delimiters"],
+    ["no text", "One.\n", "One", "\n\n", "no text to add"],
+  ])("refuses %s", (_, doc, span, text, message) => {
+    expect(() => additionEdit(doc, span, "claude", text)).toThrow(message);
+  });
+
+  test("warns when it runs into the word before or after it", () => {
+    const warn = (doc: string, span: string, text: string) => gluedAdditionWarning(doc, additionEdit(doc, span, "claude", text));
+    expect(warn("The bed drains.", "bed", "by")).toContain("the word before it");
+    expect(warn("The bed drains.", "bed ", "often")).toContain("the word after it");
+    expect(warn("The bed drains.", "bed", " often")).toBeNull();
+  });
+});
+
+describe("rewording a pending suggestion", () => {
+  test("changes the card in place, keeping its group and the thread", () => {
+    const doc = "A {==wet==}{>>@claude: SUGGEST[g:x]: sodden<<}{>>@luis: too strong<<} bed.";
+    expect(reword(doc, "sodden", "damp")).toBe("A {==wet==}{>>@claude: SUGGEST[g:x]: damp<<}{>>@luis: too strong<<} bed.");
+    expect(rewordEdits(doc, "sodden", "claude", "damp").lastWord).toBe("luis");
+  });
+
+  test("moves the card below an edit request made since, which it then answers", () => {
+    const doc = "A {==wet==}{>>@claude: SUGGEST: sodden<<}{>>@luis: please suggest an edit<<} bed.";
+    const out = reword(doc, "sodden", "damp");
+    expect(out).toBe("A {==wet==}{>>@luis: please suggest an edit<<}{>>@claude: SUGGEST: damp<<} bed.");
+    expect(threadsSummary(out, new Set(), "luis").map((t) => [t.editRequested, t.awaitingAgent])).toEqual([[false, false]]);
+  });
+
+  test.each([
+    ["an inline addition", "The bed{++ often++} drains.", "often", " slowly", "The bed{++ slowly++} drains."],
+    ["the new side of a replacement", "The {~~bed~>plot~~} drains.", "plot", "border", "The {~~bed~>border~~} drains."],
+    ["a section on its own lines", "One.\n\n{++Two.++}\n", "Two", "## Two\n\nMore.", "One.\n\n{++## Two\n\nMore.++}\n"],
+  ])("%s", (_, doc, phrase, wording, expected) => {
+    expect(reword(doc, phrase, wording)).toBe(expected);
+  });
+
+  test.each([
+    ["someone else's", "A {==wet==}{>>@luis: SUGGEST: sodden<<}.", "sodden", "damp", "@luis's, not @claude's"],
+    ["a deletion", "A {--wet--} bed.", "wet", "damp", "no wording to change"],
+    ["to nothing", "A{++ wet++} bed.", "wet", " ", "acm reject"],
+    ["to two paragraphs in a sentence", "A{++ wet++} bed.", "wet", "a\n\nb", "can't go in this suggestion"],
+  ])("refuses to reword %s", (_, doc, phrase, wording, message) => {
+    expect(() => rewordEdits(doc, phrase, "claude", wording)).toThrow(message);
+  });
+});
+
+describe("withdrawing or accepting inline markup", () => {
+  const DOC = "The bed{++ often++} drains {--very --}slowly by the {~~wall~>fence~~}.";
+  test.each([
+    ["often", "reject", "The bed drains {--very --}slowly by the {~~wall~>fence~~}."],
+    ["very", "accept", "The bed{++ often++} drains slowly by the {~~wall~>fence~~}."],
+    ["fence", "reject", "The bed{++ often++} drains {--very --}slowly by the wall."],
+  ] as const)("%s, %s", (phrase, mode, expected) => {
+    expect(resolveSuggestion(DOC, phrase, mode)).toBe(expected);
+  });
+
+  test("the #id of a comment on an addition names the addition", () => {
+    const doc = "The bed{++ often++}{>>@luis: is that so?<<} drains.";
+    expect(resolveSuggestion(doc, `#${threadsSummary(doc)[0].id}`, "reject")).toBe("The bed{>>@luis: is that so?<<} drains.");
+  });
+
+  test("a phrase in both a card and an inline addition is refused", () => {
+    const doc = "A {==wet==}{>>@claude: SUGGEST: damp<<} bed{++ and damp++}.";
+    expect(() => resolveSuggestion(doc, "damp", "reject")).toThrow("matched 2 suggestions");
+  });
+});
+
+describe("a direct change", () => {
+  test("swaps a picture's path and keeps the comment on the picture", () => {
+    const doc = "{==![Bed](old.png)==}{>>@luis: use the new one<<}\n";
+    expect(direct(doc, "old.png", "new.png")).toBe("{==![Bed](new.png)==}{>>@luis: use the new one<<}\n");
+  });
+
+  test.each([
+    ["text in a pending suggestion", "A {++wet++} bed.", "wet", "dry", "occurs 0 times"],
+    ["all of a commented span, with nothing", "A {==wet==}{>>@luis: hm<<} bed.", "wet", "", "resolve its thread first"],
+    ["with markup", "A wet bed.", "wet", "{++dry++}", "CriticMarkup delimiters"],
+  ])("refuses to change %s", (_, doc, span, text, message) => {
+    expect(() => directEdit(doc, span, text)).toThrow(message);
+  });
+});

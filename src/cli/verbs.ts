@@ -25,15 +25,17 @@ import {
   resolveSuggestionGroup,
   resolveThread,
   threadsSummary,
-  findSuggestionComment,
+  findPending,
   findThread,
   suggestionWhitespaceWarning,
   addedCommentRaws,
   writeProblems,
   type WriteProblem,
 } from "../lib/agentEdits";
+import { additionEdit, directEdit, gluedAdditionWarning, rewordEdits } from "../lib/agentSuggest";
 import {
   applicableSuggestionIds,
+  applyRangedEdits,
   canonicalizeCommentMarker,
   hardWrap,
   healDocument,
@@ -56,6 +58,7 @@ import { storeDecisionRecoveryEvents } from "../server/decisionRecovery";
 import { documentUpdateLockPath, withFileUpdateLock } from "../server/fileLock";
 import {
   decisionEventsAcknowledged,
+  inlineSuggestionDecision,
   rebaseDecisionEventsForCommit,
   structuredSuggestionDecision,
   structuredSuggestionGroupDecisions,
@@ -79,8 +82,12 @@ interface Flags {
   json: boolean;
   reply: boolean;
   yourTurn: boolean;
+  /** `acm suggest`: what to do instead of replacing a span. */
+  mode?: SuggestMode;
   positional: string[];
 }
+const SUGGEST_MODES = ["after", "edit", "direct"] as const;
+type SuggestMode = (typeof SUGGEST_MODES)[number];
 const VALUE_FLAGS = ["doc", "author", "group", "batch"] as const;
 /** Flags take `--flag value` or `--flag=value` (#102). Any other `--word` is a
  *  usage error, never a stray positional: a mistyped `--doc` must not silently
@@ -107,8 +114,14 @@ function parseFlags(argv: string[]): Flags {
     } else if (a === "--json") f.json = true;
     else if (a === "--reply" || a === "-r") f.reply = true;
     else if (a === "--your-turn") f.yourTurn = true;
-    else if (/^--[a-z]/i.test(a)) {
-      console.error(`acm: unknown option "${a.split("=")[0]}" (options: --doc --author --group --batch --json --reply --your-turn; put \`--\` before text that starts with --)`);
+    else if ((SUGGEST_MODES as readonly (string | null)[]).includes(name) && !eq) {
+      if (f.mode && f.mode !== name) {
+        console.error(`acm: --${f.mode} and --${name} can't go together`);
+        process.exit(1);
+      }
+      f.mode = name as SuggestMode;
+    } else if (/^--[a-z]/i.test(a)) {
+      console.error(`acm: unknown option "${a.split("=")[0]}" (options: --doc --author --group --batch --json --reply --your-turn --after --edit --direct; put \`--\` before text that starts with --)`);
       process.exit(1);
     } else f.positional.push(a);
   }
@@ -461,6 +474,11 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
   const f = parseFlags(argv);
   const author = f.author ?? process.env.ACM_AUTHOR ?? "claude";
 
+  if (f.mode && cmd !== "suggest") {
+    console.error(`acm ${cmd}: --${f.mode} goes with acm suggest only`);
+    process.exit(1);
+  }
+
   // ── Import: docx → CriticMarkup .md — the ONE verb that needs no ACM_DOC ────
   if (cmd === "import") {
     await runImport(f);
@@ -645,13 +663,7 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
         break;
       }
       case "suggest": {
-        const [span, replacement] = f.positional;
-        if (!span || replacement === undefined)
-          throw new Error('usage: acm suggest "<span>" "<new wording>" [--group <id>] [--doc] [--author]');
-        after = addSuggestion(before, span, author, replacement, f.group);
-        note = `SUGGEST${f.group ? `[g:${f.group}]` : ""} anchored on "${span.slice(0, 40)}" as @${author}`;
-        const whitespace = suggestionWhitespaceWarning(span, replacement);
-        if (whitespace) note += `\n  ⚠ ${whitespace}`;
+        ({ after, note } = suggestVerb(before, f, author));
         break;
       }
       case "accept":
@@ -676,9 +688,12 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
         }
         const [phrase] = f.positional;
         if (!phrase) throw new Error(`usage: acm ${cmd} "<phrase>" | acm ${cmd} --group <id>  [--doc]`);
-        const comment = findSuggestionComment(before, phrase);
+        const pending = findPending(before, phrase);
         after = resolveSuggestion(before, phrase, op);
-        const event = structuredSuggestionDecision(before, comment, op, op, author, "cli");
+        const event =
+          pending.type === "comment"
+            ? structuredSuggestionDecision(before, pending, op, op, author, "cli")
+            : inlineSuggestionDecision(pending, op, author, "cli");
         if (!event) throw new Error(`"${phrase.slice(0, 48)}" is not an anchored suggestion`);
         decisionEvents = [event];
         note = `${cmd}ed the suggestion matching "${phrase.slice(0, 40)}"`;
@@ -727,6 +742,52 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
 
   await commitWrite(docPath, before, after, cmd, note, decisionEvents, author);
   if (batchFailed) process.exit(1);
+}
+
+/** `acm suggest`: replace a span, or with a mode flag add text after one, reword a
+ *  pending suggestion, or change agreed text at once. */
+function suggestVerb(before: string, f: Flags, author: string): { after: string; note: string } {
+  const [target, text] = f.positional;
+  const usage = {
+    after: '--after "<span>" "<text to add>" [--group <id>]',
+    edit: '--edit "<phrase>" "<new wording>"',
+    direct: '--direct "<span>" "<new text>"',
+    replace: '"<span>" "<new wording>" [--group <id>]',
+  }[f.mode ?? "replace"];
+  if (!target || text === undefined || f.positional.length > 2)
+    throw new Error(`usage: acm suggest ${usage} [--doc] [--author]`);
+  if (f.group && (f.mode === "edit" || f.mode === "direct"))
+    throw new Error(`--group goes on a new suggestion, not with --${f.mode}`);
+  const about = `"${target.slice(0, 40)}"`;
+
+  if (f.mode === "after") {
+    const edit = additionEdit(before, target, author, text, f.group);
+    const glued = gluedAdditionWarning(before, edit);
+    return {
+      after: applyRangedEdits(before, [edit]),
+      note: `suggested adding text after ${about}${f.group ? ` [g:${f.group}]` : ""}${glued ? `\n  ⚠ ${glued}` : ""}`,
+    };
+  }
+  if (f.mode === "edit") {
+    const { edits, lastWord } = rewordEdits(before, target, author, text);
+    return {
+      after: applyRangedEdits(before, edits),
+      note:
+        `reworded the suggestion matching ${about}` +
+        (lastWord ? `\n  @${lastWord} has the last word there: reply to say what changed` : ""),
+    };
+  }
+  if (f.mode === "direct") {
+    const after = applyRangedEdits(before, [directEdit(before, target, text)]);
+    return { after, note: `changed ${about} in the text, with no suggestion` };
+  }
+  const whitespace = suggestionWhitespaceWarning(target, text);
+  return {
+    after: addSuggestion(before, target, author, text, f.group),
+    note:
+      `SUGGEST${f.group ? `[g:${f.group}]` : ""} anchored on ${about} as @${author}` +
+      (whitespace ? `\n  ⚠ ${whitespace}` : ""),
+  };
 }
 
 /** `text` with every CriticMarkup construct removed: the prose between them. */
