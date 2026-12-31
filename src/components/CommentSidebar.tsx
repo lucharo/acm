@@ -61,7 +61,7 @@ interface CommentSidebarProps {
   seenIds: Set<string>;
   /** Reveal seen threads (dimmed). When false, seen threads are hidden entirely. */
   showSeen: boolean;
-  /** The seen card opened from its text while the others stay hidden. */
+  /** Seen cards opened from their text while the others stay hidden. */
   openedSeenIds?: ReadonlySet<string>;
   /** Unseen cards remaining — drives the zero-inbox counter. */
   unseenCount: number;
@@ -873,7 +873,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                 return (
                   <div
                     key={card.id}
-                    data-review-card
+                    data-review-card={card.id}
                     ref={(el) => {
                       if (el) cardRefs.current.set(card.id, el);
                       else cardRefs.current.delete(card.id);

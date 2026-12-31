@@ -9,7 +9,7 @@
 // can scan tokens. Accept/reject/resolve are plain ranged edits over the buffer
 // (using the shared lib grammar), which then debounce-save to the file.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { EditorView } from "@codemirror/view";
 import type { ViewUpdate } from "@codemirror/view";
 
@@ -111,7 +111,7 @@ import {
   mobileReviewScrollOptions,
   nextUnseenCard,
   nextVisibleReviewCard,
-  openedSeenCards,
+  keptOpenedCards,
   visibleReviewCards,
 } from "./lib/visibleReviewCards";
 import { isCardSeen, seenAfterDecision, withCardSeen } from "./lib/seenState";
@@ -289,6 +289,13 @@ interface WorkspaceProps {
   onRetrySettings: () => void;
 }
 
+/** Whether a card on screen holds text that has not been posted. */
+function cardHasDraft(cardId: string): boolean {
+  return [...document.querySelectorAll<HTMLElement>("[data-review-card]")].some(
+    (el) => el.dataset.reviewCard === cardId && [...el.querySelectorAll("textarea")].some((box) => box.value.trim()),
+  );
+}
+
 function Workspace({
   initialDoc,
   documentPath,
@@ -311,8 +318,8 @@ function Workspace({
   // `doc` mirrors the editor buffer so review surfaces can scan tokens.
   const [doc, setDoc] = useState(initialDoc);
   const [activeId, setActiveId] = useState<string | null>(null);
-  // The review id of a seen card opened from its text while seen cards are hidden.
-  const [openedSeenId, setOpenedSeenId] = useState<string | null>(null);
+  // The ids of seen cards opened from their text while seen cards are hidden.
+  const [openedSeen, setOpenedSeen] = useState<readonly string[]>([]);
   const [repositionKey, setRepositionKey] = useState(0);
   const [view, setView] = useState<EditorView | null>(null);
   const [tocOpen, setTocOpen] = useState(false);
@@ -406,13 +413,20 @@ function Workspace({
     return () => window.removeEventListener("focus", onFocus);
   }, [documentPath]);
   const { seenThreadIds, unseenCount } = useSeenDerived(cards, seen, settings.author);
-  const openedSeenIds = useMemo(
-    () => openedSeenCards(cards, openedSeenId, activeId),
-    [cards, openedSeenId, activeId],
-  );
+  const openedSeenIds = useMemo(() => new Set(openedSeen), [openedSeen]);
+  const cardsRef = useRef(cards);
+  cardsRef.current = cards;
+  // Once another card, or none, is active, an opened seen card hides again.
+  useLayoutEffect(() => {
+    setOpenedSeen((ids) => (ids.length ? keptOpenedCards(ids, cardsRef.current, activeId, cardHasDraft) : ids));
+  }, [activeId]);
   const visibleCards = useMemo(
     () => visibleReviewCards(cards, seenThreadIds, settings.showSeen, openedSeenIds),
     [cards, seenThreadIds, settings.showSeen, openedSeenIds],
+  );
+  const activeCard = useMemo<SidebarCard | null>(
+    () => activeVisibleReviewCard(cards, seenThreadIds, settings.showSeen, activeId, openedSeenIds),
+    [cards, seenThreadIds, settings.showSeen, activeId, openedSeenIds],
   );
   const hasVisibleCards = visibleCards.length > 0;
   // Mutation callbacks invoked by editor widgets. They need the live view, which
@@ -1118,7 +1132,7 @@ function Workspace({
   // for as long as it is the active card.
   const openFromText = useCallback(
     (card: SidebarCard, focus: (card: SidebarCard) => void = focusThread) => {
-      setOpenedSeenId(!settings.showSeen && seenThreadIds.has(card.id) ? card.id : null);
+      if (!settings.showSeen && seenThreadIds.has(card.id)) setOpenedSeen((ids) => [...ids, card.id]);
       focus(card);
     },
     [settings.showSeen, seenThreadIds, focusThread],
@@ -1164,11 +1178,9 @@ function Workspace({
 
   // Put a seen card opened from its text away again, unless it holds an unposted reply.
   const hideOpenedSeen = useCallback(() => {
-    if (openedSeenIds.size === 0) return;
-    const drafts = document.querySelectorAll<HTMLTextAreaElement>("[data-review-card] textarea");
-    if ([...drafts].some((box) => box.value.trim())) return;
-    setActiveId(null);
-  }, [openedSeenIds]);
+    const opened = activeCard && openedSeenIds.has(activeCard.id);
+    if (opened && !cardHasDraft(activeCard.id)) setActiveId(null);
+  }, [openedSeenIds, activeCard]);
 
   const onReadingAreaClick = (e: React.MouseEvent) => {
     const target = e.target as HTMLElement;
@@ -1844,10 +1856,6 @@ function Workspace({
   // active thread/suggestion is shown in a bottom sheet instead. Navigation follows
   // the SAME filtered visible-card set as the desktop rail, including seen comments
   // when "Show seen" is enabled.
-  const activeCard = useMemo<SidebarCard | null>(
-    () => activeVisibleReviewCard(cards, seenThreadIds, settings.showSeen, activeId, openedSeenIds),
-    [cards, seenThreadIds, settings.showSeen, activeId, openedSeenIds],
-  );
   const mobileCards = useMemo(
     () => [...visibleCards].sort((a, b) => a.from - b.from),
     [visibleCards],

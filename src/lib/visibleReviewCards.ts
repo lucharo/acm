@@ -21,20 +21,16 @@ export function visibleReviewCards(
   return cards.filter((card) => !seenIds.has(card.id) || kept.has(card.id));
 }
 
-/** The seen card the person opened from its text while seen cards are hidden, as the
- * set of ids to keep in view. It stays only while it is the active card, so choosing
- * another card, or none, hides it again. */
-export function openedSeenCards(
+/** Which seen cards opened from their text stay in view: the active one, and one with a
+ * reply typed in it, so moving on never hides or drops a draft. */
+export function keptOpenedCards(
+  openedIds: readonly string[],
   cards: readonly SidebarCard[],
-  openedId: string | null,
   activeId: string | null,
-): ReadonlySet<string> {
-  if (openedId === null) return new Set();
-  return new Set(
-    cards
-      .filter((card) => hasReviewId(card, openedId) && hasReviewId(card, activeId))
-      .map((card) => card.id),
-  );
+  hasDraft: (cardId: string) => boolean,
+): string[] {
+  const active = cards.find((card) => hasReviewId(card, activeId));
+  return openedIds.filter((id) => id === active?.id || hasDraft(id));
 }
 
 function hasReviewId(card: SidebarCard, id: string | null): boolean {
