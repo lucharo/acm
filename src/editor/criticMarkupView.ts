@@ -40,6 +40,7 @@ import { appendRichBlocks } from "./richMarkdown";
 import { standaloneInsertionTokens } from "./standaloneInsertion";
 import { criticEditing, hiddenInlineSpans } from "./criticEditing";
 import { mergeAdjacentSpans } from "./markdownEditing";
+import { imageDestinationUrlNode } from "./markdownHiddenRanges";
 
 // ── Active / seen highlight state (App → editor bridge) ───────────────────────
 // App tells the editor which comment-anchor highlights are ACTIVE (selected) or
@@ -427,11 +428,22 @@ class SuggestionInlineWidget extends WidgetType {
  * (or the image itself, for a comment written right after it) and the comments touching
  * its end. Null when the image has none, or they wrap past its line. */
 export function commentedImageRange(state: EditorState, image: SyntaxNode): { from: number; to: number } | null {
-  const parent = image.parent;
-  const highlighted =
-    parent?.name === "CMHighlight" &&
-    state.sliceDoc(parent.from + 3, parent.to - 3).trim() === state.sliceDoc(image.from, image.to);
-  const anchor = highlighted ? parent : image;
+  if (!imageDestinationUrlNode(state.doc, image)) return null; // shown as its text
+  // Out through a link or emphasis that holds only the image, to a highlight on it.
+  let holder = image;
+  let highlighted = false;
+  for (let next = image.parent; next && !highlighted; next = next.parent) {
+    const marks = next.getChildren(next.name === "Link" ? "LinkMark" : "EmphasisMark");
+    highlighted = next.name === "CMHighlight";
+    if (!highlighted && marks.length < 2) break;
+    const inside = highlighted ? [next.from + 3, next.to - 3] : [marks[0].to, marks[1].from];
+    if (state.sliceDoc(inside[0], inside[1]).trim() !== state.sliceDoc(holder.from, holder.to)) {
+      highlighted = false;
+      break;
+    }
+    holder = next;
+  }
+  const anchor = highlighted ? holder : image;
   const suggestions = state.field(suggestCardsField, false) ?? [];
   let to = anchor.to;
   for (let next = anchor.nextSibling; next?.name === "CMComment"; next = next.nextSibling) {

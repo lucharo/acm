@@ -88,6 +88,10 @@ describe("clicking an image", () => {
     expect(box(`a {==${image}==}{>>@Sam: one<<}{>>@Sam: two<<} b`)).toEqual([{ images: 1, dots: ["1", "0"], text: "" }]);
     expect(box(`{==${image}==} {>>@Sam: one<<}`)).toEqual([{ images: 1, dots: ["0"], text: " " }]);
     expect(box(`${image}{>>@Sam: one<<}b`)).toEqual([{ images: 1, dots: ["0"], text: "" }]);
+    expect(box(`{==[${image}](https://x.com)==}{>>@Sam: one<<}`)).toEqual([{ images: 1, dots: ["0"], text: "" }]);
+    expect(box(`{==**${image}**==}{>>@Sam: one<<}`)).toEqual([{ images: 1, dots: ["0"], text: "" }]);
+    expect(box(`{==[${image} more](https://x.com)==}{>>@Sam: one<<}`)).toEqual([]);
+    expect(box(`{==![A map][map]==}{>>@Sam: one<<}\n\n[map]: map.png`)).toEqual([]);
     expect(box(`${image} {==b==}{>>@Sam: one<<}`)).toEqual([]);
     expect(box(`{==See ${image}==}{>>@Sam: one<<}`)).toEqual([]);
     expect(box(`{==${image}==}{>>@Sam: SUGGEST: ![b](b.png)<<}`)).toEqual([]);
