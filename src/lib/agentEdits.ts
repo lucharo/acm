@@ -268,8 +268,9 @@ export function threadsSummary(
   const tokens = scanTokens(content);
   const comments = tokens.filter((t): t is CommentToken => t.type === "comment");
   const applicable = applicableSuggestionIds(content, tokens);
-  // The GUI's card for each thread (a suggestion's card claims the comments next to
-  // it), so both read the same seen state.
+  // The GUI's card for each comment (a suggestion's card claims the comments next to
+  // it), so both read the same seen state. A thread here can hold comments of two cards
+  // there, across an empty `{====}` anchor: it is seen only when both are.
   const cardOf = new Map(
     groupCards(tokens, content).flatMap((card) => card.comments.map((c) => [c.id, card] as const)),
   );
@@ -280,7 +281,8 @@ export function threadsSummary(
     const hl = anchorHighlightFor(content, th.comments[0], tokens);
     const last = th.comments[th.comments.length - 1];
     const lastAuthor = last?.author ?? "";
-    const card = cardOf.get(th.comments[0].id);
+    const cards = [...new Set(th.comments.flatMap((c) => cardOf.get(c.id) ?? []))];
+    const markable = cards.filter((card) => canMarkSeen(card, humanAuthor));
     return {
       id: th.id,
       from: th.from,
@@ -289,8 +291,8 @@ export function threadsSummary(
       authors: [...new Set(th.comments.map((c) => c.author ?? "?"))],
       count: th.comments.length,
       applicable: th.comments.some((c) => applicable.has(c.id)),
-      seen: card && canMarkSeen(card, humanAuthor) ? isCardSeen(card, seenKeys, humanAuthor) : null,
-      onSuggestion: card?.kind === "suggestion",
+      seen: markable.length ? markable.every((card) => isCardSeen(card, seenKeys, humanAuthor)) : null,
+      onSuggestion: cards[0]?.kind === "suggestion",
       editRequested: threadEditRequested(th),
       lastAuthor,
       lastCommentId: last?.id ?? th.id,

@@ -331,4 +331,12 @@ describe("threadsSummary", () => {
     // Seen by the person, and still the agent's turn.
     expect(state(replied, seen)).toEqual([[true, true, true]]);
   });
+
+  test("feedback the GUI keeps on a card of its own keeps the thread unseen (GUI parity)", () => {
+    const doc = "{++a++}{>>@Luis: ok<<}{====}{>>@claude: new feedback<<}";
+    const [suggestion, feedback] = groupCards(scanTokens(doc), doc);
+    const seen = withCardSeen(new Set(), suggestion, true);
+    expect(threadsSummary(doc, seen, "Luis").map((t) => t.seen)).toEqual([false]);
+    expect(threadsSummary(doc, withCardSeen(seen, feedback, true), "Luis").map((t) => t.seen)).toEqual([true]);
+  });
 });
