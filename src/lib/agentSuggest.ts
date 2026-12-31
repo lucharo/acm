@@ -17,7 +17,7 @@ import {
   wrappableSpan,
 } from "./criticmarkup";
 import { markdownBlockEnd } from "./markdownLiteralRanges";
-import { AmbiguityError, assertSuggestionGroupId, findPending, refuseBuried } from "./agentEdits";
+import { AmbiguityError, assertSuggestionGroupId, findPending, refuseBuried, splice } from "./agentEdits";
 import type { RangedEdit } from "./agentEdits";
 import { threadEditRequested } from "./commentGroups";
 import { isComment } from "./types";
@@ -192,7 +192,7 @@ function placeAddition(content: string, span: string, author: string, text: stri
   const body = text.slice(lead.length).trimEnd().replace(/\r?\n/g, nl);
   const block = breaks > 1;
   const last = spot.from + content.slice(spot.from, spot.to).trimEnd().length - 1;
-  const end = block ? blockEnd(content, last, tokens) : lineEnd(content, spot.to, tokens);
+  const end = block ? blockEnd(content, last, tokens) : lineEnd(content, last + 1, tokens);
   // A heading with its text right under it: keep the new block apart from that text.
   const gap = block && !/^(?:\r?\n[ \t]*(?:\r?\n|$)|$)/.test(content.slice(end)) ? nl : "";
   if (!block || group !== undefined) {
@@ -272,6 +272,31 @@ function planReword(
   return { edits: [edit.change], lastWord: null };
 }
 
+/** Refuses direct changes (in document order) that would alter any markup but the words in
+ *  it: part of a marker can close a span early, a code fence can swallow what follows, and
+ *  the words between two threads, or a highlight and a note, are what keeps them apart. */
+export function assertMarkupKept(content: string, edits: readonly RangedEdit[]): void {
+  const after = splice(content, edits).text;
+  const tokens = markupOf(content);
+  const expected = tokens.map((t) => {
+    const inside = edits.filter((e) => t.from <= e.from && e.to <= t.to);
+    return splice(t.raw, inside.map((e) => ({ ...e, from: e.from - t.from, to: e.to - t.from }))).text;
+  });
+  const actual = markupOf(after).map((t) => t.raw);
+  if (actual.length !== expected.length || actual.some((raw, i) => raw !== expected[i])) {
+    throw new Error("that would break the markup around it: the new text holds part of a marker, or opens a code block");
+  }
+  const grouping = (text: string) => {
+    const markup = markupOf(text);
+    return threadsOf(text, markup)
+      .map((th) => `${th.comments.map((c) => c.raw).join("")} ${!!threadAnchorHighlightFor(text, th.comments[0], markup)}`)
+      .join("\n");
+  };
+  if (grouping(after) !== grouping(content)) {
+    throw new Error("that is all that keeps two comments apart, so changing it would join them: resolve one first");
+  }
+}
+
 /** Change the unique `span` at once, with no suggestion: for text the person has already
  *  agreed to, such as a new picture's path. The comment on a commented span stays. */
 export function directEdit(content: string, span: string, text: string): RangedEdit {
@@ -287,25 +312,6 @@ export function directEdit(content: string, span: string, text: string): RangedE
     }
   }
   const edit = { from, to, insert: text };
-  // Every piece of markup must read back as it was, but for the new text itself: part of
-  // a marker in it can close the span around it early, and a code fence can swallow the rest.
-  const expected = tokens.map((t) =>
-    t.from <= from && to <= t.to ? t.raw.slice(0, from - t.from) + text + t.raw.slice(to - t.from) : t.raw,
-  );
-  const after = applyRangedEdits(content, [edit]);
-  const actual = markupOf(after).map((t) => t.raw);
-  if (actual.length !== expected.length || actual.some((raw, i) => raw !== expected[i])) {
-    throw new Error("that text would break the markup around it: it holds part of a marker, or opens a code block");
-  }
-  // The words between two threads, or a thread and a highlight, are what keeps them apart.
-  const grouping = (text: string) => {
-    const markup = markupOf(text);
-    return threadsOf(text, markup)
-      .map((th) => `${th.comments.map((c) => c.raw).join("")} ${!!threadAnchorHighlightFor(text, th.comments[0], markup)}`)
-      .join("\n");
-  };
-  if (grouping(after) !== grouping(content)) {
-    throw new Error(`${quote(span)} is all that keeps two comments apart, so changing it would join them: resolve one first`);
-  }
+  assertMarkupKept(content, [edit]);
   return edit;
 }
