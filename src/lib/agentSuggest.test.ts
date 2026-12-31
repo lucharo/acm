@@ -212,6 +212,8 @@ describe("a direct change", () => {
   test.each([
     ["text in a pending suggestion", "A {++wet++} bed.", "wet", "dry", "occurs 0 times"],
     ["all of a commented span, with nothing", "A {==wet==}{>>@luis: hm<<} bed.", "wet", "", "resolve its thread first"],
+    ["when it is all that separates two threads", "{>>@luis: one<<} gap {>>@claude: two<<}", " gap ", "", "keeps two comments apart"],
+    ["when it is all that separates a note from a highlight", "{==wet==} gap {>>@luis: note<<}", "gap", "", "keeps two comments apart"],
     ["when what it names is only a gap", "A {==wet==}  {>>@claude: SUGGEST: damp<<} bed.", "  ", " very ", "is blank"],
     ["so that it closes the commented span early", "A {==wet=tail more==}{>>@luis: hm<<}", "tail", "=}", "part of a marker"],
     ["so that a comment below ends up in a code block", "Fence\n\nA {==wet==}{>>@luis: hm<<} bed.", "Fence", "```", "opens a code block"],

@@ -292,9 +292,20 @@ export function directEdit(content: string, span: string, text: string): RangedE
   const expected = tokens.map((t) =>
     t.from <= from && to <= t.to ? t.raw.slice(0, from - t.from) + text + t.raw.slice(to - t.from) : t.raw,
   );
-  const actual = markupOf(applyRangedEdits(content, [edit])).map((t) => t.raw);
+  const after = applyRangedEdits(content, [edit]);
+  const actual = markupOf(after).map((t) => t.raw);
   if (actual.length !== expected.length || actual.some((raw, i) => raw !== expected[i])) {
     throw new Error("that text would break the markup around it: it holds part of a marker, or opens a code block");
+  }
+  // The words between two threads, or a thread and a highlight, are what keeps them apart.
+  const grouping = (text: string) => {
+    const markup = markupOf(text);
+    return threadsOf(text, markup)
+      .map((th) => `${th.comments.map((c) => c.raw).join("")} ${!!threadAnchorHighlightFor(text, th.comments[0], markup)}`)
+      .join("\n");
+  };
+  if (grouping(after) !== grouping(content)) {
+    throw new Error(`${quote(span)} is all that keeps two comments apart, so changing it would join them: resolve one first`);
   }
   return edit;
 }
