@@ -8,7 +8,7 @@ import { ChangeSet, Prec, StateEffect, StateField } from "@codemirror/state";
 import type { EditorState, Extension, Text } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, keymap } from "@codemirror/view";
 import type { DecorationSet } from "@codemirror/view";
-import { anchorHighlightFor, criticAwareLiteralRanges, groupThreads, scanTokens } from "../lib/criticmarkup";
+import { anchorHighlightFor, criticAwareLiteralRanges, groupCards, scanTokens } from "../lib/criticmarkup";
 import { blankRanges, footnoteDefinitions, type FootnoteSource } from "../lib/footnoteDefinitions";
 import { positionInRanges, type SourceRange } from "../lib/markdownLiteralRanges";
 import { isComment, type CritToken } from "../lib/types";
@@ -114,8 +114,11 @@ function markPosition(state: EditorState, { notes, literals, maths, tokens }: Re
     const touches = t.from === pos && tokens.some((before) => before.to === pos);
     if (touches || (anchor && anchor.to <= pos)) pos = t.to;
   }
-  const thread = groupThreads(tokens.filter(isComment), content).find((t) => pos > t.from && pos < t.to);
-  if (thread) pos = thread.to;
+  for (const card of groupCards(tokens, content)) {
+    // Text can take a mark inside a suggestion, but not between it and its replies.
+    const start = card.kind === "suggestion" ? card.suggestion.to - 1 : card.from;
+    if (pos > start && pos < card.to) pos = card.to;
+  }
   const mark = tokensInLine(line.text, line.from).find((t) => pos > t.from && pos < t.to);
   return mark ? mark.to : pos;
 }
@@ -139,13 +142,16 @@ function notePosition(doc: Text, notes: readonly FootnoteSource[], nextLabel: nu
   return { at: doc.line(last).to, before: isNote(last) ? between : "\n\n", after: "" };
 }
 
+/** The space to try before and after a mark, in turn. */
+const SPACES = [["", ""], [" ", ""], ["", " "]] as const;
+
 /** The edit that adds a footnote at the cursor (the end of a selection), or null where
  *  a mark cannot go. The new number follows the last numbered mark before it; when that
  *  number is taken, it and every higher one move up by one, marks and notes alike, so
  *  numbers in reading order stay so. Named notes (`[^why]`) are left alone. */
 export function footnoteEdit(
   state: EditorState,
-  space = "",
+  spaces: readonly (readonly [string, string])[] = SPACES,
 ): FootnoteEdit | null {
   const { doc } = state;
   const cursor = state.selection.main.to;
@@ -172,9 +178,10 @@ export function footnoteEdit(
     .filter((t) => t.kind === "def" && t.number >= number)
     .sort((a, b) => a.number - b.number)[0];
   const place = notePosition(doc, notes, nextNote?.from ?? null);
-  const mark = `${space}[^${number}]`;
+  const [[before, behind], ...otherSpaces] = spaces;
+  const mark = `${before}[^${number}]`;
   const label = `${place.before}[^${number}]: `;
-  const markChange = { from: at, to: at, insert: mark };
+  const markChange = { from: at, to: at, insert: mark + behind };
   const noteChange = { from: place.at, to: place.at, insert: label + place.after };
   // In document order, the mark before the note where they meet, so each position
   // after the edit is its place now plus what the changes before it add.
@@ -190,13 +197,13 @@ export function footnoteEdit(
   const edit = { changes, mark: landing(markChange) + mark.length, note: landing(noteChange) + label.length };
   const after = read(ChangeSet.of(changes, doc.length).apply(doc).toString()).literals;
   // A bare web address runs on through a mark right after it, a backslash before one takes
-  // its bracket as text, and `[text]` that is a link would take the mark as its target.
+  // its bracket as text, `[text]` that is a link would take the mark as its target, and a
+  // link right after the mark would take it as its text.
   const swallowed = [edit.mark - 1, edit.mark - `[^${number}]`.length].some((pos) => positionInRanges(pos, after));
   const afterShortLink = literals.some(
     (r) => r.widenFrom !== undefined && r.to === at && doc.sliceString(r.to - 1, r.to) === "]" && !doc.sliceString(r.from, r.to).includes("]["),
   );
-  if (!space && (swallowed || afterShortLink)) return footnoteEdit(state, " ");
-  if (swallowed) return null;
+  if (swallowed || (afterShortLink && !before)) return otherSpaces.length > 0 ? footnoteEdit(state, otherSpaces) : null;
   // A document that ends in an unfinished code block has no place for a note at its end.
   return positionInRanges(edit.note - 3, after) ? null : edit;
 }
