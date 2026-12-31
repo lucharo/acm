@@ -44,6 +44,29 @@ describe("how far the agent is (#119)", () => {
     expect(shown()).toEqual(["working", "0 of 1", null]);
   });
 
+  test("an agent that never says it is ready does not stay at work in the next round", () => {
+    const { progress, shown } = tracker();
+    progress.handedOver(["a"]);
+    progress.say("working", "claude", "redrawing the charts");
+    progress.look([], []);
+    progress.handedOver(["b"]);
+    expect(shown()).toEqual(["working", "0 of 1", null]);
+    progress.look([], []);
+    expect(shown()).toEqual(["ready", "1 of 1", null]);
+  });
+
+  test("what the agent says after its last answer, or before it, keeps the count", () => {
+    const { progress, shown } = tracker();
+    progress.handedOver(["a", "b"]);
+    progress.look(["b"], []);
+    progress.say("ready", "claude", null);
+    progress.say("working", "claude", "one more picture");
+    progress.look([], []);
+    expect(shown()).toEqual(["working", "2 of 2", "one more picture"]);
+    progress.say("ready", "claude", null);
+    expect(shown()).toEqual(["ready", "2 of 2", null]);
+  });
+
   test("a sent comment the person writes in again leaves the round; it is not an answer", () => {
     const { progress, shown } = tracker();
     progress.handedOver(["a", "b", "c"]);

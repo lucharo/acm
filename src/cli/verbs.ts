@@ -6,6 +6,7 @@
 // edits and the HTTP API stay available for one-offs; these verbs are for the common
 // review ops so agents don't hand-roll a script per batch.
 
+import type { AgentProgress } from "../lib/types";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { snapshot } from "../server/snapshot";
@@ -560,7 +561,8 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
       console.error(`acm status: the editor on :${live.port} did not take it (${why})`);
       process.exit(1);
     }
-    console.log(state === "ready" ? "the page says it is their turn" : `the page says you are working${note ? `: ${note}` : ""}`);
+    const { progress } = (await res.json()) as { progress: AgentProgress };
+    console.log(state === "ready" ? "the page says it is their turn" : `the page says you are working${progress.note ? `: ${progress.note}` : ""}`);
     return;
   }
 

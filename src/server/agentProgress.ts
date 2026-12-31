@@ -22,9 +22,11 @@ export class ProgressTracker {
     return this.now;
   }
 
-  /** Work was handed over; the threads `pending` now wait on the agent. */
+  /** Work was handed over; the threads `pending` now wait on the agent. It joins the round
+   *  while some of that still waits, and starts a new one after: an agent that forgot to
+   *  say it was ready is not "working" for ever. */
   handedOver(pending: string[]): void {
-    const underWay = this.now?.state === "working" ? this.now : null;
+    const underWay = this.pending.length > 0 ? this.now : null;
     const answered = underWay?.answered ?? 0;
     this.set({ state: "working", sent: answered + pending.length, answered, by: underWay?.by ?? null, note: underWay?.note ?? null });
     if (!underWay) this.agentSaysWorking = false;
@@ -48,9 +50,8 @@ export class ProgressTracker {
 
   /** The agent says so itself (`acm status`), after a Send or without one. */
   say(state: AgentProgress["state"], by: string, note: string | null): void {
-    const round = this.now?.state === "working" ? this.now : { sent: 0, answered: 0 };
     this.agentSaysWorking = state === "working";
-    this.set({ state, sent: round.sent, answered: round.answered, by, note });
+    this.set({ state, sent: this.now?.sent ?? 0, answered: this.now?.answered ?? 0, by, note });
   }
 
   /** The person has seen it. */

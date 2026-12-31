@@ -191,7 +191,7 @@ test("acm status tells the open page what the agent is doing, and when it is the
   expect(await progress()).toMatchObject({ state: "working", sent: 1, answered: 0, by: null });
 
   const working = await acm("status", docPath, ["working", "redrawing  the charts"]);
-  expect([working.code, working.out.trim()]).toEqual([0, "the page says you are working: redrawing  the charts"]);
+  expect([working.code, working.out.trim()]).toEqual([0, "the page says you are working: redrawing the charts"]);
   expect(await progress()).toMatchObject({ state: "working", sent: 1, by: "claude", note: "redrawing the charts" });
 
   expect((await acm("status", docPath, ["ready"])).code).toBe(0);
