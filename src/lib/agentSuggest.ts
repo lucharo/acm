@@ -32,6 +32,11 @@ const HL = 3; // the length of `{==` and of `==}`
 const DELIMITER = /\{(\+\+|--|~~|==|>>)|(\+\+|--|~~|==|<<)\}/;
 const quote = (text: string) => `"${text.replace(/\s+/g, " ").slice(0, 48)}"`;
 
+/** The document's real markup: an example inside code is text, so it is left out. */
+function markupOf(content: string): CritToken[] {
+  return scanTokens(content).filter((t) => !inLiteral(content, t.from));
+}
+
 function threadsOf(content: string, tokens: readonly CritToken[]): CommentThread[] {
   return groupThreads(tokens.filter(isComment), content);
 }
@@ -85,7 +90,7 @@ function lineEnd(content: string, at: number, tokens: readonly CritToken[]): num
 function blockEnd(content: string, at: number, tokens: readonly CritToken[]): number {
   let masked = "";
   for (const t of tokens) {
-    if (t.type === "highlight" || t.from < masked.length || inLiteral(content, t.from)) continue;
+    if (t.type === "highlight" || t.from < masked.length) continue;
     masked += content.slice(masked.length, t.from) + "x".repeat(t.to - t.from);
   }
   let end = markdownBlockEnd(masked + content.slice(masked.length), at);
@@ -136,10 +141,20 @@ function additionCard(
  * rejecting one on a line of its own leaves a gap in the list.
  */
 export function additionEdit(content: string, span: string, author: string, text: string, group?: string): RangedEdit {
+  const edit = placeAddition(content, span, author, text, group);
+  // Checked in the finished text, since a code block that is never closed runs on
+  // through whatever is added after it.
+  if (inLiteral(applyRangedEdits(content, [edit]), edit.from + edit.insert.indexOf("{"))) {
+    throw new AmbiguityError(`${quote(span)} is in a code block, where a suggestion would show as code`);
+  }
+  return edit;
+}
+
+function placeAddition(content: string, span: string, author: string, text: string, group?: string): RangedEdit {
   if (group !== undefined) assertSuggestionGroupId(group);
   if (!text.trim()) throw new Error("there is no text to add");
   if (DELIMITER.test(text)) throw new Error("the text to add contains CriticMarkup delimiters");
-  const tokens = scanTokens(content);
+  const tokens = markupOf(content);
   const threads = threadsOf(content, tokens);
   const found = proseSpot(content, span, tokens);
   // Words in a code span or a link: the addition goes after the whole of it.
@@ -160,9 +175,6 @@ export function additionEdit(content: string, span: string, author: string, text
           `Reply in its thread with "SUGGEST: <the whole new wording>" instead`,
       );
     }
-    if (!anchor && inLiteral(content, spot.to - 1) && !wrappableSpan(content, spot.from, spot.to)) {
-      throw new AmbiguityError(`${quote(span)} is in a code block, where a suggestion would show as code`);
-    }
     const at = afterComments(content, spot, tokens, threads);
     if (group !== undefined) return additionCard(content, spot.from, at, text, author, group, tokens, threads);
     return { from: at, to: at, insert: `{++${text}++}` };
@@ -181,12 +193,7 @@ export function additionEdit(content: string, span: string, author: string, text
     const words = line + LINE_PREFIX.exec(content.slice(line, end))![0].length;
     return additionCard(content, Math.max(spot.from, words), end, (block ? nl + nl : nl) + body + gap, author, group, tokens, threads);
   }
-  const edit = { from: end, to: end, insert: `${nl}${nl}{++${body}++}${gap}` };
-  // A code block that is never closed runs on through whatever is added after it.
-  if (inLiteral(applyRangedEdits(content, [edit]), end + 2 * nl.length)) {
-    throw new AmbiguityError(`${quote(span)} is in a code block that is never closed, so a suggestion after it would show as code`);
-  }
-  return edit;
+  return { from: end, to: end, insert: `${nl}${nl}{++${body}++}${gap}` };
 }
 
 /** A warning when an addition inside a sentence runs into the words beside it, or null. */
@@ -221,7 +228,7 @@ export function rewordEdits(
     }
     const group = suggestionGroupId(target.body);
     const insert = formatComment(author, `${group ? `SUGGEST[g:${group}]` : "SUGGEST"}: ${wording}`);
-    const thread = threadsOf(content, scanTokens(content)).find((th) => th.comments.some((c) => c.id === target.id))!;
+    const thread = threadsOf(content, markupOf(content)).find((th) => th.comments.some((c) => c.id === target.id))!;
     if (threadEditRequested(thread)) {
       return {
         edits: [{ from: target.from, to: target.to, insert: "" }, { from: thread.to, to: thread.to, insert }],
@@ -249,7 +256,7 @@ export function rewordEdits(
  *  agreed to, such as a new picture's path. The comment on a commented span stays. */
 export function directEdit(content: string, span: string, text: string): RangedEdit {
   if (DELIMITER.test(text)) throw new Error("the new text contains CriticMarkup delimiters");
-  const tokens = scanTokens(content);
+  const tokens = markupOf(content);
   const { from, to, anchor } = proseSpot(content, span, tokens);
   if (anchor) {
     const inner = content.slice(anchor.from + HL, from) + text + content.slice(to, anchor.to - HL);
@@ -262,7 +269,7 @@ export function directEdit(content: string, span: string, text: string): RangedE
   const edit = { from, to, insert: text };
   // A brace at an edge of the new text can join the markup beside it.
   const shape = (tokens: readonly CritToken[]) => tokens.map((t) => t.type).join();
-  if (shape(scanTokens(applyRangedEdits(content, [edit]))) !== shape(tokens)) {
+  if (shape(markupOf(applyRangedEdits(content, [edit]))) !== shape(tokens)) {
     throw new Error("that text would break the markup around it: it starts or ends with part of a marker");
   }
   return edit;
