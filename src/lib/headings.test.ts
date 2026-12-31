@@ -41,6 +41,14 @@ describe("the table of contents shows each heading as it reads now (#134)", () =
     expect(list("# A\n\n```sh\n# install\n~~~\n# more\n```\n\n## B\n\n~~~~\n~~~\n# x\n~~~~\n\n# C")).toEqual(["1 A", "2 B", "1 C"]);
   });
 
+  test("a code block inside a mark ends with it, so the headings after it stay", () => {
+    expect(list("{++```sh\necho hi\n```++}\n\n# Next")).toEqual(["1 Next"]);
+    expect(list("{++## New\n\n```sh\n# x\n```++}\n\n# Next")).toEqual(["2 New +", "1 Next"]);
+    expect(list("{++```sh\n# x++}\n\n# Next")).toEqual(["1 Next"]);
+    expect(list("```sh\n# x\n{--# y--}\n```\n\n# Next")).toEqual(["1 Next"]);
+    expect(list("```inline``` code\n\n# Next")).toEqual(["1 Next"]);
+  });
+
   test("each points at its own line, and one without words is kept", () => {
     const doc = "Text\n\n# {~~a~>b~~}\n\n{++## c++}\n\n## {>>@Sam: name?<<}";
     expect(read(doc).map((h) => [doc.slice(h.from).split("\n")[0], h.text])).toEqual([

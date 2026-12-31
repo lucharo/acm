@@ -34,17 +34,23 @@ function currentText(source: string, tokens: readonly CritToken[], from: number,
   return at < to ? text + source.slice(at, to) : text;
 }
 
-const LINE = /^(?: {0,3}(`{3,}|~{3,})(.*)|((?:\{(?:\+\+|--|~~))?)(#{1,6})[ \t]+(.+))$/gm;
+const LINE = /^(?:(?:\{(?:\+\+|--|~~))? {0,3}(`{3,}|~{3,})(.*)|((?:\{(?:\+\+|--|~~))?)(#{1,6})[ \t]+(.+))$/gm;
 
 export function documentHeadings(doc: string, tokens: readonly CritToken[]): Heading[] {
   const headings: Heading[] = [];
   const blocks = tokens.filter((t) => t.type === "insert" || t.type === "delete" || t.type === "substitute");
-  let fence = "";
+  // The code block being read, and where the mark it opened in ends: it never runs past that.
+  let fence: { mark: string; end: number } | null = null;
   for (const line of doc.matchAll(LINE)) {
     const [, mark, info, open, hashes, words] = line;
+    if (fence && line.index >= fence.end) fence = null;
     if (mark) {
-      if (!fence) fence = mark;
-      else if (mark[0] === fence[0] && mark.length >= fence.length && !info.trim()) fence = "";
+      const after = info.replace(/(?:\+\+|--|~~)\}.*$|~>.*$/, "").trim(); // the end of a mark is no part of it
+      if (!fence) {
+        const lineEnd = line.index + line[0].length;
+        const block = blocks.find((t) => t.from < lineEnd && line.index < t.to);
+        if (mark[0] === "~" || !after.includes("`")) fence = { mark, end: block?.to ?? Infinity };
+      } else if (mark[0] === fence.mark[0] && mark.length >= fence.mark.length && !after) fence = null;
       continue;
     }
     if (fence) continue; // a `# comment` in a code block
