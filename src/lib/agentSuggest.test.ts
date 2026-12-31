@@ -37,6 +37,7 @@ describe("adding text", () => {
     ["after a comment set off by a space", "The {==bed==} {>>@luis: which?<<} drains.\n", "bed", " here", "The {==bed==} {>>@luis: which?<<}{++ here++} drains.\n"],
     ["under a heading with text right below it", "# Bed\nText.\n", "Bed", "\n\nIntro.", "# Bed\n\n{++Intro.++}\n\nText.\n"],
     ["after a code span, when its words are named", "Use `tool` here.\n", "tool", " twice", "Use `tool`{++ twice++} here.\n"],
+    ["on a line after a span that ends its line", "- grit\n- loam\n", "grit\n", "\n- sand", "- {==grit==}{>>@claude: ~acm1~SUGGEST: grit\\n- sand<<}\n- loam\n"],
     ["as a section that ends in a code block", "One.\n\n{==a==}{>>@luis: hm<<}\n", "One", "\n\nRun:\n```\nx\n```", "One.\n\n{++Run:\n```\nx\n```\n++}\n\n{==a==}{>>@luis: hm<<}\n"],
     ["as a code block alone", "One.\n\nTwo.\n", "One", "\n\n```\nx\n```", "One.\n\n{++\n```\nx\n```\n++}\n\nTwo.\n"],
     ["after a code span that shows markup", "Use `{==demo==}` here.\n", "demo", " again", "Use `{==demo==}`{++ again++} here.\n"],
