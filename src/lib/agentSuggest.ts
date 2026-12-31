@@ -17,7 +17,7 @@ import {
   wrappableSpan,
 } from "./criticmarkup";
 import { markdownBlockEnd } from "./markdownLiteralRanges";
-import { AmbiguityError, assertSuggestionGroupId, findPending, refuseBuried, splice } from "./agentEdits";
+import { AmbiguityError, assertSuggestionGroupId, findPending, refuseFaults, splice } from "./agentEdits";
 import type { RangedEdit } from "./agentEdits";
 import { threadEditRequested } from "./commentGroups";
 import { isComment } from "./types";
@@ -111,7 +111,8 @@ function addedBlock(body: string, nl: string): string {
   return `{++${FENCE.test(body) ? nl : ""}${body}${endsInFence(body) ? nl : ""}++}`;
 }
 
-const FENCE = /^[ \t]*(`{3,}|~{3,})/;
+// A fence, alone on its line or first in a list item or a quote.
+const FENCE = /^[ \t]*(?:(?:[-*+>]|\d+[.)])[ \t]*)*(`{3,}|~{3,})/;
 const endsInFence = (body: string) => FENCE.test(body.slice(body.lastIndexOf("\n") + 1));
 /** What a card's wording needs after it, so that a comment kept beside it when it is
  *  accepted does not land on the line that closes its code block. */
@@ -159,7 +160,11 @@ function additionCard(
  * rejecting one on a line of its own leaves a gap in the list.
  */
 export function additionEdit(content: string, span: string, author: string, text: string, group?: string): RangedEdit {
-  return refuseBuried(content, [placeAddition(content, span, author, text, group)])[0];
+  const edit = placeAddition(content, span, author, text, group);
+  if (!inLiteral(content, edit.to) && inLiteral(applyRangedEdits(content, [edit]), edit.from + edit.insert.length)) {
+    throw new Error("the new text would turn what follows it into code");
+  }
+  return refuseFaults(content, [edit])[0];
 }
 
 function placeAddition(content: string, span: string, author: string, text: string, group?: string): RangedEdit {
@@ -233,8 +238,8 @@ export function rewordEdits(
   author: string,
   wording: string,
 ): { edits: RangedEdit[]; lastWord: string | null } {
-  const { edits, lastWord } = planReword(content, phrase, author, wording);
-  return { edits: refuseBuried(content, edits), lastWord };
+  const { edits, lastWord } = planReword(content, phrase, author.trim(), wording);
+  return { edits: refuseFaults(content, edits), lastWord };
 }
 
 function planReword(
@@ -246,7 +251,7 @@ function planReword(
   assertCodeCloses(wording);
   const target = findPending(content, phrase);
   if (target.type === "comment") {
-    if (target.author !== author.trim()) {
+    if (target.author !== author) {
       throw new Error(
         `that suggestion is ${target.author ? `@${target.author}'s` : "unsigned"}, not @${author}'s: ` +
           `answer it with one of your own instead`,
@@ -283,24 +288,14 @@ function planReword(
  *  it: part of a marker can close a span early, a code fence can swallow what follows, and
  *  the words between two threads, or a highlight and a note, are what keeps them apart. */
 export function assertMarkupKept(content: string, edits: readonly RangedEdit[]): void {
-  refuseBuried(content, edits);
-  const after = splice(content, edits).text;
-  const tokens = markupOf(content);
-  const expected = tokens.map((t) => {
-    const inside = edits.filter((e) => t.from <= e.from && e.to <= t.to);
-    return splice(t.raw, inside.map((e) => ({ ...e, from: e.from - t.from, to: e.to - t.from }))).text;
-  });
-  const actual = markupOf(after).map((t) => t.raw);
-  if (actual.length !== expected.length || actual.some((raw, i) => raw !== expected[i])) {
-    throw new Error("that would break the markup around it: the new text holds part of a marker, or opens a code block");
-  }
+  refuseFaults(content, edits);
   const grouping = (text: string) => {
     const markup = markupOf(text);
     return threadsOf(text, markup)
       .map((th) => `${th.comments.map((c) => c.raw).join("")} ${!!threadAnchorHighlightFor(text, th.comments[0], markup)}`)
       .join("\n");
   };
-  if (grouping(after) !== grouping(content)) {
+  if (grouping(splice(content, edits).text) !== grouping(content)) {
     throw new Error("that is all that keeps two comments apart, so changing it would join them: resolve one first");
   }
 }
