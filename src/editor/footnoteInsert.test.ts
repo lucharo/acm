@@ -77,6 +77,7 @@ describe("insert footnote", () => {
 
   test("an equation stays whole, and what looks like a mark in one is not", () => {
     expect(insertAt("So $a|b$ holds")).toBe("So $ab$[^1]< holds\n\n[^1]: |");
+    expect(insertAt("A{>>@Sam: $x<<} b| {>>@Sam: y$<<}")).toBe("A{>>@Sam: $x<<} b[^1]< {>>@Sam: y$<<}\n\n[^1]: |");
     expect(insertAt("|A[^1] $x[^1]$\n\n[^1]: x")).toBe("[^1]<A[^2] $x[^1]$\n\n[^1]: |\n[^2]: x");
   });
 

@@ -74,7 +74,9 @@ function read(content: string): Reading {
     }
   }
   const tokens = scanTokens(content).filter((t) => !positionInRanges(t.from, literals));
-  return { notes, literals, maths: findMathRanges(content), tokens };
+  // A dollar sign in one comment does not pair with one in the next.
+  const maths = findMathRanges(blankRanges(content, tokens.filter(isComment)));
+  return { notes, literals, maths, tokens };
 }
 
 /** Where a mark can go for a cursor at `at`: past a mark, an equation or a link whose text
