@@ -38,6 +38,7 @@ describe("review rounds (#109)", () => {
 
     const [sent, answered, ...more] = await readRounds(doc);
     const [which, when] = sent.open;
+    expect(which).toMatch(/^[0-9a-f]{12}\.[0-9a-f]{12}$/);
     expect(which).not.toBe(when);
     expect(sent).toEqual({
       event: "sent",
@@ -80,6 +81,48 @@ describe("review rounds (#109)", () => {
     expect(await shape()).toEqual([["sent", 3, 2, 2], ["answered", 3, 0, 0]]);
   });
 
+  const ASK = "{>>@Luis: please suggest an edit<<}";
+  test("a thread not sent yet never holds a round open, though it starts the same", async () => {
+    const rounds = await ReviewRounds.open(doc);
+    await send(rounds, `The {==mill==}${ASK} closed.\n`);
+    await look(rounds, `The {==mill==}${ASK} {==closed==}${ASK}\n`);
+    expect(await shape()).toHaveLength(1);
+
+    // The sent one is answered and resolved; the other was there all along.
+    await look(rounds, `The old mill {==closed==}${ASK}\n`);
+
+    expect((await shape()).at(-1)).toEqual(["answered", 4, 1, 0]);
+  });
+
+  test("a sent thread still waits when the text it is on was edited", async () => {
+    const rounds = await ReviewRounds.open(doc);
+    await send(rounds, `The {==mill==}${ASK} closed.\n`);
+    await look(rounds, `The {==old mill==}${ASK} closed.\n`);
+    await look(rounds, `The {==old stone mill==}${ASK} closed.\n`);
+    expect(await shape()).toHaveLength(1);
+
+    await look(rounds, "The old stone mill closed.\n");
+    expect((await shape()).at(-1)).toEqual(["answered", 5, 0, 0]);
+  });
+
+  test("a new Send first ends the round whose answer came just before it", async () => {
+    const rounds = await ReviewRounds.open(doc);
+    await send(rounds, "The {==mill==}{>>@Luis: Which one?<<} closed.\n");
+    const next = "The old mill {==closed==}{>>@Luis: When?<<}.\n";
+    await send(rounds, next);
+
+    expect((await readRounds(doc)).map((r) => r.event)).toEqual(["sent", "answered", "sent"]);
+  });
+
+  test("a version is named only when it holds the text that was counted", async () => {
+    const rounds = await ReviewRounds.open(doc);
+    writeFileSync(doc, "The mill closed in May.\n"); // saved again before it was recorded
+
+    await rounds.sent(summary(ASKED), pending(ASKED), ASKED);
+
+    expect((await readRounds(doc))[0].version).toBeNull();
+  });
+
   test("an editor opened later ends the round the last one left open", async () => {
     await send(await ReviewRounds.open(doc), ASKED);
 
@@ -106,7 +149,9 @@ describe("review rounds (#109)", () => {
     await send(await ReviewRounds.open(doc), ASKED);
     appendFileSync(roundLogPath(doc), '{"event":"sent"}\n{"eve');
 
-    expect(await shape()).toEqual([["sent", 3, 2, 2]]);
+    await look(await ReviewRounds.open(doc), DONE);
+
+    expect((await shape()).map(([event]) => event)).toEqual(["sent", "answered"]);
   });
 
   test("a log that cannot be written or read is reported and stops nothing", async () => {

@@ -277,8 +277,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
         const [wake, rounds, { summary, settings }] = await Promise.all([agentWake, reviewRounds, summarize(content)]);
         const events = wake.detect(summary, settings.notifyEachComment);
         for (const event of events) emitWake(formatWakeLine(event));
-        void rounds.look(summary, content);
-        if (events.length > 0) void rounds.sent(summary, wake.pending(summary), content);
+        void (events.length > 0 ? rounds.sent(summary, wake.pending(summary), content) : rounds.look(summary, content));
         await publishAgentStatus();
       })().catch((error) => console.error(`ACM warning: agent wake check failed: ${(error as Error).message}`));
     }, 600);
