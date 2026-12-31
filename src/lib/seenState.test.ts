@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 
+import { groupCards, scanTokens } from "./criticmarkup";
 import {
+  canMarkSeen,
+  isCardSeen,
+  seenAfterDecision,
+  withCardSeen,
   legacySeenQuarantinePatch,
   mergeConfigPatch,
   seenLocalStorageKey,
@@ -87,5 +92,67 @@ describe("per-document seen state", () => {
     expect(seenLocalStorageKey("/docs/second.md")).not.toBe(
       seenLocalStorageKey("/docs/first.md"),
     );
+  });
+});
+
+describe("seen state of a suggestion card", () => {
+  const cardsOf = (text: string) => groupCards(scanTokens(text), text);
+  const seenBySam = (text: string, seen: Set<string>) => cardsOf(text).map((card) => isCardSeen(card, seen, "Sam"));
+  const REPLIED = "Walk {++at dawn++}{>>@Sam: too vague?<<} here.";
+  const marked = (text = REPLIED) => withCardSeen(new Set(), cardsOf(text)[0], true);
+
+  test("needs a comment by the person: their name setting, or no name when it is empty", () => {
+    const can = (text: string, author: string) => canMarkSeen(cardsOf(text)[0], author);
+    expect(can("{++a++}", "Sam")).toBe(false);
+    expect(can("{++a++}{>>@claude: why<<}", "Sam")).toBe(false);
+    expect(can("{++a++}{>>@claude: why<<}{>>@Sam: ok<<}", " Sam ")).toBe(true);
+    expect(can("{++a++}{>>no name<<}", "")).toBe(true);
+    expect(can("{==a==}{>>@claude: a comment thread<<}", "Sam")).toBe(true);
+  });
+
+  test("marks and unmarks", () => {
+    const seen = marked();
+    expect(seenBySam(REPLIED, new Set())).toEqual([false]);
+    expect(seenBySam(REPLIED, seen)).toEqual([true]);
+    expect(withCardSeen(seen, cardsOf(REPLIED)[0], false)).toEqual(new Set());
+  });
+
+  test("a new comment by someone else makes it unseen again", () => {
+    expect(seenBySam("Walk {++at dawn++}{>>@Sam: too vague?<<}{>>@claude: how about six?<<} here.", marked())).toEqual([false]);
+  });
+
+  test("rewriting the suggestion under the same reply makes it unseen again, for every kind of change", () => {
+    const reply = "{>>@Sam: too vague?<<}";
+    for (const [before, after] of [
+      ["{++at dawn++}", "{++at six++}"],
+      ["{--at dawn--}", "{--dawn--}"],
+      ["{~~at dawn~>early~~}", "{~~at dawn~>at six~~}"],
+      ["{++at dawn++}", "{~~late~>at dawn~~}"],
+    ]) {
+      const seen = marked(before + reply);
+      expect(seenBySam(before + reply, seen)).toEqual([true]);
+      expect(seenBySam(after + reply, seen)).toEqual([false]);
+    }
+  });
+
+  test("moving elsewhere in the document, or CRLF line endings, keep it seen", () => {
+    const block = "{++one\n\ntwo++}{>>@Sam: ok<<}";
+    const seen = marked(block);
+    expect(seenBySam(`New first line.\r\n\r\n${block.replaceAll("\n", "\r\n")}`, seen)).toEqual([true]);
+  });
+
+  test("the same short reply on two suggestions marks only the one that was marked, and a rewrite cannot borrow the other's state", () => {
+    const seen = marked("{++a++}{>>@Sam: ok<<}");
+    expect(seenBySam("{++a++}{>>@Sam: ok<<} and {++b++}{>>@Sam: ok<<}", seen)).toEqual([true, false]);
+    const both = withCardSeen(seen, cardsOf("{++b++}{>>@Sam: no<<}")[0], true);
+    expect(seenBySam("{++b++}{>>@Sam: ok<<}", both)).toEqual([false]);
+  });
+
+  test("deciding a seen suggestion leaves its comments seen; deciding an unseen one does not", () => {
+    const accepted = "Walk at dawn{>>@Sam: too vague?<<} here.";
+    const [card] = cardsOf(REPLIED);
+    expect(seenBySam(accepted, marked())).toEqual([false]);
+    expect(seenBySam(accepted, seenAfterDecision(marked(), card, "Sam"))).toEqual([true]);
+    expect(seenAfterDecision(new Set(), card, "Sam")).toEqual(new Set());
   });
 });

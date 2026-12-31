@@ -13,11 +13,13 @@ import {
   resolveSuggestionGroup,
 } from "./agentEdits";
 import {
+  groupCards,
   scanTokens,
   suggestionReplacement,
   suggestionGroupId,
   suggestCards,
 } from "./criticmarkup";
+import { withCardSeen } from "./seenState";
 
 const DOC =
   "Intro. The {==quick brown fox==}{>>@luis: too vivid?<<} jumps. " +
@@ -317,11 +319,16 @@ describe("threadsSummary", () => {
     expect(threadsSummary("A {==x==}{>>@You: hm<<}.").map((t) => t.awaitingAgent)).toEqual([true]);
   });
 
-  test("a comment riding a raw suggestion token has no seen state (null) — GUI parity", () => {
-    // The GUI folds this comment into a suggestion card (accept/reject, no Mark-seen),
-    // so it must not count as unseen forever in the CLI.
-    const doc = "It was {++genuinely++}{>>@luis: is this right?<<} hard.";
-    const [t] = threadsSummary(doc);
-    expect(t.seen).toBeNull();
+  test("a thread on an inline suggestion has a seen state only once the person commented there (GUI parity)", () => {
+    const doc = (comments: string) => `It was {++genuinely++}${comments} hard.`;
+    const state = (text: string, seen = new Set<string>()) =>
+      threadsSummary(text, seen, "Luis").map((t) => [t.onSuggestion, t.seen, t.awaitingAgent]);
+    const replied = doc("{>>@claude: warmer<<}{>>@Luis: is this right?<<}");
+    const seen = withCardSeen(new Set(), groupCards(scanTokens(replied), replied)[0], true);
+
+    expect(state(doc("{>>@claude: warmer<<}"))).toEqual([[true, null, false]]);
+    expect(state(replied)).toEqual([[true, false, true]]);
+    // Seen by the person, and still the agent's turn.
+    expect(state(replied, seen)).toEqual([[true, true, true]]);
   });
 });

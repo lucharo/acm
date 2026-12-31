@@ -1,3 +1,6 @@
+import { commentKey } from "./criticmarkup";
+import type { CommentToken, SidebarCard } from "./types";
+
 export type SeenByDocument = Record<string, string[]>;
 
 export interface SeenDocumentState {
@@ -82,4 +85,45 @@ export function mergeConfigPatch(
 
 export function seenLocalStorageKey(documentPath: string): string {
   return `acm-seen:${encodeURIComponent(documentPath)}`;
+}
+
+// ── Seen state of one card ────────────────────────────────────────────────────
+
+/** The seen key of one comment on a card. On a suggestion the key also holds the
+ * suggestion's own markup: rewriting the suggested text while leaving the replies
+ * alone makes the card unseen again, and a short reply ("ok") on one suggestion
+ * never speaks for the same reply on another. Line endings are the editor's, so
+ * `acm threads` finds the same key in a CRLF file. */
+export function cardCommentKey(card: SidebarCard, comment: CommentToken): string {
+  return card.kind === "suggestion"
+    ? `${commentKey(comment)}\u0000${card.suggestion.raw.replace(/\r\n?/g, "\n")}`
+    : commentKey(comment);
+}
+
+/** Whether a card has a seen state at all: every comment thread, and a suggestion
+ * once the person (`author`, the editor's name setting) has commented on it. Until
+ * then a suggestion waits for a decision and stays visible. */
+export function canMarkSeen(card: SidebarCard, author: string): boolean {
+  return card.kind === "comment" || card.comments.some((c) => (c.author ?? "") === author.trim());
+}
+
+export function isCardSeen(card: SidebarCard, seen: ReadonlySet<string>, author: string): boolean {
+  return canMarkSeen(card, author) && card.comments.every((c) => seen.has(cardCommentKey(card, c)));
+}
+
+/** The seen set with one card marked or unmarked. */
+export function withCardSeen(seen: ReadonlySet<string>, card: SidebarCard, mark: boolean): Set<string> {
+  const next = new Set(seen);
+  for (const comment of card.comments) {
+    const key = cardCommentKey(card, comment);
+    if (mark) next.add(key);
+    else next.delete(key);
+  }
+  return next;
+}
+
+/** The seen set once a suggestion is accepted or rejected. Its comments stay in the
+ * document as an ordinary thread, so if the card was seen, that thread is too. */
+export function seenAfterDecision(seen: Set<string>, card: SidebarCard, author: string): Set<string> {
+  return isCardSeen(card, seen, author) ? new Set([...seen, ...card.comments.map(commentKey)]) : seen;
 }

@@ -89,7 +89,6 @@ import {
   scanTokens,
   applySuggestion,
   formatComment,
-  groupThreads,
   groupCards,
   countWords,
   resolveAnchorEdit,
@@ -110,9 +109,11 @@ import { EDIT_REQUEST_TEXT, noteGroupResolveEdits } from "./lib/commentGroups";
 import {
   activeVisibleReviewCard,
   mobileReviewScrollOptions,
+  nextUnseenCard,
   nextVisibleReviewCard,
   visibleReviewCards,
 } from "./lib/visibleReviewCards";
+import { isCardSeen, seenAfterDecision, withCardSeen } from "./lib/seenState";
 import {
   commentResolveDecision,
   inlineSuggestionDecision,
@@ -346,7 +347,6 @@ function Workspace({
     headings,
     threads,
     cards,
-    commentCards,
     applicableSuggestionIds,
     suggestionAnchorTextById,
     healIssues,
@@ -402,7 +402,7 @@ function Workspace({
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [documentPath]);
-  const { seenThreadIds, unseenCount } = useSeenDerived(commentCards, seen);
+  const { seenThreadIds, unseenCount } = useSeenDerived(cards, seen, settings.author);
   const visibleCards = useMemo(
     () => visibleReviewCards(cards, seenThreadIds, settings.showSeen),
     [cards, seenThreadIds, settings.showSeen],
@@ -845,9 +845,9 @@ function Workspace({
     if (didInitialScroll.current) return;
     didInitialScroll.current = true;
     const v = editor.viewRef.current;
-    if (!v || threads.length === 0) return;
-    const ordered = [...threads].sort((a, b) => a.from - b.from);
-    const unseen = ordered.filter((t) => !t.comments.every((c) => seen.has(commentKey(c))));
+    const ordered = cards.filter((card) => card.comments.length > 0);
+    if (!v || ordered.length === 0) return;
+    const unseen = ordered.filter((card) => !seenThreadIds.has(card.id));
     const target = (unseen.length ? unseen : ordered).at(-1)!;
     const targetPos = tokenAnchorPos(target, cards, anchorRangeByCardId);
     requestAnimationFrame(() => {
@@ -912,7 +912,8 @@ function Workspace({
       const v = editor.viewRef.current;
       if (!v) return;
       const content = v.state.doc.toString();
-      const token = scanTokens(content).find(
+      const contentTokens = scanTokens(content);
+      const token = contentTokens.find(
         (candidate): candidate is SuggestionToken =>
           isSuggestion(candidate) && candidate.from === from && candidate.to === to,
       );
@@ -924,9 +925,11 @@ function Workspace({
         changes: { from, to, insert },
         annotations: decisionAnnotations([event]),
       });
+      const card = groupCards(contentTokens, content).find((c) => c.id === token.id);
+      if (card) setSeen((p) => seenAfterDecision(p, card, settings.author));
       setActiveId(null);
     },
-    [editor.viewRef, settings.author],
+    [editor.viewRef, settings.author, setSeen],
   );
 
   const resolveComment = useCallback(
@@ -1073,23 +1076,15 @@ function Workspace({
   );
 
   const toggleSeen = useCallback(
-    (thread: CommentThread) => {
-      const wasSeen = thread.comments.every((c) => seen.has(commentKey(c)));
-      const next = new Set(seen);
-      for (const c of thread.comments) {
-        const k = commentKey(c);
-        if (wasSeen) next.delete(k);
-        else next.add(k);
-      }
+    (card: SidebarCard) => {
+      const wasSeen = isCardSeen(card, seen, settings.author);
+      const next = withCardSeen(seen, card, !wasSeen);
       setSeen(next);
       if (!wasSeen) {
         // Just marked seen → advance to the NEXT still-unseen thread (inbox style):
         // select it + scroll its anchor into view, so review keeps flowing. Wrap to
         // the first unseen if none follow; clear when everything's caught up.
-        const ordered = [...threads].sort((a, b) => a.from - b.from);
-        const idx = ordered.findIndex((t) => t.id === thread.id);
-        const isUnseen = (t: CommentThread) => !t.comments.every((c) => next.has(commentKey(c)));
-        const target = ordered.slice(idx + 1).find(isUnseen) ?? ordered.find(isUnseen) ?? null;
+        const target = nextUnseenCard(cards, card.from, next, settings.author);
         setActiveId(target ? target.comments[0].id : null);
         const v = editor.viewRef.current;
         if (target && v) {
@@ -1106,7 +1101,7 @@ function Workspace({
         }
       }
     },
-    [seen, threads, cards, editor.viewRef, commentRailWideEnough, revealReviewAnchor, anchorRangeByCardId],
+    [seen, settings.author, cards, editor.viewRef, commentRailWideEnough, revealReviewAnchor, anchorRangeByCardId],
   );
 
   // Clicking comment-anchored highlighted text focuses its comment (same as the
@@ -1333,9 +1328,7 @@ function Workspace({
       const afterCards = groupCards(afterTokens, after);
       const afterRanges = cardAnchorRanges(after, afterCards, afterTokens);
       const seenIds = new Set(
-        afterCards
-          .filter((card) => card.kind === "comment" && card.comments.every((c) => seen.has(commentKey(c))))
-          .map((card) => card.id),
+        afterCards.filter((card) => isCardSeen(card, seen, settings.author)).map((card) => card.id),
       );
       const remaining = visibleReviewCards(afterCards, seenIds, settings.showSeen).sort((a, b) => a.from - b.from);
       const resolvedEnd = edit.from + edit.insert.length;
@@ -1457,25 +1450,21 @@ function Workspace({
   // KEYS come from the real tokens, matching exactly what the sidebar derives (no
   // brittle reconstruction of the reply's parsed author/body).
   const replyAndSeen = useCallback(
-    (thread: CommentThread, text: string) => {
+    (card: SidebarCard, text: string) => {
       const v = editor.viewRef.current;
       if (!v) return;
-      v.dispatch({ changes: { from: thread.to, insert: formatComment(settings.author, text) } });
+      v.dispatch({ changes: { from: card.to, insert: formatComment(settings.author, text) } });
       const content = v.state.doc.toString();
       const afterTokens = scanTokens(content);
       const afterCards = groupCards(afterTokens, content);
       const afterRanges = cardAnchorRanges(content, afterCards, afterTokens);
-      const after = groupThreads(afterTokens.filter(isComment), content);
-      const grown = after.find((t) => t.from <= thread.from && thread.from <= t.to) ?? thread;
-      const next = new Set(seen);
-      for (const c of grown.comments) next.add(commentKey(c));
+      // The reply went in at the card's end, so the card still starts where it did.
+      const grown = afterCards.find((c) => c.from === card.from) ?? card;
+      const next = withCardSeen(seen, grown, true);
       setSeen(next);
       // Advance to the next still-unseen thread (inbox flow). Use the re-scanned
-      // threads — ids/offsets shift after the insert.
-      const ordered = [...after].sort((a, b) => a.from - b.from);
-      const idx = ordered.findIndex((t) => t.from <= thread.from && thread.from <= t.to);
-      const isUnseen = (t: CommentThread) => !t.comments.every((c) => next.has(commentKey(c)));
-      const target = ordered.slice(idx + 1).find(isUnseen) ?? ordered.find(isUnseen) ?? null;
+      // cards — ids/offsets shift after the insert.
+      const target = nextUnseenCard(afterCards, card.from, next, settings.author);
       setActiveId(target ? target.comments[0].id : null);
       if (target) {
         const targetPos = tokenAnchorPos(target, afterCards, afterRanges);
@@ -1950,6 +1939,7 @@ function Workspace({
                     seenIds={seenThreadIds}
                     showSeen={settings.showSeen}
                     unseenCount={unseenCount}
+                    author={settings.author}
                     onToggleSeen={toggleSeen}
                     repositionKey={repositionKey}
                     replyTarget={replyTarget}
@@ -2063,8 +2053,9 @@ function Workspace({
         <>
           <MobileCommentSheet
             active={activeCard}
-            activeSeen={activeCard?.kind === "comment" && seenThreadIds.has(activeCard.id)}
+            activeSeen={activeCard !== null && seenThreadIds.has(activeCard.id)}
             unseenCount={unseenCount}
+            author={settings.author}
             richPreview={settings.richPreview}
             nextOpen={nextMobileCard}
             onClose={() => setActiveId(null)}
