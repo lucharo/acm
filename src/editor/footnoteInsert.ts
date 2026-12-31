@@ -64,10 +64,13 @@ function read(content: string): Reading {
 function readPart(text: string): Pick<Reading, "literals" | "maths"> {
   const literals = criticAwareLiteralRanges(text, { linkTargets: true });
   const comments = scanTokens(text).filter((t) => isComment(t) && !positionInRanges(t.from, literals));
-  // A dollar sign in one comment does not pair with one in the next. The delimiters stay:
+  // A dollar sign in code, a link's title or a comment does not start or end an equation. The delimiters stay:
   // blanks alone at the start of a line would read as indented code.
   const words = comments.map((t) => ({ from: t.from + 3, to: t.to - 3 }));
-  const maths = findMathRanges(blankRanges(text, words)).map(({ from, to }) => ({ from, to }));
+  const dollars = [...text.matchAll(/\$/g)]
+    .map((m) => ({ from: m.index, to: m.index + 1 }))
+    .filter((d) => positionInRanges(d.from, literals));
+  const maths = findMathRanges(blankRanges(text, [...words, ...dollars])).map(({ from, to }) => ({ from, to }));
   return { literals, maths };
 }
 
@@ -153,8 +156,8 @@ export function footnoteEdit(
   for (let n = 1; n <= doc.lines; n += 1) {
     const line = doc.line(n);
     for (const t of tokensInLine(line.text, line.from)) {
-      // `[^01]` is a name of its own.
-      if (!/^(0|[1-9]\d*)$/.test(t.id) || [literals, maths, described].some((ranges) => positionInRanges(t.from, ranges))) continue;
+      // `[^01]` is a name of its own, and so is a number too long to count on from.
+      if (!/^(0|[1-9]\d{0,8})$/.test(t.id) || [literals, maths, described].some((ranges) => positionInRanges(t.from, ranges))) continue;
       if (comments.some((c) => t.from >= c.from && t.to <= c.to)) continue;
       numbered.push({ ...t, kind: t.kind === "def" && labels.has(n) ? "def" : "ref", number: Number(t.id) });
     }
