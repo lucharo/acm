@@ -75,6 +75,17 @@ describe("insert footnote", () => {
     );
   });
 
+  test("an equation stays whole, and what looks like a mark in one is not", () => {
+    expect(insertAt("So $a|b$ holds")).toBe("So $ab$[^1]< holds\n\n[^1]: |");
+    expect(insertAt("|A[^1] $x[^1]$\n\n[^1]: x")).toBe("[^1]<A[^2] $x[^1]$\n\n[^1]: |\n[^2]: x");
+  });
+
+  test("a thread on nested highlights stays one thread", () => {
+    expect(insertAt("{=={==span==}|{>>@a: one<<}==}{>>@b: two<<} on")).toBe(
+      "{=={==span==}{>>@a: one<<}==}{>>@b: two<<}[^1]< on\n\n[^1]: |",
+    );
+  });
+
   test("a backslash before the mark does not turn it into plain text", () => {
     expect(insertAt("Text \\|")).toBe("Text \\ [^1]<\n\n[^1]: |");
     expect(insertAt("Text \\\\|")).toBe("Text \\\\[^1]<\n\n[^1]: |");
@@ -287,6 +298,15 @@ describe("insert footnote in the drawn editor", () => {
     const view = mount("[this /footnote|](https://x.com) now");
     press(view, "Enter");
     expect(shown(view)).toBe("[this](https://x.com)[^1] now\n\n[^1]: |");
+    view.destroy();
+  });
+
+  test("/footnote in a link written as its label alone keeps the link, and one undo brings the command back", () => {
+    const view = mount("See [guide /footnote|]\n\n[guide]: https://x.com");
+    press(view, "Enter");
+    expect(shown(view)).toBe("See [guide] [^1]\n\n[guide]: https://x.com\n\n[^1]: |");
+    undo(view);
+    expect(view.state.doc.toString()).toBe("See [guide /footnote]\n\n[guide]: https://x.com");
     view.destroy();
   });
 

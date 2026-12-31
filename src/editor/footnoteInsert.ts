@@ -8,12 +8,13 @@ import { ChangeSet, Prec, StateEffect, StateField } from "@codemirror/state";
 import type { EditorState, Extension, Text } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, keymap } from "@codemirror/view";
 import type { DecorationSet } from "@codemirror/view";
-import { anchorHighlightFor, criticAwareLiteralRanges, scanTokens } from "../lib/criticmarkup";
+import { anchorHighlightFor, criticAwareLiteralRanges, groupThreads, scanTokens } from "../lib/criticmarkup";
 import { blankRanges, footnoteDefinitions, type FootnoteSource } from "../lib/footnoteDefinitions";
 import { positionInRanges, type SourceRange } from "../lib/markdownLiteralRanges";
 import { isComment, type CritToken } from "../lib/types";
 import { unfoldDetailsAt } from "./detailsFold";
 import { tokensInLine } from "./footnotes";
+import { findMathRanges } from "./math";
 
 const SLASH = "/footnote";
 
@@ -46,6 +47,7 @@ interface Reading {
   notes: FootnoteSource[];
   /** Code, link addresses, HTML tags and escaped characters. A `[^1]` in them is no mark. */
   literals: SourceRange[];
+  maths: { from: number; to: number }[];
   /** CriticMarkup outside them. */
   tokens: CritToken[];
 }
@@ -72,20 +74,22 @@ function read(content: string): Reading {
     }
   }
   const tokens = scanTokens(content).filter((t) => !positionInRanges(t.from, literals));
-  return { notes, literals, tokens };
+  return { notes, literals, maths: findMathRanges(content), tokens };
 }
 
-/** Where a mark can go for a cursor at `at`: past a mark it touches or a link whose text
- *  it is in (a mark there would end the link), never inside markup delimiters, and after a comment thread rather than between the thread and
- *  the text it is about. Null inside code or a link's address, a comment or a note. */
-function markPosition(state: EditorState, { notes, literals, tokens }: Reading, at: number): number | null {
+/** Where a mark can go for a cursor at `at`: past a mark, an equation or a link whose text
+ *  it is in (a mark there would end the link), never inside markup delimiters, and after a
+ *  whole comment thread rather than between the thread and the text it is about. Null inside
+ *  code or a link's address, a comment or a note. */
+function markPosition(state: EditorState, { notes, literals, maths, tokens }: Reading, at: number): number | null {
   const line = state.doc.lineAt(at);
   // Right beside inline code is fine; right beside a code block is still its last line.
   if (literals.some((r) => (r.block ? at >= r.from && at <= r.to : at > r.from && at < r.to))) return null;
   if (notes.some((n) => line.from >= n.from && line.from < n.to)) return null;
   // Out of every link it is in: an image can sit in a link's text.
   const links = literals.filter((r) => r.widenFrom !== undefined && at > r.widenFrom && at <= r.from);
-  let pos = Math.max(at, ...links.map((r) => r.to));
+  const equations = maths.filter((r) => at > r.from && at < r.to);
+  let pos = Math.max(at, ...[...links, ...equations].map((r) => r.to));
   const content = state.doc.toString();
   for (const t of tokens) {
     if (pos <= t.from || pos >= t.to) continue;
@@ -100,6 +104,8 @@ function markPosition(state: EditorState, { notes, literals, tokens }: Reading, 
     const touches = t.from === pos && tokens.some((before) => before.to === pos);
     if (touches || (anchor && anchor.to <= pos)) pos = t.to;
   }
+  const thread = groupThreads(tokens.filter(isComment), content).find((t) => pos > t.from && pos < t.to);
+  if (thread) pos = thread.to;
   const mark = tokensInLine(line.text, line.from).find((t) => pos > t.from && pos < t.to);
   return mark ? mark.to : pos;
 }
@@ -129,7 +135,6 @@ function notePosition(doc: Text, notes: readonly FootnoteSource[], nextLabel: nu
  *  numbers in reading order stay so. Named notes (`[^why]`) are left alone. */
 export function footnoteEdit(
   state: EditorState,
-  replaceFrom = state.selection.main.to,
   space = "",
 ): FootnoteEdit | null {
   const { doc } = state;
@@ -137,11 +142,7 @@ export function footnoteEdit(
   const reading = read(doc.toString());
   const at = markPosition(state, reading, cursor);
   if (at === null) return null;
-  // A typed command gives way to the mark, or goes on its own when the mark lands later.
-  const typed = replaceFrom < cursor ? { from: replaceFrom, to: cursor, insert: "" } : null;
-  const from = typed && at === cursor ? replaceFrom : at;
-
-  const { notes, literals } = reading;
+  const { notes, literals, maths } = reading;
   const comments = reading.tokens.filter(isComment);
   const labels = new Set(notes.map((note) => doc.lineAt(note.from).number));
   const numbered = [];
@@ -149,12 +150,12 @@ export function footnoteEdit(
     const line = doc.line(n);
     for (const t of tokensInLine(line.text, line.from)) {
       // `[^01]` is a name of its own.
-      if (!/^(0|[1-9]\d*)$/.test(t.id) || positionInRanges(t.from, literals)) continue;
+      if (!/^(0|[1-9]\d*)$/.test(t.id) || positionInRanges(t.from, literals) || positionInRanges(t.from, maths)) continue;
       if (comments.some((c) => t.from >= c.from && t.to <= c.to)) continue;
       numbered.push({ ...t, kind: t.kind === "def" && labels.has(n) ? "def" : "ref", number: Number(t.id) });
     }
   }
-  const number = 1 + Math.max(0, ...numbered.filter((t) => t.kind === "ref" && t.to <= from).map((t) => t.number));
+  const number = 1 + Math.max(0, ...numbered.filter((t) => t.kind === "ref" && t.to <= at).map((t) => t.number));
   const shifted = numbered.some((t) => t.number === number) ? numbered.filter((t) => t.number >= number) : [];
 
   const nextNote = numbered
@@ -163,12 +164,11 @@ export function footnoteEdit(
   const place = notePosition(doc, notes, nextNote?.from ?? null);
   const mark = `${space}[^${number}]`;
   const label = `${place.before}[^${number}]: `;
-  const markChange = { from, to: at, insert: mark };
+  const markChange = { from: at, to: at, insert: mark };
   const noteChange = { from: place.at, to: place.at, insert: label + place.after };
   // In document order, the mark before the note where they meet, so each position
   // after the edit is its place now plus what the changes before it add.
   const changes = [
-    ...(typed && at !== cursor ? [typed] : []),
     markChange,
     noteChange,
     ...shifted.map((t) => ({ from: t.from, to: t.to, insert: `[^${t.number + 1}]` })),
@@ -185,7 +185,7 @@ export function footnoteEdit(
   const afterShortLink = literals.some(
     (r) => r.widenFrom !== undefined && r.to === at && doc.sliceString(r.to - 1, r.to) === "]" && !doc.sliceString(r.from, r.to).includes("]["),
   );
-  if (!space && (swallowed || afterShortLink)) return footnoteEdit(state, replaceFrom, " ");
+  if (!space && (swallowed || afterShortLink)) return footnoteEdit(state, " ");
   if (swallowed) return null;
   // A document that ends in an unfinished code block has no place for a note at its end.
   return positionInRanges(edit.note - 3, after) ? null : edit;
@@ -246,13 +246,23 @@ function returnToMark(view: EditorView): boolean {
   return true;
 }
 
-/** Add a footnote at the cursor and go to its note. False where a mark cannot go. */
-export function insertFootnote(view: EditorView, replaceFrom?: number): boolean {
-  const edit = footnoteEdit(view.state, replaceFrom);
+/** Add a footnote at the cursor and go to its note, taking away a command typed from
+ *  `commandFrom` to the cursor. False where a mark cannot go. */
+export function insertFootnote(view: EditorView, commandFrom?: number): boolean {
+  const { to: cursor } = view.state.selection.main;
+  // The text is read as it is without the command, which could be in a link's text.
+  const typed = view.state.changes(commandFrom === undefined ? [] : { from: commandFrom, to: cursor });
+  const { state } = view.state.update({
+    changes: typed,
+    selection: { anchor: commandFrom ?? cursor },
+    filter: false,
+  });
+  const edit = footnoteEdit(state);
   if (!edit) return false;
+  const changes = typed.compose(ChangeSet.of(edit.changes, state.doc.length));
   // Not an "input" event: the edit is checked here as a whole, and the guard for typing
   // near a folded section would drop only the parts of it inside one.
-  view.dispatch({ changes: edit.changes, effects: setReturn.of(edit), userEvent: "insert.footnote" });
+  view.dispatch({ changes, effects: setReturn.of(edit), userEvent: "insert.footnote" });
   // Read back, since the editor may have renumbered a list in the same step.
   const placed = view.state.field(returnField);
   if (!placed) return true;
