@@ -48,7 +48,8 @@ function parseMarkdown(source: string): Tree {
  * reference discovery. */
 export function markdownLiteralRanges(
   source: string,
-  /** `linkTargets` adds everything after a link's text, `](url "title")`. */
+  /** `linkTargets` adds everything after a link's text, `](url "title")` or `][ref]`,
+   *  with the link's start as its `widenFrom`. */
   options: { wholeLinks?: boolean; linkTargets?: boolean } = {},
 ): SourceRange[] {
   const ranges: SourceRange[] = [];
@@ -72,7 +73,10 @@ export function markdownLiteralRanges(
       }
       if (options.linkTargets && (node.name === "Link" || node.name === "Image")) {
         const textEnd = node.node.getChildren("LinkMark")[1];
-        if (textEnd && source[textEnd.to] === "(") ranges.push({ from: textEnd.from, to: node.to });
+        // `[^1][^2]` parses as a reference link and is two footnote marks.
+        if (textEnd && node.to > textEnd.to && !source.startsWith("[^", textEnd.to)) {
+          ranges.push({ from: textEnd.from, to: node.to, widenFrom: node.from });
+        }
       }
       if (!LITERAL_NODES.has(node.name)) return;
       let to = node.to;

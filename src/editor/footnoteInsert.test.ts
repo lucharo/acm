@@ -104,6 +104,7 @@ describe("insert footnote", () => {
       ["the end of a code block", "```\na\n```|"],
       ["a link's address", "[a](https://x.com/b|c)"],
       ["the end of a link's address", "[a](https://x.com|)"],
+      ["a reference link's label", "[a][b|c]\n\n[bc]: https://x.com"],
       ["a link's title", "[a](https://x.com 'b| c')"],
       ["a note's second line", "a[^1]\n\n[^1]: x\n    y|z"],
       ["a note's second paragraph", "a[^1]\n\n[^1]: x\n\n    y|z"],
@@ -111,6 +112,13 @@ describe("insert footnote", () => {
       ["a document ending in an unfinished code block", "a|\n\n```\nb"],
     ]) expect([where, insertAt(text)]).toEqual([where, null]);
     expect(insertAt("a[^1]\n\n[^1]: x\n\nb|")).toBe("a[^1]\n\n[^1]: x\n\nb[^2]<\n\n[^2]: |");
+  });
+
+  test("a mark goes after a link rather than into its text, and stays out of a bare address", () => {
+    expect(insertAt("See [th|is](https://x.com) now")).toBe("See [this](https://x.com)[^1]< now\n\n[^1]: |");
+    expect(insertAt("See https://x.com/a| now")).toBe("See https://x.com/a [^1]< now\n\n[^1]: |");
+    expect(insertAt("a[^1]|[^2]\n\n[^1]: x\n[^2]: y")).toBe("a[^1][^2]<[^3]\n\n[^1]: x\n[^2]: |\n[^3]: y");
+    expect(insertAt("{==a==}| {>>@Sam: b<<} c")).toBe("{==a==} {>>@Sam: b<<}[^1]< c\n\n[^1]: |");
   });
 
   test("right beside inline code is outside it, and a link's address keeps its text", () => {
@@ -195,6 +203,13 @@ describe("insert footnote in the drawn editor", () => {
     expect(shown(view)).toBe("9. A[^1] text\n10. B\n\n[^1]: |");
     press(view, "Escape");
     expect(shown(view)).toBe("9. A[^1]| text\n10. B\n\n[^1]: ");
+    view.destroy();
+  });
+
+  test("/footnote in a link's text puts the mark after the link and takes the command away", () => {
+    const view = mount("[this /footnote|](https://x.com) now");
+    press(view, "Enter");
+    expect(shown(view)).toBe("[this](https://x.com)[^1] now\n\n[^1]: |");
     view.destroy();
   });
 

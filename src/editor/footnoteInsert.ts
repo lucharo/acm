@@ -8,7 +8,7 @@ import { ChangeSet, Prec, StateEffect, StateField } from "@codemirror/state";
 import type { EditorState, Extension, Text } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, keymap } from "@codemirror/view";
 import type { DecorationSet } from "@codemirror/view";
-import { scanTokens } from "../lib/criticmarkup";
+import { anchorHighlightFor, scanTokens } from "../lib/criticmarkup";
 import { markdownLiteralRanges, positionInRanges, type SourceRange } from "../lib/markdownLiteralRanges";
 import { isComment } from "../lib/types";
 import { unfoldDetailsAt } from "./detailsFold";
@@ -41,16 +41,18 @@ function noteLabelLine(doc: Text, lineNumber: number): number | null {
   return isNoteLabel(text(n)) ? n : null;
 }
 
-/** Where a mark can go for a cursor at `at`: past a mark it touches, never inside
- *  markup delimiters, and after a comment thread rather than between the thread and
+/** Where a mark can go for a cursor at `at`: past a mark it touches or a link whose text
+ *  it is in (a mark there would end the link), never inside markup delimiters, and after a comment thread rather than between the thread and
  *  the text it is about. Null inside code or a link's address, a comment or a note. */
 function markPosition(state: EditorState, literals: readonly SourceRange[], at: number): number | null {
   const line = state.doc.lineAt(at);
   // Right beside inline code is fine; right beside a code block is still its last line.
   if (literals.some((r) => (r.block ? at >= r.from && at <= r.to : at > r.from && at < r.to))) return null;
   if (noteLabelLine(state.doc, line.number) !== null) return null;
-  let pos = at;
-  const tokens = scanTokens(state.doc.toString());
+  const link = literals.find((r) => r.widenFrom !== undefined && at > r.widenFrom && at <= r.from);
+  let pos = link ? link.to : at;
+  const content = state.doc.toString();
+  const tokens = scanTokens(content);
   for (const t of tokens) {
     if (pos <= t.from || pos >= t.to) continue;
     if (isComment(t)) return null;
@@ -58,7 +60,10 @@ function markPosition(state: EditorState, literals: readonly SourceRange[], at: 
     else if (pos > t.to - 3) pos = t.to;
   }
   for (const t of tokens) {
-    if (isComment(t) && t.from === pos && tokens.some((before) => before.to === pos)) pos = t.to;
+    if (!isComment(t) || t.from < pos) continue;
+    const anchor = anchorHighlightFor(content, t, tokens);
+    const touches = t.from === pos && tokens.some((before) => before.to === pos);
+    if (touches || (anchor && anchor.to <= pos)) pos = t.to;
   }
   const mark = tokensInLine(line.text, line.from).find((t) => pos > t.from && pos < t.to);
   return mark ? mark.to : pos;
@@ -82,7 +87,11 @@ function notePosition(doc: Text, nextLabel: number | null): { at: number; before
  *  a mark cannot go. The new number follows the last numbered mark before it; when that
  *  number is taken, it and every higher one move up by one, marks and notes alike, so
  *  numbers in reading order stay so. Named notes (`[^why]`) are left alone. */
-export function footnoteEdit(state: EditorState, replaceFrom = state.selection.main.to): FootnoteEdit | null {
+export function footnoteEdit(
+  state: EditorState,
+  replaceFrom = state.selection.main.to,
+  space = "",
+): FootnoteEdit | null {
   const { doc } = state;
   const cursor = state.selection.main.to;
   // Code, link addresses, HTML tags and escaped characters, from the whole document and
@@ -90,7 +99,9 @@ export function footnoteEdit(state: EditorState, replaceFrom = state.selection.m
   const literals = markdownLiteralRanges(doc.toString(), { linkTargets: true });
   const at = markPosition(state, literals, cursor);
   if (at === null) return null;
-  const from = replaceFrom < cursor ? replaceFrom : at;
+  // A typed command gives way to the mark, or goes on its own when the mark lands later.
+  const typed = replaceFrom < cursor ? { from: replaceFrom, to: cursor, insert: "" } : null;
+  const from = typed && at === cursor ? replaceFrom : at;
 
   const comments = scanTokens(doc.toString()).filter(isComment);
   const numbered = [];
@@ -110,13 +121,14 @@ export function footnoteEdit(state: EditorState, replaceFrom = state.selection.m
     .filter((t) => t.kind === "def" && t.number >= number)
     .sort((a, b) => a.number - b.number)[0];
   const place = notePosition(doc, nextNote?.from ?? null);
-  const mark = `[^${number}]`;
-  const label = `${place.before}${mark}: `;
-  const markChange = { from, to: Math.max(at, from), insert: mark };
+  const mark = `${space}[^${number}]`;
+  const label = `${place.before}[^${number}]: `;
+  const markChange = { from, to: at, insert: mark };
   const noteChange = { from: place.at, to: place.at, insert: label + place.after };
   // In document order, the mark before the note where they meet, so each position
   // after the edit is its place now plus what the changes before it add.
   const changes = [
+    ...(typed && at !== cursor ? [typed] : []),
     markChange,
     noteChange,
     ...shifted.map((t) => ({ from: t.from, to: t.to, insert: `[^${t.number + 1}]` })),
@@ -126,9 +138,11 @@ export function footnoteEdit(state: EditorState, replaceFrom = state.selection.m
       .slice(0, changes.indexOf(change))
       .reduce((pos, c) => pos + c.insert.length - (c.to - c.from), change.from);
   const edit = { changes, mark: landing(markChange) + mark.length, note: landing(noteChange) + label.length };
+  const after = markdownLiteralRanges(ChangeSet.of(changes, doc.length).apply(doc).toString());
+  // A bare web address runs on through a mark right after it.
+  if (positionInRanges(edit.mark - 1, after)) return space ? null : footnoteEdit(state, replaceFrom, " ");
   // A document that ends in an unfinished code block has no place for a note at its end.
-  const after = ChangeSet.of(changes, doc.length).apply(doc).toString();
-  return positionInRanges(edit.note - 3, markdownLiteralRanges(after)) ? null : edit;
+  return positionInRanges(edit.note - 3, after) ? null : edit;
 }
 
 // ── The way back ──────────────────────────────────────────────────────────────
