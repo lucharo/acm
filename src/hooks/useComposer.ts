@@ -14,6 +14,7 @@ import {
 } from "../lib/criticmarkup";
 import type { SelectionAnnotationKind } from "../lib/criticmarkup";
 import { isComment } from "../lib/types";
+import { composerAnchorRange } from "../editor/composerAnchor";
 import type { ComposerAnchorRange } from "../editor/composerAnchor";
 
 /** A click back into the document while the composer is open: an empty box has
@@ -151,15 +152,16 @@ export function useComposer(
       if (!v || commentAnchor.current === null || !text.trim()) return false;
       // Prefer the editor's LIVE selection (CodeMirror keeps it mapped through any
       // remote/agent edit that arrived while composing); fall back to the range captured
-      // when the composer opened.
+      // when the composer opened, moved along the same way.
       const sel = v.state.selection.main;
-      const picked = !sel.empty ? { from: sel.from, to: sel.to } : commentRange.current;
+      const captured = composerAnchorRange(v.state) ?? commentRange.current;
+      const picked = !sel.empty ? { from: sel.from, to: sel.to } : captured;
       const result = postToView(v, {
         author,
         text,
         kind: composerKind,
         range: picked,
-        fallbackAt: commentAnchor.current,
+        fallbackAt: captured?.to ?? commentAnchor.current,
       });
       if (!result.ok) {
         // A failed update is reported, never swallowed; the editor is back on the
