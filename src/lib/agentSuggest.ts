@@ -7,6 +7,7 @@ import {
   anchorThreadEnd,
   applyRangedEdits,
   formatComment,
+  groupCards,
   groupThreads,
   inLiteral,
   scanTokens,
@@ -291,12 +292,16 @@ export function assertMarkupKept(content: string, edits: readonly RangedEdit[]):
   refuseFaults(content, edits);
   const grouping = (text: string) => {
     const markup = markupOf(text);
-    return threadsOf(text, markup)
-      .map((th) => `${th.comments.map((c) => c.raw).join("")} ${!!threadAnchorHighlightFor(text, th.comments[0], markup)}`)
+    // The cards the editor shows: a comment beside a suggestion is a reply to it.
+    return groupCards(markup, text)
+      .map(({ kind, comments }) => {
+        const anchored = kind === "comment" && !!threadAnchorHighlightFor(text, comments[0], markup);
+        return `${kind} ${anchored} ${comments.map((c) => c.raw).join("")}`;
+      })
       .join("\n");
   };
   if (grouping(splice(content, edits).text) !== grouping(content)) {
-    throw new Error("that is all that keeps two comments apart, so changing it would join them: resolve one first");
+    throw new Error("that is all that keeps a comment apart from the one, or the suggestion, beside it: decide or resolve one first");
   }
 }
 
