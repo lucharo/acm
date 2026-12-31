@@ -198,6 +198,14 @@ describe("seen state of a suggestion card", () => {
     expect(redo(REPLIED, REPLIED.replace("at dawn", "at dusk"), both)).toEqual(both);
   });
 
+  test("redoing the deletion of a seen suggestion and its reply leaves other threads as they were", () => {
+    const before = "{==x==}{>>@Sam: first<<} {++y++}{>>@Sam: second<<}";
+    const after = "{==x==}{>>@Sam: first<<} ";
+    const seen = withCardSeen(new Set(), cardsOf(before)[1], true);
+    const changes = ChangeSet.of({ from: after.length, to: before.length }, before.length);
+    expect(seenBySam(after, new Set(seenAfterRedo(seen, "Sam", before, after, changes)))).toEqual([false]);
+  });
+
   test("comments that end up on the suggestion next to the decided one keep their state there", () => {
     const before = "1. {++first++}{>>@Sam: one<<}{--second--}{>>@Sam: two<<}\n9. x";
     const after = "1. {++first++}{>>@Sam: one<<}{>>@Sam: two<<}\n10. x"; // and a list renumbered
