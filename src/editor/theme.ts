@@ -772,12 +772,12 @@ export const acmTheme: Extension = EditorView.theme(
       borderRadius: "7px",
       backgroundColor: "var(--crit-ins-bg)",
       color: "var(--ink)",
+      cursor: "pointer",
     },
     ".cm-crit-block-toolbar": {
       display: "flex",
       alignItems: "center",
-      justifyContent: "space-between",
-      gap: "0.75em",
+      gap: "0.6rem",
       marginBottom: "0.4em",
       fontFamily: "ui-sans-serif, -apple-system, sans-serif",
     },
@@ -786,37 +786,23 @@ export const acmTheme: Extension = EditorView.theme(
       fontSize: "0.78em",
       fontWeight: "600",
     },
+    // The card's ✓ / ✗ stay in view, unlike an inline suggestion's hover pair, and are
+    // the size of the margin card's.
     ".cm-crit-block-actions": {
       display: "flex",
       alignItems: "center",
-      gap: "0.3em",
+      gap: "0.3rem",
     },
-    ".cm-crit-block-action": {
-      appearance: "none",
-      border: "1px solid var(--line-strong)",
-      borderRadius: "5px",
-      backgroundColor: "var(--panel)",
-      padding: "0.2em 0.48em",
-      fontFamily: "inherit",
-      fontSize: "0.72em",
-      lineHeight: "1.3",
-      cursor: "pointer",
+    ".cm-crit-block-actions > button": {
+      position: "relative",
+      padding: "0",
+      width: "1.5rem",
+      height: "1.5rem",
+      fontSize: "0.8rem",
     },
-    ".cm-crit-block-action:focus-visible": {
+    ".cm-crit-block-actions > button:focus-visible": {
       outline: "2px solid var(--accent)",
       outlineOffset: "2px",
-    },
-    ".cm-crit-block-accept": {
-      color: "var(--crit-ins)",
-    },
-    ".cm-crit-block-reject": {
-      color: "var(--crit-del)",
-    },
-    ".cm-crit-block-raw": {
-      color: "var(--muted)",
-    },
-    ".cm-crit-block-action:hover": {
-      backgroundColor: "var(--line)",
     },
     ".cm-crit-block-content > :first-child": {
       marginTop: "0",
@@ -1157,6 +1143,21 @@ export const acmTheme: Extension = EditorView.theme(
         backgroundColor: "transparent",
         opacity: "1",
         pointerEvents: "auto",
+      },
+      // The "Added" card has room for what a line of prose lacks: a finger-sized
+      // target round each button (44px, the two side by side without overlap).
+      ".cm-crit-block-actions": {
+        gap: "18px",
+        marginLeft: "0.4rem",
+      },
+      ".cm-crit-block-actions > button": {
+        width: "26px",
+        height: "26px",
+      },
+      ".cm-crit-block-actions > button::after": {
+        content: '""',
+        position: "absolute",
+        inset: "-10px",
       },
     },
     // Fatten inline review affordances through tablet widths. Inline controls

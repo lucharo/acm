@@ -164,6 +164,25 @@ export function tokenAnchorPos(
   return card ? reviewAnchorPos(card, anchorRanges) : token.from;
 }
 
+/** Space the editor keeps above an "Added" card, inside its block (`.cm-crit-block` in
+ *  editor/theme.ts), so that the margin card's top edge lines up with the card's. */
+export const ADDED_CARD_INSET = 10;
+
+interface MeasuredBlock {
+  readonly top: number;
+  readonly height: number;
+  readonly widget?: unknown;
+  readonly type?: unknown;
+}
+
+/** The "Added" card inside the editor's line at an added block. CodeMirror measures that
+ *  line as the card plus an empty line above and below it, so the line's own top is in the
+ *  gap over the card. Falls back to the line where no card is drawn (raw mode). */
+export function addedCardBlock(line: MeasuredBlock): MeasuredBlock {
+  const parts: readonly MeasuredBlock[] = Array.isArray(line.type) ? line.type : [];
+  return parts.find((part) => part.widget) ?? line;
+}
+
 /** The status pill is a viewport control, while review cards track document
  * scroll. Hide the pill whenever a card occupies its corner; the card is then
  * already visible, so the pill's jump action is redundant until scrolling

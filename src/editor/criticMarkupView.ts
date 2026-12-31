@@ -6,6 +6,8 @@
 //     yellow highlight) — provided via EditorView.outerDecorations so they WRAP
 //     (not fragment) the markdown styling underneath.
 //   • inline ✓ / ✗ AcceptRejectWidget after each suggestion (ins/del/sub).
+//   • an "Added" card (StandaloneInsertionWidget) for an added block, with its own
+//     ✓ / ✗; a click on it, or on any suggestion's text, opens the margin card.
 //   • a clickable 💬 CommentAnchorWidget that REPLACES (hides) the raw comment
 //     markup — stacked comments produce several adjacent bubbles in a row.
 //   • atomicRanges over the hidden markup so the cursor skips it, and
@@ -32,6 +34,7 @@ import {
 import type { DecorationSet, ViewUpdate } from "@codemirror/view";
 import { Facet, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
 import type { EditorState, Extension, Range, RangeSet } from "@codemirror/state";
+import type { SyntaxNode } from "@lezer/common";
 import { groupThreads, scanTokens, suggestCards, threadAnchorHighlightFor } from "../lib/criticmarkup";
 import type { CommentToken } from "../lib/types";
 import type { SuggestCard } from "../lib/criticmarkup";
@@ -105,6 +108,8 @@ export interface CritCallbacks {
   onAccept(from: number, to: number): void;
   onReject(from: number, to: number): void;
   onCommentClick(from: number, to: number): void;
+  /** A click on a tracked change's own text, or on its "Added" card. */
+  onSuggestionClick(from: number, to: number): void;
   /** Accept a SUGGEST: pair — (from,to) is the comment range. */
   onAcceptSuggestion(from: number, to: number): void;
   /** Reject a SUGGEST: pair — keep the original span. (from,to) = comment range. */
@@ -127,12 +132,32 @@ export const critCallbacksFacet = Facet.define<CritCallbacks, CritCallbacks>({
           onAccept: noop,
           onReject: noop,
           onCommentClick: noop,
+          onSuggestionClick: noop,
           onAcceptSuggestion: noop,
           onRejectSuggestion: noop,
         },
 });
 
 // ── Widgets ───────────────────────────────────────────────────────────────────
+
+/** A ✓ / ✗ of the "Added" card: a real button, so it takes keyboard focus and has a
+ *  name, unlike the hover pair of an inline suggestion whose look it shares. */
+function blockDecisionButton(glyph: string, title: string, look: string, decide: () => void): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = look;
+  button.textContent = glyph;
+  button.title = title;
+  button.setAttribute("aria-label", `${title} suggestion`);
+  // Leave the cursor where it is in the text.
+  button.addEventListener("mousedown", (event) => event.preventDefault());
+  button.addEventListener("click", (event) => {
+    // The text below moves up under the pointer: nothing behind may read this click.
+    event.stopPropagation();
+    decide();
+  });
+  return button;
+}
 
 class StandaloneInsertionWidget extends WidgetType {
   constructor(
@@ -162,20 +187,36 @@ class StandaloneInsertionWidget extends WidgetType {
     label.className = "cm-crit-block-label";
     label.textContent = "Added";
     toolbar.appendChild(label);
+    const callbacks = () => view.state.facet(critCallbacksFacet);
+    const actions = document.createElement("span");
+    actions.className = "cm-crit-block-actions";
+    actions.append(
+      blockDecisionButton("✓", "Accept", "cm-crit-accept", () => callbacks().onAccept(this.from, this.to)),
+      blockDecisionButton("✗", "Reject", "cm-crit-reject", () => callbacks().onReject(this.from, this.to)),
+    );
+    toolbar.appendChild(actions);
     wrap.appendChild(toolbar);
 
     const content = document.createElement("div");
     content.className = "cm-crit-block-content";
     appendRichBlocks(content, this.inner);
     wrap.appendChild(content);
+
+    // CodeMirror ignores events inside a block widget, so the browser's own text
+    // selection, copy and links work here; only a plain click is ours.
+    wrap.addEventListener("click", (event) => {
+      if ((event.target as Element).closest("a")) return;
+      if (selectionTouches(wrap)) return;
+      callbacks().onSuggestionClick(this.from, this.to);
+    });
     return block;
   }
 }
 
-/** Rich block additions are a visual document preview; one consistent review
- * action surface lives in the comment rail. */
-export function standaloneInsertionPresentation() {
-  return { label: "Added", actionSurface: "rail" } as const;
+/** Whether text is selected in `element`: the click that ends a drag or a double-click. */
+function selectionTouches(element: Element): boolean {
+  const selection = element.ownerDocument.getSelection();
+  return !!selection && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(element);
 }
 
 /** ✓ / ✗ controls rendered after a suggestion. Carries the node [from,to). */
@@ -370,6 +411,8 @@ class SuggestionInlineWidget extends WidgetType {
       neu.className = "cm-crit-suggest-del";
       neu.textContent = "(delete)";
     }
+    neu.setAttribute("data-from", String(this.from));
+    neu.setAttribute("data-to", String(this.to));
     wrap.appendChild(neu);
 
     const controls = document.createElement("span");
@@ -727,9 +770,36 @@ const widgetPlugin = ViewPlugin.fromClass(
         event.preventDefault();
         return true;
       },
+      // A plain click on a suggestion's own text opens its margin card, as a click on
+      // commented text does (App). The click still places the cursor.
+      click(event, view) {
+        const target = event.target as Element | null;
+        if (!target || !view.state.selection.main.empty) return false;
+        const cb = view.state.facet(critCallbacksFacet);
+        const proposed = target.closest(".cm-crit-suggest-new, .cm-crit-suggest-del");
+        if (proposed) {
+          cb.onCommentClick(Number(proposed.getAttribute("data-from")), Number(proposed.getAttribute("data-to")));
+          return false;
+        }
+        const mark = target.closest(".cm-crit-ins, .cm-crit-del, .cm-crit-sub-old, .cm-crit-sub-new");
+        const change = mark && trackedChangeAt(view.state, view.posAtDOM(mark));
+        if (change) cb.onSuggestionClick(change.from, change.to);
+        return false;
+      },
     },
   },
 );
+
+/** The tracked change whose markup covers `pos`. The struck half of a SUGGEST pair is
+ *  a highlight, not a tracked change, and stays with the comment click in App. */
+function trackedChangeAt(state: EditorState, pos: number): { from: number; to: number } | null {
+  for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1); node; node = node.parent) {
+    if (node.name === "CMInsert" || node.name === "CMDelete" || node.name === "CMSubstitute") {
+      return { from: node.from, to: node.to };
+    }
+  }
+  return null;
+}
 
 function buildStandaloneInsertionDecorations(state: EditorState): DecorationSet {
   const ranges: Range<Decoration>[] = [];

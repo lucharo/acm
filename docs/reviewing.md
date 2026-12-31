@@ -9,6 +9,7 @@ This page is for the person deciding. Every comment and suggestion becomes a car
 | In the page | Card in the margin | Your decisions |
 | --- | --- | --- |
 | Green underlined text with ✓ ✗ | **Add**: an inline suggestion to insert text | Accept, reject, edit, reply |
+| A green **Added** card with ✓ ✗ | **Add**: a new heading, a formatted line or a whole added section | Accept, reject, edit, reply |
 | Red struck text with ✓ ✗ | **Delete**: an inline suggestion to remove text | Accept, reject, reply |
 | Struck old → green new | **Replace**: an inline substitution | Accept, reject, edit, reply |
 | Struck span followed by green wording | **Suggested edit**: a SUGGEST card on an anchored span | Apply, Apply & resolve, Reject, edit, reply |
@@ -17,6 +18,7 @@ This page is for the person deciding. Every comment and suggestion becomes a car
 | Yellow highlight, no card | A plain highlight, a marking only | Edit the text |
 
 - Replace and Suggested edit look alike in the page; the card label tells them apart. Both are suggestions, but only SUGGEST cards can join a suggestion group or be accepted from the shell.
+- Click a suggestion, an **Added** card or commented text in the page to bring up its card in the margin, or the sheet at the bottom of a narrow window.
 - Each card shows its author (`@claude`, `@Sam`), coloured per author. Authors are self-declared labels, not accounts.
 - A pill above the cards counts the comment threads you have not marked seen ("4 open"), and reads "all caught up" when there are none. Its ↑ and ↓ arrows step through the cards.
 - A document with no cards uses no margin and stays centred; the comments button in the header shows or hides the margin by hand.
@@ -25,7 +27,7 @@ This page is for the person deciding. Every comment and suggestion becomes a car
 ## Decide on a suggestion
 
 - **Accept** applies the change and strips its markup from the file. **Reject** keeps the original text and strips the markup.
-- Inline suggestions have ✓ and ✗ next to the text and on their card.
+- Inline suggestions have ✓ and ✗ next to the text, on the **Added** card in the page, and on their card in the margin.
 - A SUGGEST card has **Apply**, **Apply & resolve** and **Reject**. **Apply** puts the new wording in place and, by default, keeps any replies on the new text. **Apply & resolve** also removes the replies. With **Apply also resolves** turned on in Settings, Apply and Apply all remove the replies too.
 - A suggestion whose anchor text no longer exists in the document still shows its suggested wording but offers no Apply.
 - **Edit** (pencil) changes the proposed wording before you accept it, keeping the original author.

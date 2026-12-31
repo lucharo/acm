@@ -24,9 +24,11 @@ import type { SidebarCard, CommentToken, SuggestionToken } from "../lib/types";
 import { suggestionReplacement } from "../lib/criticmarkup";
 import type { SuggestionGroupMember } from "../lib/criticmarkup";
 import {
+  ADDED_CARD_INSET,
   CARD_CONNECTOR_Y,
   CARD_LEFT,
   CONNECTOR_TEXT_GAP,
+  addedCardBlock,
   commentStatusOccluded,
   connectorPath,
   innerScrollerTakesWheel,
@@ -494,10 +496,10 @@ export default function CommentSidebar(props: CommentSidebarProps) {
             };
           }
           if (item.standalone) {
-            const block = view0.lineBlockAt(aFrom);
+            const block = addedCardBlock(view0.lineBlockAt(aFrom));
             return {
               id: item.id,
-              anchorY: docTop + block.top + Math.min(CARD_CONNECTOR_Y, block.height / 2),
+              anchorY: docTop + block.top + Math.min(ADDED_CARD_INSET + CARD_CONNECTOR_Y, block.height / 2),
               startX: fallbackStartX,
               height,
             };

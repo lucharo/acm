@@ -416,6 +416,7 @@ function Workspace({
     onAccept: () => {},
     onReject: () => {},
     onCommentClick: () => {},
+    onSuggestionClick: () => {},
     onAcceptSuggestion: () => {},
     onRejectSuggestion: () => {},
   });
@@ -424,6 +425,7 @@ function Workspace({
       onAccept: (from, to) => handlersRef.current.onAccept(from, to),
       onReject: (from, to) => handlersRef.current.onReject(from, to),
       onCommentClick: (from, to) => handlersRef.current.onCommentClick(from, to),
+      onSuggestionClick: (from, to) => handlersRef.current.onSuggestionClick(from, to),
       onAcceptSuggestion: (from, to) => handlersRef.current.onAcceptSuggestion(from, to),
       onRejectSuggestion: (from, to) => handlersRef.current.onRejectSuggestion(from, to),
     }),
@@ -1498,6 +1500,10 @@ function Workspace({
     handlersRef.current = {
       onAccept: (from, to) => applyMutation(from, to, "accept"),
       onReject: (from, to) => applyMutation(from, to, "reject"),
+      onSuggestionClick: (from) => {
+        const card = cards.find((c) => c.kind === "suggestion" && c.suggestion.from === from);
+        if (card) focusThread(card);
+      },
       onCommentClick: (from) => {
         const hit = tokens.find((t) => isComment(t) && t.from === from);
         if (!hit) return;
