@@ -24,7 +24,7 @@ import { dirname, basename, resolve } from "node:path";
 import type { ServerMessage } from "./src/lib/types";
 import { insertComment } from "./src/lib/criticmarkup";
 import { addAnchoredComment, threadsSummary } from "./src/lib/agentEdits";
-import { AgentWake, formatWakeLine, wakeSettings } from "./src/server/agentWake";
+import { AgentWake, formatWakeLine, readLatest, wakeSettings } from "./src/server/agentWake";
 import { KEEP_VERSIONS, merge3, mergeKeepingBoth, changedSpan, changedFragments } from "./src/lib/merge";
 import { readConfig, SETTINGS_FILE, updateConfig } from "./src/server/config";
 import { registerInstance } from "./src/server/instances";
@@ -230,8 +230,9 @@ export function startServer(opts: StartServerOptions): AcmServer {
   let latestContent = initialContent;
   const summarize = async (content: string) => {
     const settings = wakeSettings(await readConfig<Record<string, unknown>>(SETTINGS_FILE, {}));
-    return { summary: threadsSummary(content, new Set(), settings.humanAuthor), settings };
+    return { content, summary: threadsSummary(content, new Set(), settings.humanAuthor), settings };
   };
+  const summarizeLatest = () => readLatest(() => latestContent, summarize);
   const agentWake = summarize(initialContent).then(({ summary }) => new AgentWake(summary));
   // What was sent and when all of it was answered (#109). Nothing waits on these writes.
   const reviewRounds = Promise.all([ReviewRounds.open(docPath), summarize(initialContent)]).then(
@@ -273,8 +274,8 @@ export function startServer(opts: StartServerOptions): AcmServer {
     if (wakeTimer) clearTimeout(wakeTimer);
     wakeTimer = setTimeout(() => {
       void (async () => {
-        const content = latestContent;
-        const [wake, rounds, { summary, settings }] = await Promise.all([agentWake, reviewRounds, summarize(content)]);
+        const [wake, rounds] = await Promise.all([agentWake, reviewRounds]);
+        const { content, summary, settings } = await summarizeLatest();
         void rounds.look(summary, wake.pending(summary), content);
         const events = wake.detect(summary, settings.notifyEachComment);
         for (const event of events) emitWake(formatWakeLine(event));
@@ -914,8 +915,8 @@ export function startServer(opts: StartServerOptions): AcmServer {
         const body = await jsonBody(req);
         if (!body) return badJson();
         if (!decisionDocumentMatches(body)) return decisionDocumentMismatch();
-        const content = latestContent;
-        const [wake, rounds, { summary }] = await Promise.all([agentWake, reviewRounds, summarize(content)]);
+        const [wake, rounds] = await Promise.all([agentWake, reviewRounds]);
+        const { content, summary } = await summarizeLatest();
         void rounds.look(summary, wake.pending(summary), content); // the last round's answer may be in it too
         const event = wake.review(summary);
         const sent = { comments: event.comments, editRequests: event.editRequests };
