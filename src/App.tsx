@@ -115,7 +115,6 @@ import {
   keptOpenedCards,
   visibleReviewCards,
 } from "./lib/visibleReviewCards";
-import { movedDrafts } from "./lib/cardDrafts";
 import { isCardSeen, seenAfterDecision, seenAfterRedo, withCardSeen } from "./lib/seenState";
 import {
   commentResolveDecision,
@@ -291,10 +290,8 @@ interface WorkspaceProps {
   onRetrySettings: () => void;
 }
 
-/** Whether a card holds text that has not been posted: on screen, or in a reply typed on
- *  a phone, where only one card shows at a time. */
-function cardHasDraft(cardId: string, phoneReplies: Readonly<Record<string, string>>): boolean {
-  if (phoneReplies[cardId]?.trim()) return true;
+/** Whether a card on screen holds text that has not been posted. */
+function cardHasDraft(cardId: string): boolean {
   return [...document.querySelectorAll<HTMLElement>("[data-review-card]")].some(
     (el) => el.dataset.reviewCard === cardId && [...el.querySelectorAll("textarea")].some((box) => box.value.trim()),
   );
@@ -323,8 +320,6 @@ function Workspace({
   const [doc, setDoc] = useState(initialDoc);
   const [activeId, setActiveId] = useState<string | null>(null);
   // The ids of seen cards opened from their text while seen cards are hidden.
-  // Replies typed on a phone, by card. Kept here because the sheet goes when no card is left to show.
-  const [phoneReplies, setPhoneReplies] = useState<Readonly<Record<string, string>>>({});
   const [openedSeen, setOpenedSeen] = useState<readonly string[]>([]);
   const [repositionKey, setRepositionKey] = useState(0);
   const [view, setView] = useState<EditorView | null>(null);
@@ -422,14 +417,10 @@ function Workspace({
   const openedSeenIds = useMemo(() => new Set(openedSeen), [openedSeen]);
   const cardsRef = useRef(cards);
   cardsRef.current = cards;
-  const phoneRepliesRef = useRef(phoneReplies);
-  phoneRepliesRef.current = phoneReplies;
   // Once another card, or none, is active, an opened seen card hides again, unless it
   // holds a typed reply; then it does when that reply is posted or dropped.
   const hideInactiveSeen = useCallback(() => {
-    setOpenedSeen((ids) =>
-      ids.length ? keptOpenedCards(ids, cardsRef.current, activeId, (id) => cardHasDraft(id, phoneRepliesRef.current)) : ids,
-    );
+    setOpenedSeen((ids) => (ids.length ? keptOpenedCards(ids, cardsRef.current, activeId, cardHasDraft) : ids));
   }, [activeId]);
   useLayoutEffect(hideInactiveSeen, [hideInactiveSeen]);
   const visibleCards = useMemo(
@@ -464,10 +455,6 @@ function Workspace({
   );
 
   const onUpdate = useCallback((u: ViewUpdate) => {
-    if (u.docChanged && Object.keys(phoneRepliesRef.current).length > 0) {
-      phoneRepliesRef.current = movedDrafts(phoneRepliesRef.current, u.startState.doc.toString(), u.state.doc.toString(), u.changes);
-      setPhoneReplies(phoneRepliesRef.current);
-    }
     if (u.docChanged && u.transactions.some((tr) => tr.isUserEvent("redo"))) {
       const [before, after] = [u.startState.doc.toString(), u.state.doc.toString()];
       setSeen((p) => new Set(seenAfterRedo(p, settings.author, before, after, u.changes)));
@@ -1202,8 +1189,8 @@ function Workspace({
   // Put a seen card opened from its text away again, unless it holds an unposted reply.
   const hideOpenedSeen = useCallback(() => {
     const opened = activeCard && openedSeenIds.has(activeCard.id);
-    if (opened && !cardHasDraft(activeCard.id, phoneReplies)) setActiveId(null);
-  }, [openedSeenIds, activeCard, phoneReplies]);
+    if (opened && !cardHasDraft(activeCard.id)) setActiveId(null);
+  }, [openedSeenIds, activeCard]);
 
   const onReadingAreaClick = (e: React.MouseEvent) => {
     const target = e.target as HTMLElement;
@@ -2141,11 +2128,6 @@ function Workspace({
             author={settings.author}
             richPreview={settings.richPreview}
             nextOpen={nextMobileCard}
-            drafts={phoneReplies}
-            onDraftsChange={(drafts) => {
-              phoneRepliesRef.current = drafts;
-              setPhoneReplies(drafts);
-            }}
             onClose={() => setActiveId(null)}
             onGoTo={focusMobileReviewCard}
             onReply={replyToThread}

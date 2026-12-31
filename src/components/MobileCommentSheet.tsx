@@ -33,9 +33,6 @@ interface MobileCommentSheetProps {
   richPreview: boolean;
   /** The next still-open card to advance to (null when none) — drives "Next". */
   nextOpen: SidebarCard | null;
-  /** Typed replies by card, so looking at another card never loses or moves one. */
-  drafts: Readonly<Record<string, string>>;
-  onDraftsChange: (drafts: Readonly<Record<string, string>>) => void;
   onClose: () => void;
   onGoTo: (card: SidebarCard) => void;
   onReply: (card: SidebarCard, text: string) => void;
@@ -79,8 +76,6 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
     author,
     richPreview,
     nextOpen,
-    drafts,
-    onDraftsChange,
     onClose,
     onGoTo,
     onReply,
@@ -99,13 +94,8 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
     onRejectSuggestion,
   } = props;
 
+  const [draft, setDraft] = useState("");
   const [composeMode, setComposeMode] = useState<"reply" | "suggestion">("reply");
-  const [proposal, setProposal] = useState("");
-  const draft = composeMode === "suggestion" ? proposal : ((active && drafts[active.id]) ?? "");
-  const setDraft = (text: string) => {
-    if (composeMode === "suggestion") setProposal(text);
-    else if (active) onDraftsChange({ ...drafts, [active.id]: text });
-  };
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
 
@@ -120,26 +110,25 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
           ? active.suggestion.newText
           : null;
 
-  // Leave any edit or suggestion being written whenever the focused thread changes
-  // (e.g. "Next ›"), so it never bleeds onto a different thread. Keyed on the thread id,
+  // Reset the reply draft whenever the focused thread changes (e.g. "Next ›"), so a
+  // half-typed reply never bleeds onto a different thread. Keyed on the thread id,
   // not the card object — `active` is rebuilt on unrelated doc edits, and resetting
   // on those would wipe a reply mid-type.
   useEffect(() => {
+    setDraft("");
     setComposeMode("reply");
-    setProposal("");
     setEditingId(null);
     setEditDraft("");
   }, [active?.id]);
 
   function submit(markSeen: boolean) {
     const text = draft;
-    // Cleared first: posting changes the document, and the other drafts move with it.
-    setDraft("");
-    setComposeMode("reply");
     if (text.trim() && active) {
       if (composeMode === "suggestion") onSuggestEdit(active, text);
       else (markSeen ? onReplyAndSeen : onReply)(active, text);
     }
+    setDraft("");
+    setComposeMode("reply");
   }
 
   return (
@@ -289,7 +278,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
                 Cancel suggestion
               </button>
             ) : (
-              <button type="button" onClick={() => { setComposeMode("suggestion"); setProposal(""); }} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--crit-comment)]`}>
+              <button type="button" onClick={() => { setComposeMode("suggestion"); setDraft(""); }} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--crit-comment)]`}>
                 Suggest edit
               </button>
             )
