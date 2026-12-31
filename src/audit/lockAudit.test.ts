@@ -40,8 +40,11 @@ function lockPath(): string {
 
 const ancient = new Date(0);
 const deadPid = () => Bun.spawnSync(["true"]).pid;
+// A live owner started before it took its lock; a lock older than its owner is one whose
+// pid has been reused (#128).
+const seededAt = Date.now();
 const ownerJson = (token: string, pid: number) =>
-  JSON.stringify({ version: 1, token, pid, createdAt: 0 });
+  JSON.stringify({ version: 1, token, pid, createdAt: seededAt });
 
 /** The lock directory a crash leaves behind. Each phase of a test seeds its own, so a
  *  phase that wrongly took the lock over fails the assertion, not the next fixture. */

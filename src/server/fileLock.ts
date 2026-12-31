@@ -11,6 +11,8 @@ import {
 } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 
+import { processStartedAt } from "./processStart";
+
 interface FileLockOwner {
   version: 1;
   token: string;
@@ -56,6 +58,24 @@ function processIsAlive(pid: number): boolean {
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EPERM";
   }
+}
+
+// Both times are rounded, and the owner starts before it takes a lock.
+const START_SLACK_MS = 5_000;
+
+/** Whether the process that wrote `owner` is still running. Its number alone cannot tell:
+ *  after a crash another program may have it (#128), and that one started later than the
+ *  lock. A start time that cannot be read counts as the owner still running. Only an old
+ *  lock is looked at that closely, so waiting on a busy one stays cheap. */
+async function ownerIsAlive(
+  owner: FileLockOwner,
+  staleMs: number,
+  isProcessAlive: (pid: number) => boolean,
+): Promise<boolean> {
+  if (!isProcessAlive(owner.pid)) return false;
+  if (Date.now() - owner.createdAt <= staleMs) return true;
+  const startedAt = await processStartedAt(owner.pid);
+  return startedAt === null || startedAt <= owner.createdAt + START_SLACK_MS;
 }
 
 function parseOwner(value: unknown): FileLockOwner | null {
@@ -157,7 +177,7 @@ async function claimIsAbandoned(
   isProcessAlive: (pid: number) => boolean,
 ): Promise<boolean> {
   const claim = await readOwner(lockPath, file);
-  if (claim) return !isProcessAlive(claim.pid);
+  if (claim) return !(await ownerIsAlive(claim, staleMs, isProcessAlive));
   // Unparseable: the claimer died between creating the file and writing it, or is
   // about to write it, so only age can tell.
   const identity = await lockIdentity(join(lockPath, file));
@@ -260,7 +280,7 @@ async function tryTakeOverDeadLock(
     const currentOwner = await readOwner(lockPath);
     if (currentOwner?.token !== observedOwner?.token) return false;
     const reclaimable = currentOwner
-      ? !isProcessAlive(currentOwner.pid)
+      ? !(await ownerIsAlive(currentOwner, staleMs, isProcessAlive))
       : Date.now() - observedIdentity.mtimeMs > staleMs;
     if (!reclaimable) return false;
 
@@ -388,7 +408,7 @@ export async function withFileUpdateLock<T>(
       if (observedIdentity?.directory) {
         const observedOwner = await readOwner(lockPath);
         const reclaimable = observedOwner
-          ? !isProcessAlive(observedOwner.pid)
+          ? !(await ownerIsAlive(observedOwner, staleMs, isProcessAlive))
           : Date.now() - observedIdentity.mtimeMs > staleMs;
         if (
           reclaimable &&

@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { withFileUpdateLock } from "./fileLock";
+import { elapsedSeconds, processStartedAt, startedAtFromPs } from "./processStart";
 
 let dir = "";
 
@@ -261,5 +262,86 @@ describe("cross-process file update lock", () => {
 
     expect(result).toBe("recovered");
     expect(existsSync(path)).toBe(false);
+  });
+
+  // The number of a crashed owner can belong to another program by now (#128).
+  test("a crashed owner's lock is reclaimed when its pid now belongs to a newer process", async () => {
+    const path = lockPath();
+    const newer = Bun.spawn(["sleep", "30"]);
+    try {
+      mkdirSync(path);
+      writeFileSync(
+        join(path, "owner.json"),
+        JSON.stringify({ version: 1, token: "crashed", pid: newer.pid, createdAt: Date.now() - 60_000 }),
+      );
+
+      const result = await withFileUpdateLock(path, "test file", async () => "recovered", { timeoutMs: 2_000 });
+
+      expect(result).toBe("recovered");
+      expect(existsSync(path)).toBe(false);
+    } finally {
+      newer.kill();
+    }
+  });
+
+  test("a crashed takeover by a pid now reused does not keep the lock either", async () => {
+    const path = lockPath();
+    const newer = Bun.spawn(["sleep", "30"]);
+    try {
+      mkdirSync(path);
+      const crashed = { version: 1, token: "crashed", pid: newer.pid, createdAt: Date.now() - 60_000 };
+      writeFileSync(join(path, "owner.json"), JSON.stringify(crashed));
+      writeFileSync(join(path, "takeover.json"), JSON.stringify({ ...crashed, token: "claimer" }));
+
+      const result = await withFileUpdateLock(path, "test file", async () => "recovered", { timeoutMs: 2_000 });
+
+      expect(result).toBe("recovered");
+    } finally {
+      newer.kill();
+    }
+  });
+
+  test("a slow owner that is still the same process keeps its lock, however old", async () => {
+    const path = lockPath();
+    const owner = Bun.spawn(["sleep", "30"]);
+    try {
+      mkdirSync(path);
+      const contents = JSON.stringify({ version: 1, token: "slow", pid: owner.pid, createdAt: Date.now() });
+      writeFileSync(join(path, "owner.json"), contents);
+
+      await expect(
+        withFileUpdateLock(path, "test file", async () => "entered", { timeoutMs: 100, staleMs: 0 }),
+      ).rejects.toThrow("Timed out waiting to update ACM test file");
+
+      expect(readFileSync(join(path, "owner.json"), "utf8")).toBe(contents);
+    } finally {
+      owner.kill();
+    }
+  });
+});
+
+describe("when a process started", () => {
+  test("is read within a few seconds, both ways it can be read", async () => {
+    const started = Date.now();
+    const child = Bun.spawn(["sleep", "30"]);
+    try {
+      expect(Math.abs((await processStartedAt(child.pid))! - started)).toBeLessThan(5_000);
+      expect(Math.abs((await startedAtFromPs(child.pid))! - started)).toBeLessThan(5_000);
+    } finally {
+      child.kill();
+      await child.exited;
+    }
+    expect(await startedAtFromPs(child.pid)).toBeNull();
+  });
+
+  test.each([
+    ["00:07", 7],
+    ["12:34", 754],
+    ["01:02:03", 3_723],
+    ["  2-03:04:05", 183_845],
+    ["", null],
+    ["ELAPSED", null],
+  ])("ps's elapsed time %p is %p seconds", (text, seconds) => {
+    expect(elapsedSeconds(text)).toBe(seconds);
   });
 });
