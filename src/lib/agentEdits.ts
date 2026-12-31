@@ -295,7 +295,7 @@ export function buriedMarkup(content: string, edits: readonly RangedEdit[]): { o
   const old = real(content).some((t) => {
     const i = edits.findIndex((e) => e.from <= t.from && t.from < e.to);
     if (i >= 0) {
-      const kept = edits[i].insert.indexOf(t.raw); // a reply a decision keeps
+      const kept = t.type === "comment" ? edits[i].insert.indexOf(t.raw) : -1; // a reply a decision keeps
       return kept >= 0 && inLiteral(text, starts[i] + kept);
     }
     const shift = edits.reduce((sum, e) => (e.to <= t.from ? sum + e.insert.length - (e.to - e.from) : sum), 0);

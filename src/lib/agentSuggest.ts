@@ -239,7 +239,7 @@ function planReword(
   assertCodeCloses(wording);
   const target = findPending(content, phrase);
   if (target.type === "comment") {
-    if (target.author !== author) {
+    if (target.author !== author.trim()) {
       throw new Error(
         `that suggestion is ${target.author ? `@${target.author}'s` : "unsigned"}, not @${author}'s: ` +
           `answer it with one of your own instead`,
