@@ -33,6 +33,9 @@ interface MobileCommentSheetProps {
   richPreview: boolean;
   /** The next still-open card to advance to (null when none) — drives "Next". */
   nextOpen: SidebarCard | null;
+  /** Typed replies by card, so looking at another card never loses or moves one. */
+  drafts: Readonly<Record<string, string>>;
+  onDraftsChange: (drafts: Readonly<Record<string, string>>) => void;
   onClose: () => void;
   onGoTo: (card: SidebarCard) => void;
   onReply: (card: SidebarCard, text: string) => void;
@@ -76,6 +79,8 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
     author,
     richPreview,
     nextOpen,
+    drafts,
+    onDraftsChange,
     onClose,
     onGoTo,
     onReply,
@@ -94,14 +99,12 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
     onRejectSuggestion,
   } = props;
 
-  // Typed replies by card, so looking at another card never loses or moves one.
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [composeMode, setComposeMode] = useState<"reply" | "suggestion">("reply");
   const [proposal, setProposal] = useState("");
   const draft = composeMode === "suggestion" ? proposal : ((active && drafts[active.id]) ?? "");
   const setDraft = (text: string) => {
     if (composeMode === "suggestion") setProposal(text);
-    else if (active) setDrafts((all) => ({ ...all, [active.id]: text }));
+    else if (active) onDraftsChange({ ...drafts, [active.id]: text });
   };
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");

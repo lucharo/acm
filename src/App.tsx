@@ -289,8 +289,10 @@ interface WorkspaceProps {
   onRetrySettings: () => void;
 }
 
-/** Whether a card on screen holds text that has not been posted. */
-function cardHasDraft(cardId: string): boolean {
+/** Whether a card holds text that has not been posted: on screen, or in a reply typed on
+ *  a phone, where only one card shows at a time. */
+function cardHasDraft(cardId: string, phoneReplies: Readonly<Record<string, string>>): boolean {
+  if (phoneReplies[cardId]?.trim()) return true;
   return [...document.querySelectorAll<HTMLElement>("[data-review-card]")].some(
     (el) => el.dataset.reviewCard === cardId && [...el.querySelectorAll("textarea")].some((box) => box.value.trim()),
   );
@@ -319,6 +321,8 @@ function Workspace({
   const [doc, setDoc] = useState(initialDoc);
   const [activeId, setActiveId] = useState<string | null>(null);
   // The ids of seen cards opened from their text while seen cards are hidden.
+  // Replies typed on a phone, by card. Kept here because the sheet goes when no card is left to show.
+  const [phoneReplies, setPhoneReplies] = useState<Readonly<Record<string, string>>>({});
   const [openedSeen, setOpenedSeen] = useState<readonly string[]>([]);
   const [repositionKey, setRepositionKey] = useState(0);
   const [view, setView] = useState<EditorView | null>(null);
@@ -416,9 +420,13 @@ function Workspace({
   const openedSeenIds = useMemo(() => new Set(openedSeen), [openedSeen]);
   const cardsRef = useRef(cards);
   cardsRef.current = cards;
+  const phoneRepliesRef = useRef(phoneReplies);
+  phoneRepliesRef.current = phoneReplies;
   // Once another card, or none, is active, an opened seen card hides again.
   useLayoutEffect(() => {
-    setOpenedSeen((ids) => (ids.length ? keptOpenedCards(ids, cardsRef.current, activeId, cardHasDraft) : ids));
+    setOpenedSeen((ids) =>
+      ids.length ? keptOpenedCards(ids, cardsRef.current, activeId, (id) => cardHasDraft(id, phoneRepliesRef.current)) : ids,
+    );
   }, [activeId]);
   const visibleCards = useMemo(
     () => visibleReviewCards(cards, seenThreadIds, settings.showSeen, openedSeenIds),
@@ -1182,8 +1190,8 @@ function Workspace({
   // Put a seen card opened from its text away again, unless it holds an unposted reply.
   const hideOpenedSeen = useCallback(() => {
     const opened = activeCard && openedSeenIds.has(activeCard.id);
-    if (opened && !cardHasDraft(activeCard.id)) setActiveId(null);
-  }, [openedSeenIds, activeCard]);
+    if (opened && !cardHasDraft(activeCard.id, phoneReplies)) setActiveId(null);
+  }, [openedSeenIds, activeCard, phoneReplies]);
 
   const onReadingAreaClick = (e: React.MouseEvent) => {
     const target = e.target as HTMLElement;
@@ -2120,6 +2128,8 @@ function Workspace({
             author={settings.author}
             richPreview={settings.richPreview}
             nextOpen={nextMobileCard}
+            drafts={phoneReplies}
+            onDraftsChange={setPhoneReplies}
             onClose={() => setActiveId(null)}
             onGoTo={focusMobileReviewCard}
             onReply={replyToThread}
