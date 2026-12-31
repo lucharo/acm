@@ -41,7 +41,6 @@ import {
   canonicalizeCommentMarker,
   hardWrap,
   healDocument,
-  inLiteral,
   scanTokens,
   validateMarkup,
 } from "../lib/criticmarkup";
@@ -806,19 +805,16 @@ async function planRound(
       plans.push({ edits: [], events: [], note: "" }); // so the others keep their places
     }
   }
-  const { content: after, events, conflicts, repeated } = combinePlans(before, plans);
+  const { content: after, events, conflicts, repeated, buried, buriesOld } = combinePlans(before, plans);
   errors.push(...conflicts.map(([a, b]) => `${name(a)} and ${name(b)} change the same text`));
+  errors.push(...buried.map((index) => `${name(index)}: another item opens a code block over it, so it would show as code`));
+  if (buriesOld) errors.push("together these items put a comment or suggestion already in the document inside a code block");
   /** The markup problems each item makes on its own, under its name. */
   const itemProblems = () =>
     plans.flatMap(({ edits }, index) =>
       writeProblems(before, applyRangedEdits(before, edits)).map((problem) => `${name(index)}: ${problemLine(problem)}`),
     );
   if (errors.length > 0) refuse([...errors, ...itemProblems()]);
-  // One item can open a code block over another's suggestion, which then shows as code.
-  const inCode = (text: string) => scanTokens(text).filter((t) => inLiteral(text, t.from)).length;
-  const added = (text: string) => inCode(text) - inCode(before); // an item may quote an example of its own
-  if (added(after) > plans.reduce((sum, { edits }) => sum + added(applyRangedEdits(before, edits)), 0))
-    refuse(["together these changes put a comment or a suggestion inside a code block"]);
   const problems = writeProblems(before, after);
   if (problems.length > 0) {
     const named = itemProblems();

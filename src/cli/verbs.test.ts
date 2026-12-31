@@ -1292,7 +1292,7 @@ describe("acm reply --batch with a whole round", () => {
     writeFileSync(edits, JSON.stringify([["suggest", "--direct", "Fence", "```"], ["suggest", "Target", "Goal"]]));
     const r = run("reply", "--batch", edits);
     expect({ code: r.code, doc: readFileSync(doc, "utf8") }).toEqual({ code: 1, doc: "Fence\n\nTarget.\n" });
-    expect(r.err).toContain("inside a code block");
+    expect(r.err).toContain("#2 suggest Target: another item opens a code block over it");
   });
 
   test("the same reply twice is written once, and said so", () => {

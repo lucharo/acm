@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { decisionEdit, findPending, replyEdit, resolveEdit, suggestionEdit, threadsSummary } from "./agentEdits";
 import type { RangedEdit } from "./agentEdits";
 import { combinePlans } from "./agentRound";
+import type { Plan } from "./agentRound";
 import { additionEdit, rewordEdits } from "./agentSuggest";
 import { structuredSuggestionDecision } from "./decision";
 import type { CommentToken } from "./types";
@@ -52,6 +53,14 @@ describe("combinePlans", () => {
     const { content, repeated } = combinePlans(doc, [reply(doc, "hm", "ok"), reply(doc, "hey", "ok"), reply(doc, "hm", "ok")]);
     expect(content).toBe("{==a==}{>>@luis: hm<<}{>>@claude: ok<<} {==b==}{>>@luis: hey<<}{>>@claude: ok<<}.");
     expect(repeated).toEqual([2]);
+  });
+
+  test("a repeated reply that quotes markup in code does not hide a suggestion put in a code block", () => {
+    const doc = "{==a==}{>>@luis: hm<<}\n\nFence\n\nTarget\n";
+    const quoting: Plan = { edits: [{ from: 22, to: 22, insert: "{>>@claude: see<<}\n\n```\n{==x==}{>>y<<}\n```" }], events: [] };
+    const at = (text: string, insert: string): Plan => ({ edits: [{ from: doc.indexOf(text), to: doc.indexOf(text) + text.length, insert }], events: [] });
+    const { buried } = combinePlans(doc, [quoting, quoting, at("Fence", "```"), at("Target", "{==Target==}{>>@claude: SUGGEST: Goal<<}")]);
+    expect(buried).toEqual([3]);
   });
 
   test("a decision's recorded place allows for the changes before it", () => {

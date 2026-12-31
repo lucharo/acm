@@ -259,6 +259,23 @@ export function addSuggestionsAt(
   return { content: out, skipped };
 }
 
+/** Whether `edits` would leave a comment or suggestion they don't touch inside code, by
+ *  opening a code block above it: it would show as code, and no command could find it. */
+export function buriesMarkup(content: string, edits: readonly RangedEdit[]): boolean {
+  const after = applyRangedEdits(content, edits);
+  return scanTokens(content).some((t) => {
+    if (inLiteral(content, t.from) || edits.some((e) => e.from <= t.from && t.from < e.to)) return false;
+    const shift = edits.reduce((sum, e) => (e.to <= t.from ? sum + e.insert.length - (e.to - e.from) : sum), 0);
+    return inLiteral(after, t.from + shift);
+  });
+}
+
+export function refuseBuried(content: string, edits: readonly RangedEdit[]): void {
+  if (buriesMarkup(content, edits)) {
+    throw new AmbiguityError("that would put comments or suggestions further down inside a code block, so nothing was written");
+  }
+}
+
 /** Accept or reject EVERY member of suggestion group `groupId` in one write.
  *  Throws when the group has no applyable members. Members that can't resolve
  *  (or would contradict an earlier member on the same thread) are skipped. */
@@ -276,6 +293,7 @@ export function groupDecisionEdits(
   if (edits.length === 0) {
     throw new AmbiguityError(`group "${groupId}" has no applyable suggestions`);
   }
+  refuseBuried(content, edits);
   return { edits, skipped };
 }
 
@@ -299,6 +317,7 @@ export function decisionEdit(content: string, phrase: string, mode: "accept" | "
     if (broken(applyEdit(content, edit)).length > broken(content).length) {
       throw new AmbiguityError(`"${phrase.slice(0, 48)}": to ${mode} it would break the markup around it, so nothing changed`);
     }
+    refuseBuried(content, [edit]);
     return edit;
   }
   const edit = suggestionThreadEdit(content, c, mode);
@@ -311,6 +330,7 @@ export function decisionEdit(content: string, phrase: string, mode: "accept" | "
     }
     throw new AmbiguityError(`"${phrase.slice(0, 48)}" is not an anchored suggestion`);
   }
+  refuseBuried(content, [edit]);
   return edit;
 }
 

@@ -17,7 +17,7 @@ import {
   wrappableSpan,
 } from "./criticmarkup";
 import { markdownBlockEnd } from "./markdownLiteralRanges";
-import { AmbiguityError, assertSuggestionGroupId, findPending } from "./agentEdits";
+import { AmbiguityError, assertSuggestionGroupId, findPending, refuseBuried } from "./agentEdits";
 import type { RangedEdit } from "./agentEdits";
 import { threadEditRequested } from "./commentGroups";
 import { isComment } from "./types";
@@ -96,6 +96,21 @@ function blockEnd(content: string, at: number, tokens: readonly CritToken[]): nu
 // What a line starts with before its words: quote marks, a list marker, a checkbox.
 const LINE_PREFIX = /^[ \t]*(?:>[ \t]?)*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:\[[ xX]\][ \t]+)?/;
 
+/** Refuses text that opens a code block and never closes it: accepted, it would turn what
+ *  follows it into code. */
+function assertCodeCloses(text: string): void {
+  const probe = `${text}\n\nx`;
+  if (inLiteral(probe, probe.length - 1)) throw new Error("the new text opens a code block and never closes it");
+}
+
+/** `body` as an added block. A code block at either end keeps its fence on a line of its
+ *  own: a marker beside the fence would leave it open, or never open it. */
+function addedBlock(body: string, nl: string): string {
+  const fence = /^[ \t]*(`{3,}|~{3,})/;
+  const lines = body.split(/\r?\n/);
+  return `{++${fence.test(lines[0]) ? nl : ""}${body}${fence.test(lines.at(-1)!) ? nl : ""}++}`;
+}
+
 /** Suggest replacing `[from,to)`, or the commented span whose thread ends at `to`, with
  *  itself plus `added`: an addition that can join a group, and leaves the file exactly as
  *  it was when rejected. */
@@ -143,6 +158,7 @@ export function additionEdit(content: string, span: string, author: string, text
   if (inLiteral(applyRangedEdits(content, [edit]), edit.from + edit.insert.indexOf("{"))) {
     throw new AmbiguityError(`${quote(span)} is in a code block, where a suggestion would show as code`);
   }
+  refuseBuried(content, [edit]);
   return edit;
 }
 
@@ -150,6 +166,7 @@ function placeAddition(content: string, span: string, author: string, text: stri
   if (group !== undefined) assertSuggestionGroupId(group);
   if (!text.trim()) throw new Error("there is no text to add");
   if (DELIMITER.test(text)) throw new Error("the text to add contains CriticMarkup delimiters");
+  assertCodeCloses(text);
   const tokens = markupOf(content);
   const threads = threadsOf(content, tokens);
   const found = proseSpot(content, span, tokens);
@@ -189,7 +206,7 @@ function placeAddition(content: string, span: string, author: string, text: stri
     const words = line + LINE_PREFIX.exec(content.slice(line, end))![0].length;
     return additionCard(content, Math.max(spot.from, words), end, (block ? nl + nl : nl) + body + gap, author, group, tokens, threads);
   }
-  return { from: end, to: end, insert: `${nl}${nl}{++${body}++}${gap}` };
+  return { from: end, to: end, insert: `${nl}${nl}${addedBlock(body, nl)}${gap}` };
 }
 
 /** A warning when an addition inside a sentence runs into the words beside it, or null. */
@@ -214,6 +231,7 @@ export function rewordEdits(
   author: string,
   wording: string,
 ): { edits: RangedEdit[]; lastWord: string | null } {
+  assertCodeCloses(wording);
   const target = findPending(content, phrase);
   if (target.type === "comment") {
     if (target.author !== author) {
@@ -241,7 +259,10 @@ export function rewordEdits(
   // A block added on lines of its own may hold paragraphs; the shared rule is for one line.
   const alone = /(^|\n)[ \t]*$/.test(content.slice(0, target.from)) && /^[ \t]*(\r?\n|$)/.test(content.slice(target.to));
   if (target.type === "insert" && alone && !DELIMITER.test(wording)) {
-    return { edits: [{ from: target.from, to: target.to, insert: `{++${wording.replace(/^(?:[ \t]*\r?\n)+|\s+$/g, "")}++}` }], lastWord: null };
+    const block = addedBlock(wording.replace(/^(?:[ \t]*\r?\n)+|\s+$/g, ""), content.includes("\r\n") ? "\r\n" : "\n");
+    const edits = [{ from: target.from, to: target.to, insert: block }];
+    refuseBuried(content, edits);
+    return { edits, lastWord: null };
   }
   const edit = suggestionProposalEdit(target, wording);
   if (!edit.ok) throw new Error("that wording can't go in this suggestion: it holds a blank line or CriticMarkup delimiters");
