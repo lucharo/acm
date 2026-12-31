@@ -98,7 +98,7 @@ export function seenLocalStorageKey(documentPath: string): string {
  * are the editor's, so `acm threads` finds the same key in a CRLF file. */
 export function cardCommentKey(card: SidebarCard, comment: CommentToken): string {
   return card.kind === "suggestion"
-    ? `${commentKey(comment)}\u0000${card.suggestion.raw.replace(/\r\n?/g, "\n")}`
+    ? `${commentKey(comment)}\u0000${card.suggestion.raw}`.replace(/\r\n?/g, "\n")
     : commentKey(comment);
 }
 

@@ -136,7 +136,8 @@ describe("seen state of a suggestion card", () => {
   });
 
   test("moving elsewhere in the document, or CRLF line endings, keep it seen", () => {
-    const block = "{++one\n\ntwo++}{>>@Sam: ok<<}";
+    const block = "{++one\ntwo++}{>>@Sam: ok\nthen<<}";
+    expect(cardsOf(block)[0].kind).toBe("suggestion");
     const seen = marked(block);
     expect(seenBySam(`New first line.\r\n\r\n${block.replaceAll("\n", "\r\n")}`, seen)).toEqual([true]);
   });
