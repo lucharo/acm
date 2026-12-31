@@ -91,6 +91,7 @@ describe("insert footnote", () => {
     expect(insertAt('|A[^1] [link](https://x.com "price $5") b[^2] $x$\n\n[^1]: x\n[^2]: y')).toBe(
       '[^1]<A[^2] [link](https://x.com "price $5") b[^3] $x$\n\n[^1]: |\n[^2]: x\n[^3]: y',
     );
+    expect(insertAt("|![Cost $5](chart.png) A[^1] $x$\n\n[^1]: x")).toBe("[^1]<![Cost $5](chart.png) A[^2] $x$\n\n[^1]: |\n[^2]: x");
     expect(insertAt("A[^9007199254740992]|\n\n[^9007199254740992]: x")).toBe("A[^9007199254740992][^1]<\n\n[^9007199254740992]: x\n[^1]: |");
     expect(insertAt("|[link](https://x.com)")).toBe("[^1]< [link](https://x.com)\n\n[^1]: |");
     expect(insertAt("{=={++new++}|==}{>>@a: note<<}")).toBe("{=={++new++}==}{>>@a: note<<}[^1]<\n\n[^1]: |");

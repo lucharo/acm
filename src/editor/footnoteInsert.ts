@@ -61,15 +61,21 @@ function read(content: string): Reading {
   return { notes, literals, maths, tokens };
 }
 
+/** The `![description` of each image, which is plain text. */
+function imageDescriptions(text: string, literals: readonly SourceRange[]): SourceRange[] {
+  return literals.flatMap((r) => (r.widenFrom !== undefined && text[r.widenFrom] === "!" ? [{ from: r.widenFrom, to: r.from }] : []));
+}
+
 function readPart(text: string): Pick<Reading, "literals" | "maths"> {
   const literals = criticAwareLiteralRanges(text, { linkTargets: true });
   const comments = scanTokens(text).filter((t) => isComment(t) && !positionInRanges(t.from, literals));
-  // A dollar sign in code, a link's title or a comment does not start or end an equation. The delimiters stay:
+  // A dollar sign in code, a link's title, an image's description or a comment does not start or end an equation. The delimiters stay:
   // blanks alone at the start of a line would read as indented code.
   const words = comments.map((t) => ({ from: t.from + 3, to: t.to - 3 }));
+  const described = imageDescriptions(text, literals);
   const dollars = [...text.matchAll(/\$/g)]
     .map((m) => ({ from: m.index, to: m.index + 1 }))
-    .filter((d) => positionInRanges(d.from, literals));
+    .filter((d) => positionInRanges(d.from, literals) || positionInRanges(d.from, described));
   const maths = findMathRanges(blankRanges(text, [...words, ...dollars])).map(({ from, to }) => ({ from, to }));
   return { literals, maths };
 }
@@ -148,10 +154,7 @@ export function footnoteEdit(
   const { notes, literals, maths } = reading;
   const comments = reading.tokens.filter(isComment);
   const labels = new Set(notes.map((note) => doc.lineAt(note.from).number));
-  // An image's description is plain text.
-  const described = literals.flatMap((r) =>
-    r.widenFrom !== undefined && doc.sliceString(r.widenFrom, r.widenFrom + 1) === "!" ? [{ from: r.widenFrom, to: r.from }] : [],
-  );
+  const described = imageDescriptions(doc.toString(), literals);
   const numbered = [];
   for (let n = 1; n <= doc.lines; n += 1) {
     const line = doc.line(n);
