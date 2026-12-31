@@ -4,8 +4,7 @@
 // what another one just wrote; the plans are then applied together here, or not at all.
 
 import type { DecisionEvent } from "./decision";
-import { inLiteral, scanTokens } from "./criticmarkup";
-import { buriesMarkup } from "./agentEdits";
+import { buriedMarkup, splice } from "./agentEdits";
 import type { RangedEdit } from "./agentEdits";
 
 /** What one command does to the document: its edits, and the decisions they record. */
@@ -17,26 +16,11 @@ export interface Plan {
 const growth = (e: RangedEdit) => e.insert.length - (e.to - e.from);
 const isReply = (e: RangedEdit) => e.from === e.to && e.insert.startsWith("{>>");
 
-/** `content` with `edits` made (in order, apart from each other), and where each one's text
- *  starts in the result. */
-function splice(content: string, edits: readonly RangedEdit[]): { text: string; starts: number[] } {
-  let text = "";
-  let at = 0;
-  const starts: number[] = [];
-  for (const edit of edits) {
-    text += content.slice(at, edit.from);
-    starts.push(text.length);
-    text += edit.insert;
-    at = edit.to;
-  }
-  return { text: text + content.slice(at), starts };
-}
-
 /**
  * Apply `plans`, all made against `content`, as one edit. Changes at one place keep the
  * order of the plans, except that a reply goes ahead of added text, or it would attach
  * to that text instead of its thread; the same reply twice in one thread is written once,
- * and the later plan listed in `repeated`. `conflicts` holds each pair of plans, by index,
+ * and a later plan with nothing else to do is listed in `repeated`. `conflicts` holds each pair of plans, by index,
  * that change the same text; nothing is applied when there are any. `buried` holds the
  * plans whose own comment or suggestion ends up in a code block another one opens, and
  * `buriesOld` says whether together they put one already in the document in code.
@@ -53,20 +37,21 @@ export function combinePlans(
   buriesOld: boolean;
 } {
   const rank = (e: RangedEdit) => (e.from < e.to ? 2 : isReply(e) ? 0 : 1);
-  const repeated: number[] = [];
   const replies = new Set<string>();
   const all = plans
     .flatMap((plan, index) => plan.edits.map((edit) => ({ edit, index })))
     .sort((a, b) => a.edit.from - b.edit.from || rank(a.edit) - rank(b.edit) || a.index - b.index)
-    .filter(({ edit, index }) => {
+    .filter(({ edit }) => {
       const key = `${edit.from} ${edit.insert}`;
       if (!isReply(edit) || !replies.has(key)) {
         if (isReply(edit)) replies.add(key);
         return true;
       }
-      repeated.push(index);
       return false;
     });
+  const repeated = plans.flatMap((plan, index) =>
+    plan.edits.length > 0 && !all.some((kept) => kept.index === index) ? [index] : [],
+  );
 
   const conflicts: [number, number][] = [];
   let last: (typeof all)[number] | null = null; // the replaced range that reaches furthest
@@ -83,23 +68,17 @@ export function combinePlans(
     }
     if (next.edit.from < next.edit.to && (!last || next.edit.to > last.edit.to)) last = next;
   }
-  if (conflicts.length > 0) return { content, events: [], conflicts, repeated, buried: [], buriesOld: false };
+  if (conflicts.length > 0) {
+    // Name what is wrong among the others too, so one run shows every fault.
+    const clashing = new Set(conflicts.flat());
+    const rest = plans.map((plan, index) => (clashing.has(index) ? { edits: [], events: [] } : plan));
+    const { buried, buriesOld } = combinePlans(content, rest);
+    return { content, events: [], conflicts, repeated, buried, buriesOld };
+  }
 
-  const whole = splice(content, all.map(({ edit }) => edit));
-  // An example an item quotes in code is in code on its own too, so it doesn't count.
-  const buried = plans.flatMap((_, index) => {
-    const own = all.flatMap(({ edit, index: of }, i) => (of === index ? [{ edit, start: whole.starts[i] }] : []));
-    const alone = splice(content, own.map(({ edit }) => edit));
-    const tokens = scanTokens(alone.text).filter((t) => !inLiteral(alone.text, t.from));
-    const isBuried = own.some(({ edit, start }, i) =>
-      tokens.some((t) => {
-        const offset = t.from - alone.starts[i];
-        return offset >= 0 && offset < edit.insert.length && inLiteral(whole.text, start + offset);
-      }),
-    );
-    return isBuried ? [index] : [];
-  });
-  const buriesOld = buriesMarkup(content, all.map(({ edit }) => edit));
+  const edits = all.map(({ edit }) => edit);
+  const { own, old: buriesOld } = buriedMarkup(content, edits);
+  const buried = [...new Set(own.map((i) => all[i].index))].sort((a, b) => a - b);
 
   // Each decision says where its result starts, as if it were the only change.
   const events = plans.flatMap((plan, index) =>
@@ -112,5 +91,5 @@ export function combinePlans(
       return { ...event, target: { ...event.target, afterFrom: afterFrom + shift, afterTo: afterTo + shift } };
     }),
   );
-  return { content: whole.text, events, conflicts, repeated, buried, buriesOld };
+  return { content: splice(content, edits).text, events, conflicts, repeated, buried, buriesOld };
 }

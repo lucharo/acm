@@ -63,6 +63,38 @@ describe("combinePlans", () => {
     expect(buried).toEqual([3]);
   });
 
+  test("a reply and a change at one place are checked as they are written", () => {
+    const doc = "{==a==}{>>@luis: hm<<}Fence\n\n{==b==}{>>@luis: yo<<}";
+    const reply: Plan = { edits: [{ from: 22, to: 22, insert: "{>>ok<<}\n\n" }], events: [] };
+    const fence: Plan = { edits: [{ from: 22, to: 27, insert: "```" }], events: [] };
+    expect(combinePlans(doc, [reply, fence]).buriesOld).toBe(true);
+    expect(combinePlans(doc, [reply]).buriesOld).toBe(false);
+  });
+
+  test("a plan that lost only one of its edits as a repeat still counts as made", () => {
+    const card = "{>>@claude: SUGGEST: damp<<}";
+    const doc = "{==wet==}{>>@claude: SUGGEST: sodden<<}{>>@luis: edit it<<}.";
+    const end = doc.length - 1;
+    const add = { from: end, to: end, insert: card };
+    const { content, repeated } = combinePlans(doc, [
+      { edits: [add], events: [] },
+      { edits: [{ from: 9, to: 39, insert: "" }, add], events: [] },
+    ]);
+    expect({ content, repeated }).toEqual({ content: `{==wet==}{>>@luis: edit it<<}${card}.`, repeated: [] });
+  });
+
+  test("a conflict does not hide a suggestion that another item puts in a code block", () => {
+    const doc = "First words.\n\nFence\n\nTarget";
+    const swap = (text: string, insert: string): Plan => ({ edits: [{ from: doc.indexOf(text), to: doc.indexOf(text) + text.length, insert }], events: [] });
+    const { conflicts, buried } = combinePlans(doc, [
+      swap("First words", "One"),
+      swap("words", "two"),
+      swap("Fence", "```"),
+      swap("Target", "{==Target==}{>>@claude: SUGGEST: Goal<<}"),
+    ]);
+    expect({ conflicts, buried }).toEqual({ conflicts: [[0, 1]], buried: [3] });
+  });
+
   test("a decision's recorded place allows for the changes before it", () => {
     const doc = "{==One==}{>>@luis: hm<<} then {==wet==}{>>@claude: SUGGEST: damp<<}.";
     const card = findPending(doc, "damp") as CommentToken;
