@@ -7,7 +7,7 @@ import { EditorView } from "@codemirror/view";
 
 import { DetailsMarkup } from "../lib/detailsBlocks";
 import { CriticMarkup } from "./criticMarkupParser";
-import { foldedDetailsBlockAt } from "./detailsFold";
+import { detailsBlocksInState, foldedDetailsBlockAt, setDetailsOpen } from "./detailsFold";
 import { footnoteEdit, footnoteInsert, insertFootnote } from "./footnoteInsert";
 import { documentPreviewExtension } from "./previewMode";
 import { listRenumber } from "./listRenumber";
@@ -73,6 +73,10 @@ describe("insert footnote", () => {
     expect(insertAt("- A[^1] b| c[^2]\n\n  [^1]: x\n  [^2]: y\n\n  More")).toBe(
       "- A[^1] b[^2]< c[^3]\n\n  [^1]: x\n  [^2]: |\n  [^3]: y\n\n  More",
     );
+    expect(insertAt("- Outer\n  - A[^1] b| c[^2]\n\n    [^1]: x\n    [^2]: y\n        more")).toBe(
+      "- Outer\n  - A[^1] b[^2]< c[^3]\n\n    [^1]: x\n    [^2]: |\n    [^3]: y\n        more",
+    );
+    expect(insertAt("A| b[^1]\n\n    [^1]: code\n\n[^1]: x")).toBe("A[^1]< b[^2]\n\n    [^1]: code\n\n[^1]: |\n[^2]: x");
   });
 
   test("an equation stays whole, and what looks like a mark in one is not", () => {
@@ -330,6 +334,21 @@ describe("insert footnote in the drawn editor", () => {
 
     expect(shown(view)).toBe(`A[^1] b[^2]\n\n${section("[^1]: |\n[^2]: x")}`);
     expect(foldedDetailsBlockAt(view.state, view.state.selection.main.head)).toBeNull();
+    view.destroy();
+  });
+
+  test("going back opens the section the mark is in", () => {
+    const view = mount("<details open>\n<summary>More</summary>\n\nA|\n\n</details>\n\nEnd\n");
+    insertFootnote(view);
+    const block = detailsBlocksInState(view.state)[0];
+    view.dispatch({ effects: setDetailsOpen.of({ openTagFrom: block.openTagFrom, open: false }) });
+    const mark = view.state.doc.toString().indexOf("[^1]") + 4;
+    expect(foldedDetailsBlockAt(view.state, mark)).not.toBeNull();
+
+    press(view, "Escape");
+
+    expect(view.state.selection.main.head).toBe(mark);
+    expect(foldedDetailsBlockAt(view.state, mark)).toBeNull();
     view.destroy();
   });
 });

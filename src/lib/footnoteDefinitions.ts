@@ -39,7 +39,7 @@ export function footnoteDefinitions(source: string): FootnoteSource[] {
 
   for (let i = 0; i < lines.length; ) {
     const { from, text } = lines[i];
-    const match = /^( {0,3}\[\^([^\]\s]+)\]:[ \t]*)(.*)$/.exec(text);
+    const match = /^(([ \t]*)\[\^([^\]\s]+)\]:[ \t]*)(.*)$/.exec(text);
     const label = from + text.indexOf("[");
     // Markdown alone pairs a backtick in one note with one in the next, but a span that
     // starts in a note ends with it.
@@ -49,24 +49,27 @@ export function footnoteDefinitions(source: string): FootnoteSource[] {
       continue;
     }
     const note: FootnoteSource = {
-      id: match[2],
+      id: match[3],
       from,
       to: lines[i].to,
-      lines: [{ text: match[3], from: from + match[1].length }],
+      lines: [{ text: match[4], from: from + match[1].length }],
     };
     const add = (line: SourceLine, indent: number) => {
       note.lines.push({ text: line.text.slice(indent), from: line.from + indent });
       note.to = line.to;
     };
+    // A note in a nested list has the list's indent, and its further lines have that and more.
+    const outer = /^ {0,3}$/.test(match[2]) ? "" : match[2];
+    const further = new RegExp(`^${outer}(?: {4}|\\t)`);
     let next = i + 1;
     while (next < lines.length) {
-      const indent = /^(?: {4}|\t)/.exec(lines[next].text);
+      const indent = further.exec(lines[next].text);
       if (indent) {
         add(lines[next], indent[0].length);
       } else {
         let lookahead = next;
         while (lookahead < lines.length && lines[lookahead].text.trim() === "") lookahead += 1;
-        if (lookahead === next || lookahead === lines.length || !/^(?: {4}|\t)/.test(lines[lookahead].text)) break;
+        if (lookahead === next || lookahead === lines.length || !further.test(lines[lookahead].text)) break;
         add(lines[next], lines[next].text.length);
       }
       next += 1;

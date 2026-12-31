@@ -12,7 +12,7 @@ import { anchorHighlightFor, criticAwareLiteralRanges, groupCards, scanTokens } 
 import { blankRanges, footnoteDefinitions, type FootnoteSource } from "../lib/footnoteDefinitions";
 import { positionInRanges, type SourceRange } from "../lib/markdownLiteralRanges";
 import { isComment, type CritToken } from "../lib/types";
-import { unfoldDetailsAt } from "./detailsFold";
+import { unfoldDetailsAt, unfoldDetailsEffects } from "./detailsFold";
 import { tokensInLine } from "./footnotes";
 import { findMathRanges } from "./math";
 
@@ -257,7 +257,7 @@ function returnToMark(view: EditorView): boolean {
   if (!target) return false;
   view.dispatch({
     selection: { anchor: target.mark },
-    effects: [setReturn.of(null), EditorView.scrollIntoView(target.mark, { y: "center" })],
+    effects: [setReturn.of(null), ...unfoldDetailsEffects(view.state, target.mark), EditorView.scrollIntoView(target.mark, { y: "center" })],
   });
   view.focus();
   return true;
