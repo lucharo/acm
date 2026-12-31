@@ -46,6 +46,12 @@ describe("mentionSegments", () => {
   const named = (text: string) =>
     mentionSegments(text, ["claude", "claude review", "Zoë"]).map((s) => (s.name ? `[${s.text}]` : s.text)).join("");
 
+  test("a name that holds another name is one mark, and the text comes back whole", () => {
+    const parts = mentionSegments("@Sam @work, hi @work", ["Sam @work", "work"]);
+    expect(parts.map((p) => p.name)).toEqual(["Sam @work", null, "work"]);
+    expect(parts.map((p) => p.text).join("")).toBe("@Sam @work, hi @work");
+  });
+
   test("marks known names only where a name starts and ends, the longest first", () => {
     expect(named("@claude, ask @Zoë. (@claude review) @claude's")).toBe("[@claude], ask [@Zoë]. ([@claude review]) [@claude]'s");
     expect(named("me@claude @claude-review @claudes @nobody @claude - ok")).toBe(

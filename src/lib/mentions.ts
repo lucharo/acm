@@ -63,7 +63,7 @@ export function mentionSegments(
   const longestFirst = [...names].filter(Boolean).sort((a, b) => b.length - a.length);
   const out: { name: string | null; text: string }[] = [];
   let cursor = 0;
-  for (let at = text.indexOf("@"); at >= 0; at = text.indexOf("@", at + 1)) {
+  for (let at = text.indexOf("@"); at >= 0; at = text.indexOf("@", Math.max(at + 1, cursor))) {
     if (at > 0 && !STARTS_NAME.test(text[at - 1])) continue;
     const name = longestFirst.find(
       (n) => text.startsWith(n, at + 1) && !/^-?[\p{L}\p{N}_]/u.test(text.slice(at + 1 + n.length, at + 3 + n.length)),

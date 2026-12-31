@@ -30,6 +30,20 @@ export function mentionKeyAction(event: {
   return null;
 }
 
+/** The part of the window an element can be seen in: what its scrolling and clipping
+ *  ancestors leave. */
+function clipOf(el: HTMLElement): { top: number; bottom: number } {
+  let top = 0;
+  let bottom = window.innerHeight;
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    if (getComputedStyle(node).overflowY === "visible") continue;
+    const rect = node.getBoundingClientRect();
+    top = Math.max(top, rect.top);
+    bottom = Math.min(bottom, rect.bottom);
+  }
+  return { top, bottom };
+}
+
 interface MentionTextareaProps extends Omit<ComponentProps<"textarea">, "value" | "onChange"> {
   value: string;
   onText: (value: string) => void;
@@ -72,23 +86,51 @@ export default function MentionTextarea({
     if (closedAt !== null && value[closedAt] !== "@") setClosedAt(null);
   }, [closedAt, value]);
   useEffect(() => setIndex(0), [query?.from, query?.to]);
+  // Keep the chosen row in view by scrolling the list alone, never the page.
   useLayoutEffect(() => {
-    if (open) listRef.current?.children[active]?.scrollIntoView?.({ block: "nearest" });
+    const list = listRef.current;
+    const row = list?.children[active] as HTMLElement | undefined;
+    if (!list || !row) return;
+    if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop;
+    const below = row.offsetTop + row.offsetHeight - list.clientHeight;
+    if (below > list.scrollTop) list.scrollTop = below;
   }, [open, active]);
+  // The list opens under the box, or over it when the rail ends too soon below.
+  const [above, setAbove] = useState(false);
+  const rows = query?.matches.length ?? 0;
+  useLayoutEffect(() => {
+    if (!rows || mobile || !box.current || !listRef.current) return;
+    const edge = clipOf(box.current);
+    const at = box.current.getBoundingClientRect();
+    const room = edge.bottom - at.bottom;
+    setAbove(listRef.current.offsetHeight + 4 > room && at.top - edge.top > room);
+  }, [rows, mobile]);
 
-  const readCaret = (el: HTMLTextAreaElement) =>
+  // The selection as it was before an edit, to tell what the edit replaced.
+  const range = useRef({ start: 0, end: 0 });
+  const readCaret = (el: HTMLTextAreaElement) => {
+    range.current = { start: el.selectionStart, end: el.selectionEnd };
     setCaret(el.selectionStart === el.selectionEnd ? el.selectionStart : null);
+  };
+  /** A closed `@` follows text typed before it, and is forgotten when typed over. */
+  const keepClosed = (grown: number) => {
+    const { start, end } = range.current;
+    setClosedAt((at) => {
+      if (at === null || start > at) return at;
+      return end > at ? null : at + grown;
+    });
+  };
 
   const pick = (person: MentionPerson) => {
     const el = box.current;
     if (!el || !query) return;
     const text = `@${person.name}${/\s/.test(value[query.to] ?? "") ? "" : " "}`;
-    setClosedAt(query.from);
     el.focus();
     el.setSelectionRange(query.from, query.to);
     // Typed in, not set from here: it reaches onChange below, the caret lands after
     // the name, and Cmd/Ctrl+Z in the box takes it back.
     document.execCommand("insertText", false, text);
+    setClosedAt(query.from);
   };
 
   const handleKey = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
@@ -109,7 +151,7 @@ export default function MentionTextarea({
       aria-label="People in this document"
       className={[
         "overflow-y-auto rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] py-1 text-left text-[var(--ink)]",
-        mobile ? "mb-2 max-h-48 text-base" : "absolute inset-x-0 top-full z-20 mt-1 max-h-48 text-[13px] shadow-lg",
+        mobile ? "mb-2 max-h-48 text-base" : `absolute inset-x-0 z-20 max-h-48 text-[13px] shadow-lg ${above ? "bottom-full mb-1" : "top-full mt-1"}`,
       ].join(" ")}
     >
       {query.matches.map((person, i) => (
@@ -146,6 +188,7 @@ export default function MentionTextarea({
         }}
         value={value}
         onChange={(event) => {
+          keepClosed(event.target.value.length - value.length);
           readCaret(event.target);
           onText(event.target.value);
         }}
