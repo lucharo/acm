@@ -57,6 +57,13 @@ describe("insert footnote", () => {
     expect(insertAt("An [as|ide]")).toBe("An [as[^1]<ide]\n\n[^1]: |");
   });
 
+  test("a link holding an image, or split over the lines of a quote, stays whole", () => {
+    expect(insertAt("[![al|t](a.png) caption](https://x.com)")).toBe("[![alt](a.png) caption](https://x.com)[^1]<\n\n[^1]: |");
+    expect(insertAt("> [mul|ti\n> line]\n\n[multi line]: https://x.com")).toBe(
+      "> [multi\n> line] [^1]<\n\n[multi line]: https://x.com\n\n[^1]: |",
+    );
+  });
+
   test("a backslash before the mark does not turn it into plain text", () => {
     expect(insertAt("Text \\|")).toBe("Text \\ [^1]<\n\n[^1]: |");
     expect(insertAt("Text \\\\|")).toBe("Text \\\\[^1]<\n\n[^1]: |");

@@ -83,8 +83,9 @@ function markPosition(state: EditorState, { notes, literals, tokens }: Reading, 
   // Right beside inline code is fine; right beside a code block is still its last line.
   if (literals.some((r) => (r.block ? at >= r.from && at <= r.to : at > r.from && at < r.to))) return null;
   if (notes.some((n) => line.from >= n.from && line.from < n.to)) return null;
-  const link = literals.find((r) => r.widenFrom !== undefined && at > r.widenFrom && at <= r.from);
-  let pos = link ? link.to : at;
+  // Out of every link it is in: an image can sit in a link's text.
+  const links = literals.filter((r) => r.widenFrom !== undefined && at > r.widenFrom && at <= r.from);
+  let pos = Math.max(at, ...links.map((r) => r.to));
   const content = state.doc.toString();
   for (const t of tokens) {
     if (pos <= t.from || pos >= t.to) continue;

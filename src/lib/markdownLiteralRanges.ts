@@ -69,11 +69,14 @@ export function markdownLiteralRanges(
   const ranges: SourceRange[] = [];
   const tree = parseMarkdown(source);
   const defined = new Set<string>();
+  // A label over several lines of a quote has their `>` in it.
+  const label = (from: number, to: number) =>
+    normalizeLinkLabel(source.slice(from, to).replace(/\n(?:[ \t]*>)+/g, "\n"));
   if (options.linkTargets) {
     tree.iterate({
       enter({ node }) {
-        const label = node.name === "LinkReference" && node.getChild("LinkLabel");
-        if (label) defined.add(normalizeLinkLabel(source.slice(label.from + 1, label.to - 1)));
+        const name = node.name === "LinkReference" && node.getChild("LinkLabel");
+        if (name) defined.add(label(name.from + 1, name.to - 1));
       },
     });
   }
@@ -101,8 +104,7 @@ export function markdownLiteralRanges(
         if (textEnd && node.to > textEnd.to && !source.startsWith("[^", textEnd.to)) {
           ranges.push({ from: textEnd.from, to: node.to, widenFrom: node.from });
         } else if (textEnd && node.to === textEnd.to && !source.startsWith("[^", node.from)) {
-          const text = source.slice(source.indexOf("[", node.from) + 1, textEnd.from);
-          if (defined.has(normalizeLinkLabel(text))) ranges.push({ from: textEnd.from, to: node.to, widenFrom: node.from });
+          if (defined.has(label(source.indexOf("[", node.from) + 1, textEnd.from))) ranges.push({ from: textEnd.from, to: node.to, widenFrom: node.from });
         }
       }
       if (!LITERAL_NODES.has(node.name)) return;
