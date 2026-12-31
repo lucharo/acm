@@ -32,6 +32,7 @@ import { relocateSelectionOutsideDetailsWrappers } from "./detailsFold";
 import { documentPreviewExtension } from "./previewMode";
 import { imageInsert } from "./imageInsert";
 import type { ToastFn } from "./imageInsert";
+import { footnoteInsert } from "./footnoteInsert";
 import { footnotes } from "./footnotes";
 import { documentLineNumbers } from "./lineNumbers";
 import { bionicReading } from "./bionicView";
@@ -260,6 +261,7 @@ export function useCodeMirror(opts: UseCodeMirrorOptions): UseCodeMirrorResult {
         // reaches the app shell's freshest handler (same pattern as onUpdate).
         imageInsert((msg, kind) => optsRef.current.onToast?.(msg, kind)),
         footnotes,
+        footnoteInsert,
         composerAnchorExtension,
         acmTheme,
         callbacksCompartment.current.of(

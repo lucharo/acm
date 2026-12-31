@@ -14,7 +14,7 @@ export interface TableSlashEdit {
   head: number;
 }
 
-function isInsideCode(state: EditorState, position: number): boolean {
+export function isInsideCode(state: EditorState, position: number): boolean {
   let node: SyntaxNode | null = syntaxTree(state).resolveInner(position, -1);
   while (node) {
     if (node.name === "FencedCode" || node.name === "CodeBlock" || node.name === "InlineCode") {

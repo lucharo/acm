@@ -45,6 +45,7 @@ export function shortcutGroups(): ShortcutGroup[] {
         { keys: `${MOD}I`, label: "Italic" },
         { keys: `${MOD}U`, label: "Underline" },
         { keys: "/table ↵", label: "Insert table" },
+        { keys: "/footnote ↵", label: "Insert footnote" },
       ],
     },
     {
