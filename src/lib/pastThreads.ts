@@ -31,6 +31,19 @@ function reopened(content: string): (event: DecisionEvent, comments: DecisionCom
     open.some(({ place, keys }) => place === eventPlace(event) && comments.every((c) => keys.includes(commentKey(c))));
 }
 
+/** Whether another event already tells what became of these comments. A removal seen from
+ *  outside can be a decision's own write: an editor that is just starting sees both. */
+function toldElsewhere(events: readonly DecisionEvent[], event: DecisionEvent): boolean {
+  if (event.action !== "delete") return false;
+  const place = eventPlace(event);
+  const keys = commentsOf(event).map(commentKey);
+  return events.some((other) => {
+    if (other.action === "delete" || eventPlace(other) !== place) return false;
+    const told = commentsOf(other).map(commentKey);
+    return keys.every((key) => told.includes(key));
+  });
+}
+
 /** Newest first. A thread that is back in the document (undone, or put back) is not past;
  *  `search` keeps those that hold every word, in the text, a comment, a name or the date. */
 export function pastThreads(events: readonly DecisionEvent[], content: string, search: readonly string[] = []): PastThread[] {
@@ -39,7 +52,7 @@ export function pastThreads(events: readonly DecisionEvent[], content: string, s
   return events
     .flatMap((event) => {
       const comments = commentsOf(event);
-      if (comments.length === 0 || isOpen(event, comments)) return [];
+      if (comments.length === 0 || isOpen(event, comments) || toldElsewhere(events, event)) return [];
       const about = eventPlace(event);
       return [{ id: event.id, time: event.timestamp, action: event.action, by: event.actor, about, comments }];
     })

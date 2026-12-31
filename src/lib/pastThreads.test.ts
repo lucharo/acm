@@ -43,6 +43,12 @@ describe("past threads (#108)", () => {
     expect(pastThreads([ask], before)).toEqual([]);
   });
 
+  test("a resolved thread is listed once, though its write was also seen as an outside edit", () => {
+    const seen = undecidedRemovals(MILL, "The old mill closed.", [], "External edit", "cli");
+    expect(seen).toHaveLength(1);
+    expect(pastThreads([events[0], ...seen], "The old mill closed.").map((t) => t.action)).toEqual(["resolve"]);
+  });
+
   test("a search needs every word, in the text, a comment, a name or the date, in any case", () => {
     const found = (...words: string[]) => pastThreads(events, "", words).map((t) => t.about);
     expect(found("MILL")).toEqual(["old mill"]);
