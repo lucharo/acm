@@ -933,7 +933,10 @@ function Workspace({
         annotations: decisionAnnotations([event]),
       });
       const card = groupCards(contentTokens, content).find((c) => c.id === token.id);
-      if (card) setSeen((p) => seenAfterDecision(p, card, settings.author));
+      const after = v.state.doc.toString();
+      if (card?.kind === "suggestion") {
+        setSeen((p) => seenAfterDecision(p, card, settings.author, content, after));
+      }
       setActiveId(null);
     },
     [editor.viewRef, settings.author, setSeen],
