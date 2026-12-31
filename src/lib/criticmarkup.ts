@@ -219,6 +219,10 @@ function matchConstructAt(text: string, from: number): ConstructMatch | null {
  *  space included, keeps them apart. The file keeps its form; only the reading is one. */
 function matchReplacePair(text: string, first: ConstructMatch): Omit<SubstituteToken, "id"> | null {
   if (first.type !== "insert" && first.type !== "delete") return null;
+  // `\{--old--}` is text to the editor: the change after it stands alone.
+  let slashes = 0;
+  while (text[first.from - 1 - slashes] === "\\") slashes += 1;
+  if (slashes % 2 === 1) return null;
   const second = matchConstructAt(text, first.to);
   if (!second || second.type !== (first.type === "insert" ? "delete" : "insert")) return null;
   const [deletion, insertion] = first.type === "delete" ? [first, second] : [second, first];

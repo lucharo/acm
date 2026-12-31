@@ -199,6 +199,13 @@ describe("a deletion touching an insertion", () => {
     }
   });
 
+  test("an escaped change is text, so it is no half of a pair; an escaped backslash escapes nothing", () => {
+    for (const [first, second] of [["{--old--}", "{++new++}"], ["{++new++}", "{--old--}"]]) {
+      expect(scanTokens(`\\${first}${second}`).at(-1)?.raw).toBe(second);
+      expect(scanTokens(`\\\\${first}${second}`).map((token) => token.raw)).toEqual([first + second]);
+    }
+  });
+
   test("is found inside commented text", () => {
     const tokens = scanTokens("{==Say {--old--}{++new++} here==}{>>@Sam: tone<<}");
     expect(tokens.map((token) => token.type)).toEqual(["highlight", "substitute", "comment"]);

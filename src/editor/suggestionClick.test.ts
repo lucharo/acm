@@ -240,4 +240,16 @@ describe("a deletion touching an insertion in the text (#120)", () => {
       ["onAccept", pair],
     ]);
   });
+
+  test("a change after an escaped one is decided alone", () => {
+    const { view, calls } = draw("Say \\{--old--}{++new++} here.\n");
+
+    expect(view.contentDOM.querySelectorAll(".cm-crit-sub-new, .cm-md-sub-arrow")).toHaveLength(0);
+    part(view, ".cm-crit-ins").click();
+    part(view, ".cm-crit-accept").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    expect(calls).toEqual([
+      ["onSuggestionClick", "{++new++}"],
+      ["onAccept", "{++new++}"],
+    ]);
+  });
 });
