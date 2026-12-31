@@ -6,6 +6,7 @@ import {
   isCardSeen,
   seenAfterDecision,
   withCardSeen,
+  withCardUnseen,
   legacySeenQuarantinePatch,
   mergeConfigPatch,
   seenLocalStorageKey,
@@ -171,6 +172,17 @@ describe("seen state of a suggestion card", () => {
     const accepted = "Walk at dawn{>>@Sam: too vague?<<} here.";
     const unmarked = withCardSeen(decide(REPLIED, accepted, marked()), cardsOf(REPLIED)[0], false);
     expect(seenBySam(accepted, decide(REPLIED, accepted, unmarked))).toEqual([false]);
+  });
+
+  test("redoing an accept after unmarking the restored suggestion leaves the thread unseen, and other threads as they were", () => {
+    const accepted = "Walk at dawn{>>@Sam: too vague?<<} here.";
+    const restored = decide(REPLIED, accepted, marked());
+    const cards = cardsOf(REPLIED);
+    expect(seenBySam(accepted, withCardUnseen(restored, cards[0], cards))).toEqual([false]);
+
+    const withTwin = `${REPLIED}\n\n{==x==}{>>@Sam: too vague?<<}`;
+    const both = cardsOf(withTwin);
+    expect(seenBySam(withTwin, withCardUnseen(restored, both[0], both))).toEqual([false, true]);
   });
 
   test("comments that end up on the suggestion next to the decided one keep their state there", () => {

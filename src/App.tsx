@@ -113,7 +113,7 @@ import {
   nextVisibleReviewCard,
   visibleReviewCards,
 } from "./lib/visibleReviewCards";
-import { isCardSeen, seenAfterDecision, withCardSeen } from "./lib/seenState";
+import { isCardSeen, seenAfterDecision, withCardSeen, withCardUnseen } from "./lib/seenState";
 import {
   commentResolveDecision,
   inlineSuggestionDecision,
@@ -1081,7 +1081,7 @@ function Workspace({
   const toggleSeen = useCallback(
     (card: SidebarCard) => {
       const wasSeen = isCardSeen(card, seen, settings.author);
-      const next = withCardSeen(seen, card, !wasSeen);
+      const next = wasSeen ? withCardUnseen(seen, card, cards) : withCardSeen(seen, card, true);
       setSeen(next);
       if (!wasSeen) {
         // Just marked seen → advance to the NEXT still-unseen thread (inbox style):
