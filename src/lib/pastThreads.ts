@@ -3,7 +3,7 @@
 // was about and every comment in it. Used by `acm threads --resolved`.
 
 import { commentKey, scanTokens } from "./criticmarkup";
-import { eventPlace, threadPlaces, type DecisionAction, type DecisionComment, type DecisionEvent } from "./decision";
+import { eventPlace, OUTSIDE_EDIT, threadPlaces, type DecisionAction, type DecisionComment, type DecisionEvent } from "./decision";
 
 export interface PastThread {
   id: string;
@@ -31,17 +31,29 @@ function reopened(content: string): (event: DecisionEvent, comments: DecisionCom
     open.some(({ place, keys }) => place === eventPlace(event) && comments.every((c) => keys.includes(commentKey(c))));
 }
 
-/** Whether another event already tells what became of these comments. A removal seen from
- *  outside can be a decision's own write: an editor that is just starting sees both. */
-function toldElsewhere(events: readonly DecisionEvent[], event: DecisionEvent): boolean {
-  if (event.action !== "delete") return false;
-  const place = eventPlace(event);
-  const keys = commentsOf(event).map(commentKey);
-  return events.some((other) => {
-    if (other.action === "delete" || eventPlace(other) !== place) return false;
-    const told = commentsOf(other).map(commentKey);
-    return keys.every((key) => told.includes(key));
+/** How long after a write an editor may still record it as an outside edit. It looks at the
+ *  file every second while a page is open; asking the same again on the same text takes a person longer. */
+const SAME_WRITE_MS = 60_000;
+
+/** Events that only repeat what another one tells: an editor that is just starting can see
+ *  the agent's own write as an outside edit, and record its comments once more. */
+function repeats(threads: readonly { event: DecisionEvent; comments: DecisionComment[] }[]): Set<DecisionEvent> {
+  const told = new Map<string, number[]>();
+  const keys = ({ event, comments }: (typeof threads)[number]) =>
+    comments.map((comment) => `${eventPlace(event)}\u0000${commentKey(comment)}`);
+  const outside = (event: DecisionEvent) => event.action === "delete" && event.actor === OUTSIDE_EDIT;
+  for (const thread of threads) {
+    if (outside(thread.event)) continue;
+    for (const key of keys(thread)) told.set(key, [...(told.get(key) ?? []), Date.parse(thread.event.timestamp)]);
+  }
+  const again = threads.filter((thread) => {
+    const time = Date.parse(thread.event.timestamp);
+    return (
+      outside(thread.event) &&
+      keys(thread).every((key) => told.get(key)?.some((at) => Math.abs(time - at) < SAME_WRITE_MS))
+    );
   });
+  return new Set(again.map((thread) => thread.event));
 }
 
 /** Newest first. A thread that is back in the document (undone, or put back) is not past;
@@ -49,13 +61,20 @@ function toldElsewhere(events: readonly DecisionEvent[], event: DecisionEvent): 
 export function pastThreads(events: readonly DecisionEvent[], content: string, search: readonly string[] = []): PastThread[] {
   const isOpen = reopened(content);
   const words = search.flatMap((text) => text.toLowerCase().split(/\s+/)).filter(Boolean);
-  return events
-    .flatMap((event) => {
-      const comments = commentsOf(event);
-      if (comments.length === 0 || isOpen(event, comments) || toldElsewhere(events, event)) return [];
-      const about = eventPlace(event);
-      return [{ id: event.id, time: event.timestamp, action: event.action, by: event.actor, about, comments }];
-    })
+  const threads = events
+    .map((event) => ({ event, comments: commentsOf(event) }))
+    .filter(({ event, comments }) => comments.length > 0 && !isOpen(event, comments));
+  const repeated = repeats(threads);
+  return threads
+    .filter(({ event }) => !repeated.has(event))
+    .map(({ event, comments }) => ({
+      id: event.id,
+      time: event.timestamp,
+      action: event.action,
+      by: event.actor,
+      about: eventPlace(event),
+      comments,
+    }))
     .filter((thread) => {
       const text = [thread.time, thread.by, thread.about, ...thread.comments.flatMap((c) => [c.author ?? "", c.body])]
         .join("\n")

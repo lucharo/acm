@@ -43,10 +43,14 @@ describe("past threads (#108)", () => {
     expect(pastThreads([ask], before)).toEqual([]);
   });
 
-  test("a resolved thread is listed once, though its write was also seen as an outside edit", () => {
-    const seen = undecidedRemovals(MILL, "The old mill closed.", [], "External edit", "cli");
-    expect(seen).toHaveLength(1);
-    expect(pastThreads([events[0], ...seen], "The old mill closed.").map((t) => t.action)).toEqual(["resolve"]);
+  test("a thread is listed once when its write was also seen from outside, and again when it was asked again later", () => {
+    const outside = undecidedRemovals(MILL, "The old mill closed.", [], "External edit", "cli")[0];
+    const byAgent = undecidedRemovals(MILL, "The old mill closed.", [], "claude", "cli")[0];
+    const listed = (...log: DecisionEvent[]) => pastThreads(log, "The old mill closed.").map((t) => [t.action, t.by]);
+    const soon = at(outside, "2026-12-29T09:15:03.000Z");
+    expect(listed(events[0], soon)).toEqual([["resolve", "Luis"]]);
+    expect(listed(at(byAgent, "2026-12-29T09:15:00.000Z"), soon)).toEqual([["delete", "claude"]]);
+    expect(listed(events[0], at(outside, "2026-12-30T09:15:00.000Z"))).toEqual([["delete", "External edit"], ["resolve", "Luis"]]);
   });
 
   test("a search needs every word, in the text, a comment, a name or the date, in any case", () => {

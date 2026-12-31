@@ -562,6 +562,9 @@ function singleCommentDecision(
   });
 }
 
+/** Who an edit made outside ACM is recorded as. */
+export const OUTSIDE_EDIT = "External edit";
+
 /** What is left of `items` once one of each `taken` key is taken away. */
 function without<T>(items: readonly T[], key: (item: T) => string, taken: readonly string[]): T[] {
   const left = [...taken];

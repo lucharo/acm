@@ -35,6 +35,7 @@ import { IMAGE_EXTS_LABEL } from "./src/lib/imageTypes";
 import {
   isDecisionEvent,
   rebaseDecisionEventsForCommit,
+  OUTSIDE_EDIT,
   undecidedRemovals,
   type DecisionEvent,
   type DecisionSource,
@@ -395,7 +396,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
         recordVersion(toWrite);
         pushUpdate(toWrite); // broadcast the FINAL (possibly merged) bytes to every client
         recordHistorySoon("edit");
-        if (unreported !== undefined) await logUndecidedRemovals(unreported, theirs, [], "External edit", "cli");
+        if (unreported !== undefined) await logUndecidedRemovals(unreported, theirs, [], OUTSIDE_EDIT, "cli");
         await logUndecidedRemovals(theirs, toWrite, decisionEvents, attribution.author, identity.source === "human" ? "gui" : "cli");
         return { ok: true, content: toWrite, version, decisionEvents };
       },
@@ -1080,7 +1081,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
         recordVersion(content); // so a later in-flight save can merge against it
         pushUpdate(content);
         recordHistorySoon("external edit");
-        await logUndecidedRemovals(before, content, [], "External edit", "cli");
+        await logUndecidedRemovals(before, content, [], OUTSIDE_EDIT, "cli");
       });
     }, delayMs);
   };
