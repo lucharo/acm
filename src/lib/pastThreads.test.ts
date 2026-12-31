@@ -1,0 +1,46 @@
+import { describe, expect, test } from "bun:test";
+import { threadResolveDecision, undecidedRemovals, type DecisionEvent } from "./decision";
+import { groupThreads, scanTokens } from "./criticmarkup";
+import { formatPastThread, pastThreads } from "./pastThreads";
+import type { CommentToken } from "./types";
+
+const at = (event: DecisionEvent, timestamp: string) => ({ ...event, timestamp });
+function resolve(content: string, timestamp: string) {
+  const comments = scanTokens(content).filter((t): t is CommentToken => t.type === "comment");
+  return at(threadResolveDecision(content, groupThreads(comments, content)[0], "Luis", "gui"), timestamp);
+}
+const MILL = "The {==old mill==}{>>@Luis: Which one?<<}{>>@Claude: By the river.\nIt has two wheels.<<} closed.";
+const events = [
+  resolve(MILL, "2026-12-29T09:15:00.000Z"),
+  at(undecidedRemovals("I walk{>>@Sam: How often?<<} daily.", "I walk daily.", [], "External edit", "cli")[0], "2026-12-30T18:00:00.000Z"),
+];
+
+describe("past threads (#108)", () => {
+  test("are listed newest first, with every comment in full", () => {
+    expect(pastThreads(events, "The old mill closed.").map(formatPastThread)).toEqual([
+      "2026-12-30 18:00 UTC  removed by External edit\n  ⟦I walk daily.⟧\n  @Sam: How often?",
+      "2026-12-29 09:15 UTC  resolved by Luis\n  ⟦old mill⟧\n  @Luis: Which one?\n  @Claude: By the river.\n    It has two wheels.",
+    ]);
+  });
+
+  test("a thread that is back in the document is not past", () => {
+    expect(pastThreads(events, MILL).map((t) => t.about)).toEqual(["I walk daily."]);
+  });
+
+  test("a search needs every word, in the text, a comment, a name or the date, in any case", () => {
+    const found = (...words: string[]) => pastThreads(events, "", words).map((t) => t.about);
+    expect(found("MILL")).toEqual(["old mill"]);
+    expect(found("wheels", "luis")).toEqual(["old mill"]);
+    expect(found("sam 2026-12-30")).toEqual(["I walk daily."]);
+    expect(found("sam", "mill")).toEqual([]);
+  });
+
+  test("a log from before comments were recorded still gives those of a resolved thread", () => {
+    const { comments: _, ...old } = events[0];
+    expect(pastThreads([old], "")[0].comments.map((c) => c.author)).toEqual(["Luis", "Claude"]);
+  });
+
+  test("a decision that took out no comment is no thread", () => {
+    expect(pastThreads([{ ...events[0], comments: undefined, originalText: "old mill" }], "")).toEqual([]);
+  });
+});

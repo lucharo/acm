@@ -5,6 +5,7 @@ import type { CommentThread, CommentToken, SuggestionToken } from "./types";
 import { textChangeHunks } from "./merge";
 import {
   acceptedMarkdown,
+  commentKey,
   groupThreads,
   resolveAnchorEdit,
   scanTokens,
@@ -558,5 +559,73 @@ function singleCommentDecision(
       ...(thread ? { threadId: thread.id } : {}),
     },
     ...removalRecord(content, highlight?.type === "highlight" ? highlight.inner : "", edit),
+  });
+}
+
+/** What is left of `items` once one of each `taken` key is taken away. */
+function without<T>(items: readonly T[], key: (item: T) => string, taken: readonly string[]): T[] {
+  const left = [...taken];
+  return items.filter((item) => {
+    const index = left.indexOf(key(item));
+    if (index >= 0) left.splice(index, 1);
+    return index < 0;
+  });
+}
+
+/** One event per thread that lost comments between `before` and `after` with no decision
+ * to show for it: an agent rewrote the file, a paragraph went with its comments. `decided`
+ * are the write's own decisions. A comment whose words were changed in place is not lost. */
+export function undecidedRemovals(
+  before: string,
+  after: string,
+  decided: readonly DecisionEvent[],
+  actor: string,
+  source: DecisionSource,
+): DecisionEvent[] {
+  const tokens = scanTokens(before);
+  const was = tokens.filter(isCommentToken);
+  const is = scanTokens(after).filter(isCommentToken);
+  const kept = is.map(commentKey);
+  const logged = decided.flatMap((event) => event.comments ?? []).map(commentKey);
+  let gone = without(without(was, commentKey, kept), commentKey, logged);
+  if (gone.length === 0) return [];
+  const added = without(is, commentKey, was.map(commentKey));
+  if (added.length > 0) {
+    const hunks = textChangeHunks(before, after);
+    gone = gone.filter((comment) => {
+      const index = added.findIndex(
+        (candidate) =>
+          candidate.author === comment.author &&
+          hunks.some(
+            (hunk) =>
+              hunk.beforeFrom <= comment.to && hunk.beforeTo >= comment.from &&
+              hunk.afterFrom <= candidate.to && hunk.afterTo >= candidate.from,
+          ),
+      );
+      if (index >= 0) added.splice(index, 1);
+      return index < 0;
+    });
+  }
+  const lost = new Set(gone.map((comment) => comment.id));
+  const threads = groupThreads(was, before);
+  return threads.flatMap((thread) => {
+    const comments = thread.comments.filter((comment) => lost.has(comment.id));
+    if (comments.length === 0) return [];
+    const highlight = threadAnchorHighlightFor(before, thread.comments[0], tokens, threads);
+    const record = removalRecord(before, highlight?.type === "highlight" ? highlight.inner : "", {
+      from: thread.from,
+      to: thread.to,
+      insert: "",
+    });
+    return [
+      createDecisionEvent({
+        action: "delete",
+        actor,
+        source,
+        target: { kind: "thread", id: thread.id, threadId: thread.id, beforeFrom: thread.from, beforeTo: thread.to },
+        ...record,
+        comments: comments.map(({ author, body }) => ({ author, body })),
+      }),
+    ];
   });
 }

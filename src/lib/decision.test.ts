@@ -10,6 +10,8 @@ import {
   structuredSuggestionDecision,
   structuredSuggestionGroupDecisions,
   threadResolveDecision,
+  undecidedRemovals,
+  type DecisionEvent,
 } from "./decision";
 import type { CommentToken, SuggestionToken } from "./types";
 
@@ -466,5 +468,50 @@ describe("decision range rebasing", () => {
     expect(rebased.target.afterFrom).toBe(expectedFrom);
     expect(rebased.target.afterTo).toBe(expectedFrom + 3);
     expect(committed.slice(rebased.target.afterFrom, rebased.target.afterTo)).toBe("new");
+  });
+});
+
+describe("comments that leave without a decision (#108)", () => {
+  const gone = (before: string, after: string, decided: DecisionEvent[] = []) =>
+    undecidedRemovals(before, after, decided, "External edit", "cli").map((e) => [e.anchor || e.paragraph, e.comments?.map((c) => c.body)]);
+  const THREAD = "The {==old mill==}{>>@Luis: Which one?<<}{>>@Claude: By the river.<<} closed.";
+
+  test("a rewrite that drops a thread keeps the whole thread and what it was on", () => {
+    expect(gone(`Intro.\n\n${THREAD}`, "Intro.\n\nThe mill by the river closed.")).toEqual([
+      ["old mill", ["Which one?", "By the river."]],
+    ]);
+    const [event] = undecidedRemovals(THREAD, "The mill closed.", [], "External edit", "cli");
+    expect([event.action, event.actor, isDecisionEvent(event)]).toEqual(["delete", "External edit", true]);
+  });
+
+  test("a comment on no text keeps its paragraph, and each thread is its own event", () => {
+    expect(gone(`The mill{>>@Luis: Which one?<<} closed.\n\n${THREAD}`, "Gone.")).toEqual([
+      ["The mill closed.", ["Which one?"]],
+      ["old mill", ["Which one?", "By the river."]],
+    ]);
+  });
+
+  test("only the comments that went are kept, not the rest of their thread", () => {
+    expect(gone(THREAD, "The {==old mill==}{>>@Luis: Which one?<<} closed.")).toEqual([["old mill", ["By the river."]]]);
+  });
+
+  test("nothing is lost when a comment is moved, reworded in place, or its text is edited", () => {
+    expect(gone(`${THREAD}\n\nEnd.`, `End.\n\n${THREAD}`)).toEqual([]);
+    expect(gone(THREAD, THREAD.replace("Which one?", "Which mill?"))).toEqual([]);
+    expect(gone(THREAD, THREAD.replace("old mill==", "older mill=="))).toEqual([]);
+  });
+
+  test("a new comment elsewhere, or another person's in its place, does not hide a lost one", () => {
+    expect(gone(`${THREAD}\n\nSame.\n\nEnd.`, "The mill closed.\n\nSame.\n\nEnd{>>@Luis: Why?<<}.")).toEqual([
+      ["old mill", ["Which one?", "By the river."]],
+    ]);
+    expect(gone("The mill{>>@Luis: Which one?<<}.", "The mill{>>@Claude: Cut this?<<}.")).toEqual([["The mill.", ["Which one?"]]]);
+  });
+
+  test("what the write's own decisions recorded is not recorded twice", () => {
+    const comments = scanTokens(THREAD).filter((t): t is CommentToken => t.type === "comment");
+    const thread = groupThreads(comments, THREAD)[0];
+    const decided = threadResolveDecision(THREAD, thread, "Luis", "gui");
+    expect(gone(THREAD, "The old mill closed.", [decided])).toEqual([]);
   });
 });

@@ -60,8 +60,10 @@ import {
   structuredSuggestionDecision,
   structuredSuggestionGroupDecisions,
   threadResolveDecision,
+  undecidedRemovals,
   type DecisionEvent,
 } from "../lib/decision";
+import { formatPastThread, pastThreads } from "../lib/pastThreads";
 import { merge3 } from "../lib/merge";
 import { recordProvenanceWrite } from "../server/provenance";
 import { applySendState, wakeSettings } from "../server/agentWake";
@@ -77,6 +79,7 @@ interface Flags {
   group?: string;
   batch?: string;
   json: boolean;
+  resolved: boolean;
   reply: boolean;
   positional: string[];
 }
@@ -86,7 +89,7 @@ const VALUE_FLAGS = ["doc", "author", "group", "batch"] as const;
  *  write to ACM_DOC instead. After a bare `--`, every word is positional, so
  *  text that looks like an option (`acm suggest -- "--verbose" …`) still works. */
 function parseFlags(argv: string[]): Flags {
-  const f: Flags = { json: false, reply: false, positional: [] };
+  const f: Flags = { json: false, resolved: false, reply: false, positional: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--") {
@@ -104,9 +107,10 @@ function parseFlags(argv: string[]): Flags {
       }
       f[name as (typeof VALUE_FLAGS)[number]] = value;
     } else if (a === "--json") f.json = true;
+    else if (a === "--resolved") f.resolved = true;
     else if (a === "--reply" || a === "-r") f.reply = true;
     else if (/^--[a-z]/i.test(a)) {
-      console.error(`acm: unknown option "${a.split("=")[0]}" (options: --doc --author --group --batch --json --reply; put \`--\` before text that starts with --)`);
+      console.error(`acm: unknown option "${a.split("=")[0]}" (options: --doc --author --group --batch --json --reply --resolved; put \`--\` before text that starts with --)`);
       process.exit(1);
     } else f.positional.push(a);
   }
@@ -338,10 +342,14 @@ export async function writeDirectWithAudit(
       const current = await readDocText(documentPath);
       const merged = merge3(proposed, before, current);
       if (!merged.clean) return { status: "conflict", content: current };
-      const committedDecisionEvents = rebaseDecisionEventsForCommit(
+      const decided = rebaseDecisionEventsForCommit(
         decisionEvents,
         { base: before, mine: proposed, theirs: current, committed: merged.result },
       );
+      const committedDecisionEvents = [
+        ...decided,
+        ...undecidedRemovals(current, merged.result, decided, identity.author, "cli"),
+      ];
       await writeDocText(documentPath, merged.result);
       const recordCommittedProvenance = async () => {
         try {
@@ -541,6 +549,16 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
   // ── Read-only verb ──────────────────────────────────────────────────────────
   if (cmd === "threads") {
     const content = await readDocText(docPath);
+    if (f.resolved) {
+      const history = await readDecisionHistory(docPath);
+      const past = pastThreads(history.decisionEvents, content, f.positional);
+      if (f.json) return void console.log(JSON.stringify(past, null, 2));
+      for (const issue of history.issues) console.error(`acm threads: warning: ${issue.message}`);
+      for (const thread of past) console.log(`${formatPastThread(thread)}\n`);
+      const matching = f.positional.length > 0 ? ` matching ${JSON.stringify(f.positional.join(" "))}` : "";
+      console.log(`${past.length} past thread${past.length === 1 ? "" : "s"}${matching}`);
+      return;
+    }
     // The human's persisted seen-set: the same ~/.config/acm/settings.json the GUI
     // hydrates from (GET /api/settings is a plain read of this file), so agents see
     // what the human has already read — no live server needed. Read-only here; only

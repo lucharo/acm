@@ -35,7 +35,9 @@ import { IMAGE_EXTS_LABEL } from "./src/lib/imageTypes";
 import {
   isDecisionEvent,
   rebaseDecisionEventsForCommit,
+  undecidedRemovals,
   type DecisionEvent,
+  type DecisionSource,
 } from "./src/lib/decision";
 import {
   appendDecisionEvent as appendDecisionEventToStore,
@@ -314,6 +316,22 @@ export function startServer(opts: StartServerOptions): AcmServer {
     return span.from <= hi && lo <= span.to;
   }
 
+  /** Keep the comments a write takes out without a decision (#108). The write has landed
+   *  by now, so a log that fails costs a warning, not the save. */
+  async function logUndecidedRemovals(
+    before: string,
+    after: string,
+    decided: readonly DecisionEvent[],
+    actor: string,
+    source: DecisionSource,
+  ): Promise<void> {
+    try {
+      await appendDecisionEvents(docPath, undecidedRemovals(before, after, decided, actor, source));
+    } catch (error) {
+      console.error(`ACM warning: removed comments could not be recorded: ${(error as Error).message}`);
+    }
+  }
+
   async function commitWrite(
     mine: string,
     base: string,
@@ -375,6 +393,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
         recordVersion(toWrite);
         pushUpdate(toWrite); // broadcast the FINAL (possibly merged) bytes to every client
         recordHistorySoon("edit");
+        await logUndecidedRemovals(theirs, toWrite, decisionEvents, attribution.author, identity.source === "human" ? "gui" : "cli");
         return { ok: true, content: toWrite, version, decisionEvents };
       },
     );
@@ -1058,6 +1077,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
         recordVersion(content); // so a later in-flight save can merge against it
         pushUpdate(content);
         recordHistorySoon("external edit");
+        await logUndecidedRemovals(before, content, [], "External edit", "cli");
       });
     }, delayMs);
   };

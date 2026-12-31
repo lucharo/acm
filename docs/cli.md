@@ -99,6 +99,7 @@ Lists every comment thread, SUGGEST cards included: id, message count, authors, 
 - `[edit requested]` marks a thread where someone asked for an edit (**Ask agent to edit**, or a reply reading `please suggest an edit`) and no SUGGEST card has answered yet.
 - `[your turn]` marks a thread whose latest comment is yours (the editor's **Author** setting) and that you have sent: the agent owes it an answer. The last line counts them.
 - `[not sent yet]` marks a thread whose latest comment is yours but that you have not sent to the agent: you are still writing, so an agent leaves it alone. It is counted on its own in the last line, never as `[your turn]`. The sent state lives in the open editor's memory, so with no editor open on the document every waiting thread reads as `[your turn]`, and after the editor restarts you press **Send** again. An editor that is open but does not answer makes every waiting thread read as `[not sent yet]`, with the reason on stderr: unknown never means the agent's turn.
+- `--resolved` lists the threads that are no longer in the document instead, newest first, with every comment in full: resolved ones, suggestions that were applied or rejected, and comments that were deleted or went with their text. Words after it search the text, the comments, the names and the dates: `acm threads --resolved towpath sam 2026-12-30`. A thread that is back in the document isn't listed.
 - `--json` prints the same list as JSON; a thread not sent yet has `awaitingSend: true` and `awaitingAgent: false`.
 
 ## acm comment { data-toc-label="comment" }

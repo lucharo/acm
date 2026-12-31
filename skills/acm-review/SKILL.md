@@ -87,6 +87,7 @@ Use only the sections they have said something about:
 
 ```
 acm threads [--json]              # every thread: span, authors, [SUGGEST] [seen] [edit requested] [your turn] [not sent yet]
+acm threads --resolved [words…]   # past threads in full: resolved, applied, rejected or deleted; words search them
 acm comment "<span>" "<text>"     # new comment on a unique span of prose
 acm reply "<phrase>" "<text>"     # reply to the thread whose comment contains <phrase>
 acm suggest "<span>" "<new>"      # suggest replacing a unique span
@@ -153,6 +154,7 @@ Add `--group <id>` (any short id without spaces) to each `acm suggest`, and the 
 
 ## Working through a review
 
+- **Before you raise something again,** search what was already settled: `acm threads --resolved <words>`.
 - **Coming back to a review:** run `acm threads` and `acm history`, say where it stands, and finish the
   open threads before starting anything else.
 - **Read the document again before each pass.** The person edits while you work, and old spans no longer match.
