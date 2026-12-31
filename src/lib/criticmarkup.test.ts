@@ -206,6 +206,15 @@ describe("a deletion touching an insertion", () => {
     }
   });
 
+  test.each([
+    ["code", "Say `{--old`--}{++new++} here.", "{++new++}"],
+    ["an HTML tag", '<a title="{--old">--}{++new++}</a>', "{++new++}"],
+  ])("a first half that starts in %s is text, so the change after it stands alone", (_where, content, alone) => {
+    const change = scanTokens(content).at(-1)!;
+    expect(change).toMatchObject({ type: "insert", raw: alone });
+    expect(groupCards(scanTokens(content), content).at(-1)).toMatchObject({ suggestion: { raw: alone } });
+  });
+
   test("is found inside commented text", () => {
     const tokens = scanTokens("{==Say {--old--}{++new++} here==}{>>@Sam: tone<<}");
     expect(tokens.map((token) => token.type)).toEqual(["highlight", "substitute", "comment"]);

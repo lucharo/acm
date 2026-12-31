@@ -110,12 +110,15 @@ export function isStandaloneInsertion(
  * containing highlight is additive (it's what anchors a SUGGEST to the span).
  */
 export function scanTokens(text: string): CritToken[] {
-  const tokens: CritToken[] = [];
-  // CONTENT-DERIVED ids (#19): hash of the raw markup, plus an occurrence index
-  // for byte-identical duplicates. Positional ids made every card below an
-  // added/removed construct remount (id reindex); content ids survive unrelated
-  // edits, so card identity — and the active selection — stays put.
-  const occurrences = new Map<string, number>();
+  return withIds(joinReplacePairs(text, scanConstructs(text)));
+}
+
+type UnnamedToken = CritToken extends infer T ? (T extends CritToken ? Omit<T, "id"> : never) : never;
+
+/** Every construct as written, in document order: a touching deletion and insertion are
+ *  still two. */
+function scanConstructs(text: string): UnnamedToken[] {
+  const tokens: UnnamedToken[] = [];
   let i = 0;
 
   while (i < text.length) {
@@ -131,17 +134,7 @@ export function scanTokens(text: string): CritToken[] {
       continue;
     }
 
-    const pair = matchReplacePair(text, match);
-    const raw = pair?.raw ?? match.raw;
-    const n = occurrences.get(raw) ?? 0;
-    occurrences.set(raw, n + 1);
-    const id = n === 0 ? hashId(raw) : `${hashId(raw)}.${n}`;
-    if (pair) {
-      tokens.push({ id, ...pair });
-      i = pair.to;
-      continue;
-    }
-    tokens.push(buildToken(id, match));
+    tokens.push(buildToken(match));
     // A highlight wrapping tracked changes: re-enter its inner so the nested
     // {++/--/~~} constructs get their own (contained) tokens too. Everything
     // else continues strictly after the match — no overlap.
@@ -149,6 +142,19 @@ export function scanTokens(text: string): CritToken[] {
   }
 
   return tokens;
+}
+
+/** CONTENT-DERIVED ids (#19): hash of the raw markup, plus an occurrence index
+ *  for byte-identical duplicates. Positional ids made every card below an
+ *  added/removed construct remount (id reindex); content ids survive unrelated
+ *  edits, so card identity — and the active selection — stays put. */
+function withIds(tokens: UnnamedToken[]): CritToken[] {
+  const occurrences = new Map<string, number>();
+  return tokens.map((token) => {
+    const n = occurrences.get(token.raw) ?? 0;
+    occurrences.set(token.raw, n + 1);
+    return { id: n === 0 ? hashId(token.raw) : `${hashId(token.raw)}.${n}`, ...token } as CritToken;
+  });
 }
 
 /** djb2 over the raw construct text, base36 — short, stable, non-cryptographic
@@ -214,26 +220,27 @@ function matchConstructAt(text: string, from: number): ConstructMatch | null {
   return null;
 }
 
-/** The replacement that `first` starts when it is a deletion touching an insertion, in
- *  either order: one change written as two constructs (#120). Anything between them, a
- *  space included, keeps them apart. The file keeps its form; only the reading is one. */
-function matchReplacePair(text: string, first: ConstructMatch): Omit<SubstituteToken, "id"> | null {
-  if (first.type !== "insert" && first.type !== "delete") return null;
-  // `\{--old--}` is text to the editor: the change after it stands alone.
-  let slashes = 0;
-  while (text[first.from - 1 - slashes] === "\\") slashes += 1;
-  if (slashes % 2 === 1) return null;
-  const second = matchConstructAt(text, first.to);
-  if (!second || second.type !== (first.type === "insert" ? "delete" : "insert")) return null;
-  const [deletion, insertion] = first.type === "delete" ? [first, second] : [second, first];
-  return {
-    type: "substitute",
-    from: first.from,
-    to: second.to,
-    raw: first.raw + second.raw,
-    oldText: deletion.inner,
-    newText: insertion.inner,
-  };
+/** Read a deletion touching an insertion, in either order, as the one replacement it is
+ *  (#120). Anything between them, a space included, keeps them apart. The file keeps its
+ *  form; only the reading is one. */
+function joinReplacePairs(text: string, tokens: UnnamedToken[]): UnnamedToken[] {
+  const out: UnnamedToken[] = [];
+  for (const token of tokens) {
+    const previous = out.at(-1);
+    const pair = previous && replacePair(previous, token);
+    // A first half that starts in code, an escape or a URL is text to the editor.
+    if (pair && !inLiteral(text, pair.from)) out[out.length - 1] = pair;
+    else out.push(token);
+  }
+  return out;
+}
+
+function replacePair(first: UnnamedToken, second: UnnamedToken): Omit<SubstituteToken, "id"> | null {
+  if (first.to !== second.from) return null;
+  const range = { type: "substitute" as const, from: first.from, to: second.to, raw: first.raw + second.raw };
+  if (first.type === "delete" && second.type === "insert") return { ...range, oldText: first.inner, newText: second.inner };
+  if (first.type === "insert" && second.type === "delete") return { ...range, oldText: second.inner, newText: first.inner };
+  return null;
 }
 
 /** How a replacement is written: `{~~old~>new~~}`, or as a touching pair with its
@@ -317,8 +324,8 @@ function matchHighlightAt(text: string, from: number): ConstructMatch | null {
   return null; // dangling open
 }
 
-function buildToken(id: string, m: ConstructMatch): CritToken {
-  const base = { id, from: m.from, to: m.to, raw: m.raw };
+function buildToken(m: ConstructMatch): UnnamedToken {
+  const base = { from: m.from, to: m.to, raw: m.raw };
   switch (m.type) {
     case "insert":
       return { ...base, type: "insert", inner: m.inner };
@@ -1677,8 +1684,9 @@ let literalCache: { content: string; ranges: SourceRange[] } | null = null;
  *  newlines kept), so a backtick inside one comment can't pair with a backtick
  *  in another and turn the markup between them into a code span (#116). */
 function criticAwareLiteralRanges(text: string, options: { wholeLinks?: boolean } = {}): SourceRange[] {
-  const comments = scanTokens(text).filter((t): t is CommentToken => t.type === "comment");
-  const genuine = new Set<CommentToken>();
+  // Not scanTokens, which asks for these ranges itself.
+  const comments = scanConstructs(text).filter((t) => t.type === "comment");
+  const genuine = new Set<(typeof comments)[number]>();
   let source = text;
   // A comment-shaped run that starts inside real code (`{>>` quoted in one code
   // span, `<<}` in another) is an example, not a comment: it stays unmasked. But
@@ -1751,7 +1759,8 @@ export function widenToLiterals(content: string, from: number, to: number): { fr
  */
 export function applySuggestion(raw: string, mode: "accept" | "reject"): string {
   const match = matchConstructAt(raw, 0);
-  const pair = match && matchReplacePair(raw, match);
+  const second = match && matchConstructAt(raw, match.to);
+  const pair = second && replacePair(buildToken(match), buildToken(second));
   if (pair?.to === raw.length) return mode === "accept" ? pair.newText : pair.oldText;
   if (!match || match.to !== raw.length) {
     throw new Error(`applySuggestion: not a single complete construct: ${JSON.stringify(raw)}`);

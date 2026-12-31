@@ -8,6 +8,7 @@ import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 
 import { addedCardBlock } from "../lib/commentRail";
+import { scanTokens } from "../lib/criticmarkup";
 import { CriticMarkup } from "./criticMarkupParser";
 import { critCallbacksFacet } from "./criticMarkupView";
 import type { CritCallbacks } from "./criticMarkupView";
@@ -241,8 +242,11 @@ describe("a deletion touching an insertion in the text (#120)", () => {
     ]);
   });
 
-  test("a change after an escaped one is decided alone", () => {
-    const { view, calls } = draw("Say \\{--old--}{++new++} here.\n");
+  test.each([
+    ["an escaped one", "Say \\{--old--}{++new++} here.\n"],
+    ["one that starts in code", "Say `{--old`--}{++new++} here.\n"],
+  ])("a change after %s is decided alone", (_what, doc) => {
+    const { view, calls } = draw(doc);
 
     expect(view.contentDOM.querySelectorAll(".cm-crit-sub-new, .cm-md-sub-arrow")).toHaveLength(0);
     part(view, ".cm-crit-ins").click();
@@ -251,5 +255,7 @@ describe("a deletion touching an insertion in the text (#120)", () => {
       ["onSuggestionClick", "{++new++}"],
       ["onAccept", "{++new++}"],
     ]);
+    // App decides a change by looking up exactly this range.
+    expect(scanTokens(doc).map((token) => token.raw)).toContain("{++new++}");
   });
 });
