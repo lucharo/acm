@@ -190,12 +190,14 @@ export function createDecisionEvent(draft: DecisionEventDraft): DecisionEvent {
 
 const isCommentToken = (token: { type: string }): token is CommentToken => token.type === "comment";
 
-/** The comments in the document that `edit` leaves out of what it writes back. Of several
- * that read the same it is the later ones that stay: Apply drops the edit requests before
- * the suggestion and keeps those after it. */
+/** The comments in the document that `edit` leaves out of what it writes back: `decided`,
+ * the suggestion the decision is on, and any other that is gone. Of several that read the
+ * same it is the later ones that stay, since Apply drops only the edit requests before
+ * the suggestion. */
 function commentsTakenOut(
   content: string,
   edit: { from: number; to: number; insert: string },
+  decided?: CommentToken,
 ): Pick<DecisionEvent, "comments"> {
   const kept = scanTokens(edit.insert).filter(isCommentToken).map((comment) => comment.raw);
   const comments = scanTokens(content)
@@ -203,6 +205,7 @@ function commentsTakenOut(
     .filter((comment) => comment.from >= edit.from && comment.to <= edit.to)
     .reverse()
     .filter((comment) => {
+      if (comment.from === decided?.from) return true;
       const index = kept.indexOf(comment.raw);
       if (index >= 0) kept.splice(index, 1);
       return index < 0;
@@ -215,9 +218,15 @@ function commentsTakenOut(
 /** The paragraph around `[from, to)` as a reader would see it, without that range and
  * without review markup. A comment on a line of its own belongs to the paragraph above. */
 function paragraphAround(content: string, from: number, to: number): string {
+  const paragraphs = (part: string) => part.split(/\n[^\S\n]*\n/);
   const read = (part: string) => {
     const accepted = acceptedMarkdown(part);
-    return (accepted.ok ? accepted.markdown : part.replace(/\{>>[\s\S]*?<<\}/g, "")).split(/\n[^\S\n]*\n/);
+    if (accepted.ok) return paragraphs(accepted.markdown);
+    // Broken markup somewhere: read paragraph by paragraph, so it spoils only its own.
+    return paragraphs(part).map((paragraph) => {
+      const alone = acceptedMarkdown(paragraph);
+      return alone.ok ? alone.markdown : paragraph.replace(/\{>>[\s\S]*?<<\}/g, "");
+    });
   };
   const above = read(content.slice(0, from));
   const below = read(content.slice(to));
@@ -399,7 +408,7 @@ export function structuredSuggestionDecision(
     proposedText,
     resultingText,
     proposer: comment.author,
-    ...commentsTakenOut(content, edit),
+    ...commentsTakenOut(content, edit, comment),
   });
 }
 

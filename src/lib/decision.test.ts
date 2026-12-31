@@ -216,6 +216,16 @@ describe("structured suggestion decision events", () => {
     ]);
   });
 
+  test("applying the second of two suggestions that read the same records that one", () => {
+    const content = "Pay {==old==}{>>@b: SUGGEST: new<<}{>>@a: please suggest an edit<<}{>>@b: SUGGEST: new<<}.";
+    const second = scanTokens(content).filter((t): t is CommentToken => t.type === "comment")[2];
+
+    expect(structuredSuggestionDecision(content, second, "accept", "apply", "Luis", "gui")?.comments).toEqual([
+      { author: "a", body: "please suggest an edit" },
+      { author: "b", body: "SUGGEST: new" },
+    ]);
+  });
+
   test("a conflicting Apply & resolve group emits no ghost event", () => {
     const content =
       "A {==one==}{>>@a: SUGGEST[g:g1]: first<<}{>>@b: SUGGEST[g:g1]: alternative<<}.";
@@ -323,6 +333,7 @@ describe("what is kept of a comment that leaves the document (#108)", () => {
 
   test("the paragraph is still kept when markup elsewhere is broken", () => {
     expect(resolve("The mill{>>Which one?<<} closed.\n\n{++half").paragraph).toBe("The mill closed.");
+    expect(resolve("{++half\n\nThe {~~old~>new~~} mill{>>Which one?<<} closed.").paragraph).toBe("The new mill closed.");
   });
 
   test("a comment in an empty document keeps no paragraph", () => {
