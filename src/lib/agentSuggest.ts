@@ -113,6 +113,10 @@ function addedBlock(body: string, nl: string): string {
 
 const FENCE = /^[ \t]*(`{3,}|~{3,})/;
 const endsInFence = (body: string) => FENCE.test(body.slice(body.lastIndexOf("\n") + 1));
+/** What a card's wording needs after it, so that a comment kept beside it when it is
+ *  accepted does not land on the line that closes its code block. */
+const fenceTail = (wording: string, content: string) =>
+  endsInFence(wording) ? (content.includes("\r\n") ? "\r\n" : "\n") : "";
 
 /** Suggest replacing `[from,to)`, or the commented span whose thread ends at `to`, with
  *  itself plus `added`: an addition that can join a group, and leaves the file exactly as
@@ -201,7 +205,7 @@ function placeAddition(content: string, span: string, author: string, text: stri
     const line = content.lastIndexOf("\n", end - 1) + 1;
     const words = line + LINE_PREFIX.exec(content.slice(line, end))![0].length;
     // Accepted, the comments the card keeps come right after it: not on the fence's line.
-    const tail = gap || (endsInFence(body) ? nl : "");
+    const tail = gap || fenceTail(body, content);
     return additionCard(content, Math.max(spot.from, words), end, (block ? nl + nl : nl) + body + tail, author, group, tokens, threads);
   }
   return { from: end, to: end, insert: `${nl}${nl}${addedBlock(body, nl)}${gap}` };
@@ -249,7 +253,7 @@ function planReword(
       );
     }
     const group = suggestionGroupId(target.body);
-    const insert = formatComment(author, `${group ? `SUGGEST[g:${group}]` : "SUGGEST"}: ${wording}`);
+    const insert = formatComment(author, `${group ? `SUGGEST[g:${group}]` : "SUGGEST"}: ${wording}${fenceTail(wording, content)}`);
     const thread = threadsOf(content, markupOf(content)).find((th) => th.comments.some((c) => c.id === target.id))!;
     if (threadEditRequested(thread)) {
       return {
