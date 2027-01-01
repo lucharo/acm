@@ -15,7 +15,7 @@ export const STATUS_NOTE_MAX = 80;
 export interface RoundThread {
   id: string;
   anchor: string | null;
-  /** Where it starts: on no words, that is what tells a reworded comment from a new one. */
+  /** Where it starts: that tells a reworded comment from a new one, here or on the same words elsewhere. */
   from: number;
   contentKey: string;
 }
@@ -80,7 +80,7 @@ export class ProgressTracker {
       }
       const same = written.findIndex((t) => t.contentKey === thread.contentKey); // its words were edited
       const at = same >= 0 ? same : written.findIndex(
-        (t) => t.anchor === thread.anchor && (t.anchor !== null || t.id === thread.id || t.from === thread.from),
+        (t) => t.anchor === thread.anchor && (t.id === thread.id || t.from === thread.from),
       );
       if (at < 0) continue;
       written.splice(at, 1);
