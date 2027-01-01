@@ -243,6 +243,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
             editingId === active.suggestion.id ? (
               <ReviewTextEditor
                 value={editDraft}
+                original={editOriginal}
                 label="Edit suggestion"
                 onChange={setEditDraft}
                 onSave={() => closeReviewEditorAfterSuccessfulSave(
@@ -291,6 +292,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
               {editingId === c.id ? (
                 <ReviewTextEditor
                   value={editDraft}
+                  original={editOriginal}
                   label={suggestionReplacement(c.body) === null ? "Edit comment" : "Edit suggestion"}
                   mentions={suggestionReplacement(c.body) === null}
                   onChange={setEditDraft}

@@ -7,6 +7,9 @@ import MentionTextarea from "./Mentions";
 
 interface ReviewTextEditorProps {
   value: string;
+  /** The text being reworded; null where the box holds words kept from before, which
+   *  are not in the document yet. */
+  original: string | null;
   label: string;
   onChange: (value: string) => void;
   /** False when the text could not be saved and the box stays open. */
@@ -38,6 +41,7 @@ export function closeReviewEditorAfterSuccessfulSave(
 
 export default function ReviewTextEditor({
   value,
+  original,
   label,
   onChange,
   onSave,
@@ -45,8 +49,7 @@ export default function ReviewTextEditor({
   mobile = false,
   mentions = false,
 }: ReviewTextEditorProps) {
-  const original = useRef(value);
-  useOpenDraft(() => value === original.current || onSave());
+  useOpenDraft(() => value === original || onSave());
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   useEffect(() => {
     const frame = requestAnimationFrame(() => {

@@ -1074,6 +1074,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                             {editingId === s.id ? (
                               <ReviewTextEditor
                                 value={editDraft}
+                                original={editOriginal}
                                 label="Edit suggestion"
                                 onChange={setEditDraft}
                                 onSave={() => closeReviewEditorAfterSuccessfulSave(
@@ -1212,6 +1213,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                             return (
                               <ReviewTextEditor
                                 value={editDraft}
+                                original={editOriginal}
                                 label={repl === null ? "Edit comment" : "Edit suggestion"}
                                 mentions={repl === null}
                                 onChange={setEditDraft}
