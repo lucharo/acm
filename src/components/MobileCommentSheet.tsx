@@ -138,6 +138,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
       }`}
       role="dialog"
       aria-label="Comment"
+      data-review-card={active?.id}
       aria-hidden={!open}
       inert={!open}
     >

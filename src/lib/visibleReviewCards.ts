@@ -15,10 +15,26 @@ export function visibleReviewCards(
   cards: readonly SidebarCard[],
   seenIds: ReadonlySet<string>,
   showSeen: boolean,
-  exiting: ReadonlySet<string> = new Set(),
+  kept: ReadonlySet<string> = new Set(),
 ): SidebarCard[] {
   if (showSeen) return [...cards];
-  return cards.filter((card) => !seenIds.has(card.id) || exiting.has(card.id));
+  return cards.filter((card) => !seenIds.has(card.id) || kept.has(card.id));
+}
+
+/** Which seen cards opened from their text stay in view: the active one, and one with a
+ * reply typed in it, so moving on never hides or drops a draft. */
+export function keptOpenedCards(
+  openedIds: readonly string[],
+  cards: readonly SidebarCard[],
+  activeId: string | null,
+  hasDraft: (cardId: string) => boolean,
+): string[] {
+  const active = cards.find((card) => hasReviewId(card, activeId));
+  return openedIds.filter((id) => id === active?.id || hasDraft(id));
+}
+
+function hasReviewId(card: SidebarCard, id: string | null): boolean {
+  return card.id === id || card.comments.some((comment) => comment.id === id);
 }
 
 /** Where the review goes once the card at `from` is marked seen: the next card with
@@ -57,11 +73,8 @@ export function activeVisibleReviewCard(
   seenIds: ReadonlySet<string>,
   showSeen: boolean,
   activeId: string | null,
+  kept: ReadonlySet<string> = new Set(),
 ): SidebarCard | null {
-  const visible = visibleReviewCards(cards, seenIds, showSeen);
-  return (
-    visible.find(
-      (card) => card.id === activeId || card.comments.some((comment) => comment.id === activeId),
-    ) ?? null
-  );
+  const visible = visibleReviewCards(cards, seenIds, showSeen, kept);
+  return visible.find((card) => hasReviewId(card, activeId)) ?? null;
 }
