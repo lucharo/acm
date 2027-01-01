@@ -39,7 +39,8 @@ export class ProgressTracker {
     this.set({ state: "working", sent: answered + pending.length, answered, by: underWay?.by ?? null, note: underWay?.note ?? null });
     if (!underWay) this.agentSaysWorking = false;
     this.pending = pending;
-    this.unsent = [];
+    // Notifying on each comment hands over only the new ones: older ones still wait for a Send.
+    this.unsent = this.unsent.filter(({ id }) => !pending.some((t) => t.id === id));
   }
 
   /** The document changed: `pending` threads wait on the agent, and `unsent` ones wait for
