@@ -522,6 +522,7 @@ export function threadResolveDecision(
   const root = thread.comments[0];
   const tokens = scanTokens(content);
   const highlight = root ? threadAnchorHighlightFor(content, root, tokens, [thread]) : null;
+  const edit = resolveAnchorEdit(content, thread.from, thread.to);
   return createDecisionEvent({
     action: "resolve",
     actor,
@@ -531,11 +532,13 @@ export function threadResolveDecision(
       id: thread.id,
       threadId: thread.id,
       ...(root ? { commentId: root.id } : {}),
+      beforeFrom: edit.from, // where to put it back
+      beforeTo: edit.to,
     },
     ...removalRecord(
       content,
       highlight?.type === "highlight" ? highlight.inner : "",
-      resolveAnchorEdit(content, thread.from, thread.to),
+      edit,
     ),
   });
 }

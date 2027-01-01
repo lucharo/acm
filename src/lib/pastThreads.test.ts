@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { rebaseDecisionEventsForCommit, structuredSuggestionDecision, structuredSuggestionGroupDecisions, threadResolveDecision, undecidedRemovals, type DecisionEvent } from "./decision";
 import { groupThreads, scanTokens } from "./criticmarkup";
-import { formatPastThread, pastThreads } from "./pastThreads";
+import { canPutBack, formatPastThread, pastThreads, putBackEdit, textIsGone } from "./pastThreads";
 import type { CommentToken } from "./types";
 
 const at = (event: DecisionEvent, timestamp: string) => ({ ...event, timestamp });
@@ -128,6 +128,19 @@ describe("past threads (#108)", () => {
     expect(listed(events[0], at(outside, "2026-12-30T09:15:00.000Z"))).toEqual([["delete", "External edit"], ["resolve", "Luis"]]);
   });
 
+  test("a thread that says part of what another said there is one of its own", () => {
+    const LONG = "{==mill==}{>>@Luis: Cut?<<}{>>@Claude: Yes.<<}";
+    const both = `The ${LONG} closed.\n\nA {==mill==}{>>@Luis: Cut?<<} turns.`;
+    const left = "The mill closed.\n\nA {==mill==}{>>@Luis: Cut?<<} turns.";
+    const none = "The mill closed.\n\nA mill turns.";
+    const first = committed([resolve(both, "2026-12-29T09:15:00.000Z")], both, left)[0];
+    const second = at(undecidedRemovals(left, none, [], "External edit", "cli")[0], "2026-12-29T09:15:20.000Z");
+    expect(pastThreads([first, second], none)).toHaveLength(2);
+
+    const together = undecidedRemovals(both, none, [], "External edit", "cli");
+    expect(pastThreads(together, `The ${LONG} closed.\n\nA mill turns.`).map((t) => t.comments.length)).toEqual([1]);
+  });
+
   test("a search needs every word, in the text, a comment, a name or the date, in any case", () => {
     const found = (...words: string[]) => pastThreads(events, "", words).map((t) => t.about);
     expect(found("MILL")).toEqual(["old mill"]);
@@ -143,5 +156,46 @@ describe("past threads (#108)", () => {
 
   test("a decision that took out no comment is no thread", () => {
     expect(pastThreads([{ ...events[0], comments: undefined, originalText: "old mill" }], "")).toEqual([]);
+  });
+});
+
+describe("putting a past thread back (#108)", () => {
+  const CUT = "{>>@Luis: Cut?<<}";
+  const ask = (text = `The {==old mill==}${CUT} closed.`) => resolve(text, "2026-12-29T09:15:00.000Z");
+  const putBack = (content: string, event: DecisionEvent) => {
+    const edit = putBackEdit(content, event)!;
+    return { text: content.slice(0, edit.from) + edit.insert + content.slice(edit.to), atEnd: edit.atEnd };
+  };
+
+  test("goes on its text again, the one nearest to where it was, and is no longer past", () => {
+    const second = `The old mill closed. An {==old mill==}${CUT} turns.`;
+    const back = putBack("The old mill closed. An old mill turns.", ask(second));
+    expect(back).toEqual({ text: second, atEnd: false });
+    expect(pastThreads([ask(second)], back.text)).toEqual([]);
+  });
+
+  test("goes beside a thread that is on the text now", () => {
+    expect(putBack("The {==old mill==}{>>@Sam: Where?<<} closed.", ask()).text).toBe(`The {==old mill==}{>>@Sam: Where?<<}${CUT} closed.`);
+  });
+
+  test("goes at the end, on no text, when its words are gone", () => {
+    const text = "The factory closed.\n";
+    expect(textIsGone(text, ask())).toBe(true);
+    const back = putBack(text, ask());
+    expect(back).toEqual({ text: `The factory closed.\n\n${CUT}\n`, atEnd: true });
+    expect(pastThreads([ask()], back.text)).toEqual([]);
+  });
+
+  test("leaves out a suggestion that was applied, and there is nothing to put back of that alone", () => {
+    const comments = [{ author: "Claude", body: "SUGGEST: new mill" }, { author: "Luis", body: "Cut?" }];
+    const applied: DecisionEvent = { ...ask(), action: "apply", resultingText: "new mill", comments };
+    expect(putBack("The new mill closed.", applied)).toEqual({ text: `The {==new mill==}${CUT} closed.`, atEnd: false });
+    expect(textIsGone("The new mill closed.", applied)).toBe(false);
+    expect(canPutBack({ ...applied, comments: comments.slice(0, 1) })).toBe(false);
+  });
+
+  test("one on no text goes after its paragraph", () => {
+    const text = `I walk daily.${CUT}\n\nI run.`;
+    expect(putBack("I walk daily.\n\nI run.", ask(text)).text).toBe(text);
   });
 });

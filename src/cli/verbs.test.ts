@@ -650,6 +650,8 @@ test("resolve persists the removed thread markup and retained anchor prose", asy
         id: thread.id,
         threadId: thread.id,
         commentId: comment.id,
+        beforeFrom: 7,
+        beforeTo: 45,
       },
       anchor: "wording",
       originalText: "{==wording==}{>>@maya: Discuss this<<}",

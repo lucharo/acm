@@ -53,7 +53,8 @@ interface Left {
 /** `threads`, newest first, without those that are in the document again (undone, or put
  *  back): together and in the same place, since many threads hold the same few words
  *  ("please suggest an edit"). Of threads that say the same on the same text it can only
- *  tell how many are back, from how many were open after each one went. */
+ *  tell how many are back, from how many were open after each one went. A longer thread is
+ *  looked for first, and what it holds is not also a shorter one that says part of it. */
 function stillGone<T extends Left>(threads: readonly T[], content: string): T[] {
   const open = threadPlaces(content);
   const alike = new Map<string, T[]>();
@@ -62,10 +63,17 @@ function stillGone<T extends Left>(threads: readonly T[], content: string): T[] 
     alike.set(key, [...(alike.get(key) ?? []), thread]);
   }
   const gone = new Set<T>();
-  for (const like of alike.values()) {
+  const longestFirst = [...alike.values()].sort((a, b) => b[0].comments.length - a[0].comments.length);
+  for (const like of longestFirst) {
     const left = like.map(({ event }) => event.alike ?? 0); // open after each one went
     const openNow = threadsLike(open, eventPlace(like[0].event), like[0].comments) + putElsewhere(open, content, like[0]);
     const back = Math.max(0, openNow - Math.min(...left));
+    for (let n = 0; n < back; n += 1) {
+      const at = open.findIndex((one) => threadsLike([one], eventPlace(like[0].event), like[0].comments) > 0);
+      if (at < 0) break;
+      const { thread } = open[at];
+      open[at] = { ...open[at], thread: { ...thread, comments: without(thread.comments, commentKey, like[0].comments.map(commentKey)) } };
+    }
     // There were never more of them than this, however often one was resolved and asked again.
     const most = Math.max(...left) + 1;
     for (const thread of back ? like.slice(back, back + Math.max(0, most - openNow)) : like) gone.add(thread);
@@ -123,23 +131,26 @@ export function putBackEdit(
 const SAME_WRITE_MS = 60_000;
 
 /** Events that only repeat what another one tells: an editor that is just starting can see
- *  the agent's own write as an outside edit, and record its comments once more. */
+ *  the agent's own write as an outside edit, and record its comments once more. All of it
+ *  was told then, by records that each tell only of it: a shorter thread that went by itself
+ *  says part of what a longer one said, and is another thread. */
 function repeats(threads: readonly Left[]): Set<DecisionEvent> {
-  const told = new Map<string, number[]>();
+  const outside = ({ event }: Left) => event.action === "delete" && event.actor === OUTSIDE_EDIT;
   // With how many like it stayed open: the next one to go of two alike is another thread.
-  const keys = ({ event, comments }: Left) =>
-    comments.map((comment) => `${event.alike ?? 0} ${eventPlace(event)}\u0000${commentKey(comment)}`);
-  const outside = (event: DecisionEvent) => event.action === "delete" && event.actor === OUTSIDE_EDIT;
+  const placeOf = ({ event }: Left) => `${event.alike ?? 0} ${eventPlace(event)}`;
+  const told = new Map<string, Left[]>();
   for (const thread of threads) {
-    if (outside(thread.event)) continue;
-    for (const key of keys(thread)) told.set(key, [...(told.get(key) ?? []), Date.parse(thread.event.timestamp)]);
+    if (!outside(thread)) told.set(placeOf(thread), [...(told.get(placeOf(thread)) ?? []), thread]);
   }
   const again = threads.filter((thread) => {
+    if (!outside(thread)) return false;
     const time = Date.parse(thread.event.timestamp);
-    return (
-      outside(thread.event) &&
-      keys(thread).every((key) => told.get(key)?.some((at) => Math.abs(time - at) < SAME_WRITE_MS))
+    const said = thread.comments.map(commentKey);
+    const parts = (told.get(placeOf(thread)) ?? []).filter(
+      ({ event, comments }) =>
+        Math.abs(time - Date.parse(event.timestamp)) < SAME_WRITE_MS && without(comments, commentKey, said).length === 0,
     );
+    return without(thread.comments, commentKey, parts.flatMap(({ comments }) => comments.map(commentKey))).length === 0;
   });
   return new Set(again.map((thread) => thread.event));
 }
