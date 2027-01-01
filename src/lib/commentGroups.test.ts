@@ -201,6 +201,14 @@ describe("keepGroupTalk (#97)", () => {
     expect(combinePlans(content, kept).content).toBe(`One new a and new b and ${EDIT("c")}${WHY}{>>@Sam: NOTE[g:x]: too<<}.`);
   });
 
+  test("a new note right after the thread is no reply, and takes what was said", () => {
+    const content = `One ${EDIT("a")}${WHY} and c.`;
+    const [thread] = groupThreads(scanTokens(content).filter(isComment), content);
+    const accept = { edits: [suggestionThreadEdit(content, thread.comments[0], "accept", "keep-discussion")!], events: [] };
+    const note = { edits: [{ from: thread.to, to: thread.to + 4, insert: "{== and==}{>>@claude: NOTE[g:x]: and?<<}" }], events: [] };
+    expect(combinePlans(content, keepGroupTalk(content, [accept, note])).content).toBe(`One new a{== and==}{>>@claude: NOTE[g:x]: and?<<}${WHY} c.`);
+  });
+
   test("the same reply twice is written once, and the later one is left with nothing to do", () => {
     const content = `One ${EDIT("a")}${WHY} and ${EDIT("b")}.`;
     const [thread] = groupThreads(scanTokens(content).filter(isComment), content);
