@@ -55,8 +55,8 @@ interface CommentSidebarProps {
   followOpenBoxes?: MutableRefObject<((follow: FollowIds) => void) | null>;
   /** The open document: words typed here are kept for it until they are posted. */
   documentPath: string;
-  /** Whether no other comment or suggestion has exactly the same words. */
-  isSoleToken?: (tokenId: string) => boolean;
+  /** What a comment or suggestion stands after, to know it by later (`spotOf`). */
+  spotOfToken?: (tokenId: string) => string | null;
   view: EditorView | null;
   /** Comment threads AND suggestions, as one ordered set (see groupCards). */
   cards: SidebarCard[];
@@ -243,7 +243,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   const {
     documentPath,
     followOpenBoxes,
-    isSoleToken = () => false,
+    spotOfToken = () => null,
     view,
     cards,
     richPreview,
@@ -390,13 +390,13 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   const replyQuote = replyingId ? wordsOf(replyingId) : null;
   useKeepUnposted(
     documentPath,
-    replyingId && replyQuote !== null ? { key: replyingId, text: replyDraft, mode: replyMode, quote: replyQuote, sole: isSoleToken(replyingId) } : null,
+    replyingId && replyQuote !== null ? { key: replyingId, text: replyDraft, mode: replyMode, quote: replyQuote, spot: spotOfToken(replyingId) } : null,
   );
   const editQuote = editingId ? wordsOf(editingId) : null;
   useKeepUnposted(
     documentPath,
     editingId && editQuote !== null
-      ? { key: rewordingKey(editingId), text: editDraft === editOriginal ? null : editDraft, mode: "reply", quote: editQuote, sole: isSoleToken(editingId) }
+      ? { key: rewordingKey(editingId), text: editDraft === editOriginal ? null : editDraft, mode: "reply", quote: editQuote, spot: spotOfToken(editingId) }
       : null,
   );
   function openReply(id: string, mode: "reply" | "suggestion") {

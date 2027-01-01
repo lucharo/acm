@@ -9,6 +9,7 @@ import {
   openUnposted,
   readUnposted,
   rewordingKey,
+  spotOf,
   strandedUnposted,
   unpostedFor,
   unpostedStorageKey,
@@ -24,8 +25,8 @@ beforeEach(() => {
     removeItem: (k) => void kept.delete(k),
   };
 });
-const keep = (key: string, text: string | null, at = 1, sole = true) =>
-  keepUnposted(PATH, { key, text, mode: "reply", quote: "Plot 9", sole }, at, store);
+const keep = (key: string, text: string | null, at = 1, spot: string | null = null) =>
+  keepUnposted(PATH, { key, text, mode: "reply", quote: "Plot 9", spot }, at, store);
 
 describe("words not posted yet", () => {
   test("each box keeps its own, per document, and an emptied box keeps none", () => {
@@ -102,9 +103,10 @@ describe("words not posted yet", () => {
   test("opened again, words go back only to a comment that is certainly theirs", () => {
     const text = "1 {--only--} 2 {--copied--} 3 {--copied--} 4 {--was copied--}";
     const ids = scanTokens(text).map((t) => t.id);
-    keep(ids[0], "a");
-    keep(ids[1], "b", 2);
-    keep(ids[3], "c", 3, false);
+    const spot = (id: string) => spotOf(text, scanTokens(text), id);
+    keep(ids[0], "a", 1, spot(ids[0]));
+    keep(ids[1], "b", 2, spot(ids[1]));
+    keep(ids[3], "c", 3, "other words ");
     openUnposted(PATH, text, store);
     expect(unpostedFor(PATH, ids[0], store)?.text).toBe("a");
     expect(strandedUnposted(readUnposted(PATH, store), new Set(ids)).map((u) => u.text)).toEqual(["c", "b"]);
@@ -117,8 +119,9 @@ describe("words not posted yet", () => {
     const [priya, samNow] = scanTokens(after).filter((t) => t.type === "comment");
     const back = { live: () => followUnposted(PATH, before, after, store), reopened: () => openUnposted(PATH, after, store) };
     for (const go of Object.values(back)) {
-      keep(sam.id, "because");
-      keep(rewordingKey(sam.id), "why not?");
+      const spot = spotOf(before, scanTokens(before), sam.id);
+      keep(sam.id, "because", 1, spot);
+      keep(rewordingKey(sam.id), "why not?", 1, spot);
       go();
       expect(unpostedFor(PATH, priya.id, store)?.text).toBe("because");
       expect(unpostedFor(PATH, rewordingKey(samNow.id), store)?.text).toBe("why not?");

@@ -9,7 +9,7 @@
 // can scan tokens. Accept/reject/resolve are plain ranged edits over the buffer
 // (using the shared lib grammar), which then debounce-save to the file.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { EditorView } from "@codemirror/view";
 import type { ViewUpdate } from "@codemirror/view";
 
@@ -75,11 +75,11 @@ import {
   NEW_COMMENT,
   dropUnposted,
   followUnposted,
-  isSole,
   openUnposted,
   lastTypedInto,
   readUnposted,
   shortWords,
+  spotOf,
   strandedUnposted,
   useKeepUnposted,
 } from "./lib/unposted";
@@ -642,14 +642,31 @@ function Workspace({
     text: draft,
     mode: composerKind === "suggestion" ? "suggestion" : "reply",
     quote: selected ? shortWords(editor.viewRef.current!.state.sliceDoc(selected.from, selected.to)) : "",
-    sole: false,
+    spot: null,
   });
   // (as the first render draws the boxes, before one shows what was kept)
   useState(() => openUnposted(documentPath, doc));
-  const isSoleToken = (tokenId: string) => isSole(tokens.map((t) => t.id), tokenId);
+  const spotOfToken = (tokenId: string) => spotOf(doc, tokens, tokenId);
   const followOpenBoxes = useRef<((follow: FollowIds) => void) | null>(null);
-  // Words whose comment has gone: read again whenever the document's comments change.
+  // An id can come to name another copy of the same markup, by an agent's write, a paste or
+  // an undo, and a stray Alt+Y must never accept the wrong suggestion: the open card stays
+  // open only where it is certainly the same one, and what is typed in its box goes with it.
+  // (A decision made here opens the next card itself, so there a card is only ever moved.)
+  const fromOutside = useRef<string | null>(null); // the text an agent last wrote
   const [discards, setDiscards] = useState(0);
+  const drawn = useRef({ doc, tokens, activeId });
+  useLayoutEffect(() => {
+    const before = drawn.current;
+    drawn.current = { doc, tokens, activeId };
+    const outside = fromOutside.current === doc;
+    if (before.doc === doc || tokens.map((t) => t.id).join() === before.tokens.map((t) => t.id).join()) return;
+    followUnposted(documentPath, before.doc, doc);
+    const card = (id: string | null) => id && followCard(before.doc, doc, id);
+    followOpenBoxes.current?.({ card, comment: (id) => id && followToken(before.doc, doc, id) });
+    if (before.activeId === activeId) setActiveId((id) => card(id) ?? (outside ? null : id));
+    setDiscards((n) => n + 1);
+  }, [doc, tokens, activeId, documentPath]);
+  // Words whose comment has gone: read again whenever the document's comments change.
   const stranded = useMemo(
     () => strandedUnposted(readUnposted(documentPath), new Set(tokens.map((t) => t.id))),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -904,19 +921,12 @@ function Workspace({
 
   // Register the remote-update handler: rebase the editor (scroll-preserving) and
   // mirror into `doc`. applyRemote tags the transaction so it won't echo-save.
-  // The open card stays open only where it is certainly the same one (followCard):
-  // an id can come to name another copy of the same markup, and a stray Alt+Y must
-  // never accept the wrong suggestion. What is typed in its box goes with it.
   // Also drains any update buffered before this ran.
   useEffect(() => {
     const handler = (content: string) => {
-      const before = editor.viewRef.current?.state.doc.toString() ?? content;
       editor.applyRemote(content);
+      fromOutside.current = content;
       setDoc(content);
-      followUnposted(documentPath, before, content);
-      const card = (id: string | null) => id && followCard(before, content, id);
-      setActiveId(card);
-      followOpenBoxes.current?.({ card, comment: (id) => id && followToken(before, content, id) });
       setActivePopover(null);
     };
     remoteRef.current = handler;
@@ -928,7 +938,7 @@ function Workspace({
     return () => {
       remoteRef.current = null;
     };
-  }, [editor, remoteRef, pendingRemote, documentPath]);
+  }, [editor, remoteRef, pendingRemote]);
 
   // ── Buffer mutations (the shared grammar over the source-of-truth buffer) ─────
   const gotoToken = useCallback(
@@ -2003,7 +2013,7 @@ function Workspace({
                   <CommentSidebar
                     documentPath={documentPath}
                     followOpenBoxes={followOpenBoxes}
-                    isSoleToken={isSoleToken}
+                    spotOfToken={spotOfToken}
                     view={view}
                     cards={cards}
                     richPreview={settings.richPreview}
@@ -2124,7 +2134,7 @@ function Workspace({
         <>
           <MobileCommentSheet
             followOpenBoxes={followOpenBoxes}
-            isSoleToken={isSoleToken}
+            spotOfToken={spotOfToken}
             documentPath={documentPath}
             active={activeCard}
             activeSeen={activeCard?.kind === "comment" && seenThreadIds.has(activeCard.id)}

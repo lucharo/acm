@@ -6,6 +6,7 @@
 import { useEffect, useRef } from "react";
 import { cardHolding, followToken } from "./activeCard";
 import { scanTokens } from "./criticmarkup";
+import type { CritToken } from "./criticmarkup";
 import type { SidebarCard } from "./types";
 
 export const NEW_COMMENT = "new";
@@ -19,9 +20,9 @@ export interface Unposted {
   mode: "reply" | "suggestion";
   /** The words of the document the comment is about, to recognise it by. */
   quote: string;
-  /** Its comment was the only one with its exact words as this was typed, so the
-   *  comment's id still means that comment when the document is opened again. */
-  sole: boolean;
+  /** What its comment stood after (`spotOf`), to know it by when the document is opened
+   *  again; null where another comment had exactly the same words. */
+  spot: string | null;
   at: number;
 }
 
@@ -46,7 +47,7 @@ function isUnposted(value: unknown): value is Unposted {
     typeof v.text === "string" &&
     typeof v.quote === "string" &&
     typeof v.at === "number" &&
-    typeof v.sole === "boolean" &&
+    (v.spot === null || typeof v.spot === "string") &&
     (v.mode === "reply" || v.mode === "suggestion")
   );
 }
@@ -126,21 +127,27 @@ const setAside = (u: Unposted): Unposted => ({ ...u, key: `${LEFT}${u.at}:${u.ke
 /** A token's id without its count among exact copies (`scanTokens`). */
 const wordsId = (id: string) => id.replace(/\.\d+$/, "");
 
-/** No other token has exactly the words of the token `id`. */
-export function isSole(tokenIds: readonly string[], id: string): boolean {
-  return tokenIds.filter((other) => wordsId(other) === wordsId(id)).length === 1;
+/** What the token `id` stands after: its line up to it or, where it starts a line, the
+ *  line of text above. Null where another token has exactly the same words. */
+export function spotOf(text: string, tokens: readonly CritToken[], id: string): string | null {
+  const copies = tokens.filter((t) => wordsId(t.id) === wordsId(id));
+  if (copies.length !== 1) return null;
+  // (a comment written above it in its own thread changes nothing)
+  const above = text.slice(0, copies[0].from).replace(/\{>>[\s\S]*?<<\}/g, "");
+  return above.slice(above.lastIndexOf("\n") + 1) || `${above.trimEnd().split("\n").at(-1)}\n`;
 }
 
 /** On opening a document, before a box shows what was kept: words go back to their
  *  comment only where it is certainly that one. The document may have changed while it
- *  was closed, so words on a comment with an exact copy are set aside, and so is a new
- *  comment, whose box never survives a reload. */
+ *  was closed, so a comment with an exact copy, or one that now stands after other
+ *  words, gets nothing back: its words are set aside, and so is a new comment, whose box
+ *  never survives a reload. */
 export function openUnposted(documentPath: string, text: string, store = browserStore()): void {
   const all = readUnposted(documentPath, store);
   if (all.length === 0) return;
-  const ids = scanTokens(text).map((t) => t.id);
-  const sure = (u: Unposted, id: string) => (u.sole && isSole(ids, id) ? id : null);
-  write(documentPath, moved(all, text, ids, sure).map((u) => (u.key === NEW_COMMENT ? setAside(u) : u)), store);
+  const tokens = scanTokens(text);
+  const sure = (u: Unposted, id: string) => (u.spot !== null && u.spot === spotOf(text, tokens, id) ? id : null);
+  write(documentPath, moved(all, text, tokens, sure).map((u) => (u.key === NEW_COMMENT ? setAside(u) : u)), store);
 }
 
 /** The kept words, each under the key its token has in `text`, as `follow` says it. A
@@ -149,7 +156,7 @@ export function openUnposted(documentPath: string, text: string, store = browser
 function moved(
   all: readonly Unposted[],
   text: string,
-  ids: readonly string[],
+  tokens: readonly CritToken[],
   follow: (words: Unposted, id: string) => string | null,
 ): Unposted[] {
   const taken = new Set<string>();
@@ -162,20 +169,19 @@ function moved(
     const key = now && reworded ? rewordingKey(now) : now;
     if (!now || !key || taken.has(key)) return setAside(u);
     taken.add(key);
-    return { ...u, key, sole: isSole(ids, now) };
+    return { ...u, key, spot: spotOf(text, tokens, now) };
   });
 }
 
 export const wasNewComment = (words: Unposted) => words.key.startsWith(LEFT) && words.key.endsWith(`:${NEW_COMMENT}`);
 
-/** The document changed from outside: words follow a card whose id changed with it.
+/** The document changed under the boxes: words follow a card whose id changed with it.
  *  Words whose card has gone, or cannot be told from a copy of it, are set aside, so
  *  they never turn up on another card that comes to have the same id. */
 export function followUnposted(documentPath: string, before: string, after: string, store = browserStore()): void {
   const all = readUnposted(documentPath, store);
   if (all.length === 0) return;
-  const ids = scanTokens(after).map((t) => t.id);
-  write(documentPath, moved(all, after, ids, (_words, id) => followToken(before, after, id)), store);
+  write(documentPath, moved(all, after, scanTokens(after), (_words, id) => followToken(before, after, id)), store);
 }
 
 /** Kept words that no box will show again: their comment has gone, or a reload
