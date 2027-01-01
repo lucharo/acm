@@ -9,15 +9,15 @@
   --desk: #f1f2f4; /* page-view backdrop: light grey around the page */
   --panel: #ffffff;
   --ink: #1a1a18;
-  --muted: #6b6b66;
-  --faint: #76766f;
+  --muted: #62625d;
+  --faint: #6c6c65;
   --line: #e8e7e2;
   --line-strong: #d8d7d0;
   --accent: #1f1f1d;
   --accent-doc: #3b6fd8; /* the document icon in the title bar */
 
   /* CriticMarkup */
-  --crit-ins: #1a7f37;
+  --crit-ins: #197d36;
   --crit-ins-bg: #e6f4ea;
   --crit-del: #cf222e;
   --crit-del-bg: #ffebe9;
@@ -37,6 +37,9 @@
   /* editor prose font — swapped by the settings font picker */
   --editor-font: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
 
+  /* how light the colour of a suggestion group's name is (authorColor.ts) */
+  --group-lightness: 52%;
+
   /* per-author hues — sidebar cycles through these */
   --author-0: #2563eb;
   --author-1: #db2777;
@@ -46,6 +49,46 @@
   --author-5: #be123c;
   --author-6: #0e7490;
   --author-7: #4d7c0f;
+}
+
+/* Warm white: a nearly white page on a warm surround, with stronger text than Light
+   (#105). On screen only: print stays on white paper. */
+@media screen {
+  :root[data-theme="warm"] {
+    --bg: #f7f0e8;
+    --desk: #e6dacd;
+    --panel: #fffcf8;
+    --ink: #1f1a13;
+    --muted: #544c3f;
+    --faint: #635a4b;
+    --line: #e6dece;
+    --line-strong: #c9bda6;
+    --accent: #2b2116;
+    --accent-doc: #2650a8;
+
+    --crit-ins: #0f5c27;
+    --crit-ins-bg: #e0f0dc;
+    --crit-del: #a3161f;
+    --crit-del-bg: #fde3da;
+    --crit-hl-bg: #ffe88f;
+    --crit-hl-bg-strong: #f9d052;
+    --crit-comment: #5f35b5;
+    --warn: #8a3d06;
+    --warn-bg: #fbe8b8;
+    --spell: #c4262b;
+
+    --cm-selection: rgba(60, 110, 200, 0.3);
+    --group-lightness: 27%;
+
+    --author-0: #1d4fbf;
+    --author-1: #a81d5c;
+    --author-2: #0b5a54;
+    --author-3: #7a4a04;
+    --author-4: #5f2bb8;
+    --author-5: #96102f;
+    --author-6: #0b5a70;
+    --author-7: #3b600a;
+  }
 }
 
 /* Dark theme — toggled by setting data-theme="dark" on <html>. The editor reads

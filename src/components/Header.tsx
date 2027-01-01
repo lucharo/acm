@@ -272,6 +272,7 @@ export default function Header(props: HeaderProps) {
                 value={settings.theme}
                 options={[
                   { value: "light", label: "Light" },
+                  { value: "warm", label: "Warm" },
                   { value: "dark", label: "Dark" },
                   { value: "system", label: "System" },
                 ]}

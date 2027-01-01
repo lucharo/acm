@@ -165,7 +165,7 @@ export function useViewSettings() {
   useEffect(() => {
     const root = document.documentElement;
     // "system" resolves to the OS preference and TRACKS it live; the CSS only
-    // knows data-theme="light|dark", so resolution happens here.
+    // knows data-theme="light|warm|dark", so resolution happens here.
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
       root.dataset.theme =
