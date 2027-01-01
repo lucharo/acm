@@ -1883,6 +1883,12 @@ function Workspace({
   // (Inline SUGGEST rendering needs no push: the editor derives the anchored
   // pairs from the document itself — see suggestCardsField.)
 
+  const mobileReview = !commentRailWideEnough && !composing && hasVisibleCards && settings.commentRail !== "hide";
+  // Room below the document: for the margin cards past its end, or for its last lines to
+  // scroll clear of the open sheet (the sheet's `max-h` in MobileCommentSheet).
+  const mobileReach = mobileReview && activeCard ? "62vh" : null;
+  const editorScrollReach = railExpanded && scrollReach ? `${scrollReach}px` : mobileReach;
+
   // ── Mobile comment surface ────────────────────────────────────────────────────
   // On a phone the right-margin column is hidden (commentsVisible=false), so the
   // active thread/suggestion is shown in a bottom sheet instead. Navigation follows
@@ -1987,8 +1993,8 @@ function Workspace({
                 className="h-full w-full"
                 onContextMenu={openEditorMenu}
                 style={
-                  railExpanded && scrollReach
-                    ? ({ ["--acm-scroll-reach" as string]: `${scrollReach}px` })
+                  editorScrollReach
+                    ? ({ ["--acm-scroll-reach" as string]: editorScrollReach })
                     : undefined
                   }
               />
@@ -2140,7 +2146,7 @@ function Workspace({
           onCancel={cancelComposer}
         />
       ) : null}
-      {!commentRailWideEnough && !composing && hasVisibleCards && settings.commentRail !== "hide" ? (
+      {mobileReview ? (
         <>
           <MobileCommentSheet
             active={activeCard}
