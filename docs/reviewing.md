@@ -18,7 +18,7 @@ This page is for the person deciding. Every comment and suggestion becomes a car
 
 - Replace and Suggested edit look alike in the page; the card label tells them apart. Both are suggestions, but only SUGGEST cards can join a suggestion group or be accepted from the shell.
 - Each card shows its author (`@claude`, `@Sam`), coloured per author. Authors are self-declared labels, not accounts.
-- A pill above the cards counts the comment threads you have not marked seen ("4 open"), and reads "all caught up" when there are none. Its ↑ and ↓ arrows step through the cards.
+- A pill above the cards counts the comment threads, and the suggestions you have replied to, that you have not marked seen ("4 open"), and reads "all caught up" when there are none. Its ↑ and ↓ arrows step through the cards.
 - A document with no cards uses no margin and stays centred; the comments button in the header shows or hides the margin by hand.
 - The header shows the file name (hover for the full path), the word count, the save state, and **live** while the editor owns the file.
 
@@ -42,7 +42,8 @@ Comments can share a group too (an agent writes them with `acm comment --group <
 
 - **Select text** to reveal **Add comment** and **Make suggestion** beside the selection, or press `Cmd+Option+M` / `Cmd+Option+S` (`Ctrl+Alt+M` / `Ctrl+Alt+S` on Windows and Linux). The comment box takes the cursor, so you can type straight away.
 - **Reply** adds a comment to the thread. **Suggest edit** on a thread proposes new wording for its span.
-- **Mark seen** records that you have read a thread. Agents see the same seen state in `acm threads`.
+- **Mark seen** records that you have read a thread, and hides its card unless **Show seen comments** is on. Agents see the same seen state in `acm threads`.
+- An inline suggestion you have replied to has **Mark seen** too. It stays in the document, still to accept or reject, and becomes unseen again when someone else comments on it or its wording changes. A suggestion you have not replied to stays visible until you decide it.
 - **Resolve** removes the whole thread, comments and anchor markup, keeps the prose and moves to the next card. A resolved thread is gone from the file; [history](#undo-and-history) still has it.
 - **Ask agent to edit** on a comment thread with a highlighted span replies "please suggest an edit" and marks the thread seen. An agent running `acm threads` sees it marked `[edit requested]` and answers with a SUGGEST card. Like a comment, it waits for **Send**, and is counted in it; with **Notify agent on each comment** on, a listening agent is woken at once. The button is on only while an agent is listening. With none, it is greyed out and its tooltip says how to start one. To leave a request for an agent that reads `acm threads` later, reply "please suggest an edit" yourself.
 
