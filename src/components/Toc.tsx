@@ -15,6 +15,21 @@ const READING_LINE = 60;
 const BAR_PITCH = 15;
 const LEAST_PITCH = 6;
 
+/** The position in the text that is `height` down the document. A proposed section is drawn
+ *  as one card, which hides where its headings are: those are looked for in the card. */
+function readingAt(view: EditorView, headings: readonly Heading[], height: number): number {
+  const block = view.lineBlockAtHeight(height);
+  const within = headings.filter((heading) => heading.from > block.from && heading.from <= block.to);
+  if (within.length < 1) return block.from;
+  const y = view.documentTop + height;
+  const card = [...view.contentDOM.querySelectorAll(".cm-crit-block-content")].find((el) => {
+    const { top, bottom } = el.getBoundingClientRect();
+    return top <= y && y < bottom;
+  });
+  const passed = [...(card?.querySelectorAll("h1, h2, h3, h4, h5, h6") ?? [])].filter((el) => el.getBoundingClientRect().top <= y);
+  return within[Math.min(passed.length, within.length) - 1]?.from ?? block.from;
+}
+
 /** The heading of the section on screen. */
 function useActiveHeading(view: EditorView | null, headings: readonly Heading[]): number | null {
   const [active, setActive] = useState<number | null>(null);
@@ -28,7 +43,7 @@ function useActiveHeading(view: EditorView | null, headings: readonly Heading[])
         // The last sections may be too short to ever reach the top of the window.
         const atEnd = el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 2;
         const line = el.getBoundingClientRect().top - view.documentTop + READING_LINE;
-        return headingAt(headings, atEnd ? Infinity : view.lineBlockAtHeight(line).from);
+        return headingAt(headings, atEnd ? Infinity : readingAt(view, headings, line));
       },
       write: setActive,
     };
