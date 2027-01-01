@@ -668,10 +668,11 @@ function Workspace({
     if (before.doc === doc) return;
     if (!mayMove(before.cards, cards)) return respotUnposted(documentPath, doc, tokens);
     followUnposted(documentPath, before.doc, doc);
-    const card = (id: string | null) => id && followCard(before.doc, doc, id);
-    followOpenBoxes.current?.({ card, comment: (id) => id && followToken(before.doc, doc, id) });
-    // (a decision made here has opened the next card in the document as it is now)
-    if (openedIn.current !== editor.viewRef.current?.state.doc) setActiveId(card(activeId));
+    const comment = (id: string | null) => id && followToken(before.doc, doc, id);
+    followOpenBoxes.current?.({ card: (id) => id && followCard(before.doc, doc, id), comment });
+    // (the card is found by any comment in it: its own id can be another suggestion's by now.
+    // A decision made here has opened the next card in the document as it is now)
+    if (openedIn.current !== editor.viewRef.current?.state.doc) setActiveId(comment(activeId));
     setDiscards((n) => n + 1);
   }, [doc, cards, tokens, activeId, documentPath, editor.viewRef, setActiveId]);
   // Words whose comment has gone: read again whenever the document's comments change.
