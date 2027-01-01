@@ -262,6 +262,11 @@ function writeReplacement(token: SubstituteToken, newText: string): string {
   }
 }
 
+/** Offset of the wording to be replaced inside a replacement's own markup. */
+export function replacedTextOffset(token: SubstituteToken): number {
+  return replacementForm(token) === "insertion-first" ? 3 + token.newText.length + 6 : 3;
+}
+
 /** Offset of the proposed wording inside a suggestion's own markup. */
 export function proposedTextOffset(token: InsertToken | SubstituteToken): number {
   if (token.type === "insert") return 3;
