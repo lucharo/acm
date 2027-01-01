@@ -74,6 +74,22 @@ describe("guided review (#96)", () => {
     expect(states(guide, more.replace(first, "yard").replace("{==plot==}{>>@claude: SUGGEST[g:one-name]: yard<<}", "yard"))[2]).toBe("settled");
   });
 
+  test("a suggestion that is reworded keeps its step, and one that is decided does not pass it on", () => {
+    const two = DOC.replace("SUGGEST: in June<<}", "SUGGEST: in June<<}{>>@claude: SUGGEST: in July<<}");
+    const own = make(two, "in June", "Is this right");
+    // The last of them is the one to decide.
+    expect(states(own, two.replace("SUGGEST: in July", "SUGGEST: early in July"))[0]).toBe("open");
+    expect(states(own, two.replace("{>>@claude: SUGGEST: in July<<}", ""))[0]).toBe("settled");
+    expect(states(own, two.replace("{++ early++}", "{++ too early++}"))[1]).toBe("open");
+  });
+
+  test("an edit proposed in an item's thread is what there is to decide, and its talk stays a step after that", () => {
+    const asked = DOC.replace("Which one?<<}", "Which one?<<}{>>@claude: SUGGEST: old mill<<}");
+    const [stop] = guideStops(guide, asked, groupCards(scanTokens(asked), asked), "Sam").slice(1);
+    expect(stop.ids).toEqual(stop.cards[0].comments.filter((c) => c.body.startsWith("SUGGEST")).map((c) => c.id));
+    expect(states(guide, DOC.replace("==mill==", "==old mill=="))[1]).toBe("open");
+  });
+
   test("an example in code is no part of a group", () => {
     const edit = (word: string) => `{==${word}==}{>>@claude: SUGGEST[g:one-name]: yard<<}`;
     const text = `${DOC}\n\`\`\`\n${edit("lot")}\n\`\`\`\n`;

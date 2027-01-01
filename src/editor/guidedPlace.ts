@@ -5,6 +5,7 @@
 import { StateEffect, StateField, type EditorState, type Range } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
+import { scanTokens } from "../lib/criticmarkup";
 import { unfoldDetailsEffects } from "./detailsFold";
 
 interface Place {
@@ -61,6 +62,11 @@ function itemLines(view: EditorView, pos: number): { from: number; to: number } 
   const { state } = view;
   const line = state.doc.lineAt(pos);
   let { from, to } = line;
+  // An addition of several paragraphs is drawn as one block: the box goes under all of it.
+  if (state.sliceDoc(pos, pos + 3) === "{++") {
+    const added = scanTokens(state.doc.toString()).find((token) => token.from === pos);
+    if (added) to = state.doc.lineAt(added.to).to;
+  }
   for (let node: ReturnType<typeof syntaxTree>["topNode"] | null = syntaxTree(state).resolveInner(pos, 1); node; node = node.parent) {
     if (node.name !== "Paragraph" && node.name !== "Table") continue;
     from = Math.min(from, state.doc.lineAt(node.from).from);

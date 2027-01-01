@@ -4,7 +4,7 @@
 // at them by id, and how far the person is follows from the document, never from a record.
 
 import { groupIdsOf, noteGroupId, groupTalk, groupThread } from "./commentGroups";
-import { anchorHighlightFor, applicableSuggestionIds, groupCards, groupThreads, inLiteral, scanTokens, suggestionGroupId } from "./criticmarkup";
+import { anchorHighlightFor, applicableSuggestionIds, groupCards, groupThreads, inLiteral, scanTokens, suggestionGroupId, suggestionReplacement } from "./criticmarkup";
 import { findThread } from "./agentEdits";
 import { isComment, type SidebarCard } from "./types";
 
@@ -19,6 +19,12 @@ export interface GuideTarget {
   /** How many read the same, and how many of those were on the same words. */
   alike: number;
   alikeOn: number;
+  /** Who it is from and what it is: a comment, a suggested rewording or cut, or a tracked
+   *  change. With how many of that kind they had there: a suggestion that is reworded gets
+   *  another id, and is known by that. */
+  by: string | null;
+  kind: string;
+  edits: number;
 }
 
 export interface GuideStep {
@@ -71,8 +77,9 @@ function allTargets(content: string): Map<string, GuideTarget[]> {
     if (token.type === "highlight") continue;
     const place = on.get(token.id) ?? { text: "", from: token.from };
     const before = content.slice(Math.max(0, place.from - 24), place.from);
+    const kind = token.type !== "comment" ? token.type : suggestionReplacement(token.body) === null ? "comment" : "edit";
     const like = all.get(wordsOf(token.id)) ?? [];
-    all.set(wordsOf(token.id), [...like, { id: token.id, on: place.text, before, alike: 0, alikeOn: 0 }]);
+    all.set(wordsOf(token.id), [...like, { id: token.id, on: place.text, before, alike: 0, alikeOn: 0, by: token.type === "comment" ? token.author : null, kind, edits: 0 }]);
   }
   for (const like of all.values()) {
     for (const target of like) {
@@ -80,8 +87,14 @@ function allTargets(content: string): Map<string, GuideTarget[]> {
       target.alikeOn = like.filter((other) => other.on === target.on).length;
     }
   }
+  const each = [...all.values()].flat();
+  for (const target of each) target.edits = target.kind === "comment" ? 0 : each.filter((other) => sameKind(target, other)).length;
   return all;
 }
+
+/** Whether both are the same person's suggestion in the same place, whatever it proposes. */
+const sameKind = (a: GuideTarget, b: GuideTarget) =>
+  a.kind !== "comment" && a.kind === b.kind && a.by === b.by && a.on === b.on && a.before === b.before;
 
 /** The id each target has now, for those still there. Of several that read the same it is the
  *  one in its place; one whose surroundings were edited is known only while none has gone. */
@@ -110,17 +123,36 @@ function currentIds(guide: Guide, content: string): Map<GuideTarget, string> {
       taken.add(is.id);
     }
   }
+  const all = [...now.values()].flat();
+  for (const was of targets) {
+    const reworded = found.has(was) ? undefined : all.find((is) => !taken.has(is.id) && sameKind(was, is) && is.edits >= was.edits);
+    if (!reworded) continue;
+    found.set(was, reworded.id);
+    taken.add(reworded.id);
+  }
   return found;
 }
+
+/** What is open in a step about one item, by id: the item, or the edit someone has proposed in
+ *  its thread since, which is then what there is to decide. */
+const proposedFor = (content: string, cards: readonly SidebarCard[]) => (ids: string[]): string[] => {
+  const card = cards.find((one) => one.kind === "comment" && holds(one, ids));
+  const edits = card?.comments.filter((c) => suggestionReplacement(c.body) !== null) ?? [];
+  if (edits.length === 0 || edits.some((c) => ids.includes(c.id))) return ids;
+  const applicable = applicableSuggestionIds(content);
+  const last = edits.findLast((c) => applicable.has(c.id));
+  return last ? [last.id] : ids;
+};
 
 /** Where each step of `guide` stands in `content`, whose cards are `cards`. */
 export function guideStops(guide: Guide, content: string, cards: readonly SidebarCard[], person: string): GuideStop[] {
   const current = currentIds(guide, content);
+  const proposedIn = proposedFor(content, cards);
   return guide.steps.map((step) => {
     const left = step.targets.flatMap((target) => current.get(target) ?? []);
     // Apply and Reject are on the whole group, so what joined it since is shown too.
     const inGroup = step.group ? cardsOf(cards, content, step.group) : [];
-    const ids = step.group && left.length > 0 ? groupIds(inGroup, step.group) : left;
+    const ids = step.group && left.length > 0 ? groupIds(inGroup, step.group) : proposedIn(left);
     const mine = cards.filter((card) => holds(card, ids)).sort((a, b) => a.from - b.from);
     if (mine.length === 0) return { step, ids, cards: mine, state: "settled" };
     // What is said about a whole group counts, not a word on one of its edits; and there
@@ -177,7 +209,7 @@ function groupIds(cards: readonly SidebarCard[], group: string): string[] {
 export function parseGuide(value: unknown): Guide | null {
   const guide = value as Guide | null;
   const text = (v: unknown): v is string => typeof v === "string";
-  const target = (t: GuideTarget) => text(t?.id) && text(t.on) && text(t.before) && Number.isInteger(t.alike) && Number.isInteger(t.alikeOn);
+  const target = (t: GuideTarget) => text(t?.id) && text(t.on) && text(t.before) && text(t.kind) && Number.isInteger(t.edits) && Number.isInteger(t.alike) && Number.isInteger(t.alikeOn);
   const good =
     text(guide?.author) && text(guide.time) && Array.isArray(guide.steps) && guide.steps.length > 0 &&
     guide.steps.every((s) => text(s?.ask) && (s.group === null || text(s.group)) && Array.isArray(s.targets) && s.targets.every(target));
