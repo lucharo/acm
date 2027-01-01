@@ -122,6 +122,11 @@ describe("the box of a guided review", () => {
     expect(host.querySelector("textarea")!.value).toBe("Not yet");
     expect(host.textContent).toContain("settled while you were writing");
     expect(buttons()).toEqual(["Cancel"]);
+    expect(readUnposted("/docs/draft.md").map((u) => u.text)).toEqual(["Not yet"]);
+    window.confirm = () => true;
+    act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === "Cancel")!.click());
+    window.confirm = asked;
+    expect(readUnposted("/docs/draft.md")).toEqual([]);
   });
 
   test("with a reply begun in the item's own card, Reply opens no second box, until that one is done", () => {

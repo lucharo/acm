@@ -201,3 +201,11 @@ test("a suggestion reworded after the one right before it was applied is still a
   expect(state("Say 1 and {==two==}{>>@claude: SUGGEST: a pair<<} now.")).toEqual(["settled", "open"]);
   expect(state("Say 1 and 2 now.")).toEqual(["settled", "settled"]);
 });
+
+test("so is a tracked change", () => {
+  const content = "Say {++one++}{>>@claude: First.<<} and {++two++}{>>@claude: Second.<<} now.";
+  const guide: Guide = { author: "claude", id: "g", steps: ["First", "Second"].map((phrase) => guideStep(content, phrase, "Take it", "Sam")) };
+  const state = (text: string) => guideStops(guide, text, groupCards(scanTokens(text), text), "Sam").map((stop) => stop.state);
+  expect(state("Say one and {++a pair++}{>>@claude: Second.<<} now.")).toEqual(["settled", "open"]);
+  expect(state("Say one and now.")).toEqual(["settled", "settled"]);
+});

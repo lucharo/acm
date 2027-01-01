@@ -12,7 +12,7 @@ import { suggestionGroupId, suggestionReplacement } from "../lib/criticmarkup";
 import { besideStop, type GuideStop } from "../lib/guide";
 import { cardHasDraft, useOpenDraft } from "../lib/openDrafts";
 import type { CommentToken } from "../lib/types";
-import { cardWords, dropUnposted, groupReplyKey, unpostedFor, useKeepUnposted } from "../lib/unposted";
+import { cardWords, dropUnposted, groupReplyKey, readUnposted, unpostedFor, useKeepUnposted } from "../lib/unposted";
 import { handleCommentKey, mayDiscardDraft } from "./commentKeys";
 import MentionTextarea, { CommentText } from "./Mentions";
 
@@ -110,7 +110,10 @@ export function ItemCard({ stops, at, kind, onGo, onLeave, onSkip, onApply, onRe
     setDraft((replyKey && unpostedFor(documentPath, replyKey)?.text) ?? "");
   };
   const letGo = () => {
-    if (draft !== null && replyKey && !own) dropUnposted(documentPath, replyKey);
+    if (draft === null || own) return;
+    if (!settled && replyKey) dropUnposted(documentPath, replyKey);
+    // (with its comment gone, what was typed is kept apart, under another key)
+    if (settled) for (const { key, text } of readUnposted(documentPath)) if (text === draft) dropUnposted(documentPath, key);
   };
   const back = besideStop(stops, at, -1);
   const on = besideStop(stops, at, 1);
@@ -132,7 +135,10 @@ export function ItemCard({ stops, at, kind, onGo, onLeave, onSkip, onApply, onRe
     setDraft(null);
   };
   const close = () => {
-    if (mayDiscardDraft(draft ?? "", (message) => window.confirm(message))) setDraft(null);
+    if (mayDiscardDraft(draft ?? "", (message) => window.confirm(message))) {
+      letGo();
+      setDraft(null);
+    }
   };
   const leaving = (go: () => void) => () => {
     if (mayDiscardDraft(draft ?? "", (message) => window.confirm(message))) {
