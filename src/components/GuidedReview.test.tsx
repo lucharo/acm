@@ -45,7 +45,7 @@ afterEach(() => {
 
 const call = (name: string) => (value?: unknown) => void calls.push(value === undefined ? name : [name, value]);
 
-function show(at: number, settled = false) {
+function show(at: number, settled = false, loose = false) {
   const cards = groupCards(scanTokens(DOC), DOC);
   const first = scanTokens(DOC).find((t) => t.type === "comment" && t.body.startsWith("SUGGEST[g:x]"))!;
   const steps = ["Which one", "in June", `#${first.id}`].map((phrase) => guideStep(DOC, phrase, `About ${phrase}`, "Sam"));
@@ -53,7 +53,7 @@ function show(at: number, settled = false) {
   act(() =>
     root.render(
       <ItemCard
-        stops={stops} at={at} kind={stopKind(stops[at], applicableSuggestionIds(DOC))}
+        stops={stops} at={at} kind={stopKind(stops[at], loose ? new Set() : applicableSuggestionIds(DOC))}
         onGo={call("go")} onLeave={call("leave")} onSkip={call("skip")} onApply={call("apply")}
         onReject={call("reject")} onDone={call("done")} onReply={call("reply")} onWriting={(now) => now && calls.push("writing")} page={page}
       />,
@@ -73,6 +73,12 @@ describe("the box of a guided review", () => {
     show(at);
     expect(buttons()).toEqual(offered);
     expect(host.textContent).toContain(said);
+  });
+
+  test("a suggestion that can't be applied shows its wording", () => {
+    show(1, false, true);
+    expect(host.textContent).toContain("Suggested: in June");
+    expect(buttons()).toEqual(["Done", "Reply", "Skip"]);
   });
 
   test("the arrows go back and on, Escape leaves, and a reply box keeps its keys", () => {

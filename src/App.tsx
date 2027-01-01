@@ -847,7 +847,7 @@ function Workspace({
   }
   const guiding = guideAt !== null && guideAt < stops.length;
   const railNeeded =
-    commentRailExpanded(settings.commentRail, hasVisibleCards, composing) && (!guiding || composing || activeCard !== null);
+    commentRailExpanded(settings.commentRail, hasVisibleCards, composing) && (!guiding || composing || activeCard !== null || cardHoldsText());
   const [railMounted, setRailMounted] = useState(railNeeded);
   useEffect(() => {
     if (railNeeded && commentRailWideEnough) {
@@ -1632,10 +1632,11 @@ function Workspace({
 
   // ── Guided review (#96) ─────────────────────────────────────────────────────
   const goToStop = useCallback((at: number | null) => {
-    if (!cardHoldsText()) setActiveId(null);
+    // Deciding an item lets go of the open card, and a reply half written in it stays.
+    setActiveId(cardHoldsText() ? activeId : null);
     setGuideAt(at);
     if (at !== null) setGuideStarted(true);
-  }, []);
+  }, [activeId]);
   const openStops = stops.filter((stop) => stop.state === "open").length;
   const startGuide = useCallback(() => {
     if (guiding) return; // already at an item, maybe with a reply half written
@@ -1656,7 +1657,10 @@ function Workspace({
     if (!v || !guide) return;
     const text = v.state.doc.toString();
     const now = guideStops(guide, text, groupCards(scanTokens(text), text), settings.author);
-    if (!skip && now[at].state === "open") return;
+    if (!skip && now[at].state === "open") {
+      if (cardHoldsText()) setActiveId(activeId);
+      return;
+    }
     const next = nextOpenStop(now, at);
     goToStop(next);
     if (next !== null) return;

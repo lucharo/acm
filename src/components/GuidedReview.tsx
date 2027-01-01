@@ -147,7 +147,7 @@ export function ItemCard({ stops, at, kind, onGo, onLeave, onSkip, onApply, onRe
         <button type="button" aria-label="Next" title="Next (→)" disabled={on === null} onClick={leaving(() => on !== null && onGo(on))} className={icon}><Chevron d="M9 18l6-6-6-6" /></button>
         <button type="button" aria-label="Leave the guided review" title="Leave; go on with it later (Esc)" onClick={leaving(onLeave)} className={icon}><Chevron d="M18 6 6 18M6 6l12 12" /></button>
       </div>
-      {settled ? <p className="text-[13px] text-[var(--muted)]">This was settled while you were writing. Copy what you want to keep.</p> : <Said stop={stop} />}
+      {settled ? <p className="text-[13px] text-[var(--muted)]">This was settled while you were writing. Copy what you want to keep.</p> : <Said stop={stop} kind={kind} />}
       {stop.state === "answered" ? <p className="mt-2 text-[13px] text-[var(--muted)]">You answered this one. It waits on the agent.</p> : null}
       {draft === null ? (
         <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -185,16 +185,24 @@ export function ItemCard({ stops, at, kind, onGo, onLeave, onSkip, onApply, onRe
 }
 
 /** What was said about the item. A suggestion's wording is in the text already, so its own
- *  card says nothing; for a group each edit is a line, as most are out of sight. */
-function Said({ stop }: { stop: GuideStop }) {
+ *  card says nothing, unless it can't be put in by itself; for a group each edit is a line,
+ *  as most are out of sight. */
+function Said({ stop, kind }: { stop: GuideStop; kind: "edit" | "comment" }) {
   const { step } = stop;
+  const loose = kind === "comment" && !step.group ? stop.cards[0].comments.filter((c) => stop.ids.includes(c.id)).map((c) => suggestionReplacement(c.body)).find((text) => text !== null) : undefined;
   const talk = step.group ? stop.talk : stop.cards[0].comments.filter((c) => suggestionReplacement(c.body) === null);
   // A single edit is in the text; a single note is nowhere else.
   const members = stop.cards.flatMap((card) => card.comments.filter((c) => stop.ids.includes(c.id)));
   const lines = step.group && (members.length > 1 || members.some((c) => noteGroupId(c.body))) ? members.map(memberWords) : [];
-  if (talk.length === 0 && lines.length === 0) return null;
+  if (talk.length === 0 && lines.length === 0 && loose === undefined) return null;
   return (
     <div className="space-y-1.5 text-[13.5px] leading-relaxed">
+      {loose !== undefined ? (
+        <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+          {loose.trim() ? `Suggested: ${loose.trim()}` : "Suggested: a cut"}
+          <span className="block text-[13px] text-[var(--muted)]">It can't be applied by itself: make the change in the text, or reply.</span>
+        </p>
+      ) : null}
       {talk.map((c, i) => (
         <p key={c.id} className={`whitespace-pre-wrap [overflow-wrap:anywhere] ${i ? "border-l-2 border-[var(--line-strong)] pl-2 text-[var(--muted)]" : ""}`}>
           {i || talk[1] ? `${c.author ?? "anonymous"}: ` : null}
