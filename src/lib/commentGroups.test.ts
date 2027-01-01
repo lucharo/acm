@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { applyRangedEdits, groupThreads, scanTokens, spanCommentEdit, suggestionGroupEdits, suggestionThreadEdit } from "./criticmarkup";
+import { applyRangedEdits, groupThreads, resolveAnchorEdit, scanTokens, spanCommentEdit, suggestionGroupEdits, suggestionThreadEdit } from "./criticmarkup";
 import {
   deleteFromGroup,
   keepGroupTalk,
@@ -272,6 +272,22 @@ test("deleting a thread's last edit of a group moves on what it says about the g
   };
   expect(after(0)).toEqual(["A {==a==}{>>@Sam: Only here.<<} and {==c==}{>>@claude: SUGGEST[g:x]: d<<}{>>@claude: NOTE[g:x]: The reason.<<}.", 1]);
   expect(after(1)[0]).toBe(content.replace("{>>@claude: NOTE[g:x]: The reason.<<}", ""));
+});
+
+test("nor does a highlight stay where only the group was talked about", () => {
+  const content = "A {==a==}{>>@claude: SUGGEST[g:x]: b<<}{>>@claude: NOTE[g:x]: The reason.<<} and {==c==}{>>@claude: SUGGEST[g:x]: d<<}.";
+  const { edits } = deleteFromGroup(content, commentDeletion(content, scanTokens(content).filter(isComment)[0], "Sam", "gui"));
+  expect(applyRangedEdits(content, edits)).toBe("A a and {==c==}{>>@claude: SUGGEST[g:x]: d<<}{>>@claude: NOTE[g:x]: The reason.<<}.");
+});
+
+test("an example in code of an edit of the group takes nothing in", () => {
+  const content = "A {==a==}{>>@claude: SUGGEST[g:x]: b<<}{>>@claude: NOTE[g:x]: The reason.<<} and z.";
+  const first = scanTokens(content).filter(isComment);
+  const plans = [
+    { edits: [resolveAnchorEdit(content, first[0].from, first[1].to)], events: [] },
+    { edits: [{ from: content.length - 2, to: content.length - 1, insert: "`{>>@claude: SUGGEST[g:x]: b<<}` {>>@Sam: See.<<}" }], events: [] },
+  ];
+  expect(applyRangedEdits(content, keepGroupTalk(content, plans).flatMap((plan) => plan.edits))).not.toContain("The reason.");
 });
 
 describe("noteGroupMembers", () => {

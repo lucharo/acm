@@ -111,9 +111,8 @@ export function keepGroupTalk<P extends { edits: RangedEdit[]; events: DecisionE
       })[0];
       // Else an edit or a note the same write adds to the group. A reply is no new note.
       const added = (e: (typeof edits)[number]) =>
-        e !== taken && e.old.insert.endsWith("<<}") && scanTokens(e.old.insert).some(
+        e !== taken && e.old.insert.endsWith("<<}") && liveComments(e.old.insert).some(
           (c) =>
-            isComment(c) &&
             (suggestionGroupId(c.body) === group || (noteGroupId(c.body) === group && !about.has(c.raw) && (e.old.from < e.old.to || !content.slice(0, e.old.from).endsWith("<<}")))),
         );
       const last = partly ?? (heir ? undefined : edits.find(added));
@@ -195,7 +194,11 @@ export function deleteFromGroup(content: string, plan: { edit: RangedEdit; event
   const thread = groupThreads(liveComments(content), content).find((t) => t.from <= edit.from && edit.to <= t.to);
   if (!thread) return { edits: [edit], event };
   const insert = content.slice(thread.from, edit.from) + edit.insert + content.slice(edit.to, thread.to);
-  const [kept] = keepGroupTalk(content, [{ edits: [{ from: thread.from, to: thread.to, insert }], events: [event] }]);
+  const talk = groupIdsOf(thread.comments).flatMap((group) => groupTalk([thread], group));
+  // With nothing else said there, the words need no highlight any more.
+  const all = thread.comments.every((c) => (edit.from <= c.from && c.to <= edit.to) || talk.includes(c));
+  const whole = all ? resolveAnchorEdit(content, thread.from, thread.to) : { from: thread.from, to: thread.to, insert };
+  const [kept] = keepGroupTalk(content, [{ edits: [whole], events: [event] }]);
   return kept.events[0].moved ? { edits: kept.edits, event: kept.events[0] } : { edits: [edit], event };
 }
 
