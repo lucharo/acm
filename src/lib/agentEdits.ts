@@ -42,6 +42,8 @@ export interface RangedEdit {
   from: number;
   to: number;
   insert: string;
+  /** Where in `insert` the thread that ended at `to` now ends, when the edit moved one. */
+  threadEnd?: number;
 }
 
 function applyEdit(content: string, e: RangedEdit): string {

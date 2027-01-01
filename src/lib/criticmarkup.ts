@@ -580,13 +580,14 @@ export function selectionAnnotationEdit(
  *  THE writer for every span comment, the editor's and the agent's. Comments with nothing
  *  between them are one thread, so when a thread on no text starts right where the span
  *  ends, it moves to just before the span and stays its own (#129). Where that would only
- *  join it to something else, the new comment goes last in that thread, not on top. */
+ *  join it to something else, the new comment goes last in that thread, not on top.
+ *  `threadEnd` is where that thread ends in `insert`, for a reply to it in the same write. */
 export function spanCommentEdit(
   content: string,
   from: number,
   to: number,
   marker: string,
-): { from: number; to: number; insert: string } {
+): { from: number; to: number; insert: string; threadEnd?: number } {
   const anchor = `{==${content.slice(from, to)}==}`;
   const commentsIn = (tokens: CritToken[]) => tokens.filter((t): t is CommentToken => t.type === "comment");
   const tokens = scanTokens(content);
@@ -602,7 +603,9 @@ export function spanCommentEdit(
     ownCard &&
     !/==\}\s*$/.test(content.slice(0, from)) &&
     groupCards(scanTokens(result), result).length === cards.length + 1;
-  return { from, to: next.to, insert: staysApart ? apart : anchor + thread + marker };
+  return staysApart
+    ? { from, to: next.to, insert: apart, threadEnd: thread.length }
+    : { from, to: next.to, insert: anchor + thread + marker, threadEnd: anchor.length + thread.length };
 }
 
 /** Canonicalise one complete raw comment marker supplied by an agent batch.
