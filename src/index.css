@@ -133,6 +133,12 @@
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
 
+/* A project's list beside the editor (src/side/SideList.tsx). It says how much room it, or
+   the button that brings it back, takes: `--side` moves what is fixed to the left edge. */
+body.with-side { display: flex; height: 100%; }
+body.with-side > #root { min-width: 0; flex: 1; }
+@media print { body.with-side { display: block; } body.with-side > :not(#root) { display: none; } }
+
 /* The editor fills its flex cell and scrolls internally, so the comment sidebar
    can anchor bubbles to on-screen text via coordsAtPos. */
 .cm-editor { height: 100%; }

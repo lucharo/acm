@@ -2,9 +2,11 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { readConfig, SETTINGS_FILE, updateConfig } from "./config";
 import { prepareDocumentTarget } from "./documentTarget";
-import { refuseOutsideBoundary, serveAppAsset } from "./http";
+import { createFrontDoor, type OpenDocument } from "./frontDoor";
+import { MAX_REQUEST_BYTES, refuseOutsideBoundary, serveAppAsset } from "./http";
 import { listenedDocuments } from "./instances";
-import { addDocuments, createProject, ProjectError, readHome } from "./projects";
+import { addDocuments, addNote, addSource, createProject, ProjectError, readHome } from "./projects";
+import { readSideList, serveSource } from "./sideList";
 import { listRecentDocuments } from "./recent";
 import { mergeConfigPatch } from "../lib/seenState";
 
@@ -18,7 +20,8 @@ export interface StartLauncherOptions {
   cwd: string;
   staticDir?: string;
   staticAssets?: Map<string, string>;
-  activateDocument: (documentPath: string, created: boolean) => Promise<{ url: string }>;
+  /** Serve a document, or find the editor that has it. Returns that server's port. */
+  openDocument: OpenDocument;
 }
 
 export interface AcmLauncherServer {
@@ -29,14 +32,22 @@ export interface AcmLauncherServer {
 }
 
 /** A project change asked for from the page: a refusal is the person's to read. */
-async function answer(change: () => unknown): Promise<Response> {
+const answer = (change: () => unknown) => answerWith(async () => Response.json(await change()));
+
+async function answerWith(respond: () => Promise<Response>): Promise<Response> {
   try {
-    return Response.json(await change());
+    return await respond();
   } catch (error) {
     if (!(error instanceof ProjectError)) throw error;
     return Response.json({ error: error.message }, { status: 400 });
   }
 }
+
+/** What the + on a heading of the side list adds. */
+const ADDING = new Map<string, (project: string, text: string) => unknown>([
+  ["/api/projects/sources", addSource],
+  ["/api/projects/notes", addNote],
+]);
 
 const isText = (value: unknown): value is string => typeof value === "string";
 
@@ -54,10 +65,10 @@ async function jsonBody(req: Request): Promise<Record<string, unknown> | null> {
 export function startLauncherServer(opts: StartLauncherOptions): AcmLauncherServer {
   const cwd = resolve(opts.cwd);
   const staticDir = opts.staticDir ?? "./dist";
-  // Loopback only, even with allowed remote hosts (#73): opening a document
-  // moves to a new port, which a single tunnel (tailscale serve) can't follow.
+  const door = createFrontDoor(opts.openDocument);
+  // Loopback only, even with allowed remote hosts (#73): this page opens any Markdown
+  // file on the computer, which is more than the one document a tunnel shares.
   const allowedHosts = new Set<string>();
-  let opening = false;
   let settingsWriteChain: Promise<unknown> = Promise.resolve();
   const withSettingsLock = <T>(fn: () => Promise<T>): Promise<T> => {
     const run = settingsWriteChain.then(fn, fn);
@@ -70,11 +81,12 @@ export function startLauncherServer(opts: StartLauncherOptions): AcmLauncherServ
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: opts.port,
-    maxRequestBodySize: 64 * 1024,
-    async fetch(req) {
+    maxRequestBodySize: MAX_REQUEST_BYTES,
+    async fetch(req, server) {
       const refused = refuseOutsideBoundary(req, allowedHosts);
       if (refused) return refused;
       const { pathname } = new URL(req.url);
+      if (pathname.startsWith("/d/")) return door.pass(req, server);
       if (pathname === "/api/session" && req.method === "GET") {
         return Response.json({ mode: "launcher", cwd, recent: await listRecentDocuments() });
       }
@@ -93,6 +105,27 @@ export function startLauncherServer(opts: StartLauncherOptions): AcmLauncherServ
       }
       if (pathname === "/api/home" && req.method === "GET") {
         return answer(async () => readHome(await listenedDocuments()));
+      }
+      if (pathname === "/api/side-list" && req.method === "GET") {
+        const { searchParams } = new URL(req.url);
+        const id = searchParams.get("document") ?? "";
+        return answer(async () => readSideList(id, await listenedDocuments(), searchParams.get("project") ?? undefined));
+      }
+      if (pathname === "/api/source" && req.method === "GET") {
+        const { searchParams } = new URL(req.url);
+        return answerWith(() => serveSource(searchParams.get("project") ?? "", searchParams.get("file") ?? ""));
+      }
+      const adding = ADDING.get(pathname);
+      if (adding && req.method === "POST") {
+        const body = await jsonBody(req);
+        if (!body || !isText(body.project) || !isText(body.text)) {
+          return Response.json({ error: "Expected a project and some text." }, { status: 400 });
+        }
+        const { project, text } = body;
+        return answer(() => {
+          adding(project, text);
+          return { ok: true };
+        });
       }
       if (pathname === "/api/projects" && req.method === "POST") {
         const body = await jsonBody(req);
@@ -119,26 +152,21 @@ export function startLauncherServer(opts: StartLauncherOptions): AcmLauncherServ
         if (!body || typeof body.path !== "string" || typeof body.create !== "boolean") {
           return Response.json({ error: "Expected a path and New/Open choice." }, { status: 400 });
         }
-        // Checked and set with no wait between, so one document is opened at a time.
-        if (opening) return Response.json({ error: "A document is already opening." }, { status: 409 });
         const target = prepareDocumentTarget(expandHome(body.path), cwd, body.create ? "create" : "open");
         if (!target.ok) return Response.json({ error: target.message }, { status: target.status });
-        opening = true;
         try {
-          const activated = await opts.activateDocument(target.path, target.created);
-          return Response.json({ url: activated.url, path: target.path, created: target.created });
+          return Response.json({ url: await door.open(target.path), path: target.path, created: target.created });
         } catch (error) {
           return Response.json(
             { error: `ACM could not open the document: ${(error as Error).message}` },
             { status: 500 },
           );
-        } finally {
-          opening = false; // the home stays: Back returns to it, and another document can open
         }
       }
       if (pathname.startsWith("/api/")) return new Response("Not found", { status: 404 });
       return serveAppAsset(pathname, staticDir, opts.staticAssets);
     },
+    websocket: door.websocket,
   });
   const port = server.port ?? opts.port;
   console.log(`ACM launcher on http://localhost:${port} — folder: ${cwd}`);

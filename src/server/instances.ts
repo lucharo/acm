@@ -21,6 +21,9 @@ export interface InstanceEntry {
    *  settings. A write to its document still routes to it (and is refused), never
    *  past it to the file. */
   proxied?: boolean;
+  /** The folder its images may load from, when its editor was given one (`--asset-root`):
+   *  whoever opens the document after it keeps that. */
+  assetRoot?: string;
 }
 
 const FILE = "instances.json";
@@ -40,6 +43,7 @@ export async function registerInstance(
   doc: string,
   auxiliary = false,
   proxied = false,
+  assetRoot?: string,
 ): Promise<void> {
   await updateConfig<Record<string, InstanceEntry>>(FILE, {}, (current) => {
     const all = { ...current };
@@ -53,6 +57,7 @@ export async function registerInstance(
       startedAt: new Date().toISOString(),
       ...(auxiliary ? { auxiliary } : {}),
       ...(proxied ? { proxied } : {}),
+      ...(assetRoot ? { assetRoot: resolve(assetRoot) } : {}),
     };
     return all;
   });
