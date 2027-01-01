@@ -1,12 +1,13 @@
 // Words typed in a comment box whose comment has gone (an agent resolved it, a reload
 // closed a new comment). They are shown where the person can take them, until they
 // say they are done with them.
+import { wasNewComment } from "../lib/unposted";
 import type { Unposted } from "../lib/unposted";
 
 export function unpostedTitle(words: Unposted): string {
   const about = words.quote ? ` “${words.quote}”` : "";
-  if (words.key.startsWith("left:")) return `Not posted: a new comment${about}`;
-  return `Not posted, because its comment has gone:${about}`;
+  if (wasNewComment(words)) return `Not posted: a new comment${about}`;
+  return `Not posted, because its comment changed or has gone:${about}`;
 }
 
 export default function UnpostedStrip({

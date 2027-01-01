@@ -8,7 +8,7 @@ import type { Root } from "react-dom/client";
 import { followToken } from "../lib/activeCard";
 import { groupCards, scanTokens } from "../lib/criticmarkup";
 import type { SidebarCard } from "../lib/types";
-import { followUnposted, unpostedFor } from "../lib/unposted";
+import { followUnposted, rewordingKey, unpostedFor } from "../lib/unposted";
 
 const PATH = "/docs/allotment.md";
 const DOC = "We go {==no-dig==}{>>@Sam: is it?<<} in March. {==Plot 9==}{>>@Priya: which?<<} did it.";
@@ -191,4 +191,18 @@ test("the margin's open reply stays with its comment when a copy of it is writte
   const [copy, original] = cardsOf(after);
   expect(unpostedFor(PATH, original.id)?.text).toBe("half a reply, and more");
   expect(unpostedFor(PATH, copy.id)).toBeNull();
+});
+
+test("a comment being reworded in the sheet keeps its words when its editor is opened again", () => {
+  const [sam] = cardsOf(DOC);
+  const editor = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit comment"]')!;
+  show(sam);
+  press("Edit comment");
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(editor(), "is it, really?");
+    editor().dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  press("Edit comment");
+  expect(editor().value).toBe("is it, really?");
+  expect(unpostedFor(PATH, rewordingKey(sam.comments[0].id))?.text).toBe("is it, really?");
 });

@@ -54,6 +54,8 @@ interface CommentSidebarProps {
   followOpenBoxes?: MutableRefObject<((follow: (id: string | null) => string | null) => void) | null>;
   /** The open document: words typed here are kept for it until they are posted. */
   documentPath: string;
+  /** Whether no other comment or suggestion has exactly the same words. */
+  isSoleToken?: (tokenId: string) => boolean;
   view: EditorView | null;
   /** Comment threads AND suggestions, as one ordered set (see groupCards). */
   cards: SidebarCard[];
@@ -240,6 +242,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   const {
     documentPath,
     followOpenBoxes,
+    isSoleToken = () => false,
     view,
     cards,
     richPreview,
@@ -367,7 +370,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   const [replyMode, setReplyMode] = useState<"reply" | "suggestion">("reply");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
-  const [editOriginal, setEditOriginal] = useState("");
+  const [editOriginal, setEditOriginal] = useState<string | null>(null);
   useEffect(() => {
     if (!followOpenBoxes) return;
     followOpenBoxes.current = (follow) => {
@@ -386,24 +389,24 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   const replyQuote = replyingId ? wordsOf(replyingId) : null;
   useKeepUnposted(
     documentPath,
-    replyingId && replyQuote !== null ? { key: replyingId, text: replyDraft, mode: replyMode, quote: replyQuote } : null,
+    replyingId && replyQuote !== null ? { key: replyingId, text: replyDraft, mode: replyMode, quote: replyQuote, sole: isSoleToken(replyingId) } : null,
   );
   const editQuote = editingId ? wordsOf(editingId) : null;
   useKeepUnposted(
     documentPath,
     editingId && editQuote !== null
-      ? { key: rewordingKey(editingId), text: editDraft === editOriginal ? "" : editDraft, mode: "reply", quote: editQuote }
+      ? { key: rewordingKey(editingId), text: editDraft === editOriginal ? null : editDraft, mode: "reply", quote: editQuote, sole: isSoleToken(editingId) }
       : null,
   );
   function openReply(id: string, mode: "reply" | "suggestion") {
     const kept = unpostedFor(documentPath, id);
     setReplyingId(id);
     setReplyDraft(kept?.text ?? "");
-    setReplyMode(kept?.mode ?? mode);
+    setReplyMode(mode === "suggestion" ? mode : (kept?.mode ?? mode));
   }
-  function openEdit(id: string, text: string) {
+  function openEdit(id: string, text: string | null) {
     setEditingId(id);
-    setEditDraft(unpostedFor(documentPath, rewordingKey(id))?.text ?? text);
+    setEditDraft(unpostedFor(documentPath, rewordingKey(id))?.text ?? text ?? "");
     setEditOriginal(text);
   }
   function closeEdit() {
@@ -416,7 +419,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     const replied = readUnposted(documentPath).find((u) => cards.some((card) => card.id === u.key));
     if (replied) openReply(replied.key, replied.mode);
     const reworded = cards.flatMap(rewordable).find((t) => unpostedFor(documentPath, rewordingKey(t.id)));
-    if (reworded) openEdit(reworded.id, "");
+    if (reworded) openEdit(reworded.id, null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // Which group CONTROL's "see the whole set" surface is open (popover / inline

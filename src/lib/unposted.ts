@@ -5,6 +5,7 @@
 // rewordingKey(its id), a new comment under NEW_COMMENT.
 import { useEffect, useRef } from "react";
 import { followToken } from "./activeCard";
+import { scanTokens } from "./criticmarkup";
 import type { SidebarCard } from "./types";
 
 export const NEW_COMMENT = "new";
@@ -18,6 +19,9 @@ export interface Unposted {
   mode: "reply" | "suggestion";
   /** The words of the document the comment is about, to recognise it by. */
   quote: string;
+  /** Its comment was the only one with its exact words as this was typed, so the
+   *  comment's id still means that comment when the document is opened again. */
+  sole: boolean;
   at: number;
 }
 
@@ -42,6 +46,7 @@ function isUnposted(value: unknown): value is Unposted {
     typeof v.text === "string" &&
     typeof v.quote === "string" &&
     typeof v.at === "number" &&
+    typeof v.sole === "boolean" &&
     (v.mode === "reply" || v.mode === "suggestion")
   );
 }
@@ -65,15 +70,24 @@ function write(documentPath: string, all: Unposted[], store: Store | null): void
   }
 }
 
+/** What a box holds now; `text` is null while a comment being reworded reads as posted. */
+export type BoxWords = Omit<Unposted, "at" | "text"> & { text: string | null };
+
+/** Nothing to keep: an empty reply, or a comment not reworded. (A suggestion reworded
+ *  to nothing says to delete the text, so it is kept.) */
+function isBlank(words: BoxWords): boolean {
+  return words.text === null || (words.text.trim() === "" && !words.key.startsWith(REWORDING));
+}
+
 /** Keep `words` under its key, or drop that key when the box is empty. */
 export function keepUnposted(
   documentPath: string,
-  words: Omit<Unposted, "at">,
+  words: BoxWords,
   at = Date.now(),
   store = browserStore(),
 ): void {
   const others = readUnposted(documentPath, store).filter((u) => u.key !== words.key);
-  write(documentPath, words.text.trim() === "" ? others : [{ ...words, at }, ...others], store);
+  write(documentPath, isBlank(words) ? others : [{ ...words, text: words.text ?? "", at }, ...others], store);
 }
 
 export function dropUnposted(documentPath: string, key: string, store = browserStore()): void {
@@ -109,13 +123,29 @@ function tokenOf(key: string): string | null {
 
 const setAside = (u: Unposted): Unposted => ({ ...u, key: `${LEFT}${u.at}:${u.key}` });
 
-/** On opening a document: a new comment's box never survives a reload, so its words
- *  are set aside under a key that the next new comment does not write over. */
-export function setAsideNewComment(documentPath: string, store = browserStore()): void {
-  const all = readUnposted(documentPath, store);
-  if (!all.some((u) => u.key === NEW_COMMENT)) return;
-  write(documentPath, all.map((u) => (u.key === NEW_COMMENT ? setAside(u) : u)), store);
+/** A token's id without its count among exact copies (`scanTokens`). */
+const wordsId = (id: string) => id.replace(/\.\d+$/, "");
+
+/** No other token has exactly the words of the token `id`. */
+export function isSole(tokenIds: readonly string[], id: string): boolean {
+  return tokenIds.filter((other) => wordsId(other) === wordsId(id)).length === 1;
 }
+
+/** On opening a document, before a box shows what was kept: words go back to their
+ *  comment only where it is certainly that one. The document may have changed while it
+ *  was closed, so words on a comment with an exact copy are set aside, and so is a new
+ *  comment, whose box never survives a reload. */
+export function openUnposted(documentPath: string, tokenIds: readonly string[], store = browserStore()): void {
+  const all = readUnposted(documentPath, store);
+  const opened = all.map((u) => {
+    const id = tokenOf(u.key);
+    if (id === null) return u.key === NEW_COMMENT ? setAside(u) : u;
+    return u.sole && isSole(tokenIds, id) ? u : setAside(u);
+  });
+  if (opened.some((u, i) => u !== all[i])) write(documentPath, opened, store);
+}
+
+export const wasNewComment = (words: Unposted) => words.key.startsWith(LEFT) && words.key.endsWith(`:${NEW_COMMENT}`);
 
 /** The document changed from outside: words follow a card whose id changed with it.
  *  Words whose card has gone, or cannot be told from a copy of it, are set aside, so
@@ -123,6 +153,7 @@ export function setAsideNewComment(documentPath: string, store = browserStore())
 export function followUnposted(documentPath: string, before: string, after: string, store = browserStore()): void {
   const all = readUnposted(documentPath, store);
   if (all.length === 0) return;
+  const ids = scanTokens(after).map((t) => t.id);
   write(
     documentPath,
     all.map((u) => {
@@ -130,7 +161,7 @@ export function followUnposted(documentPath: string, before: string, after: stri
       if (id === null) return u;
       const now = followToken(before, after, id);
       if (now === null) return setAside(u);
-      return now === id ? u : { ...u, key: u.key.startsWith(REWORDING) ? rewordingKey(now) : now };
+      return { ...u, key: u.key.startsWith(REWORDING) ? rewordingKey(now) : now, sole: isSole(ids, now) };
     }),
     store,
   );
@@ -140,6 +171,7 @@ export function followUnposted(documentPath: string, before: string, after: stri
  *  closed the new comment they were typed in. */
 export function strandedUnposted(kept: readonly Unposted[], tokenIds: ReadonlySet<string>): Unposted[] {
   return kept.filter((u) => {
+    if (u.text.trim() === "") return false;
     const id = tokenOf(u.key);
     return id === null ? u.key !== NEW_COMMENT : !tokenIds.has(id);
   });
@@ -156,13 +188,13 @@ export function lastTypedInto(kept: readonly Unposted[], tokenIds: ReadonlySet<s
 
 /** Keep what an open box holds as it changes. Only a change after the box first
  *  drew is written, so an empty box drawn by a reload drops nothing. */
-export function useKeepUnposted(documentPath: string, words: Omit<Unposted, "at"> | null): void {
+export function useKeepUnposted(documentPath: string, words: BoxWords | null): void {
   const last = useRef(words);
   useEffect(() => {
     const before = last.current;
     last.current = words;
     if (!words || (before?.key === words.key && before.text === words.text && before.mode === words.mode)) return;
-    if (before?.key !== words.key && words.text === "") return;
+    if (before?.key !== words.key && !words.text) return;
     keepUnposted(documentPath, words);
   });
 }
