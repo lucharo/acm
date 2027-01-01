@@ -102,10 +102,12 @@ const SCROLL_SETTLES_MS = 200;
 export function useHostReport(
   view: EditorView | null,
   documentPath: string,
+  doc: string,
   state: SaveState,
   connected: boolean,
 ): void {
   const tell = useRef(() => {});
+  const settled = useRef(() => {});
   tell.current = () => {
     if (!isHosted || !view) return;
     const fragment = hostFragment(state, connected, readUnposted(documentPath).length > 0, topLine(view));
@@ -130,16 +132,20 @@ export function useHostReport(
           view.dispatch({ effects: [...unfoldDetailsEffects(view.state, at), EditorView.scrollIntoView(at, { y: "start" })] });
         }
         view.scrollDOM.addEventListener("scroll", onScroll);
+        settled.current = onScroll;
         onScroll();
       }),
     );
     return () => {
       cancelAnimationFrame(frame);
       clearTimeout(settle);
+      settled.current = () => {};
       offUnposted();
       view.scrollDOM.removeEventListener("scroll", onScroll);
     };
   }, [view]);
 
   useEffect(() => tell.current(), [state, connected]);
+  // (lines written above the top one change its number and need not scroll)
+  useEffect(() => settled.current(), [doc]);
 }

@@ -652,7 +652,7 @@ function Workspace({
     quote: selected ? shortWords(editor.viewRef.current!.state.sliceDoc(selected.from, selected.to)) : "",
     spot: null,
   });
-  useHostReport(view, documentPath, saveState, connected);
+  useHostReport(view, documentPath, doc, saveState, connected);
   // (as the first render draws the boxes, before one shows what was kept)
   useState(() => openUnposted(documentPath, doc));
   const spotOfToken = (tokenId: string) => spotOf(doc, tokens, tokenId);
