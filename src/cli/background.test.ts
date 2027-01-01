@@ -195,6 +195,25 @@ describe("the ACM in the background", () => {
     expect(ws.record().assetRoot).toBeUndefined();
   });
 
+  /** The image folder each running editor was given. */
+  function folders(ws: ReturnType<typeof workspace>) {
+    const editors = JSON.parse(readFileSync(ws.path(".config/acm/instances.json"), "utf8")) as Record<string, { assetRoot?: string }>;
+    return Object.values(editors).map((entry) => entry.assetRoot);
+  }
+
+  test("a document only an agent has open keeps its image folder when its editor ends", async () => {
+    const ws = workspace();
+    await ws.run("edit", "--no-open");
+    const own = ws.start(["edit", "essay.md", "--no-open", "--port", "0", "--asset-root", tmpdir()]);
+    await readyAddress(own.stdout);
+    await ws.run("edit", "essay.md", "--no-open");
+    own.kill();
+    await own.exited;
+    await ws.run("edit", "essay.md", "--no-open");
+
+    expect(folders(ws)).toEqual([resolve(tmpdir())]);
+  });
+
   test("a document keeps the image folder its editor was given, in the next one too", async () => {
     const ws = workspace();
     const home = address(await ws.run("edit", "--no-open"));
@@ -207,18 +226,14 @@ describe("the ACM in the background", () => {
     await own.exited;
     await session(page); // the home page has it now
     await ws.run("stop");
-    const folders = () => {
-      const editors = JSON.parse(readFileSync(ws.path(".config/acm/instances.json"), "utf8")) as Record<string, { assetRoot?: string }>;
-      return Object.values(editors).map((entry) => entry.assetRoot);
-    };
     await ws.run("edit", "--no-open");
     await session(page);
-    expect(folders()).toEqual([resolve(tmpdir())]);
+    expect(folders(ws)).toEqual([resolve(tmpdir())]);
 
     await ws.run("stop");
     await ws.run("edit", "--no-open");
     await ws.run("edit", "essay.md", "--no-open"); // an agent's, before the page is back
-    expect(folders()).toEqual([resolve(tmpdir())]);
+    expect(folders(ws)).toEqual([resolve(tmpdir())]);
   });
 
   test("--port runs a separate one, and leaves it alone", async () => {

@@ -44,7 +44,7 @@ export const sameDocument = (one: string, other: string) => one.slice(-8) === ot
 
 export function createFrontDoor(openDocument: OpenDocument) {
   const known = new Map<string, string>(); // id → path
-  const assetRoots = new Map<string, string | undefined>(); // id → the image folder its editor was given
+  const assetRoots = new Map<string, string>(); // id → the image folder its editor was given
   const opening = new Map<string, Promise<number>>();
 
   /** One request opens a document; others for it meanwhile wait for the same answer. */
@@ -74,15 +74,24 @@ export function createFrontDoor(openDocument: OpenDocument) {
     ];
     const path = paths.find((candidate) => sameDocument(documentId(candidate), id));
     if (path) known.set(id, path);
-    if (!assetRoots.has(id)) assetRoots.set(id, recent.find((document) => sameDocument(documentId(document.path), id))?.assetRoot);
     return path;
   }
 
-  async function editorsOf(path: string) {
+  /** The image folder a document had in the last editor seen with it, or in an earlier ACM. */
+  async function assetRootOf(id: string): Promise<string | undefined> {
+    return assetRoots.get(id) ?? (await listRecentDocuments(Number.POSITIVE_INFINITY)).find((document) => sameDocument(documentId(document.path), id))?.assetRoot;
+  }
+
+  function remember(id: string, editor: { doc: string; assetRoot?: string }) {
+    known.set(id, editor.doc);
+    if (editor.assetRoot) assetRoots.set(id, editor.assetRoot);
+    else assetRoots.delete(id);
+  }
+
+  async function editorOf(path: string) {
     const file = realPath(path);
-    return (await liveInstances()).filter(
-      (entry) => !entry.auxiliary && !entry.proxied && realPath(entry.doc) === file,
-    );
+    const editors = (await liveInstances()).filter((entry) => !entry.auxiliary && !entry.proxied && realPath(entry.doc) === file);
+    return editors.find((entry) => entry.pid === process.pid) ?? editors[0];
   }
 
   /** The port that has the document now. The list of running editors is read each time: a
@@ -91,11 +100,9 @@ export function createFrontDoor(openDocument: OpenDocument) {
    *  whose file comes back by a link to it says so and keeps its edits until it is
    *  reloaded: images and the link itself can lead elsewhere from there. */
   async function portOf(id: string, path: string): Promise<number> {
-    const editors = await editorsOf(path);
-    const editor = editors.find((entry) => entry.pid === process.pid) ?? editors[0];
-    if (!editor) return openOnce(path, assetRoots.get(id));
-    known.set(id, editor.doc);
-    assetRoots.set(id, editor.assetRoot);
+    const editor = await editorOf(path);
+    if (!editor) return openOnce(path, await assetRootOf(id));
+    remember(id, editor);
     return editor.port;
   }
 
@@ -115,12 +122,11 @@ export function createFrontDoor(openDocument: OpenDocument) {
   return {
     /** Open a document, and say where it is shown and which port has it. */
     async open(path: string): Promise<{ url: string; port: number; wasOpen: boolean }> {
-      const wasOpen = (await editorsOf(path)).length > 0;
+      const editor = await editorOf(path);
       const id = documentId(path);
-      await pathOf(id); // finds the image folder its editor had before
-      const port = await openOnce(path, assetRoots.get(id));
-      known.set(id, path);
-      return { url: `/d/${id}/`, port, wasOpen };
+      const port = await openOnce(path, await assetRootOf(id));
+      remember(id, editor ?? { doc: path, assetRoot: await assetRootOf(id) });
+      return { url: `/d/${id}/`, port, wasOpen: !!editor };
     },
 
     async pass(req: Request, server: Bun.Server<Relay>): Promise<Response | undefined> {
@@ -149,7 +155,7 @@ export function createFrontDoor(openDocument: OpenDocument) {
         return await send();
       } catch (error) {
         if (!isConnectionRefused(error)) return new Response("The editor did not answer.", { status: 502 });
-        port = await openOnce(known.get(id) ?? path, assetRoots.get(id)); // listed as running, but gone: nothing was sent
+        port = await openOnce(known.get(id) ?? path, await assetRootOf(id)); // listed as running, but gone: nothing was sent
         return send();
       }
     },
