@@ -256,6 +256,22 @@ test("Suggest edit pressed on a card with a kept reply keeps the words as a sugg
   expect(unpostedFor(PATH, ann.id)).toMatchObject({ text: "new words", mode: "suggestion" });
 });
 
+test("Suggest edit picked in the sheet, with nothing typed yet, stays picked when something is written elsewhere, and not for another card", () => {
+  const label = () => host.querySelector("textarea")!.getAttribute("aria-label");
+  const draw = (doc: string) => act(() => root.render(createElement(UnderApp, { surface: "sheet", doc })));
+  draw(DOC);
+  const plain = label();
+  press("Suggest edit");
+  const picked = label();
+  expect(picked).not.toBe(plain);
+  draw(`${DOC} {==Later==}{>>@claude: new<<}.`);
+  expect(label()).toBe(picked);
+  show(cardsOf(DOC)[0]);
+  press("Suggest edit");
+  show(cardsOf(DOC)[1]);
+  expect(label()).toBe(plain);
+});
+
 test("a comment being reworded in the sheet keeps its words when its editor is opened again", () => {
   const [sam] = cardsOf(DOC);
   const editor = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit comment"]')!;
