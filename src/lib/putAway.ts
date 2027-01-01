@@ -27,6 +27,16 @@ export interface Passage {
 const AROUND = 80;
 const MARKERS = /^\s*(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)*$/;
 
+/** A tracked change with the comments of its card, and a highlight that holds nothing else.
+ *  When the comments are about more than the change, they stay. */
+function wholeChange(content: string, change: { from: number; to: number }, cardEnd: number): { from: number; to: number } {
+  const between = content.slice(change.to, cardEnd).replace(/\{>>[^]*?<<\}/g, "");
+  let open = between.split("==}").length - between.split("{==").length;
+  let { from } = change;
+  for (; open > 0 && content.slice(0, from).endsWith("{=="); open--) from -= 3;
+  return open > 0 ? { from: change.from, to: change.to } : { from, to: cardEnd };
+}
+
 /** What is taken out for a selection: never half of a comment, of a tracked change or of a
  *  code span, and no marks left around nothing. Null when it holds no text. */
 function whole(content: string, from: number, to: number): { from: number; to: number } | null {
@@ -47,8 +57,13 @@ function whole(content: string, from: number, to: number): { from: number; to: n
       const close = token.to - 3;
       const within = a >= open && b <= close;
       if (within && (content.slice(open, a).trim() || content.slice(b, close).trim())) continue; // a part of it
-      a = Math.min(a, token.type === "highlight" ? suggestionAnchorStart(content, token) : token.from);
-      b = Math.max(b, token.type === "comment" ? token.to : (cards.find((card) => card.id === token.id)?.to ?? anchorThreadEnd(content, token.to, tokens)));
+      const card = cards.find((one) => one.id === token.id);
+      const all =
+        token.type === "comment" ? token
+        : card ? wholeChange(content, token, card.to)
+        : { from: suggestionAnchorStart(content, token), to: anchorThreadEnd(content, token.to, tokens) };
+      a = Math.min(a, all.from);
+      b = Math.max(b, all.to);
     }
     const mark = /(?:\*{1,3}|_{1,3}|~~)$/.exec(content.slice(Math.max(0, a - 3), a))?.[0];
     if (mark && content.startsWith(mark, b)) {
@@ -117,7 +132,8 @@ export function takenByDeletion(content: string, suggestion: CommentToken | Sugg
   } else if (suggestion.type === "delete") {
     const card = groupCards(tokens, content).find((one) => one.id === suggestion.id);
     if (!card) return null;
-    ({ to, comments } = card);
+    ({ from, to } = wholeChange(content, suggestion, card.to));
+    comments = to === card.to ? card.comments : [];
     text = suggestion.inner;
   }
   if (!text.trim()) return null;
@@ -182,7 +198,9 @@ function within(content: string, pos: number, text: string): Insertion {
 
 export function atCursor(content: string, pos: number, passage: Passage): Insertion {
   const at = outside(content, pos);
-  const inCodeBlock = at > 0 && inLiteral(content, at) && inLiteral(content, at - 1);
+  const lineStart = content.lastIndexOf("\n", at - 1) + 1;
+  const beforeFence = !content.slice(lineStart, at).trim() && /^[ \t]*(?:`{3}|~{3})/.test(content.slice(at));
+  const inCodeBlock = beforeFence || (at > 0 && inLiteral(content, at) && inLiteral(content, at - 1));
   return (passage.block || inCodeBlock ? asParagraph : within)(content, pos, passage.text);
 }
 

@@ -121,6 +121,20 @@ describe("where it goes back", () => {
     expect([content.slice(0, from) + content.slice(to), passage.text]).toEqual(["lead tail\n", "{=={==span==}{>>@a: parent<<}==}{>>@b: reply<<}"]);
   });
 
+  test.each([
+    ["lead {=={--cut--}==}{>>@a: note<<} tail", "lead  tail", "{==cut==}{>>@a: note<<}"],
+    ["lead {==some {--cut--}==}{>>@a: note<<} tail", "lead {==some ==}{>>@a: note<<} tail", "cut"],
+  ])("a deletion in a highlight leaves no half of it: %s", (content, left, text) => {
+    const { from, to, passage } = takenByDeletion(content, scanTokens(content).find((token) => token.type === "delete")!)!;
+    expect([content.slice(0, from) + content.slice(to), passage.text]).toEqual([left, text]);
+  });
+
+  test("before a code block it goes back as a paragraph of its own", () => {
+    const content = "```js\nlet a;\n```\n";
+    const { from, insert } = atCursor(content, 0, { ...takeOut("One two.", 0, 3)!.passage, id: "a1", at: "2027-01-01T10:00:00.000Z" });
+    expect(content.slice(0, from) + insert + content.slice(from)).toBe(`One\n\n${content}`);
+  });
+
   test("a comment further on that is about nothing stays, also for a selection", () => {
     const content = "One {--cut--}\n\n{>>@Ana: Separate note<<}\n";
     const [suggestion] = scanTokens(content).filter((token) => token.type === "delete");
