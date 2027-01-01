@@ -136,6 +136,18 @@ export interface AgentStatus {
   names: string[];
 }
 
+/** Where the review stood at a Send, or stands now (#109). */
+export interface RoundPoint {
+  /** Which Send it was, from 1; null for now. */
+  round: number | null;
+  time: string;
+  open: number;
+  words: number;
+  /** Comments that came and went since the point before. */
+  opened: number;
+  closed: number;
+}
+
 /** Messages pushed from the Bun server to the browser over the WebSocket.
  *  State-based: every push carries the full document snapshot + version. */
 export type ServerMessage =

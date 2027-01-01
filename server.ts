@@ -937,6 +937,12 @@ export function startServer(opts: StartServerOptions): AcmServer {
         });
       }
 
+      // GET /api/rounds → what was open at each Send, and now (#109).
+      if (pathname === "/api/rounds" && req.method === "GET") {
+        const [rounds, { content, summary }] = await Promise.all([reviewRounds, summarizeLatest()]);
+        return Response.json({ points: await rounds.points(summary, content) });
+      }
+
       // POST /api/agent/wake → Send to agent: one line for everything waiting.
       if (pathname === "/api/agent/wake" && req.method === "POST") {
         const body = await jsonBody(req);
