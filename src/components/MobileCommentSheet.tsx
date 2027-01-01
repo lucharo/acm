@@ -29,8 +29,8 @@ interface MobileCommentSheetProps {
   /** Set here, called when the document changed from outside: the rewording box goes
    *  with its comment, or closes where it cannot be told. */
   followOpenBoxes?: MutableRefObject<((follow: FollowIds) => void) | null>;
-  /** Whether no other comment or suggestion has exactly the same words. */
-  isSoleToken?: (tokenId: string) => boolean;
+  /** What a comment or suggestion stands after, to know it by later (`spotOf`). */
+  spotOfToken?: (tokenId: string) => string | null;
   /** The active card (thread or suggestion), or null when nothing is focused. */
   active: SidebarCard | null;
   /** Whether the active comment thread is currently in the seen set. */
@@ -79,7 +79,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
   const {
     documentPath,
     followOpenBoxes,
-    isSoleToken = () => false,
+    spotOfToken = () => null,
     active,
     activeSeen,
     unseenCount,
@@ -136,11 +136,11 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
   }
   const sameBox = active !== null && boxFor === active.id;
   const quote = active ? cardWords(active) : "";
-  useKeepUnposted(documentPath, sameBox ? { key: active.id, text: draft, mode: composeMode, quote, sole: isSoleToken(active.id) } : null);
+  useKeepUnposted(documentPath, sameBox ? { key: active.id, text: draft, mode: composeMode, quote, spot: spotOfToken(active.id) } : null);
   useKeepUnposted(
     documentPath,
     sameBox && editingId
-      ? { key: rewordingKey(editingId), text: editDraft === editOriginal ? null : editDraft, mode: "reply", quote, sole: isSoleToken(editingId) }
+      ? { key: rewordingKey(editingId), text: editDraft === editOriginal ? null : editDraft, mode: "reply", quote, spot: spotOfToken(editingId) }
       : null,
   );
 

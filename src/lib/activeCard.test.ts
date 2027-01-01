@@ -30,6 +30,19 @@ describe("followToken", () => {
     expect(followToken(before, after, idAt(before, 0))).toBe(idAt(after, 1));
   });
 
+  test("the same one is followed when a copy is written above it and another line changes too", () => {
+    const before = `a ${TWIN} b\n\nEnd.`;
+    const after = `a ${TWIN} copy\n\na ${TWIN} b\n\nDone.`;
+    expect(followToken(before, after, idAt(before, 0))).toBe(idAt(after, 1));
+  });
+
+  test("of two copies, the one whose thread got a reply is still followed", () => {
+    const before = `a ${NOTE} b\n\nc ${NOTE} d`;
+    const after = before.replace(`${NOTE} d`, `${NOTE}{>>@claude: yes<<} d`);
+    const last = (doc: string) => scanTokens(doc).filter((t) => doc.slice(t.from).startsWith("{>>@Sam"))[1].id;
+    expect(followToken(before, after, last(before))).toBe(last(after));
+  });
+
   test("a copied sentence leaves nothing open: either could be the one", () => {
     const before = `a ${TWIN} b`;
     expect(followToken(before, `${before}\n\n${before}`, idAt(before, 0))).toBeNull();
