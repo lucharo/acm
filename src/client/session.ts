@@ -75,6 +75,19 @@ function isParkedForOwner(key: string): boolean {
 
 const parkedPrefixFor = (email: string) => `${PARKED_PREFIX}${encodeURIComponent(email)}:`;
 
+/** Put a value under another key; where that fails it is back under its own, and the error goes on. */
+function move(storage: Pick<Storage, "getItem" | "setItem" | "removeItem">, from: string, to: string): void {
+  const value = storage.getItem(from);
+  if (value === null) return;
+  storage.removeItem(from);
+  try {
+    storage.setItem(to, value);
+  } catch (error) {
+    storage.setItem(from, value);
+    throw error;
+  }
+}
+
 /** Behind an identity-aware proxy (`acm serve`) two people can sign in from one
  *  browser, which shares one localStorage per origin. Before the editor reads its
  *  cache, a different person's state is put away: their pending decisions,
@@ -93,24 +106,16 @@ export function isolateBrowserStateForUser(
     const key = storage.key(i);
     if (key?.startsWith("acm-") && key !== PROXY_USER_KEY && !key.startsWith(PARKED_PREFIX)) keys.push(key);
   }
-  for (const key of keys) {
-    const value = storage.getItem(key);
-    if (isParkedForOwner(key) && value !== null) {
-      storage.setItem(`${parkedPrefixFor(previous ?? "")}${key}`, value);
-    }
-    storage.removeItem(key);
-  }
+  // (what is dropped goes first, and nothing is held twice: a full storage has room to park in)
+  for (const key of keys) if (!isParkedForOwner(key)) storage.removeItem(key);
+  for (const key of keys) if (isParkedForOwner(key)) move(storage, key, `${parkedPrefixFor(previous ?? "")}${key}`);
   const mine = parkedPrefixFor(email);
   const parked: string[] = [];
   for (let i = 0; i < storage.length; i += 1) {
     const key = storage.key(i);
     if (key?.startsWith(mine)) parked.push(key);
   }
-  for (const key of parked) {
-    const value = storage.getItem(key);
-    if (value !== null) storage.setItem(key.slice(mine.length), value);
-    storage.removeItem(key);
-  }
+  for (const key of parked) move(storage, key, key.slice(mine.length));
   storage.setItem(PROXY_USER_KEY, email);
   return keys.length > 0 || parked.length > 0;
 }
