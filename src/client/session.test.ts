@@ -87,6 +87,14 @@ describe("isolateBrowserStateForUser", () => {
     expect(storage.getItem("acm-decision-outbox:%2Fd.md")).toBe("[bob-pending]");
   });
 
+  test("parks another person's unposted words, out of sight, and gives them back", () => {
+    const storage = memoryStorage({ "acm-proxy-user": "ada@example.org", "acm-unposted:%2Fd.md": "[ada-words]" });
+    isolateBrowserStateForUser(storage, "bob@example.org");
+    expect(storage.getItem("acm-unposted:%2Fd.md")).toBeNull();
+    isolateBrowserStateForUser(storage, "ada@example.org");
+    expect(storage.getItem("acm-unposted:%2Fd.md")).toBe("[ada-words]");
+  });
+
   test("the same person keeps their cache", () => {
     const storage = memoryStorage({ "acm-proxy-user": "ada@example.org", "acm-settings": "{}" });
     expect(isolateBrowserStateForUser(storage, "ada@example.org")).toBe(false);

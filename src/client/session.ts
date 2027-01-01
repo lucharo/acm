@@ -67,19 +67,19 @@ export async function fetchAcmSession(): Promise<AcmSession> {
 const PROXY_USER_KEY = "acm-proxy-user";
 const PARKED_PREFIX = "acm-parked:";
 
-/** Pending decisions and quarantined recovery data are audit evidence: they are
- *  parked for their owner, never deleted. */
-function isAuditEvidence(key: string): boolean {
-  return key.startsWith("acm-decision-outbox") || key.includes("quarantine");
+/** Pending decisions and quarantined recovery data are audit evidence, and words
+ *  not posted yet exist nowhere else: they are parked for their owner, never deleted. */
+function isParkedForOwner(key: string): boolean {
+  return key.startsWith("acm-decision-outbox") || key.includes("quarantine") || key.startsWith("acm-unposted:");
 }
 
 const parkedPrefixFor = (email: string) => `${PARKED_PREFIX}${encodeURIComponent(email)}:`;
 
 /** Behind an identity-aware proxy (`acm serve`) two people can sign in from one
  *  browser, which shares one localStorage per origin. Before the editor reads its
- *  cache, a different person's state is put away: their pending decisions and
- *  quarantined recovery data are parked under their address (and come back when
- *  they sign in again), and their settings, seen state and dictionary are dropped,
+ *  cache, a different person's state is put away: their pending decisions,
+ *  quarantined recovery data and unposted words are parked under their address (and
+ *  come back when they sign in again), and their settings, seen state and dictionary are dropped,
  *  so nothing of theirs is uploaded into this person's settings or replayed in
  *  their name. Returns whether anything changed. */
 export function isolateBrowserStateForUser(
@@ -95,7 +95,7 @@ export function isolateBrowserStateForUser(
   }
   for (const key of keys) {
     const value = storage.getItem(key);
-    if (isAuditEvidence(key) && value !== null) {
+    if (isParkedForOwner(key) && value !== null) {
       storage.setItem(`${parkedPrefixFor(previous ?? "")}${key}`, value);
     }
     storage.removeItem(key);

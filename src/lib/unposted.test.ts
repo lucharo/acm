@@ -84,4 +84,17 @@ describe("words not posted yet", () => {
     followUnposted(PATH, before, after, store);
     expect(unpostedFor(PATH, scanTokens(after)[1].id, store)?.text).toBe("why?");
   });
+
+  test("words whose comment went stay apart when a copy of it takes over its id", () => {
+    const one = "{==a==}{>>@Sam: why?<<}";
+    const before = `first ${one} then ${one} end`;
+    const after = `other ${one} words`;
+    const id = scanTokens(before).filter((t) => t.type === "comment")[0].id;
+    expect(scanTokens(after).some((t) => t.id === id)).toBe(true);
+    keep(id, "because");
+    followUnposted(PATH, before, after, store);
+    expect(unpostedFor(PATH, id, store)).toBeNull();
+    const ids = new Set(scanTokens(after).map((t) => t.id));
+    expect(strandedUnposted(readUnposted(PATH, store), ids).map((u) => u.text)).toEqual(["because"]);
+  });
 });

@@ -17,7 +17,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { MouseEvent as ReactMouseEvent } from "react";
+import type { MouseEvent as ReactMouseEvent, MutableRefObject } from "react";
 import type { EditorView } from "@codemirror/view";
 import { MOD } from "../lib/platform";
 import type { SidebarCard, CommentToken, SuggestionToken } from "../lib/types";
@@ -49,6 +49,9 @@ import { handleCommentKey, mayDiscardDraft } from "./commentKeys";
 import ReviewTextEditor, { closeReviewEditorAfterSuccessfulSave } from "./ReviewTextEditor";
 
 interface CommentSidebarProps {
+  /** Set here, called when the document changed from outside: the open reply and
+   *  rewording boxes go with their card, or close where it cannot be told. */
+  followOpenBoxes?: MutableRefObject<((follow: (id: string | null) => string | null) => void) | null>;
   /** The open document: words typed here are kept for it until they are posted. */
   documentPath: string;
   view: EditorView | null;
@@ -236,6 +239,7 @@ export function standaloneAdditionTitle(source: string): string {
 export default function CommentSidebar(props: CommentSidebarProps) {
   const {
     documentPath,
+    followOpenBoxes,
     view,
     cards,
     richPreview,
@@ -364,6 +368,16 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
   const [editOriginal, setEditOriginal] = useState("");
+  useEffect(() => {
+    if (!followOpenBoxes) return;
+    followOpenBoxes.current = (follow) => {
+      setReplyingId(follow);
+      setEditingId(follow);
+    };
+    return () => {
+      followOpenBoxes.current = null;
+    };
+  }, [followOpenBoxes]);
   const wordsOf = (tokenId: string) => {
     const card = cards.find((c) => c.id === tokenId || rewordable(c).some((t) => t.id === tokenId));
     return card ? cardWords(card) : null;

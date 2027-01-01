@@ -145,6 +145,8 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
     if (text.trim() && active) {
       if (composeMode === "suggestion") onSuggestEdit(active, text);
       else (markSeen ? onReplyAndSeen : onReply)(active, text);
+      // (posting can open the next card at once, so this box never draws empty)
+      dropUnposted(documentPath, active.id);
     }
     setDraft("");
     setComposeMode("reply");
