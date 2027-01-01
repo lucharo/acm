@@ -149,7 +149,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
   useOpenDraft(() => {
     if (draft.trim()) submit(false);
     return true;
-  });
+  }, draft.trim() !== "");
 
   const edit = (c: CommentToken) => {
     setEditingId(c.id);

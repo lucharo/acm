@@ -90,6 +90,13 @@ describe("guided review (#96)", () => {
     expect(states(guide, DOC.replace("==mill==", "==old mill=="))[1]).toBe("open");
   });
 
+  test("in a thread of two groups it is the named edit's, and a thread named as one is refused", () => {
+    const both = "One {==a==}{>>@claude: SUGGEST[g:x]: b<<}{>>@claude: SUGGEST[g:y]: c<<} and {==d==}{>>@claude: SUGGEST[g:y]: e<<}.";
+    const [, second] = scanTokens(both).filter((t) => t.type === "comment");
+    expect([guideStep(both, `#${second.id}`, "ask", "Sam").group, guideStep(both, "[g:x]", "ask", "Sam").group]).toEqual(["y", "x"]);
+    expect(() => guideStep(both, "SUGGEST", "ask", "Sam")).toThrow();
+  });
+
   test("an example in code is no part of a group", () => {
     const edit = (word: string) => `{==${word}==}{>>@claude: SUGGEST[g:one-name]: yard<<}`;
     const text = `${DOC}\n\`\`\`\n${edit("lot")}\n\`\`\`\n`;
@@ -116,7 +123,7 @@ describe("guided review (#96)", () => {
   });
 
   test("going on skips what needs nothing, and back and next reach what was answered", () => {
-    const stops = (["open", "settled", "answered", "open", "settled"] as const).map((state) => ({ step: guide.steps[0], ids: [], cards: [], state }));
+    const stops = (["open", "settled", "answered", "open", "settled"] as const).map((state) => ({ step: guide.steps[0], ids: [], talk: [], cards: [], state }));
     expect([nextOpenStop(stops, -1), nextOpenStop(stops, 0), nextOpenStop(stops, 3)]).toEqual([0, 3, null]);
     expect([besideStop(stops, 0, 1), besideStop(stops, 3, -1), besideStop(stops, 0, -1), besideStop(stops, 3, 1)]).toEqual([2, 2, null, null]);
   });

@@ -46,7 +46,7 @@ export default function ReviewTextEditor({
   mentions = false,
 }: ReviewTextEditorProps) {
   const original = useRef(value);
-  useOpenDraft(() => value === original.current || onSave());
+  useOpenDraft(() => value === original.current || onSave(), value !== original.current);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   useEffect(() => {
     const frame = requestAnimationFrame(() => {

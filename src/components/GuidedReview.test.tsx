@@ -53,7 +53,7 @@ function show(at: number, settled = false) {
   act(() =>
     root.render(
       <ItemCard
-        stops={stops} at={at} cards={cards} kind={stopKind(stops[at], applicableSuggestionIds(DOC))}
+        stops={stops} at={at} kind={stopKind(stops[at], applicableSuggestionIds(DOC))}
         onGo={call("go")} onLeave={call("leave")} onSkip={call("skip")} onApply={call("apply")}
         onReject={call("reject")} onDone={call("done")} onReply={call("reply")} onWriting={(now) => now && calls.push("writing")} page={page}
       />,

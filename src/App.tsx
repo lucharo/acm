@@ -137,7 +137,7 @@ import type {
   CommentThread,
   SidebarCard,
 } from "./lib/types";
-import { useOpenDraft } from "./lib/openDrafts";
+import { cardHoldsText, useOpenDraft } from "./lib/openDrafts";
 import { SEND_KEYS } from "./lib/shortcuts";
 import AgentPill, { type AgentPillHandle, agentAvailable, askFeedback, saveStatusOf } from "./components/AgentPill";
 import { MentionContext } from "./components/Mentions";
@@ -1632,7 +1632,7 @@ function Workspace({
 
   // ── Guided review (#96) ─────────────────────────────────────────────────────
   const goToStop = useCallback((at: number | null) => {
-    setActiveId(null);
+    if (!cardHoldsText()) setActiveId(null);
     setGuideAt(at);
     if (at !== null) setGuideStarted(true);
   }, []);
@@ -2258,7 +2258,6 @@ function Workspace({
           view={view}
           stops={stops}
           at={guideAt}
-          cards={cards}
           kind={stopKind(stops[guideAt], applicableSuggestionIds)}
           onGo={goToStop}
           onLeave={() => goToStop(null)}

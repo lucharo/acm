@@ -7,11 +7,11 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "re
 import { createPortal } from "react-dom";
 import type { EditorView } from "@codemirror/view";
 import { closeGuidedPlace, keepGuidedPlace, openGuidedPlace } from "../editor/guidedPlace";
-import { groupTalk, noteGroupId, noteText } from "../lib/commentGroups";
+import { noteGroupId, noteText } from "../lib/commentGroups";
 import { suggestionGroupId, suggestionReplacement } from "../lib/criticmarkup";
 import { besideStop, type GuideStop } from "../lib/guide";
 import { useOpenDraft } from "../lib/openDrafts";
-import type { CommentToken, SidebarCard } from "../lib/types";
+import type { CommentToken } from "../lib/types";
 import { handleCommentKey, mayDiscardDraft } from "./commentKeys";
 import MentionTextarea, { CommentText } from "./Mentions";
 
@@ -36,8 +36,6 @@ export interface GuidedItemProps {
   view: EditorView;
   stops: readonly GuideStop[];
   at: number;
-  /** All the document's cards, for what was said about a group. */
-  cards: readonly SidebarCard[];
   kind: "edit" | "comment";
   onGo: (at: number) => void;
   onLeave: () => void;
@@ -81,7 +79,7 @@ export function GuidedItem(props: GuidedItemProps) {
   return shown ? createPortal(<ItemCard key={at} {...props} page={view.contentDOM} onLeave={onLeave} onWriting={tell} />, box) : null;
 }
 
-export function ItemCard({ stops, at, cards, kind, onGo, onLeave, onSkip, onApply, onReject, onDone, onReply, onWriting, page }: Omit<GuidedItemProps, "view"> & { page?: HTMLElement }) {
+export function ItemCard({ stops, at, kind, onGo, onLeave, onSkip, onApply, onReject, onDone, onReply, onWriting, page }: Omit<GuidedItemProps, "view"> & { page?: HTMLElement }) {
   const stop = stops[at];
   const { step } = stop;
   const [draft, setDraft] = useState<string | null>(null);
@@ -149,7 +147,7 @@ export function ItemCard({ stops, at, cards, kind, onGo, onLeave, onSkip, onAppl
         <button type="button" aria-label="Next" title="Next (→)" disabled={on === null} onClick={leaving(() => on !== null && onGo(on))} className={icon}><Chevron d="M9 18l6-6-6-6" /></button>
         <button type="button" aria-label="Leave the guided review" title="Leave; go on with it later (Esc)" onClick={leaving(onLeave)} className={icon}><Chevron d="M18 6 6 18M6 6l12 12" /></button>
       </div>
-      {settled ? <p className="text-[13px] text-[var(--muted)]">This was settled while you were writing. Copy what you want to keep.</p> : <Said stop={stop} cards={cards} />}
+      {settled ? <p className="text-[13px] text-[var(--muted)]">This was settled while you were writing. Copy what you want to keep.</p> : <Said stop={stop} />}
       {stop.state === "answered" ? <p className="mt-2 text-[13px] text-[var(--muted)]">You answered this one. It waits on the agent.</p> : null}
       {draft === null ? (
         <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -188,9 +186,9 @@ export function ItemCard({ stops, at, cards, kind, onGo, onLeave, onSkip, onAppl
 
 /** What was said about the item. A suggestion's wording is in the text already, so its own
  *  card says nothing; for a group each edit is a line, as most are out of sight. */
-function Said({ stop, cards }: { stop: GuideStop; cards: readonly SidebarCard[] }) {
+function Said({ stop }: { stop: GuideStop }) {
   const { step } = stop;
-  const talk = step.group ? groupTalk(cards, step.group) : stop.cards[0].comments.filter((c) => suggestionReplacement(c.body) === null);
+  const talk = step.group ? stop.talk : stop.cards[0].comments.filter((c) => suggestionReplacement(c.body) === null);
   // A single edit is in the text; a single note is nowhere else.
   const members = stop.cards.flatMap((card) => card.comments.filter((c) => stop.ids.includes(c.id)));
   const lines = step.group && (members.length > 1 || members.some((c) => noteGroupId(c.body))) ? members.map(memberWords) : [];

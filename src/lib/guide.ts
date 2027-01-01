@@ -6,7 +6,7 @@
 import { groupIdsOf, noteGroupId, groupTalk, groupThread } from "./commentGroups";
 import { anchorHighlightFor, applicableSuggestionIds, groupCards, groupThreads, inLiteral, scanTokens, suggestionGroupId, suggestionReplacement } from "./criticmarkup";
 import { findThread } from "./agentEdits";
-import { isComment, type SidebarCard } from "./types";
+import { type CommentToken, isComment, type SidebarCard } from "./types";
 
 /** A comment or suggestion as it was when the guide was made. Its id comes from its words,
  *  numbered when others read the same, and those numbers move up when one of them goes: so
@@ -49,6 +49,8 @@ export interface GuideStop {
   step: GuideStep;
   /** Those of its targets that are still there, by the ids they have now. */
   ids: string[];
+  /** What is said about the whole group, when it is about one. */
+  talk: CommentToken[];
   /** The step's cards, in document order; none once it is settled. */
   cards: SidebarCard[];
   /** `answered`: the person has the last word, and it waits on the agent. */
@@ -154,13 +156,13 @@ export function guideStops(guide: Guide, content: string, cards: readonly Sideba
     const inGroup = step.group ? cardsOf(cards, content, step.group) : [];
     const ids = step.group && left.length > 0 ? groupIds(inGroup, step.group) : proposedIn(left);
     const mine = cards.filter((card) => holds(card, ids)).sort((a, b) => a.from - b.from);
-    if (mine.length === 0) return { step, ids, cards: mine, state: "settled" };
+    if (mine.length === 0) return { step, ids, talk: [], cards: mine, state: "settled" };
     // What is said about a whole group counts, not a word on one of its edits; and there
     // where a reply to the group goes.
     const thread = step.group && groupThread(inGroup, step.group);
     const said = step.group ? groupTalk(thread ? [thread] : [], step.group) : mine[0].comments;
     const last = said.at(-1);
-    return { step, ids, cards: mine, state: last && (last.author ?? "") === person.trim() ? "answered" : "open" };
+    return { step, ids, talk: step.group ? groupTalk(inGroup, step.group) : [], cards: mine, state: last && (last.author ?? "") === person.trim() ? "answered" : "open" };
   });
 }
 
@@ -182,7 +184,12 @@ export function besideStop(stops: readonly GuideStop[], at: number, by: 1 | -1):
 export function guideStep(content: string, phrase: string, ask: string, person: string): GuideStep {
   const tokens = scanTokens(content);
   const thread = findThread(content, phrase);
-  const tagged = thread.comments.map((c) => suggestionGroupId(c.body) ?? noteGroupId(c.body)).find(Boolean) ?? null;
+  const groupsOf = (comments: readonly CommentToken[]) => [...new Set(comments.flatMap((c) => suggestionGroupId(c.body) ?? noteGroupId(c.body) ?? []))];
+  // Of a thread in several groups, the one of the comment that was named.
+  const named = groupsOf(thread.comments.filter((c) => `#${c.id}` === phrase || c.body.includes(phrase)));
+  const groups = named.length > 0 ? named : groupsOf(thread.comments);
+  if (groups.length > 1) throw new Error(`"${phrase.slice(0, 48)}" is in ${groups.length} groups (${groups.join(", ")}): name one of its edits by #id`);
+  const tagged = groups[0] ?? null;
   const ids = tagged ? groupIds(cardsOf(groupCards(tokens, content), content, tagged), tagged) : [ownId()];
   const all = [...allTargets(content).values()].flat();
   const step = { targets: ids.flatMap((id) => all.find((target) => target.id === id) ?? []), group: tagged, ask };

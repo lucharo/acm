@@ -4,18 +4,23 @@
 import { useEffect, useRef } from "react";
 import { flushSync } from "react-dom";
 
-const posters = new Set<{ current: () => boolean }>();
+const posters = new Set<{ current: () => boolean; unsent: boolean }>();
 
 /** `post` posts the box's text and returns false when text is left unposted; with
- *  nothing typed it does nothing and returns true. The latest one is always used. */
-export function useOpenDraft(post: () => boolean): void {
-  const latest = useRef(post);
+ *  nothing typed it does nothing and returns true. The latest one is always used. `unsent`:
+ *  the box goes with the card that is open, and holds text that would go with it. */
+export function useOpenDraft(post: () => boolean, unsent = false): void {
+  const latest = useRef({ current: post, unsent }).current;
   latest.current = post;
+  latest.unsent = unsent;
   useEffect(() => {
     posters.add(latest);
     return () => void posters.delete(latest);
   }, []);
 }
+
+/** Whether letting go of the open card would lose text in its box. */
+export const cardHoldsText = (): boolean => [...posters].some((poster) => poster.unsent);
 
 /** Post the text in every open comment box; false when any of it could not be. Each
  *  post renders before the next, so the next one places its text in the new document. */

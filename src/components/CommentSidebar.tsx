@@ -804,7 +804,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     const card = replyDraft.trim() ? [...ordered, ...cards].find((c) => c.id === replyingId) : undefined;
     if (card) submitReply(card, false);
     return true;
-  });
+  }, replyDraft.trim() !== "");
 
   return (
     <div ref={containerRef} className="relative h-full w-full">
