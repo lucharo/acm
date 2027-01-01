@@ -495,6 +495,11 @@ describe("comments that leave without a decision (#108)", () => {
     expect(gone(THREAD, "The {==old mill==}{>>@Luis: Which one?<<} closed.")).toEqual([["old mill", ["By the river."]]]);
   });
 
+  test("nothing is lost when a comment is reworded to what a later one says", () => {
+    const text = (first: string) => `The {==mill==}{>>@Luis: ${first}<<} closed.\n\nIt opened in {==May==}{>>@Luis: Why?<<}.`;
+    expect(undecidedRemovals(text("Cut?"), text("Why?"), [], "External edit", "cli")).toEqual([]);
+  });
+
   test("nothing is lost when a comment is moved, reworded in place, or its text is edited", () => {
     expect(gone(`${THREAD}\n\nEnd.`, `End.\n\n${THREAD}`)).toEqual([]);
     expect(gone(THREAD, THREAD.replace("Which one?", "Which mill?"))).toEqual([]);
