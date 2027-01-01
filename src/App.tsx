@@ -83,6 +83,7 @@ import {
   TABLE_CELL_COMMENT_EVENT,
 } from "./editor/markdownPreview";
 import type { InlineEditEventDetail } from "./editor/markdownPreview";
+import { insertFootnote } from "./editor/footnoteInsert";
 import { flashRange } from "./editor/footnotes";
 import { unfoldDetailsEffects } from "./editor/detailsFold";
 import {
@@ -133,8 +134,10 @@ import type {
   CommentThread,
   SidebarCard,
 } from "./lib/types";
+import { useOpenDraft } from "./lib/openDrafts";
+import { SEND_KEYS } from "./lib/shortcuts";
+import AgentPill, { type AgentPillHandle, agentAvailable, askFeedback, saveStatusOf } from "./components/AgentPill";
 import { MentionContext } from "./components/Mentions";
-import AgentPill, { agentAvailable, askFeedback, saveStatusOf } from "./components/AgentPill";
 import { composerKeyOutsideBox } from "./components/commentKeys";
 
 
@@ -659,6 +662,8 @@ function Workspace({
     reportComposerError,
     revealReviewAnchor,
   );
+  useOpenDraft(() => !composing || !draft.trim() || postComment());
+  const agentPill = useRef<AgentPillHandle>(null);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -1272,6 +1277,13 @@ function Workspace({
     pushToast("Table source aligned. Undo restores the previous spacing.");
   }, [editor.viewRef, pushToast]);
 
+  const addFootnote = useCallback(() => {
+    const v = editor.viewRef.current;
+    if (!v) return;
+    if (!insertFootnote(v)) pushToast("A footnote cannot go inside code, a link address, a comment or another footnote.", "error");
+    v.focus();
+  }, [editor.viewRef, pushToast]);
+
   // ── Command palette (⌘K) ──────────────────────────────────────────────────────
   const [paletteOpen, setPaletteOpen] = useState(false);
   // Settings menu lives in the header but its open-state is lifted here so ⌘,
@@ -1614,8 +1626,10 @@ function Workspace({
       { id: "print", label: "Print / save as PDF", hint: `${MOD}P`, run: requestPrint },
       { id: "wrap", label: "Hard-wrap prose to 88 columns", hint: "acm wrap", run: wrapDoc },
       { id: "format-table", label: "Format table source at cursor", disabled: settings.richPreview, run: formatTableSource },
+      { id: "footnote", label: "Insert footnote", hint: "/footnote ↵", run: addFootnote },
       { id: "comment", label: "Comment on selection", hint: `${MOD}${ALT}M`, disabled: !hasSelection, run: openComposer },
       { id: "suggest", label: "Suggest replacement", hint: `${MOD}${ALT}S`, disabled: !hasSelection, run: openSuggestionComposer },
+      { id: "send", label: "Send to agent", hint: SEND_KEYS, disabled: !agentAvailable(agentStatus), run: () => agentPill.current?.send() },
       { id: "last-thread", label: "Go to the last comment", disabled: threads.length === 0, run: goToLastThread },
       { id: "first-issue", label: "Jump to first markup issue", hint: diagnostics.length ? String(diagnostics.length) : undefined, disabled: diagnostics.length === 0, run: goToFirstIssue },
       { id: "theme-light", label: "Use light theme", disabled: settings.theme === "light", run: () => onChangeSettings({ theme: "light" }) },
@@ -1633,7 +1647,7 @@ function Workspace({
       { id: "spell-review", label: "Review spelling", disabled: !settings.spellcheck, run: openSpellReview },
       { id: "toc", label: tocOpen ? "Hide table of contents" : "Show table of contents", run: () => setTocOpen((o) => !o) },
     ];
-  }, [editor.viewRef, threads, cards, anchorRangeByCardId, wrapDoc, formatTableSource, hasSelection, openComposer, openSuggestionComposer, diagnostics.length, goToFirstIssue, requestPrint, settings, onChangeSettings, tocOpen, openSpellReview, commentsEdgeVisible, toggleCommentRail]);
+  }, [editor.viewRef, threads, cards, anchorRangeByCardId, wrapDoc, formatTableSource, addFootnote, hasSelection, openComposer, openSuggestionComposer, diagnostics.length, goToFirstIssue, requestPrint, settings, onChangeSettings, tocOpen, openSpellReview, commentsEdgeVisible, toggleCommentRail, agentStatus]);
 
 
   // ── Right-click context menu ──────────────────────────────────────────────────
@@ -1918,6 +1932,7 @@ function Workspace({
         issues={{ count: diagnostics.length, fixable: fixableCount, onReview: () => setReviewOpen(true) }}
         agentControl={
           <AgentPill
+            ref={agentPill}
             status={agentStatus}
             documentPath={documentPath}
             notifyEach={settings.notifyEachComment}
@@ -1933,6 +1948,7 @@ function Workspace({
             selectionTick={toolbarTick}
             hasSelection={hasSelection}
             onInsertLink={handleToolbarInsertLink}
+            onInsertFootnote={addFootnote}
             onAddComment={openComposer}
             onMakeSuggestion={openSuggestionComposer}
           />
