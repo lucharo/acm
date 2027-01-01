@@ -1,9 +1,10 @@
 // ── Past threads (#108) ────────────────────────────────────────────────────────
 // The discussions that are no longer in the document, read from its decision log: what each
-// was about and every comment in it. Used by `acm threads --resolved`.
+// was about and every comment in it. Used by `acm threads --resolved` and the editor's
+// Resolved list, which can put one back.
 
-import { commentKey, scanTokens } from "./criticmarkup";
-import { eventPlace, likeKey, OUTSIDE_EDIT, threadPlaces, threadsLike, type DecisionAction, type DecisionComment, type DecisionEvent } from "./decision";
+import { commentKey, formatComment, scanTokens, spanCommentEdit, suggestionReplacement, wrappableSpan } from "./criticmarkup";
+import { eventPlace, likeKey, OUTSIDE_EDIT, threadPlaces, threadsLike, without, type DecisionAction, type DecisionComment, type DecisionEvent } from "./decision";
 
 export interface PastThread {
   id: string;
@@ -21,6 +22,27 @@ function commentsOf(event: DecisionEvent): DecisionComment[] {
   return scanTokens(event.originalText ?? "").flatMap((token) =>
     token.type === "comment" ? [{ author: token.author, body: token.body }] : [],
   );
+}
+
+/** What would be put back: the conversation, without a suggestion the decision applied. */
+function talkOf(event: DecisionEvent, comments: readonly DecisionComment[]): DecisionComment[] {
+  const applied = event.action === "accept" || event.action === "apply" || event.action === "apply-resolve";
+  return comments.filter(({ body }) => !applied || suggestionReplacement(body) === null);
+}
+
+/** How many open threads are `event`'s talk put back where its own words no longer are: on
+ *  what they became, or on no text. */
+function putElsewhere(open: ReturnType<typeof threadPlaces>, content: string, { event, comments }: Left): number {
+  const talk = talkOf(event, comments);
+  const about = eventPlace(event);
+  return talk.length === 0
+    ? 0
+    : open.filter(
+        ({ thread, anchor, place }) =>
+          place !== about &&
+          (anchor ? anchor === event.resultingText : !content.includes(about)) &&
+          without(talk, commentKey, thread.comments.map(commentKey)).length === 0,
+      ).length;
 }
 
 interface Left {
@@ -42,13 +64,47 @@ function stillGone<T extends Left>(threads: readonly T[], content: string): T[] 
   const gone = new Set<T>();
   for (const like of alike.values()) {
     const left = like.map(({ event }) => event.alike ?? 0); // open after each one went
-    const openNow = threadsLike(open, eventPlace(like[0].event), like[0].comments);
+    const openNow = threadsLike(open, eventPlace(like[0].event), like[0].comments) + putElsewhere(open, content, like[0]);
     const back = Math.max(0, openNow - left[0]);
     // There were never more of them than this, however often one was resolved and asked again.
     const most = Math.max(...left) + 1;
     for (const thread of back ? like.slice(back, back + Math.max(0, most - openNow)) : like) gone.add(thread);
   }
   return threads.filter((thread) => gone.has(thread));
+}
+
+/** The edit that puts a past thread back on its text, or null when nothing of it is left to
+ *  put back. Of several places with that text it takes the one nearest to where it was.
+ *  `atEnd`: the text has gone, so the thread goes at the end of the document, on no text. */
+export function putBackEdit(
+  content: string,
+  event: DecisionEvent,
+): { from: number; to: number; insert: string; atEnd: boolean } | null {
+  const talk = talkOf(event, commentsOf(event));
+  if (talk.length === 0) return null;
+  const marker = talk.map((comment) => formatComment(comment.author ?? "", comment.body)).join("");
+  const was = event.target.beforeFrom ?? 0;
+  const places = (text: string) => {
+    const found: number[] = [];
+    for (let at = content.indexOf(text); at >= 0; at = content.indexOf(text, at + 1)) found.push(at);
+    return found.sort((a, b) => Math.abs(a - was) - Math.abs(b - was));
+  };
+  for (const text of event.anchor ? [event.anchor, event.resultingText ?? ""] : []) {
+    if (!text.trim()) continue;
+    const at = places(text).find((from) => wrappableSpan(content, from, from + text.length));
+    if (at !== undefined) return { ...spanCommentEdit(content, at, at + text.length, marker), atEnd: false };
+    const beside = threadPlaces(content).find(({ anchor }) => anchor === text); // another thread has that text
+    if (beside) return { from: beside.thread.to, to: beside.thread.to, insert: marker, atEnd: false };
+  }
+  if (!event.anchor && event.paragraph) {
+    const at = places(event.paragraph)[0];
+    if (at !== undefined) {
+      const end = at + event.paragraph.length;
+      return { from: end, to: end, insert: marker, atEnd: false };
+    }
+  }
+  const end = content.trimEnd().length;
+  return { from: end, to: end, insert: `\n\n${marker}`, atEnd: true };
 }
 
 /** How long after a write an editor may still record it as an outside edit. It looks at the
@@ -79,10 +135,19 @@ function repeats(threads: readonly Left[]): Set<DecisionEvent> {
   return new Set(again.map((thread) => thread.event));
 }
 
-/** Newest first. A thread that is back in the document (undone, or put back) is not past;
- *  `search` keeps those that hold every word, in the text, a comment, a name or the date. */
-export function pastThreads(events: readonly DecisionEvent[], content: string, search: readonly string[] = []): PastThread[] {
+/** Those of `threads` that hold every word of `search`, in the text, a comment, a name or the date. */
+export function searchPastThreads<T extends PastThread>(threads: readonly T[], search: readonly string[]): T[] {
   const words = search.flatMap((text) => text.toLowerCase().split(/\s+/)).filter(Boolean);
+  return threads.filter((thread) => {
+    const text = [thread.time, thread.by, thread.about, ...thread.comments.flatMap((c) => [c.author ?? "", c.body])]
+      .join("\n")
+      .toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
+}
+
+/** Newest first. A thread that is back in the document (undone, or put back) is not past. */
+export function pastThreads(events: readonly DecisionEvent[], content: string, search: readonly string[] = []): PastThread[] {
   const threads = events
     .map((event) => ({ event, comments: commentsOf(event) }))
     .filter(({ comments }) => comments.length > 0)
@@ -90,24 +155,18 @@ export function pastThreads(events: readonly DecisionEvent[], content: string, s
     // A record that was written late, after a failed attempt, still goes where it belongs.
     .sort((a, b) => b.event.timestamp.localeCompare(a.event.timestamp));
   const repeated = repeats(threads);
-  return stillGone(threads.filter(({ event }) => !repeated.has(event)), content)
-    .map(({ event, comments }) => ({
-      id: event.id,
-      time: event.timestamp,
-      action: event.action,
-      by: event.actor,
-      about: eventPlace(event),
-      comments,
-    }))
-    .filter((thread) => {
-      const text = [thread.time, thread.by, thread.about, ...thread.comments.flatMap((c) => [c.author ?? "", c.body])]
-        .join("\n")
-        .toLowerCase();
-      return words.every((word) => text.includes(word));
-    });
+  const gone = stillGone(threads.filter(({ event }) => !repeated.has(event)), content).map(({ event, comments }) => ({
+    id: event.id,
+    time: event.timestamp,
+    action: event.action,
+    by: event.actor,
+    about: eventPlace(event),
+    comments,
+  }));
+  return searchPastThreads(gone, search);
 }
 
-const DONE: Record<DecisionAction, string> = {
+export const DONE: Record<DecisionAction, string> = {
   accept: "accepted",
   reject: "rejected",
   resolve: "resolved",
