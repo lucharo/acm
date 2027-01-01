@@ -698,7 +698,9 @@ export function undecidedRemovals(
     return index < 0;
   });
   if (gone.length === 0) return [];
-  const added = without(is, commentKey, was.map(commentKey));
+  // Of comments that say the same now, the one the write touched is the new one.
+  const touchedNow = (now: CommentToken) => hunks.some((hunk) => hunk.afterFrom < now.to && hunk.afterTo > now.from);
+  const added = without([...is.filter((now) => !touchedNow(now)), ...is.filter(touchedNow)], commentKey, was.map(commentKey));
   if (added.length > 0) {
     // A large change is one hunk: another comment in it is the same one, reworded, only on the
     // same words or some of them, or on none with the same words beside it.
