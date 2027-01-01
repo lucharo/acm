@@ -33,6 +33,7 @@ import { documentPreviewExtension } from "./previewMode";
 import { imageInsert } from "./imageInsert";
 import type { ToastFn } from "./imageInsert";
 import { footnoteInsert } from "./footnoteInsert";
+import { richPaste } from "./richPaste";
 import { footnotes } from "./footnotes";
 import { documentLineNumbers } from "./lineNumbers";
 import { bionicReading } from "./bionicView";
@@ -260,6 +261,7 @@ export function useCodeMirror(opts: UseCodeMirrorOptions): UseCodeMirrorResult {
         // Image drop/paste — reads the toast through optsRef so it always
         // reaches the app shell's freshest handler (same pattern as onUpdate).
         imageInsert((msg, kind) => optsRef.current.onToast?.(msg, kind)),
+        richPaste, // after imageInsert: a copied picture is a file first
         footnotes,
         footnoteInsert,
         composerAnchorExtension,

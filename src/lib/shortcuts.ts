@@ -36,6 +36,19 @@ export function selectionAuthoringShortcut(event: {
   return null;
 }
 
+export const SEND_KEYS = `${MOD}${ALT}↵`;
+
+/** Mod-Alt-Enter: Send to agent, anywhere on the page (#100). */
+export function isSendShortcut(event: {
+  key: string;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+}): boolean {
+  return event.key === "Enter" && (event.metaKey || event.ctrlKey) && event.altKey && !event.shiftKey;
+}
+
 export function shortcutGroups(): ShortcutGroup[] {
   const groups: ShortcutGroup[] = [
     {
@@ -68,6 +81,7 @@ export function shortcutGroups(): ShortcutGroup[] {
         { keys: `${MOD}${ALT}S`, label: "Suggest replacement for selected text" },
         { keys: `${MOD}↵`, label: "Post comment on the selection" },
         { keys: `${MOD}${SHIFT}↵`, label: "Post comment & mark it seen" },
+        { keys: SEND_KEYS, label: "Send to agent, posting any open comment first" },
         { keys: `${SHIFT}↵`, label: "New line inside a comment" },
       ],
     },

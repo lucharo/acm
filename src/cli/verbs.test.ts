@@ -29,7 +29,8 @@ import {
 import { readDecisionRecoveryEvents } from "../server/decisionRecovery";
 import { readDocumentProvenanceRange } from "../server/provenance";
 import type { DecisionEvent } from "../lib/decision";
-import { commentKey, groupThreads, scanTokens } from "../lib/criticmarkup";
+import { commentKey, groupCards, groupThreads, scanTokens } from "../lib/criticmarkup";
+import { withCardSeen } from "../lib/seenState";
 import type { CommentToken } from "../lib/types";
 
 const CLI = resolve(import.meta.dir, "../../cli.ts");
@@ -512,6 +513,32 @@ test("threads reads the same per-document seen slice as the GUI", () => {
   expect(unseen.code).toBe(0);
   expect(unseen.out).not.toContain("[seen]");
   expect(unseen.out).toContain("1 threads, 1 unseen");
+}, 15_000);
+
+test("threads counts a suggestion as unseen only once the person has commented on it, until it is marked seen", () => {
+  const content = "Walk {++at dawn++}{>>@claude: earlier?<<}{>>@Sam: yes<<}, then {--slowly--}{>>@claude: cut?<<} home.\n";
+  writeFileSync(doc, content);
+  const configDir = join(dir, "config", "acm");
+  mkdirSync(configDir, { recursive: true });
+  const threadsWith = (seen: Iterable<string>) => {
+    writeFileSync(
+      join(configDir, "settings.json"),
+      JSON.stringify({ settings: { author: "Sam" }, seenByDocument: { [resolve(doc)]: [...seen] } }),
+    );
+    const { code, out } = run("threads");
+    expect(code).toBe(0);
+    return out.trim().split("\n");
+  };
+
+  const before = threadsWith([]);
+  expect(before[0]).toContain("[suggestion] [your turn]");
+  expect(before[1]).toContain("[suggestion]");
+  expect(before.at(-1)).toBe("2 threads, 1 unseen, 1 your turn");
+
+  const after = threadsWith(withCardSeen(new Set(), groupCards(scanTokens(content), content)[0], true));
+  expect(after[0]).toContain("[suggestion] [seen] [your turn]");
+  expect(after[1]).not.toContain("[seen]");
+  expect(after.at(-1)).toBe("2 threads, 0 unseen, 1 your turn");
 }, 15_000);
 
 test("threads marks the agent's turn by the editor's author name (#31)", () => {

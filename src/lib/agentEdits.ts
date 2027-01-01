@@ -9,7 +9,6 @@ import {
   scanTokens,
   groupThreads,
   groupCards,
-  commentKey,
   formatComment,
   canonicalizeCommentMarker,
   suggestionThreadEdit,
@@ -27,6 +26,7 @@ import {
   inLiteral,
 } from "./criticmarkup";
 import { textChangeHunks } from "./merge";
+import { canMarkSeen, isCardSeen } from "./seenState";
 import type { CommentToken, CommentThread, MarkupDiagnosticKind } from "./criticmarkup";
 import { threadEditRequested } from "./commentGroups";
 
@@ -240,7 +240,8 @@ export interface ThreadSummary {
   authors: string[];
   count: number; // messages in the thread
   applicable: boolean; // has an applyable SUGGEST
-  seen: boolean | null; // human read every comment (GUI "seen"); null = no seen state (suggestion-attached)
+  seen: boolean | null; // marked seen in the GUI; null = no seen state (a suggestion the person has not commented on)
+  onSuggestion: boolean; // the thread sits on an inline `{++/--/~~}` suggestion
   editRequested: boolean; // the human asked for an edit ("please suggest an edit") with no SUGGEST since
   lastAuthor: string; // who wrote the thread's latest comment ("" when it has no author name)
   lastCommentId: string; // the latest comment's id: changes when it is edited or a reply lands
@@ -254,10 +255,10 @@ export interface ThreadSummary {
  *  whether it carries an applyable suggestion. Drives `acm threads [--json]`.
  *  `seenKeys` is the human's persisted per-document seen-set (content keys via
  *  commentKey, from ~/.config/acm/settings.json); a thread counts as seen only when EVERY
- *  comment in it is — the same rule the GUI uses. Threads whose comments ride a
- *  raw `{++/--/~~}` suggestion card have NO seen affordance in the GUI (they're
- *  accept/reject, not inbox items) → `seen: null`, so the unseen count can't
- *  drift from the GUI's counter. `humanAuthor` is the person's name (the editor's
+ *  comment in it is — the same rule the GUI uses. A thread on a raw `{++/--/~~}`
+ *  suggestion has a seen state only once the person has commented there; until then
+ *  the GUI offers no Mark seen → `seen: null`, so the unseen count can't drift from
+ *  the GUI's counter. `humanAuthor` is the person's name (the editor's
  *  `author` setting): a thread whose latest comment is theirs is the agent's turn. */
 export function threadsSummary(
   content: string,
@@ -267,12 +268,11 @@ export function threadsSummary(
   const tokens = scanTokens(content);
   const comments = tokens.filter((t): t is CommentToken => t.type === "comment");
   const applicable = applicableSuggestionIds(content, tokens);
-  // Comments claimed by a raw-suggestion card (adjacent to a `{++/--/~~}` token) —
-  // the GUI gives these no Mark-seen toggle and keeps them out of the inbox count.
-  const suggestionComments = new Set(
-    groupCards(tokens, content)
-      .filter((c) => c.kind === "suggestion")
-      .flatMap((c) => c.comments.map((cm) => cm.id)),
+  // The GUI's card for each comment (a suggestion's card claims the comments next to
+  // it), so both read the same seen state. A thread here can hold comments of two cards
+  // there, across an empty `{====}` anchor: it is seen only when both are.
+  const cardOf = new Map(
+    groupCards(tokens, content).flatMap((card) => card.comments.map((c) => [c.id, card] as const)),
   );
   return groupThreads(comments, content).map((th) => {
     // Same gap-tolerant adjacency rule as the sidebar/apply path — a stray space
@@ -281,6 +281,8 @@ export function threadsSummary(
     const hl = anchorHighlightFor(content, th.comments[0], tokens);
     const last = th.comments[th.comments.length - 1];
     const lastAuthor = last?.author ?? "";
+    const cards = [...new Set(th.comments.flatMap((c) => cardOf.get(c.id) ?? []))];
+    const markable = cards.filter((card) => canMarkSeen(card, humanAuthor));
     return {
       id: th.id,
       from: th.from,
@@ -289,9 +291,8 @@ export function threadsSummary(
       authors: [...new Set(th.comments.map((c) => c.author ?? "?"))],
       count: th.comments.length,
       applicable: th.comments.some((c) => applicable.has(c.id)),
-      seen: th.comments.some((c) => suggestionComments.has(c.id))
-        ? null
-        : th.comments.every((c) => seenKeys.has(commentKey(c))),
+      seen: markable.length ? markable.every((card) => isCardSeen(card, seenKeys, humanAuthor)) : null,
+      onSuggestion: cards[0]?.kind === "suggestion",
       editRequested: threadEditRequested(th),
       lastAuthor,
       lastCommentId: last?.id ?? th.id,
