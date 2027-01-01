@@ -950,6 +950,7 @@ function Workspace({
     const typedInto = lastTypedInto(readUnposted(documentPath), new Set(tokens.map((t) => t.id)));
     const card = typedInto && cards.find((c) => c.id === typedInto || c.comments.some((t) => t.id === typedInto));
     if (!card) return;
+    setOpenedSeen([card.id]); // (a seen one would be hidden, and the words with it)
     setActiveId(card.id);
     const at = tokenAnchorPos(card, cards, anchorRangeByCardId);
     requestAnimationFrame(() => editor.viewRef.current?.dispatch({ effects: EditorView.scrollIntoView(at, { y: "center" }) }));

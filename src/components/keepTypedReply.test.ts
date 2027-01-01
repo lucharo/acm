@@ -50,6 +50,7 @@ const sheet = (active: SidebarCard | null, more: Partial<Parameters<typeof Sheet
         active,
         activeSeen: false,
         unseenCount: 2,
+        author: "You",
         richPreview: true,
         nextOpen: null,
         onClose: nothing,

@@ -183,6 +183,7 @@ describe("mobile review state labels", () => {
       return renderToStaticMarkup(
         createElement(MobileCommentSheet, {
           active: groupCards(scanTokens(text), text)[0],
+          documentPath: "/docs/draft.md",
           activeSeen,
           unseenCount: 0,
           author: "Sam",
