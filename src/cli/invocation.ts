@@ -1,3 +1,5 @@
+import { parseProject, type ProjectCommand } from "./project";
+
 export interface EditInvocation {
   kind: "edit";
   file?: string;
@@ -74,6 +76,7 @@ export type Invocation =
   | { kind: "version" }
   | { kind: "agent"; verb: string; args: string[] }
   | { kind: "verb-help"; text: string }
+  | { kind: "project"; command: ProjectCommand }
   | EditInvocation
   | ServeInvocation
   | { kind: "error"; message: string };
@@ -84,7 +87,7 @@ A local editor where people and agents review one Markdown document together.
 The Markdown file stays the source of truth.
 
 Start editing:
-  acm edit                 Open New / Open / Recent Documents
+  acm edit                 Open your projects and recent files
   acm edit essay.md        Open or create an explicitly named document
 
 Review from the shell:
@@ -96,9 +99,19 @@ export const HELP_TEXT = `acm — Agent CriticMarkup editor
 
 Usage:
   acm                         Explain ACM and list the main commands
-  acm edit                    Open the New / Open / Recent Documents launcher
+  acm edit                    Open the home page: your projects and recent files
   acm edit <file.md>          Open the file, creating it if missing
   acm skill                   Open your acm-user-preferences skill
+  acm project                 List your projects
+  acm project new <name>      Start a project: a folder of documents, sources and
+                              notes, in ~/Documents/writing unless --folder names
+                              one (yours or new); --about "<what it is>"
+  acm project show <name>     What a project holds; --json for agents
+  acm project add <name> <file.md>...
+                              Put documents that live elsewhere in a project
+  acm project remove <name> [<file.md>...]
+                              Take documents out, or forget the project; no file
+                              is moved or deleted
   acm serve <file.md> --auth cloudflare|iap|header ...
                               Serve one document to the people (and agents) a
                               sign-in proxy lets in, such as Cloudflare Access in
@@ -115,16 +128,27 @@ Usage:
 
 Agent verbs (doc resolution: --doc <file.md> > $ACM_DOC > the doc open in the
 running ACM editor; snapshot before every write):
-  acm threads [--json]              List threads: anchor, authors, count, [SUGGEST]
+  acm threads [--your-turn] [--json]
+                                    List threads: #id, anchor, authors, count, flags;
+                                    --json has each whole conversation
   acm comment "<span>" "<text>"     New comment anchored on the unique prose <span>
   acm reply "<phrase>" "<text>"     Reply to the thread matching <phrase> (= comment -r)
   acm suggest "<span>" "<new>"      Anchor a SUGGEST: on the unique prose <span>
+  acm suggest --after "<span>" "<text>"
+                                    Suggest adding text after <span>; start it with
+                                    one line break for a new line, two for a paragraph
+  acm suggest --edit "<phrase>" "<new>"
+                                    Reword your pending suggestion matching <phrase>
+  acm suggest --direct "<span>" "<new>"
+                                    Change the text at once (only what they agreed to)
   acm accept "<phrase>"             Accept the suggestion matching <phrase>
   acm reject "<phrase>"             Reject it (keep the original span)
   acm resolve "<phrase>"            Strip the thread matching <phrase>
-  acm reply --batch <edits.json>    Batch reply-append (idempotent); [{id,match,insert}]
+  acm reply --batch <round.json>    A whole round in one write, or none of it:
+                                    [["reply","<phrase>","<text>"],["resolve","…"],…]
   acm wrap [width]                  Hard-wrap prose (default 88); markup-safe
   acm heal                          Repair markup that renders raw; snapshot-first
+  acm heal --check [--json]         List the markup problems; writes nothing
   acm import <Google Docs URL|file.docx> [out.md]
                                      Google Docs/Word → CriticMarkup, including comments
   acm spell [list] [--json]         List flagged words: count, suggestions, line
@@ -133,9 +157,10 @@ running ACM editor; snapshot before every write):
   acm spell replace "<w>" "<fix>"   Fix every flagged <w> in the doc (case-preserving)
   acm spell suggest [word…]         One SUGGEST[g:spelling] card per flagged word
   acm history [n]                   The doc's version history (auto-recorded)
-  acm decisions [n] [--json]        Durable accept/reject/resolve decision history
+  acm decisions [n] [--json]        Every accept, reject, resolve and delete, with what was said
   acm restore <sha>                 Restore a history version (snapshots first)
-    (verbs take --doc <file>, --author <name>; matching fails safe on ambiguity)
+    (verbs take --doc <file>, --author <name>; matching fails safe on ambiguity;
+     a <phrase> can be a thread's "#id")
 
 Edit options:
   --port <n>         Port to serve on (default 12000; auto-increments if busy)
@@ -167,7 +192,7 @@ const VERB_OPTIONS = `Options:
   --doc <file.md>    The document (else $ACM_DOC, else the doc open in the running ACM editor)
   --author <name>    Who the comment or decision is from (default: $ACM_AUTHOR, else claude)
   --group <id>       comment, suggest: tag a set; accept, reject: act on the whole set
-  --json             threads, spell list, decisions: machine-readable output
+  --json             threads, spell list, decisions, heal --check: machine-readable output
   --                 End of options: text after it may start with --
   (--doc, --author and --group also take --flag=value; every write snapshots the doc first)`;
 
@@ -182,9 +207,16 @@ export function verbHelp(verb: string): string {
     while (i + 1 < lines.length && /^ {6,}\S/.test(lines[i + 1]) && !/^\s+acm /.test(lines[i + 1])) usage.push(lines[++i]);
   }
   if (usage.length === 0) return HELP_TEXT; // e.g. the deprecated `apply`
+  // project works on no document.
   // import writes a new file of its own (positional out.md): no --doc, no snapshot.
-  if (verb === "import") return `Usage:\n${usage.join("\n")}`;
+  if (verb === "import" || verb === "project") return `Usage:\n${usage.join("\n")}`;
   return `Usage:\n${usage.join("\n")}\n\n${VERB_OPTIONS}`;
+}
+
+/** --help or -h, but not after `--`, where everything is text. */
+function asksForHelp(args: string[]): boolean {
+  const options = args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
+  return options.includes("--help") || options.includes("-h");
 }
 
 export function parseInvocation(
@@ -198,11 +230,17 @@ export function parseInvocation(
   if (first === "-v" || first === "--version") return { kind: "version" };
   if (isAgentVerb(first)) {
     const args = argv.slice(1);
-    const flags = args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
-    if (flags.includes("--help") || flags.includes("-h")) return { kind: "verb-help", text: verbHelp(first) };
+    if (asksForHelp(args)) return { kind: "verb-help", text: verbHelp(first) };
     return { kind: "agent", verb: first, args };
   }
   if (first === "serve") return parseServe(argv.slice(1));
+  if (first === "project") {
+    const args = argv.slice(1);
+    if (asksForHelp(args)) return { kind: "verb-help", text: verbHelp(first) };
+    const command = parseProject(args);
+    if ("error" in command) return { kind: "error", message: `acm project: ${command.error}` };
+    return { kind: "project", command };
+  }
   if (first !== "edit" && first !== "skill") {
     if (!first.startsWith("-")) {
       return {

@@ -335,10 +335,9 @@ function containsRun(haystack: string[], needle: string[]): boolean {
 
 /**
  * The single contiguous span by which `content` differs from `base`, as a
- * shared-prefix/suffix trim. `from`/`to` are the touched range in `base` — used for
- * the cursor-overlap guard. NOTE: for an agent edit that touches SEVERAL separated
- * regions (e.g. accepting a suggestion group), this span spans the untouched text
- * between them too; use `changedFragments` for a containment check, not `inserted`.
+ * shared-prefix/suffix trim. `from`/`to` are the touched range in `base`. For an edit
+ * of SEVERAL separated regions this span covers the untouched text between them too:
+ * use `changedSpans` for a cursor guard and `changedFragments` for a containment check.
  */
 export function changedSpan(base: string, content: string): { from: number; to: number; inserted: string } {
   let p = 0;
@@ -347,6 +346,43 @@ export function changedSpan(base: string, content: string): { from: number; to: 
   let s = 0;
   while (s < max - p && base.charCodeAt(base.length - 1 - s) === content.charCodeAt(content.length - 1 - s)) s++;
   return { from: p, to: base.length - s, inserted: content.slice(p, content.length - s) };
+}
+
+/** One changed place: its range in the base, and `now`, the range that replaced it. */
+export interface ChangedPlace {
+  from: number;
+  to: number;
+  now: { from: number; to: number };
+}
+
+/**
+ * Each separate place where `content` changes `base`, as ranges in `base`: one per run
+ * of changed lines, trimmed to what differs in it. The cursor guard compares the caret
+ * with each of these, so a write that answers comments all over a document is refused
+ * only for a caret in one of its places, not for one anywhere between the first and the
+ * last (#82). Two changes on one line stay one place: a card wrapped around a span
+ * touches the text inside it.
+ */
+export function changedSpans(base: string, content: string): ChangedPlace[] {
+  if (base === content) return [];
+  const o = lines(base);
+  const x = lines(content);
+  const oStarts = lineStarts(base);
+  const xStarts = lineStarts(content);
+  return diffHunks(o, x, "a").map((h) => {
+    // A last line has no newline of its own: what adds or removes one is the newline
+    // before it, so a change that reaches the end takes that newline in.
+    const atEnd = h.oStart + h.oLen === o.length && h.oStart > 0 && h.sideStart > 0;
+    const start = (text: string, starts: number[], line: number) =>
+      atEnd && line < starts.length ? starts[line] - 1 : lineBoundary(text, starts, line);
+    const from = start(base, oStarts, h.oStart);
+    const to = lineBoundary(base, oStarts, h.oStart + h.oLen);
+    const nowFrom = start(content, xStarts, h.sideStart);
+    const after = content.slice(nowFrom, lineBoundary(content, xStarts, h.sideStart + h.sideLen));
+    const span = changedSpan(base.slice(from, to), after);
+    const now = { from: nowFrom + span.from, to: nowFrom + span.from + span.inserted.length };
+    return { from: from + span.from, to: from + span.to, now };
+  });
 }
 
 /**

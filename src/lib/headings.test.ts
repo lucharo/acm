@@ -13,6 +13,14 @@ describe("the table of contents shows each heading as it reads now (#134)", () =
     expect(list("# {--Old title--}")).toEqual(["1 Old title"]);
   });
 
+  test.each([
+    ["{--# Old title--}{++# New title++}", 3],
+    ["{++# New title++}{--# Old title--}", "{++# New title++}{--".length],
+    ["{~~# Old title~># New title~~}", 3],
+  ])("a replacement written %s points at its old wording", (doc, from) => {
+    expect(read(doc)).toEqual([{ level: 1, text: "Old title", from, added: false }]);
+  });
+
   test("comments and highlights leave only the words, marks inside a highlight included", () => {
     expect(list("## {==What to {~~take~>pack~~}==}{>>@Sam: # Which?<<} today")).toEqual(["2 What to take today"]);
     expect(list("## Coats{>>@Sam: SUGGEST: Jackets<<}")).toEqual(["2 Coats"]);

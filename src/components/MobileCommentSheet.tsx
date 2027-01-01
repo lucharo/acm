@@ -17,6 +17,7 @@ import { suggestionReplacement } from "../lib/criticmarkup";
 import { canMarkSeen } from "../lib/seenState";
 import { authorColor } from "./authorColor";
 import { SuggestionDiff } from "./SuggestionDiff";
+import { useOpenDraft } from "../lib/openDrafts";
 import { handleCommentKey } from "./commentKeys";
 import MentionTextarea, { CommentText } from "./Mentions";
 import { standaloneAdditionTitle } from "./CommentSidebar";
@@ -131,6 +132,10 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
     setDraft("");
     setComposeMode("reply");
   }
+  useOpenDraft(() => {
+    if (draft.trim()) submit(false);
+    return true;
+  });
 
   return (
     <div
