@@ -26,8 +26,25 @@ function readingAt(view: EditorView, headings: readonly Heading[], height: numbe
     const { top, bottom } = el.getBoundingClientRect();
     return top <= y && y < bottom;
   });
-  const passed = [...(card?.querySelectorAll("h1, h2, h3, h4, h5, h6") ?? [])].filter((el) => el.getBoundingClientRect().top <= y);
+  let drawn = [...(card?.querySelectorAll("h1, h2, h3, h4, h5, h6") ?? [])];
+  // A heading underlined with === or --- is drawn and not listed: it is no step in the list.
+  if (drawn.length !== within.length) {
+    let next = 0;
+    drawn = drawn.filter((el) => next < within.length && reads(within[next].text, el.textContent ?? "") && ++next);
+  }
+  const passed = drawn.filter((el) => el.getBoundingClientRect().top <= y);
   return within[Math.min(passed.length, within.length) - 1]?.from ?? block.from;
+}
+
+/** Whether a heading's Markdown is drawn as `drawn`: the same letters, with only marks and
+ *  addresses between them. */
+function reads(markdown: string, drawn: string): boolean {
+  let at = 0;
+  for (const letter of drawn.replace(/[^\p{L}\p{N}]/gu, "")) {
+    at = markdown.indexOf(letter, at) + 1;
+    if (at === 0) return false;
+  }
+  return true;
 }
 
 /** The heading of the section on screen. */
