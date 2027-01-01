@@ -18,7 +18,8 @@ export interface GuideTarget {
   before: string;
   /** How many read the same, and how many of those were on the same words. */
   alike: number;
-  alikeOn: number;
+  /** What is before each of those on the same text, itself among them. */
+  places: string[];
   /** Who it is from and what it is: a comment, a suggested rewording or cut, or a tracked
    *  change. */
   by: string | null;
@@ -88,12 +89,12 @@ function allTargets(content: string): Map<string, GuideTarget[]> {
     const before = wordsBefore(content, place.from);
     const kind = token.type !== "comment" ? token.type : suggestionReplacement(token.body) === null ? "comment" : "edit";
     const like = all.get(wordsOf(token.id)) ?? [];
-    all.set(wordsOf(token.id), [...like, { id: token.id, on: place.text, before, alike: 0, alikeOn: 0, by: token.type === "comment" ? token.author : null, kind, beside: [] }]);
+    all.set(wordsOf(token.id), [...like, { id: token.id, on: place.text, before, alike: 0, places: [], by: token.type === "comment" ? token.author : null, kind, beside: [] }]);
   }
   for (const like of all.values()) {
     for (const target of like) {
       target.alike = like.length;
-      target.alikeOn = like.filter((other) => other.on === target.on).length;
+      target.places = like.filter((other) => other.on === target.on).map((other) => other.before);
     }
   }
   const each = [...all.values()].flat();
@@ -105,6 +106,18 @@ function allTargets(content: string): Map<string, GuideTarget[]> {
 /** Whether both are the same person's comment or suggestion in the same place, whatever it says. */
 const sameKind = (a: GuideTarget, b: GuideTarget) =>
   a.kind === b.kind && a.by === b.by && a.on === b.on && a.before === b.before;
+
+/** Which of `places` ends most like `before`, or null when two do. */
+function nearest(places: readonly string[], before: string): string | null {
+  const same = (place: string) => {
+    let n = 0;
+    while (n < place.length && place.at(-1 - n) === before.at(-1 - n)) n++;
+    return n;
+  };
+  const most = Math.max(...places.map(same));
+  const best = places.filter((place) => same(place) === most);
+  return most > 0 && best.length === 1 ? best[0] : null;
+}
 
 /** The id each target has now, for those still there. Of several that read the same it is the
  *  one in its place; one whose surroundings were edited is known only while none has gone. */
@@ -120,9 +133,11 @@ function currentIds(guide: Guide, content: string): Map<GuideTarget, string> {
     (was, is) => inPlace(was, is) && numbered(was, is),
     inPlace,
     (was, is) => is.on === was.on && numbered(was, is),
-    (was, is) => is.on === was.on && is.alikeOn >= was.alikeOn,
+    (was, is) => is.on === was.on && is.places.length >= was.places.length,
     numbered,
     (was, is) => is.alike >= was.alike,
+    // One near it was decided, which changed a part of what is before it.
+    (was, is) => is.on === was.on && nearest(was.places, is.before) === was.before,
   ];
   for (const matches of same) {
     for (const was of targets) {
@@ -229,7 +244,7 @@ function groupIds(cards: readonly SidebarCard[], group: string): string[] {
 export function parseGuide(value: unknown): Guide | null {
   const guide = value as Guide | null;
   const text = (v: unknown): v is string => typeof v === "string";
-  const target = (t: GuideTarget) => text(t?.id) && text(t.on) && text(t.before) && text(t.kind) && Array.isArray(t.beside) && t.beside.every(text) && Number.isInteger(t.alike) && Number.isInteger(t.alikeOn);
+  const target = (t: GuideTarget) => text(t?.id) && text(t.on) && text(t.before) && text(t.kind) && Array.isArray(t.beside) && t.beside.every(text) && Number.isInteger(t.alike) && Array.isArray(t.places) && t.places.every(text);
   const good =
     text(guide?.author) && text(guide.id) && Array.isArray(guide.steps) && guide.steps.length > 0 &&
     guide.steps.every((s) => text(s?.ask) && (s.group === null || text(s.group)) && Array.isArray(s.targets) && s.targets.every(target));

@@ -2037,7 +2037,11 @@ function Workspace({
     const edit = mine.flatMap((c) => c.comments).find((c) => ids.includes(c.id));
     /** A reply begun in the item's own card would go with it: that card is shown instead. */
     const beingWritten = () => {
-      const held = mine.find((c) => cardHasDraft(c.id) || (c.id === activeCard?.id && cardHoldsText()));
+      // With the last of a group its own card goes too.
+      const groups = groupIdsOf(mine.flatMap((c) => c.comments)).filter((id) => cards.every((c) => mine.includes(c) || !groupIdsOf(c.comments).includes(id)));
+      const held = groups.some((id) => cardHasDraft(`group:${id}`))
+        ? mine[0]
+        : mine.find((c) => cardHasDraft(c.id) || (c.id === activeCard?.id && cardHoldsText()));
       if (!held) return false;
       openFromText(held);
       pushToast("You have begun a reply in this comment. Send it or cancel it first.");
