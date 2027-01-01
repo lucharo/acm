@@ -135,7 +135,7 @@ export default function Header(props: HeaderProps) {
   useEffect(() => {
     if (!settingsOpen) return;
     const onEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("[aria-modal=true]")) return;
+      if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("[aria-modal=true], [role=menu]")) return;
       event.preventDefault();
       onSetSettingsOpen(false);
     };
