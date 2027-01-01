@@ -10,6 +10,7 @@ import { resolveAllowedHosts } from "./src/server/http";
 import { tailscaleDnsName } from "./src/server/tailscale";
 import { openBrowser } from "./src/server/browserOpen";
 import { HELP_TEXT, OVERVIEW_TEXT, parseInvocation } from "./src/cli/invocation";
+import { runProject } from "./src/cli/project";
 import { isAgentVerb, runAgentVerb } from "./src/cli/verbs";
 import { ACM_BUILD, ACM_VERSION } from "./src/version";
 import { formatBuild } from "./src/buildInfo";
@@ -91,6 +92,10 @@ if (invocation.kind === "agent") {
   }
   await runAgentVerb(invocation.verb, invocation.args);
   process.exit(0);
+}
+
+if (invocation.kind === "project") {
+  process.exit(await runProject(invocation.command));
 }
 
 const assets = await loadStaticAssets();
