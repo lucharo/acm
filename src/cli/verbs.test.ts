@@ -1373,8 +1373,9 @@ describe("acm reply --batch with a whole round", () => {
       ["suggest", "--after", "went", " to", "--group", "typos"],
       ["suggest", "I", "We", "--group", "typos"],
       ["reply", "--group", "typos", "Two slips."],
+      ["reply", "--group", "typos", "Two slips."],
     ]);
-    expect(r.out).toContain("applied 3/3 in one write");
+    expect(r.out).toContain("applied 3/4 in one write, skipped 1");
     expect(readFileSync(doc, "utf8")).toContain(
       "{==I==}{>>@claude: SUGGEST[g:typos]: We<<} {==went==}{>>@claude: SUGGEST[g:typos]: went to<<}{>>@claude: NOTE[g:typos]: Two slips.<<}",
     );

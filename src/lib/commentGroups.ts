@@ -107,7 +107,9 @@ export function keepGroupTalk<P extends { edits: RangedEdit[]; events: DecisionE
       ...plan,
       edits: [...mine.map((e) => e.edit), ...added].sort((a, b) => a.from - b.from),
       events: plan.events.map((event) => {
-        const { beforeFrom = 0, beforeTo = 0, afterFrom, afterTo } = event.target;
+        // A resolved thread is named, not placed.
+        const thread = threads.find((t) => t.id === event.target.threadId);
+        const { beforeFrom = thread?.from ?? 0, beforeTo = thread?.to ?? 0, afterFrom, afterTo } = event.target;
         const own = mine.find(({ old }) => old.from <= beforeFrom && beforeTo <= old.to);
         const before = mine.filter(({ old }) => old.to <= beforeFrom);
         const shift =

@@ -123,13 +123,13 @@ describe("keepGroupTalk (#97)", () => {
   });
 
   test("resolving a group's first note leaves the answers with the next one", () => {
-    const content = "{==a==}{>>@claude: NOTE[g:x]: one<<}{>>@Luis: NOTE[g:x]: to all<<} {==b==}{>>@claude: NOTE[g:x]: two<<}";
+    const content = "First {==a==}{>>@claude: NOTE[g:x]: one<<}{>>@Luis: NOTE[g:x]: to all<<} {==b==}{>>@claude: NOTE[g:x]: two<<}";
     const second = scanTokens(content).filter(isComment)[2].id;
     const { edits, threads } = noteGroupResolveEdits(content, "x", new Set([second]));
     const events = threads.map((thread) => threadResolveDecision(content, thread, "Luis", "gui"));
     const [kept] = keepGroupTalk(content, [{ edits, events }]);
     expect(kept.events[0].comments?.map((c) => c.body)).toEqual(["NOTE[g:x]: one"]); // the answer did not go
-    expect(applyRangedEdits(content, kept.edits)).toBe("a {==b==}{>>@claude: NOTE[g:x]: two<<}{>>@Luis: NOTE[g:x]: to all<<}");
+    expect(applyRangedEdits(content, kept.edits)).toBe("First a {==b==}{>>@claude: NOTE[g:x]: two<<}{>>@Luis: NOTE[g:x]: to all<<}");
   });
 });
 

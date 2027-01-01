@@ -451,9 +451,9 @@ function Workspace({
     () => activeVisibleReviewCard(cards, seenThreadIds, settings.showSeen, activeId, openedSeenIds),
     [cards, seenThreadIds, settings.showSeen, activeId, openedSeenIds],
   );
-  const activeGroup = useMemo(() => {
-    const info = activeCard?.comments.map((c) => groupOf.get(c.id)).find(Boolean);
-    return info ? { info, talk: groupTalk(cards, info.id) } : null;
+  const activeGroups = useMemo(() => {
+    const infos = new Map((activeCard?.comments ?? []).flatMap((c) => groupOf.get(c.id) ?? []).map((info) => [info.id, info]));
+    return [...infos.values()].map((info) => ({ info, talk: groupTalk(cards, info.id) }));
   }, [activeCard, cards, groupOf]);
   const hasVisibleCards = visibleCards.length > 0;
   // Mutation callbacks invoked by editor widgets. They need the live view, which
@@ -2314,7 +2314,7 @@ function Workspace({
         <>
           <MobileCommentSheet
             active={activeCard}
-            group={activeGroup}
+            groups={activeGroups}
             onGroupEdit={(groupId, mode) =>
               runGroupEdit(groupId, mode, mode === "accept" ? defaultApplyDiscussion : "keep-discussion")
             }

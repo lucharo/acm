@@ -43,7 +43,7 @@ describe("mobile review state labels", () => {
     const html = renderToStaticMarkup(
       createElement(MobileCommentSheet, {
         active,
-        group: null,
+        groups: [],
         onGroupEdit: noop,
         onGroupResolveNotes: noop,
         onReplyToGroup: noop,
@@ -99,7 +99,7 @@ describe("mobile review state labels", () => {
     const html = renderToStaticMarkup(
       createElement(MobileCommentSheet, {
         active,
-        group: null,
+        groups: [],
         onGroupEdit: noop,
         onGroupResolveNotes: noop,
         onReplyToGroup: noop,
@@ -155,7 +155,7 @@ describe("mobile review state labels", () => {
     const html = renderToStaticMarkup(
       createElement(MobileCommentSheet, {
         active,
-        group: null,
+        groups: [],
         onGroupEdit: noop,
         onGroupResolveNotes: noop,
         onReplyToGroup: noop,
@@ -192,7 +192,7 @@ describe("mobile review state labels", () => {
       return renderToStaticMarkup(
         createElement(MobileCommentSheet, {
           active: groupCards(scanTokens(text), text)[0],
-          group: null,
+          groups: [],
           onGroupEdit: noop,
           onGroupResolveNotes: noop,
           onReplyToGroup: noop,
