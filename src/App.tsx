@@ -85,6 +85,10 @@ import {
 import type { InlineEditEventDetail } from "./editor/markdownPreview";
 import { insertFootnote } from "./editor/footnoteInsert";
 import { flashRange } from "./editor/footnotes";
+import { undo } from "@codemirror/commands";
+import { usePastThreads } from "./client/usePastThreads";
+import ResolvedList, { ResolvedSheet, ReviewTabs } from "./components/ResolvedList";
+import { putBackEdit } from "./lib/pastThreads";
 import { imageRangeAt, imageThread } from "./editor/imageComment";
 import { unfoldDetailsEffects } from "./editor/detailsFold";
 import {
@@ -121,6 +125,9 @@ import { mentionPeople } from "./lib/mentions";
 import { isCardSeen, seenAfterDecisions, withCardSeen } from "./lib/seenState";
 import {
   commentDeletion,
+  eventPlace,
+  threadPlaces,
+  threadsLike,
   commentResolveDecision,
   inlineSuggestionDecision,
   structuredSuggestionGroupDecisions,
@@ -522,22 +529,26 @@ function Workspace({
   // toggle it via onShowShortcuts.
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
+  // The comment column's two lists: the open comments, and those no longer in the text (#108).
+  const [reviewTab, setReviewTab] = useState<"open" | "resolved">("open");
+  const past = usePastThreads(doc, saveState === "saved");
+
   // Bottom-right toasts — feedback for actions with an off-screen side effect
   // (an image drop writes a file: "Saved assets/…"). Auto-dismiss after 4s.
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastId = useRef(0);
   const toastTimers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
-  const pushToast = useCallback((message: string, kind: ToastItem["kind"] = "info") => {
-    const id = ++toastId.current;
-    setToasts((ts) => [...ts, { id, message, kind }]);
-    toastTimers.current.set(
-      id,
-      setTimeout(() => {
-        toastTimers.current.delete(id);
-        setToasts((ts) => ts.filter((t) => t.id !== id));
-      }, 4000),
-    );
+  const dismissToast = useCallback((id: number) => {
+    clearTimeout(toastTimers.current.get(id));
+    toastTimers.current.delete(id);
+    setToasts((ts) => ts.filter((t) => t.id !== id));
   }, []);
+  // One with something to do stays longer, and gives way to the next one of its kind.
+  const pushToast = useCallback((message: string, kind: ToastItem["kind"] = "info", action?: ToastItem["action"]) => {
+    const id = ++toastId.current;
+    setToasts((ts) => [...ts.filter((t) => !action || t.action?.label !== action.label), { id, message, kind, action }]);
+    toastTimers.current.set(id, setTimeout(() => dismissToast(id), action ? 8000 : 4000));
+  }, [dismissToast]);
   // Pending dismiss timers must not fire into an unmounted Workspace.
   useEffect(() => () => toastTimers.current.forEach(clearTimeout), []);
   const toggleNotifyEach = useCallback(
@@ -1412,6 +1423,49 @@ function Workspace({
 
   const [reviewOpen, setReviewOpen] = useState(false);
 
+  /** Put past threads back in the text (#108), and show the last one there. */
+  const putBack = useCallback(
+    (events: readonly DecisionEvent[]) => {
+      const v = editor.viewRef.current;
+      if (!v) return;
+      let last: { from: number; atEnd: boolean; key: string } | null = null;
+      for (const event of events) {
+        const edit = putBackEdit(v.state.doc.toString(), event);
+        if (!edit) continue;
+        v.dispatch({ changes: edit });
+        last = { from: edit.from, atEnd: edit.atEnd, key: edit.key };
+      }
+      setReviewTab("open");
+      if (!last) return;
+      const text = v.state.doc.toString();
+      const textTokens = scanTokens(text);
+      const all = groupCards(textTokens, text);
+      const card = all.find((c) => c.to >= last.from && c.comments.some((comment) => commentKey(comment) === last.key));
+      if (card) (commentRailWideEnough ? focusThread : focusMobileReviewCard)(card, cardAnchorRanges(text, all, textTokens));
+      if (last.atEnd) pushToast("The words it was about are no longer in the document, so it is at the end.");
+    },
+    [editor.viewRef, commentRailWideEnough, focusThread, focusMobileReviewCard, pushToast],
+  );
+
+  /** Say where resolved threads went. Undo takes the change back, or, once something else was
+   *  written, puts them back where they were. */
+  const sayKept = useCallback(
+    (events: readonly DecisionEvent[]) => {
+      const v = editor.viewRef.current;
+      if (!v) return;
+      const after = v.state.doc;
+      const open = (text: string, event: DecisionEvent) => threadsLike(threadPlaces(text), eventPlace(event), event.comments ?? []);
+      pushToast("Resolved. Kept in Resolved.", "info", {
+        label: "Undo",
+        run: () => {
+          if (v.state.doc.eq(after)) undo(v);
+          else putBack(events.filter((event) => open(v.state.doc.toString(), event) <= open(after.toString(), event)));
+        },
+      });
+    },
+    [editor.viewRef, pushToast, putBack],
+  );
+
   const resolveThread = useCallback(
     (thread: CommentThread) => {
       const v = editor.viewRef.current;
@@ -1422,6 +1476,7 @@ function Workspace({
       const edit = resolveAnchorEdit(content, thread.from, thread.to);
       const event = threadResolveDecision(content, thread, settings.author, "gui");
       v.dispatch({ changes: edit, annotations: decisionAnnotations([event]) });
+      sayKept([event]);
       // Move on to the next card still in the rail (#43), read from the edited
       // buffer because every offset after the resolved span has shifted.
       const after = v.state.doc.toString();
@@ -1438,7 +1493,7 @@ function Workspace({
       else if (commentRailWideEnough) focusThread(next, afterRanges);
       else focusMobileReviewCard(next, afterRanges);
     },
-    [editor.viewRef, settings.author, settings.showSeen, seen, focusThread, focusMobileReviewCard, commentRailWideEnough],
+    [editor.viewRef, settings.author, settings.showSeen, seen, focusThread, focusMobileReviewCard, commentRailWideEnough, sayKept],
   );
 
   // Resolve every note of a review group (#77) as ONE transaction (one undo), each
@@ -1452,6 +1507,7 @@ function Workspace({
       if (edits.length) {
         const events = resolved.map((thread) => threadResolveDecision(content, thread, settings.author, "gui"));
         v.dispatch({ changes: edits, annotations: decisionAnnotations(events) });
+        sayKept(events);
         setActiveId(null);
       }
       if (skipped > 0) {
@@ -1909,6 +1965,7 @@ function Workspace({
   // (Inline SUGGEST rendering needs no push: the editor derives the anchored
   // pairs from the document itself — see suggestCardsField.)
 
+  const showResolved = reviewTab === "resolved" && past.length > 0 && !composing && activeCard === null;
   const mobileReview = !commentRailWideEnough && !composing && hasVisibleCards && settings.commentRail !== "hide";
   // Room below the document: for the margin cards past its end, or for its last lines to
   // scroll clear of the open sheet (the sheet's `max-h` in MobileCommentSheet).
@@ -2052,7 +2109,25 @@ function Workspace({
                 }`}
                 aria-hidden={!railExpanded}
               >
-                <div className="h-full w-80">
+                <div className="flex h-full w-80 flex-col">
+                  {past.length > 0 && !composing ? (
+                    <ReviewTabs
+                      tab={showResolved ? "resolved" : "open"}
+                      open={visibleCards.length}
+                      resolved={past.length}
+                      onTab={(tab) => {
+                        setActiveId(null);
+                        setReviewTab(tab);
+                      }}
+                    />
+                  ) : null}
+                  {showResolved ? (
+                    <div className="min-h-0 flex-1 overflow-y-auto">
+                      <ResolvedList past={past} content={doc} author={settings.author} onPutBack={({ event }) => putBack([event])} />
+                    </div>
+                  ) : null}
+                  {/* Kept while the other list shows, with a reply that is being written. */}
+                  <div className={showResolved ? "hidden" : "relative min-h-0 flex-1"}>
                   <CommentSidebar
                     view={view}
                     cards={cards}
@@ -2127,6 +2202,7 @@ function Workspace({
                     onCancelComposer={cancelComposer}
                     onContentExtent={(px) => setScrollReach((p) => (Math.abs(p - px) > 2 ? px : p))}
                   />
+                  </div>
                 </div>
               </aside>
             ) : null}
@@ -2179,6 +2255,11 @@ function Workspace({
             active={activeCard}
             activeSeen={activeCard !== null && seenThreadIds.has(activeCard.id)}
             unseenCount={unseenCount}
+            resolvedCount={past.length}
+            onShowResolved={() => {
+              setActiveId(null);
+              setReviewTab("resolved");
+            }}
             author={settings.author}
             richPreview={settings.richPreview}
             nextOpen={nextMobileCard}
@@ -2207,7 +2288,7 @@ function Workspace({
             onAcceptSuggestion={(c) => c.kind === "suggestion" && acceptToken(c.suggestion)}
             onRejectSuggestion={(c) => c.kind === "suggestion" && rejectToken(c.suggestion)}
           />
-          {!activeCard && mobileCards.length > 0 ? (
+          {!activeCard && !showResolved && mobileCards.length > 0 ? (
             <button
               type="button"
               onClick={() => nextMobileCard && focusMobileReviewCard(nextMobileCard)}
@@ -2219,6 +2300,25 @@ function Workspace({
             </button>
           ) : null}
         </>
+      ) : null}
+
+      {!commentRailWideEnough && showResolved ? (
+        <ResolvedSheet
+          past={past}
+          content={doc}
+          author={settings.author}
+          onPutBack={({ event }) => putBack([event])}
+          onClose={() => setReviewTab("open")}
+        />
+      ) : null}
+      {!commentRailWideEnough && !hasVisibleCards && past.length > 0 && !showResolved && !composing && settings.commentRail !== "hide" ? (
+        <button
+          type="button"
+          onClick={() => setReviewTab("resolved")}
+          className="fixed bottom-3 left-3 z-30 min-h-11 rounded-full border border-[var(--line-strong)] bg-[var(--panel)] px-4 text-[13px] font-medium tabular-nums text-[var(--ink)] shadow-lg"
+        >
+          {past.length} resolved
+        </button>
       ) : null}
 
       {shortcutsOpen ? <ShortcutsOverlay onClose={() => setShortcutsOpen(false)} /> : null}
@@ -2234,7 +2334,7 @@ function Workspace({
       ) : null}
 
       <ContextMenu menu={menu} onClose={() => setMenu(null)} />
-      <ToastStack toasts={toasts} />
+      <ToastStack toasts={toasts} onDismiss={dismissToast} atTop={!commentRailWideEnough && (activeCard !== null || showResolved)} />
       <PrintDocument
         result={printResult}
         style={settings.printStyle}

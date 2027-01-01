@@ -301,11 +301,15 @@ export function rebaseDecisionEventsAfterChange(
 
 /** Each event with how many threads like the one it took were open after it. `after` is the
  *  text the write left: of events that took like threads in one write, the first had the
- *  others still to come. */
-function withLikeThreads(events: readonly DecisionEvent[], after: string): DecisionEvent[] {
+ *  others still to come, and those of `last` come after them all. */
+function withLikeThreads(events: readonly DecisionEvent[], after: string, last: readonly DecisionEvent[] = []): DecisionEvent[] {
   if (!events.some((event) => event.comments?.length)) return [...events];
   const open = threadPlaces(after);
   const later = new Map<string, number>();
+  for (const event of last) {
+    const key = likeKey(event, event.comments ?? []);
+    later.set(key, (later.get(key) ?? 0) + 1);
+  }
   return [...events].reverse().map((event) => {
     if (!event.comments?.length) return event;
     const { alike: _, ...rest } = event;
@@ -615,11 +619,15 @@ export function threadPlaces(content: string): { thread: CommentThread; anchor: 
   });
 }
 
-/** How many of the `open` threads hold all of `comments` at `place`. */
+/** How many times the `open` threads at `place` hold all of `comments`. */
 export function threadsLike(open: ReturnType<typeof threadPlaces>, place: string, comments: readonly DecisionComment[]): number {
-  return open.filter(
-    (one) => one.place === place && without(comments, commentKey, one.thread.comments.map(commentKey)).length === 0,
-  ).length;
+  const times = (keys: string[]) => Math.min(
+    ...comments.map((comment) => {
+      const count = (all: string[]) => all.filter((key) => key === commentKey(comment)).length;
+      return Math.floor(count(keys) / count(comments.map(commentKey)));
+    }),
+  );
+  return open.reduce((sum, one) => sum + (one.place === place ? times(one.thread.comments.map(commentKey)) : 0), 0);
 }
 
 /** The place of a recorded event, to compare with `threadPlaces`. */
@@ -693,7 +701,10 @@ export function undecidedRemovals(
   const added = without(is, commentKey, was.map(commentKey));
   if (added.length > 0) {
     // A large change is one hunk: another comment in it is the same one, reworded, only on the
-    // same words or some of them.
+    // same words or some of them, or on none with the same words beside it.
+    const sameSpot = (comment: CommentToken, now: CommentToken) =>
+      before.slice(Math.max(0, comment.from - 16), comment.from) === after.slice(Math.max(0, now.from - 16), now.from) ||
+      before.slice(comment.to, comment.to + 16) === after.slice(now.to, now.to + 16);
     const anchorOf = (places: ReturnType<typeof threadPlaces>, { id }: CommentToken) =>
       places.find(({ thread }) => thread.comments.some((c) => c.id === id))?.anchor ?? "";
     gone = gone.filter((comment) => {
@@ -701,7 +712,8 @@ export function undecidedRemovals(
       const index = added.findIndex((candidate) => {
         if (candidate.author !== comment.author || !sameChange(comment, candidate)) return false;
         const now = anchorOf(threadsAfter, candidate);
-        return !anchor || !now ? anchor === now : anchor.includes(now) || now.includes(anchor);
+        if (!anchor || !now) return anchor === now && sameSpot(comment, candidate);
+        return anchor.includes(now) || now.includes(anchor);
       });
       if (index >= 0) added.splice(index, 1);
       return index < 0;
@@ -726,5 +738,5 @@ export function undecidedRemovals(
       }),
     ];
   });
-  return withLikeThreads(removals, after);
+  return withLikeThreads(removals, after, decided);
 }
