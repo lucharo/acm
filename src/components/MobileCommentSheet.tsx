@@ -11,7 +11,8 @@
 // full comment text (no clamp), one thread at a time with prev/next-open nav so
 // review still flows like the desktop inbox.
 
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
+import type { MutableRefObject } from "react";
 import type { SidebarCard, CommentToken, SuggestionToken } from "../lib/types";
 import { suggestionReplacement } from "../lib/criticmarkup";
 import { canMarkSeen } from "../lib/seenState";
@@ -21,9 +22,21 @@ import { useOpenDraft } from "../lib/openDrafts";
 import { handleCommentKey } from "./commentKeys";
 import MentionTextarea, { CommentText } from "./Mentions";
 import { standaloneAdditionTitle } from "./CommentSidebar";
+import type { FollowIds } from "../lib/activeCard";
+import { cardWords, dropUnposted, lastReworded, rewordable, rewordingKey, unpostedFor, useKeepUnposted } from "../lib/unposted";
 import ReviewTextEditor, { closeReviewEditorAfterSuccessfulSave } from "./ReviewTextEditor";
 
+/** The box was for a card that may go by another id now. */
+const MOVED = "moved";
+
 interface MobileCommentSheetProps {
+  /** The open document: words typed here are kept for it until they are posted. */
+  documentPath: string;
+  /** Set here, called when the document changed from outside: the rewording box goes
+   *  with its comment, or closes where it cannot be told. */
+  followOpenBoxes?: MutableRefObject<((follow: FollowIds) => void) | null>;
+  /** What a comment or suggestion stands after, to know it by later (`spotOf`). */
+  spotOfToken?: (tokenId: string) => string | null;
   /** The active card (thread or suggestion), or null when nothing is focused. */
   active: SidebarCard | null;
   /** Whether the active card is marked seen. */
@@ -73,6 +86,9 @@ export function mobileReviewEntryLabel(
 
 export default function MobileCommentSheet(props: MobileCommentSheetProps) {
   const {
+    documentPath,
+    followOpenBoxes,
+    spotOfToken = () => null,
     active,
     activeSeen,
     unseenCount,
@@ -102,6 +118,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
   const [composeMode, setComposeMode] = useState<"reply" | "suggestion">("reply");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
+  const [editOriginal, setEditOriginal] = useState<string | null>(null);
 
   const open = active != null;
   const headAuthor = active?.comments[0]?.author ?? null;
@@ -114,22 +131,65 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
           ? active.suggestion.newText
           : null;
 
-  // Reset the reply draft whenever the focused thread changes (e.g. "Next ›"), so a
-  // half-typed reply never bleeds onto a different thread. Keyed on the thread id,
-  // not the card object — `active` is rebuilt on unrelated doc edits, and resetting
-  // on those would wipe a reply mid-type.
-  useEffect(() => {
-    setDraft("");
-    setComposeMode("reply");
+  // Each card has its own words: opening another one shows what was typed there
+  // before, and never a reply meant for a different thread. Keyed on the card's id,
+  // not the card object, which is rebuilt on every edit of the document.
+  const [boxFor, setBoxFor] = useState<string | null>(null);
+  if (boxFor !== (active?.id ?? null)) {
+    const reply = active && unpostedFor(documentPath, active.id);
+    const kept = active ? lastReworded(documentPath, [active]) : undefined;
+    const sameCard = boxFor === MOVED || active?.comments.some((t) => t.id === boxFor);
+    setBoxFor(active?.id ?? null);
+    setDraft(reply?.text ?? "");
+    setComposeMode(reply?.mode ?? (sameCard ? composeMode : "reply")); // (Suggest edit picked, nothing typed yet)
+    // In a card that only moved or took another first comment, the open editor stays while its
+    // comment is there, and closes with it: never another comment's in its place.
+    if (!active || !rewordable(active).some((t) => t.id === editingId)) {
+      const reworded = sameCard ? undefined : kept;
+      setEditingId(reworded?.id ?? null);
+      setEditDraft(reworded ? unpostedFor(documentPath, rewordingKey(reworded.id))!.text : "");
+      setEditOriginal(null);
+    }
+  }
+  const sameBox = active !== null && boxFor === active.id;
+  const quote = active ? cardWords(active) : "";
+  useKeepUnposted(documentPath, sameBox ? { key: active.id, text: draft, mode: composeMode, quote, spot: spotOfToken(active.id) } : null);
+  useKeepUnposted(
+    documentPath,
+    sameBox && editingId
+      ? { key: rewordingKey(editingId), text: editDraft === editOriginal ? null : editDraft, mode: "reply", quote, spot: spotOfToken(editingId) }
+      : null,
+  );
+
+  useLayoutEffect(() => {
+    if (!followOpenBoxes) return;
+    // What is kept has moved already: the box reads it again for the card it is on now.
+    followOpenBoxes.current = (follow) => {
+      setEditingId(follow.comment);
+      setBoxFor(MOVED);
+    };
+    return () => {
+      followOpenBoxes.current = null;
+    };
+  }, [followOpenBoxes]);
+  function openEdit(id: string, text: string) {
+    if (editingId === id) return;
+    setEditingId(id);
+    setEditDraft(unpostedFor(documentPath, rewordingKey(id))?.text ?? text);
+    setEditOriginal(text);
+  }
+  function closeEdit() {
+    if (editingId) dropUnposted(documentPath, rewordingKey(editingId));
     setEditingId(null);
-    setEditDraft("");
-  }, [active?.id]);
+  }
 
   function submit(markSeen: boolean) {
     const text = draft;
     if (text.trim() && active) {
       if (composeMode === "suggestion") onSuggestEdit(active, text);
       else (markSeen ? onReplyAndSeen : onReply)(active, text);
+      // (posting can open the next card at once, so this box never draws empty)
+      dropUnposted(documentPath, active.id);
     }
     setDraft("");
     setComposeMode("reply");
@@ -185,13 +245,14 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
             editingId === active.suggestion.id ? (
               <ReviewTextEditor
                 value={editDraft}
+                original={editOriginal}
                 label="Edit suggestion"
                 onChange={setEditDraft}
                 onSave={() => closeReviewEditorAfterSuccessfulSave(
                   () => onEditSuggestion(active.suggestion, editDraft),
-                  () => setEditingId(null),
+                  closeEdit,
                 )}
-                onCancel={() => setEditingId(null)}
+                onCancel={closeEdit}
                 mobile
               />
             ) : (
@@ -204,10 +265,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
                 onEdit={
                   activeSuggestionProposal === null
                     ? null
-                    : () => {
-                        setEditingId(active.suggestion.id);
-                        setEditDraft(activeSuggestionProposal);
-                      }
+                    : () => openEdit(active.suggestion.id, activeSuggestionProposal)
                 }
               />
             )
@@ -227,8 +285,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
                   type="button"
                   onClick={() => {
                     const replacement = suggestionReplacement(c.body);
-                    setEditingId(c.id);
-                    setEditDraft(replacement ?? c.body);
+                    openEdit(c.id, replacement ?? c.body);
                   }}
                   className="min-h-11 rounded-lg px-3 text-[13px] font-medium text-[var(--muted)] hover:bg-[var(--line)] hover:text-[var(--ink)]"
                 >
@@ -238,6 +295,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
               {editingId === c.id ? (
                 <ReviewTextEditor
                   value={editDraft}
+                  original={editOriginal}
                   label={suggestionReplacement(c.body) === null ? "Edit comment" : "Edit suggestion"}
                   mentions={suggestionReplacement(c.body) === null}
                   onChange={setEditDraft}
@@ -245,9 +303,9 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
                     () => suggestionReplacement(c.body) === null
                       ? onEditComment(c, editDraft)
                       : onEditSuggestion(c, editDraft),
-                    () => setEditingId(null),
+                    closeEdit,
                   )}
-                  onCancel={() => setEditingId(null)}
+                  onCancel={closeEdit}
                   mobile
                 />
               ) : (
@@ -291,7 +349,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
                 Cancel suggestion
               </button>
             ) : (
-              <button type="button" onClick={() => { setComposeMode("suggestion"); setDraft(""); }} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--crit-comment)]`}>
+              <button type="button" onClick={() => setComposeMode("suggestion")} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--crit-comment)]`}>
                 Suggest edit
               </button>
             )

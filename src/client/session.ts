@@ -66,8 +66,9 @@ export async function fetchAcmSession(): Promise<AcmSession> {
   return parseAcmSession(await response.json());
 }
 
-const PROXY_USER_KEY = "acm-proxy-user";
+export const PROXY_USER_KEY = "acm-proxy-user";
 const PARKED_PREFIX = "acm-parked:";
+export const UNPOSTED_PREFIX = "acm-unposted:";
 
 /** Pending decisions and quarantined recovery data are audit evidence: they are
  *  parked for their owner, never deleted. */
@@ -83,7 +84,8 @@ const parkedPrefixFor = (email: string) => `${PARKED_PREFIX}${encodeURIComponent
  *  quarantined recovery data are parked under their address (and come back when
  *  they sign in again), and their settings, seen state and dictionary are dropped,
  *  so nothing of theirs is uploaded into this person's settings or replayed in
- *  their name. Returns whether anything changed. */
+ *  their name. Words not posted yet stay: they are kept under their owner's address
+ *  (src/lib/unposted.ts). Returns whether anything changed. */
 export function isolateBrowserStateForUser(
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">,
   email: string,
@@ -93,7 +95,7 @@ export function isolateBrowserStateForUser(
   const keys: string[] = [];
   for (let i = 0; i < storage.length; i += 1) {
     const key = storage.key(i);
-    if (key?.startsWith("acm-") && key !== PROXY_USER_KEY && !key.startsWith(PARKED_PREFIX)) keys.push(key);
+    if (key?.startsWith("acm-") && key !== PROXY_USER_KEY && !key.startsWith(PARKED_PREFIX) && !key.startsWith(UNPOSTED_PREFIX)) keys.push(key);
   }
   for (const key of keys) {
     const value = storage.getItem(key);
