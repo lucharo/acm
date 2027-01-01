@@ -69,6 +69,8 @@ export interface DecisionEvent {
   comments?: DecisionComment[];
   /** For a comment on no highlighted text (`anchor` is ""): the paragraph it stood in. */
   paragraph?: string;
+  /** How many other threads with these comments stayed open on the same words. */
+  alike?: number;
 }
 
 /** Pending audit changes emitted alongside one editor document transaction. */
@@ -153,7 +155,8 @@ export function isDecisionEvent(value: unknown): value is DecisionEvent {
       event.proposer === null ||
       (typeof event.proposer === "string" && event.proposer.trim().length > 0)) &&
     (event.comments === undefined || (Array.isArray(event.comments) && event.comments.every(isDecisionComment))) &&
-    optionalString(event.paragraph)
+    optionalString(event.paragraph) &&
+    (event.alike === undefined || typeof event.alike === "number")
   );
 }
 
@@ -468,15 +471,19 @@ function removalRecord(
   content: string,
   anchor: string,
   edit: { from: number; to: number; insert: string },
+  after = content.slice(0, edit.from) + edit.insert + content.slice(edit.to),
 ): Omit<DecisionEventDraft, "action" | "actor" | "source" | "target"> {
   const paragraph = anchor ? "" : paragraphAround(content, edit.from, edit.to);
+  const taken = commentsTakenOut(content, edit);
+  const alike = taken.comments ? threadsLike(threadPlaces(after), anchor || paragraph, taken.comments) : 0;
   return {
     anchor,
     originalText: content.slice(edit.from, edit.to),
     proposedText: null,
     resultingText: edit.insert,
-    ...commentsTakenOut(content, edit),
+    ...taken,
     ...(paragraph ? { paragraph } : {}),
+    ...(alike ? { alike } : {}),
   };
 }
 
@@ -587,6 +594,13 @@ export function threadPlaces(content: string): { thread: CommentThread; anchor: 
   });
 }
 
+/** How many of the `open` threads hold all of `comments` at `place`. */
+export function threadsLike(open: ReturnType<typeof threadPlaces>, place: string, comments: readonly DecisionComment[]): number {
+  return open.filter(
+    (one) => one.place === place && without(comments, commentKey, one.thread.comments.map(commentKey)).length === 0,
+  ).length;
+}
+
 /** The place of a recorded event, to compare with `threadPlaces`. */
 export function eventPlace(event: DecisionEvent): string {
   return event.anchor || event.paragraph || "";
@@ -626,8 +640,9 @@ export function undecidedRemovals(
   const logged = decided.flatMap((event) =>
     (event.comments ?? []).map((comment) => {
       const place = eventPlace(event);
-      // Its words are still here without it: another write had taken that comment already.
-      return { key: commentKey(comment), placed: placedKey(comment, place), elsewhere: place !== "" && before.includes(place) };
+      // Its words were here without it, or are gone after: another write had taken that comment.
+      const elsewhere = place !== "" && (before.includes(place) || (!!event.anchor && !after.includes(event.resultingText ?? "")));
+      return { key: commentKey(comment), placed: placedKey(comment, place), elsewhere };
     }),
   );
   const accounted: { key: string; placed: string; now?: CommentToken; elsewhere?: boolean }[] = [
@@ -671,7 +686,7 @@ export function undecidedRemovals(
       from: thread.from,
       to: thread.to,
       insert: "",
-    });
+    }, after);
     return [
       createDecisionEvent({
         action: "delete",

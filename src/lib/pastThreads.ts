@@ -3,7 +3,7 @@
 // was about and every comment in it. Used by `acm threads --resolved`.
 
 import { commentKey, scanTokens } from "./criticmarkup";
-import { eventPlace, OUTSIDE_EDIT, threadPlaces, without, type DecisionAction, type DecisionComment, type DecisionEvent } from "./decision";
+import { eventPlace, OUTSIDE_EDIT, threadPlaces, threadsLike, type DecisionAction, type DecisionComment, type DecisionEvent } from "./decision";
 
 export interface PastThread {
   id: string;
@@ -24,16 +24,17 @@ function commentsOf(event: DecisionEvent): DecisionComment[] {
 }
 
 /** Whether an event's comments are in the document again, together and in the same place:
- *  many threads hold the same few words ("please suggest an edit"). */
+ *  many threads hold the same few words ("please suggest an edit"), and some of those that
+ *  do on the same text were open all along. */
 function reopened(content: string): (event: DecisionEvent, comments: DecisionComment[]) => boolean {
-  const open = threadPlaces(content).map(({ thread, place }) => ({ place, keys: thread.comments.map(commentKey) }));
-  return (event, comments) =>
-    open.some(({ place, keys }) => place === eventPlace(event) && without(comments, commentKey, keys).length === 0);
+  const open = threadPlaces(content);
+  return (event, comments) => threadsLike(open, eventPlace(event), comments) > (event.alike ?? 0);
 }
 
 /** How long after a write an editor may still record it as an outside edit. It looks at the
- *  file every second while a page is open; asking the same again on the same text takes a person longer. A thread resolved, restored and
- *  removed again within that minute is listed once, as resolved. */
+ *  file every second while a page is open; asking the same again on the same text takes a
+ *  person longer. A thread resolved, restored and removed again within that minute is
+ *  listed once, as resolved. */
 const SAME_WRITE_MS = 60_000;
 
 /** Events that only repeat what another one tells: an editor that is just starting can see

@@ -42,6 +42,13 @@ describe("past threads (#108)", () => {
     expect(pastThreads([ask], "The old mill {==closed==}{>>@Luis: Cut?<<}.").map((t) => t.about)).toEqual(["old mill"]);
   });
 
+  test("nor does one on the same words elsewhere, until both are open", () => {
+    const both = "The {==mill==}{>>@Luis: Cut?<<} closed.\n\nA {==mill==}{>>@Luis: Cut?<<} turns.";
+    const first = resolve(both, "2026-12-29T09:15:00.000Z");
+    expect(pastThreads([first], "The mill closed.\n\nA {==mill==}{>>@Luis: Cut?<<} turns.")).toHaveLength(1);
+    expect(pastThreads([first], both)).toEqual([]);
+  });
+
   test("nor does one on no text, in another paragraph", () => {
     const before = "The mill closed.{>>@Luis: Cut?<<}\n\nIt reopened.{>>@Luis: Cut?<<}";
     const [ask] = undecidedRemovals(before, "The mill closed.\n\nIt reopened.{>>@Luis: Cut?<<}", [], "Luis", "gui");

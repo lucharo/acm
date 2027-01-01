@@ -537,6 +537,8 @@ describe("comments that leave without a decision (#108)", () => {
     expect(gone(`The {==mill==}${ask} closed.\n\nIt reopened in May.`, "The mill closed.\n\nIt reopened in May.", [resolved])).toEqual([
       ["mill", ["please suggest an edit"]],
     ]);
+    // Or its whole paragraph.
+    expect(gone(`The {==mill==}${ask} closed.`, "The mill closed.", [resolved])).toEqual([["mill", ["please suggest an edit"]]]);
   });
 
   test("what the write's own decisions recorded is not recorded twice", () => {
