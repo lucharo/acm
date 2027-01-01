@@ -141,7 +141,7 @@ try {
   try {
     const url = await waitForUrl(direct, /ACM ready → (http:\/\/localhost:\d+)/, "direct editor");
     const session = await (await fetch(`${url}/api/session`)).json();
-    if (JSON.stringify(session) !== JSON.stringify({ mode: "document", path: documentPath })) {
+    if ((session as { path?: string }).path !== documentPath) {
       throw new Error(`compiled direct editor returned the wrong session: ${JSON.stringify(session)}`);
     }
   } finally {
@@ -204,10 +204,18 @@ try {
     if (!opened.ok || !openedBody.url) {
       throw new Error(`compiled launcher could not hand off its recent document: ${JSON.stringify(openedBody)}`);
     }
-    const documentSession = await (await fetch(`${openedBody.url}/api/session`)).json();
-    if (JSON.stringify(documentSession) !== JSON.stringify({ mode: "document", path: documentPath })) {
+    const documentUrl = `${launcherUrl}${openedBody.url}`;
+    const documentSession = (await (await fetch(`${documentUrl}api/session`)).json()) as { path?: string };
+    if (documentSession.path !== documentPath) {
       throw new Error(`compiled launcher handed off the wrong document: ${JSON.stringify(documentSession)}`);
     }
+    // Its page is embedded, and finds its script from the document's address.
+    const script = (await (await fetch(documentUrl)).text()).match(/src="(\.\/assets\/[^"]+\.js)"/)?.[1];
+    if (!script || !(await fetch(new URL(script, documentUrl))).headers.get("content-type")?.includes("javascript")) {
+      throw new Error("compiled home page served a document's page without its script");
+    }
+    const server = async () => ((await (await fetch(`${documentUrl}api/doc`)).json()) as { serverEpoch?: string }).serverEpoch;
+    const first = await server();
     // The home page outlives the hand-off, and a document already open is not opened twice.
     const { shelves } = (await (await fetch(`${launcherUrl}/api/home`)).json()) as { shelves?: { name?: string }[] };
     if (shelves?.map((shelf) => shelf.name).join() !== "Smoke") {
@@ -218,7 +226,7 @@ try {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ path: documentPath, create: false }),
     });
-    if (((await again.json()) as { url?: string }).url !== openedBody.url) {
+    if (!again.ok || !first || (await server()) !== first) {
       throw new Error("compiled home page opened a second editor on one document");
     }
   } finally {

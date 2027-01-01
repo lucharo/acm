@@ -70,6 +70,7 @@ Click the status side of the pill, or open **Settings > Review**, for **Notify a
 | `Alt+Y` | Accept the active inline suggestion |
 | `Alt+N` | Reject the active inline suggestion |
 | `Cmd+K` | Command palette |
+| `Cmd+\` | Show or hide the project's list, in a document opened from the home page |
 | `Cmd+/` | Every shortcut |
 
 The review keys work only when the focus is outside the text (click the card, or step to the suggestion with `Alt+J` / `Alt+K`), so typing `Alt` combinations in the editor never accepts anything. On Windows and Linux use `Ctrl` for `Cmd`.

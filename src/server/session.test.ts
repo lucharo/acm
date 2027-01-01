@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { version } from "../../package.json";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +25,6 @@ describe("document server session", () => {
     const response = await fetch(`http://127.0.0.1:${acm.port}/api/session`);
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ mode: "document", path: docPath });
+    expect(await response.json()).toEqual({ mode: "document", path: docPath, version });
   });
 });
