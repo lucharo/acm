@@ -92,8 +92,8 @@ export function selectionToolbarPosition(
   if (selectionBottom < viewport.top || selectionTop > viewport.bottom) return null;
 
   const centre = (Math.min(start.left, end.left) + Math.max(start.right, end.right)) / 2;
-  const maxLeft = Math.max(TOOLBAR_EDGE, viewportWidth - TOOLBAR_EDGE);
-  const left = Math.min(maxLeft, Math.max(TOOLBAR_EDGE, centre));
+  const edge = Math.min(TOOLBAR_EDGE, viewportWidth / 2);
+  const left = Math.min(viewportWidth - edge, Math.max(edge, centre));
   const above = selectionTop - TOOLBAR_GAP;
   if (above > viewport.top + 8) return { left, top: above, placement: "above" };
   // An image taller than the window has neither edge in view: stay inside its end.

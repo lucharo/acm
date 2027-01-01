@@ -2,7 +2,8 @@
 // ordinary Markdown file beside it. Here is what a selection takes along, where a passage
 // goes back, and how that file is written and read.
 
-import { anchorThreadEnd, inLiteral, scanTokens, widenToLiterals } from "./criticmarkup";
+import { anchorThreadEnd, groupThreads, inLiteral, scanTokens, suggestionReplacement, threadAnchorHighlightFor, widenToLiterals, wrappableSpan } from "./criticmarkup";
+import { isComment, type CommentToken, type SuggestionToken } from "./types";
 import { documentHeadings } from "./headings";
 
 export interface Passage {
@@ -96,14 +97,33 @@ export function takeOut(content: string, from: number, to: number): { from: numb
   return { ...cut, passage: passageOf(content, cut, { text, lead, tail, block: lines || /\n[ \t]*\n/.test(text) }) };
 }
 
-/** The same for a suggested deletion: `text` leaves with the decision on it, not by itself. */
-export function takenByDeletion(content: string, from: number, to: number, text: string): Taken {
+/** The same for a suggested deletion, or null for another suggestion: its text, with all that
+ *  was said there but the suggestion itself. */
+export function takenByDeletion(content: string, suggestion: CommentToken | SuggestionToken): { from: number; to: number; passage: Taken } | null {
+  const tokens = scanTokens(content);
+  let { from, to } = suggestion;
+  let text = "";
+  let comments: CommentToken[] = [];
+  if (isComment(suggestion)) {
+    const anchor = threadAnchorHighlightFor(content, suggestion, tokens);
+    const thread = groupThreads(tokens.filter(isComment), content).find((one) => one.comments.some((c) => c.from === suggestion.from));
+    if (anchor?.type !== "highlight" || !thread || suggestionReplacement(suggestion.body) !== "") return null;
+    ({ from } = anchor);
+    ({ to } = thread);
+    text = anchor.inner;
+    comments = thread.comments.filter((c) => c.from !== suggestion.from);
+  } else if (suggestion.type === "delete") {
+    to = anchorThreadEnd(content, suggestion.to, tokens);
+    text = suggestion.inner;
+    comments = tokens.filter(isComment).filter((c) => c.from >= suggestion.to && c.to <= to);
+  }
+  if (!text.trim()) return null;
   const lineStart = content.lastIndexOf("\n", from - 1) + 1;
-  const ends = scanTokens(content).filter((token) => token.type !== "comment" && token.from <= from && token.to >= to);
-  const end = anchorThreadEnd(content, ends[0]?.to ?? to, scanTokens(content));
-  const lineEnd = content.indexOf("\n", end) < 0 ? content.length : content.indexOf("\n", end);
-  const block = /\n[ \t]*\n/.test(text) || (!content.slice(lineStart, from).trim() && !content.slice(end, lineEnd).trim());
-  return passageOf(content, { from, to: end }, { text, lead: "", tail: "", block });
+  const lineEnd = content.indexOf("\n", to) < 0 ? content.length : content.indexOf("\n", to);
+  const block = /\n[ \t]*\n/.test(text) || (!content.slice(lineStart, from).trim() && !content.slice(to, lineEnd).trim());
+  const said = comments.map((c) => c.raw).join("");
+  if (said) text = (wrappableSpan(text, 0, text.length) ? `{==${text}==}` : text) + said;
+  return { from, to, passage: passageOf(content, { from, to }, { text, lead: "", tail: "", block }) };
 }
 
 interface Insertion {
@@ -158,7 +178,9 @@ function within(content: string, pos: number, text: string): Insertion {
 }
 
 export function atCursor(content: string, pos: number, passage: Passage): Insertion {
-  return (passage.block ? asParagraph : within)(content, pos, passage.text);
+  const at = outside(content, pos);
+  const inCodeBlock = at > 0 && inLiteral(content, at) && inLiteral(content, at - 1);
+  return (passage.block || inCodeBlock ? asParagraph : within)(content, pos, passage.text);
 }
 
 /** Every position in `content` that has `before` just before it and `after` just after. */

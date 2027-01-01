@@ -13,6 +13,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { EditorView } from "@codemirror/view";
 import type { ViewUpdate } from "@codemirror/view";
 import type { StateEffect } from "@codemirror/state";
+import { isolateHistory } from "@codemirror/commands";
 
 import { canQuerySelectionProvenance, useDocSync } from "./client/useDocSync";
 import type { SaveState } from "./client/useDocSync";
@@ -706,14 +707,25 @@ function Workspace({
   const follow = useCallback(
     async (passage: Passage, away: boolean) => {
       isAway.current.set(passage.id, away);
+      for (let told = false; away && isAway.current.get(passage.id); ) {
+        try {
+          return await keepPassage(passage);
+        } catch (error) {
+          if (!told) awayFailed(error); // the text has it no more: tried until the file does
+          told = true;
+          await new Promise((done) => setTimeout(done, 2000));
+        }
+      }
+      if (away) return;
       try {
-        if (away) return await keepPassage(passage);
         await null; // an undo is told of before its change is known as one to save
         flushNow();
         while (hasUnsavedContent()) await new Promise((done) => setTimeout(done, 100));
-        if (!isAway.current.get(passage.id)) await dropPassage(passage.id);
+        if (isAway.current.get(passage.id) === false) await dropPassage(passage.id);
       } catch (error) {
         awayFailed(error);
+      } finally {
+        if (isAway.current.get(passage.id) === false) isAway.current.delete(passage.id);
       }
     },
     [keepPassage, dropPassage, flushNow, hasUnsavedContent, awayFailed],
@@ -757,6 +769,7 @@ function Workspace({
     (passage: Passage, here: boolean) => {
       const v = editor.viewRef.current;
       if (!v) return;
+      if (isAway.current.get(passage.id) === false) return; // it is on its way back
       const found = bringBack(v, passage, here);
       void follow(passage, false);
       const beside = matchMedia(BESIDE_PAGE).matches;
@@ -1068,7 +1081,7 @@ function Workspace({
   );
 
   const applyMutation = useCallback(
-    (from: number, to: number, mode: "accept" | "reject", effects: readonly StateEffect<unknown>[] = []) => {
+    (from: number, to: number, mode: "accept" | "reject") => {
       const v = editor.viewRef.current;
       if (!v) return;
       const content = v.state.doc.toString();
@@ -1083,7 +1096,6 @@ function Workspace({
       const event = inlineSuggestionDecision(token, mode, settings.author, "gui");
       v.dispatch({
         changes: { from, to, insert },
-        effects,
         annotations: decisionAnnotations([event]),
       });
       setActiveId(null);
@@ -1149,19 +1161,19 @@ function Workspace({
   /** A suggested deletion, applied with its text kept for later (#98). */
   const putDeletionAway = useCallback(
     (suggestion: CommentToken | SuggestionToken) => {
-      const content = editor.viewRef.current?.state.doc.toString() ?? "";
-      const anchor = isComment(suggestion) ? anchorHighlightFor(content, suggestion) : null;
-      const text = isComment(suggestion) ? (anchor?.type === "highlight" ? anchor.inner : "") : suggestion.type === "delete" ? suggestion.inner : "";
-      if (!text) return;
-      const { from, to } = anchor ?? suggestion;
-      void putAway(takenByDeletion(content, from, to, text), (_, passage) => {
-        const effects = [passageMoved(passage, true)];
-        if (isComment(suggestion)) return runSuggestionEdit(suggestion, "accept", defaultApplyDiscussion, effects);
-        applyMutation(suggestion.from, suggestion.to, "accept", effects);
+      const taken = takenByDeletion(editor.viewRef.current?.state.doc.toString() ?? "", suggestion);
+      if (!taken) return;
+      void putAway(taken.passage, (v, passage) => {
+        // What was said there goes along, so nothing of it is to stay.
+        if (isComment(suggestion)) return runSuggestionEdit(suggestion, "accept", "resolve-thread", [passageMoved(passage, true)]);
+        v.dispatch({
+          ...putAwaySpec(taken, passage),
+          annotations: [...decisionAnnotations([inlineSuggestionDecision(suggestion, "accept", settings.author, "gui")]), isolateHistory.of("full")],
+        });
         return true;
       });
     },
-    [editor.viewRef, putAway, runSuggestionEdit, defaultApplyDiscussion, applyMutation],
+    [editor.viewRef, putAway, runSuggestionEdit, settings.author],
   );
 
   // Accept / reject EVERY member of a suggestion group (#21), or all but the

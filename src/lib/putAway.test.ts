@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { atCursor, awayEntry, awayFileStart, readAwayFile, takeOut, takenByDeletion, whereItWas, type Passage } from "./putAway";
+import { scanTokens } from "./criticmarkup";
+import type { CommentToken, SuggestionToken } from "./types";
 
 const DOC = `# The mill
 
@@ -84,6 +86,7 @@ describe("where it goes back", () => {
     const code = "One.\n\n```\na\n\nb\n```\n\nTwo.\n";
     const { passage } = away(DOC, "The river came back.");
     expect(put(code, atCursor(code, code.indexOf("a\n"), passage))).toBe("One.\n\n```\na\n\nb\n```\n\nThe river came back.\n\nTwo.\n");
+    expect(put(code, atCursor(code, code.indexOf("a\n"), sentence.passage))).toBe("One.\n\n```\na\n\nb\n```\n\nNobody crossed the yard.\n\nTwo.\n");
   });
 
   test("a paragraph at a cursor on an empty line stands by itself", () => {
@@ -92,11 +95,23 @@ describe("where it goes back", () => {
     expect(put("", atCursor("", 0, passage))).toBe("The river came back.");
   });
 
-  test("a suggested deletion goes back where it was once applied", () => {
-    const content = "One. {--Two is long enough.--}{>>@Claude: says it twice<<} Three is the rest of it.";
-    const passage: Passage = { id: "d", at: "2027-01-01T10:00:00.000Z", ...takenByDeletion(content, 5, 30, "Two is long enough.") };
-    const applied = "One.  Three is the rest of it.";
-    expect(put(applied, whereItWas(applied, passage))).toBe("One. Two is long enough. Three is the rest of it.");
+  test.each([
+    ["tracked", "{--Two is long enough.--}{>>@Claude: says it twice<<}"],
+    ["in a comment", "{==Two is long enough.==}{>>@Claude: SUGGEST: <<}{>>@Claude: says it twice<<}"],
+    ["in a reply", "{==Two is long enough.==}{>>@Claude: says it twice<<}{>>@Claude: SUGGEST: <<}"],
+  ])("a suggested deletion, %s, goes back where it was with what was said there", (_, marks) => {
+    const content = `One. ${marks} Three is the rest of it.`;
+    const suggestion = scanTokens(content).find((t): t is CommentToken | SuggestionToken => t.type === "delete" || (t.type === "comment" && t.body.startsWith("SUGGEST")))!;
+    const { from, to, passage } = takenByDeletion(content, suggestion)!;
+    const applied = content.slice(0, from) + content.slice(to);
+    expect(applied).toBe("One.  Three is the rest of it.");
+    const back = whereItWas(applied, { id: "d", at: "2027-01-01T10:00:00.000Z", ...passage });
+    expect(put(applied, back)).toBe("One. {==Two is long enough.==}{>>@Claude: says it twice<<} Three is the rest of it.");
+  });
+
+  test("only a deletion can be put away", () => {
+    const content = "One {++two++} {==three==}{>>@Claude: SUGGEST: 3<<}.";
+    for (const token of scanTokens(content)) if (token.type !== "highlight") expect(takenByDeletion(content, token)).toBeNull();
   });
 });
 

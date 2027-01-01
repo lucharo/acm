@@ -352,8 +352,12 @@ export function startServer(opts: StartServerOptions): AcmServer {
     try {
       const removed = undecidedRemovals(before, after, decided, actor, source);
       if (removed.length === 0) return;
-      // Comments that went along with a passage put away are kept with it (#98).
-      const kept = (await readAway(docPath)).map((passage) => passage.text).join("\n");
+      // Comments that went along with a passage put away just now are kept with it (#98).
+      const away = await readAway(docPath).catch(() => []);
+      const kept = away
+        .map(({ text }) => text.slice(text.indexOf("{>>") < 0 ? text.length : text.indexOf("{>>")))
+        .filter((said) => said && before.includes(said) && !after.includes(said))
+        .join("\n");
       const isKept = (event: DecisionEvent) => !!event.comments?.every((c) => kept.includes(formatComment(c.author ?? "", c.body)));
       await appendDecisionEvents(docPath, removed.filter((event) => !isKept(event)));
     } catch (error) {
