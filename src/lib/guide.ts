@@ -67,6 +67,12 @@ const holds = (card: SidebarCard, ids: readonly string[]) =>
 
 const wordsOf = (id: string) => id.split(".")[0];
 
+/** The text right before `pos` without what is said on it, which goes when that is settled. */
+function wordsBefore(content: string, pos: number): string {
+  const text = content.slice(Math.max(0, pos - 2000), pos).replace(/\{>>[^]*?<<\}/g, "");
+  return text.replace(/^[^]*<<\}/, "").replace(/\{==|==\}/g, "").slice(-24);
+}
+
 /** Every comment and suggestion in `content` as a target, by what it reads. */
 function allTargets(content: string): Map<string, GuideTarget[]> {
   const tokens = scanTokens(content);
@@ -79,7 +85,7 @@ function allTargets(content: string): Map<string, GuideTarget[]> {
   for (const token of tokens) {
     if (token.type === "highlight") continue;
     const place = on.get(token.id) ?? { text: "", from: token.from };
-    const before = content.slice(Math.max(0, place.from - 24), place.from);
+    const before = wordsBefore(content, place.from);
     const kind = token.type !== "comment" ? token.type : suggestionReplacement(token.body) === null ? "comment" : "edit";
     const like = all.get(wordsOf(token.id)) ?? [];
     all.set(wordsOf(token.id), [...like, { id: token.id, on: place.text, before, alike: 0, alikeOn: 0, by: token.type === "comment" ? token.author : null, kind, beside: [] }]);

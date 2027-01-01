@@ -74,6 +74,14 @@ describe("guided review (#96)", () => {
     expect(states(guide, more.replace(first, "yard").replace("{==plot==}{>>@claude: SUGGEST[g:one-name]: yard<<}", "yard"))[2]).toBe("settled");
   });
 
+  test("two near each other that say the same: settling the first leaves the second", () => {
+    const one = "{==mill==}{>>@claude: Which one?<<}";
+    const text = `The ${one} and the ${one}.`;
+    const ids = scanTokens(text).filter((t) => t.type === "comment").map((t) => `#${t.id}`);
+    expect(states(make(text, ...ids), `The mill and the ${one}.`)).toEqual(["settled", "open"]);
+    expect(states(make(text, ...ids), `The ${one} and the mill.`)).toEqual(["open", "settled"]);
+  });
+
   test("a comment that is reworded keeps its step, and one that is removed does not pass it on", () => {
     const text = "The {==mill==}{>>@claude: Which one?<<}{>>@claude: There are two.<<} closed.";
     const one = make(text, "Which one");
