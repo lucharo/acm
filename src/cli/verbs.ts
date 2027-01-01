@@ -943,7 +943,8 @@ async function planRound(
       joined.add(index);
     }
   }
-  const { content: after, events, conflicts, repeated, buried, buriesOld, formed } = combinePlans(before, keepGroupTalk(before, plans));
+  const kept = keepGroupTalk(before, plans);
+  const { content: after, events, conflicts, repeated, buried, buriesOld, formed } = combinePlans(before, kept);
   errors.push(...conflicts.map(([a, b]) => `${name(a)} and ${name(b)} change the same text, or text that touches`));
   errors.push(...buried.map((index) => `${name(index)}: another item opens a code block over it, so it would show as code`));
   if (formed) errors.push("together these items would turn plain text into a comment or a suggestion, or break one");
@@ -966,7 +967,7 @@ async function planRound(
   if (errors.length === 0) errors.push(...writeProblems(before, after).map(problemLine));
   if (errors.length > 0) refuse(errors);
 
-  const skipped = plans.flatMap((plan, index) => ((plan.edits.length === 0 && !joined.has(index)) || repeated.includes(index) ? [name(index)] : []));
+  const skipped = kept.flatMap((plan, index) => ((plan.edits.length === 0 && !joined.has(index)) || repeated.includes(index) ? [name(index)] : []));
   let note = `applied ${items.length - skipped.length}/${items.length} in one write`;
   if (skipped.length > 0) note += `, skipped ${skipped.length} (idempotent): ${skipped.join(", ")}`;
   // What a single command would have warned about, under the item it belongs to.

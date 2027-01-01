@@ -82,7 +82,7 @@ export function groupIdsOf(comments: readonly Pick<CommentToken, "body">[]): str
  *  where their result now is, and say of the moved comments that they moved, not that they went. */
 export function keepGroupTalk<P extends { edits: RangedEdit[]; events: DecisionEvent[] }>(content: string, plans: readonly P[]): P[] {
   const threads = groupThreads(liveComments(content), content);
-  const edits = plans.flatMap((plan, index) => plan.edits.map((old) => ({ index, old, edit: { ...old }, unwrapped: false, talk: [] as CommentToken[] })));
+  const edits = plans.flatMap((plan, index) => plan.edits.map((old) => ({ index, old, edit: { ...old }, unwrapped: false, repeated: false, talk: [] as CommentToken[] })));
   const covering = (thread: CommentThread) => edits.find(({ old }) => old.from <= thread.from && thread.to <= old.to);
   /** The edit that covers a thread, or ends with it: nothing can be added after that one. */
   const changing = (thread: CommentThread) =>
@@ -118,7 +118,11 @@ export function keepGroupTalk<P extends { edits: RangedEdit[]; events: DecisionE
         );
       const last = partly ?? (heir ? undefined : edits.find(added));
       if (!heir && !last) continue;
-      for (const { raw } of talk) taken.edit.insert = taken.edit.insert.replace(raw, () => "");
+      for (const { raw } of talk) {
+        // The comment itself, not an example in the new wording that reads the same.
+        const there = liveComments(taken.edit.insert).findLast((c) => c.raw === raw);
+        if (there) taken.edit.insert = taken.edit.insert.slice(0, there.from) + taken.edit.insert.slice(there.to);
+      }
       // Nothing else was said there: the words need no highlight any more.
       const bare = /^\{==([\s\S]*)==\}$/.exec(taken.edit.insert);
       if (bare && !bare[1].includes("==}")) {
@@ -126,8 +130,12 @@ export function keepGroupTalk<P extends { edits: RangedEdit[]; events: DecisionE
         taken.unwrapped = true;
       }
       taken.talk.push(...talk);
-      const said = talk.map((c) => c.raw).join("") + replies.map(({ edit }) => edit.insert).join("");
-      for (const { edit } of replies) edit.insert = "";
+      // The same reply twice is written once, and the later one is left without an edit.
+      const said = [...talk.map((c) => c.raw), ...new Set(replies.map(({ old }) => old.insert))].join("");
+      for (const [i, reply] of replies.entries()) {
+        reply.edit.insert = "";
+        reply.repeated = replies.findIndex(({ old }) => old.insert === reply.old.insert) < i;
+      }
       if (last) {
         const { edit } = last;
         const end = (partly && edit.threadEnd) ?? edit.insert.length;
@@ -143,7 +151,7 @@ export function keepGroupTalk<P extends { edits: RangedEdit[]; events: DecisionE
     const added = moved.flatMap((m) => (m.index === index && m.edit ? [m.edit] : []));
     return {
       ...plan,
-      edits: [...mine.map((e) => e.edit), ...added].sort((a, b) => a.from - b.from),
+      edits: [...mine.filter((e) => !e.repeated).map((e) => e.edit), ...added].sort((a, b) => a.from - b.from),
       events: plan.events.map((event) => {
         // A resolved thread is named, not placed.
         const thread = threads.find((t) => t.id === event.target.threadId);
