@@ -1,11 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { scanTokens, suggestionGroupEdits } from "./criticmarkup";
+import { groupThreads, scanTokens, suggestionGroupEdits } from "./criticmarkup";
 import {
+  commentDeletion,
+  commentResolveDecision,
   inlineSuggestionDecision,
+  isDecisionEvent,
   rebaseDecisionEventsAfterChange,
   rebaseDecisionEventsForCommit,
   structuredSuggestionDecision,
   structuredSuggestionGroupDecisions,
+  threadResolveDecision,
 } from "./decision";
 import type { CommentToken, SuggestionToken } from "./types";
 
@@ -15,6 +19,12 @@ function suggestion(markup: string): SuggestionToken {
     throw new Error("expected one suggestion token");
   }
   return token;
+}
+
+function comment(content: string, body: string): CommentToken {
+  return scanTokens(content).find(
+    (token): token is CommentToken => token.type === "comment" && token.body.includes(body),
+  )!;
 }
 
 describe("inline suggestion decision events", () => {
@@ -187,7 +197,33 @@ describe("structured suggestion decision events", () => {
       proposedText: "new words",
       resultingText: "new words",
       proposer: "b",
+      comments: [
+        { author: "a", body: "context" },
+        { author: "b", body: "SUGGEST[g:copy]: new words" },
+        { author: "c", body: "follow-up" },
+      ],
     });
+  });
+
+  test("Apply records only the comments it took out, not the discussion it keeps", () => {
+    const content =
+      "Pay {==old==}{>>@a: why?<<}{>>@a: please suggest an edit<<}{>>@b: SUGGEST: new<<}{>>@a: why?<<}{>>@a: please suggest an edit<<}.";
+    const event = structuredSuggestionDecision(content, comment(content, "SUGGEST"), "accept", "apply", "Luis", "gui");
+
+    expect(event?.comments).toEqual([
+      { author: "a", body: "please suggest an edit" },
+      { author: "b", body: "SUGGEST: new" },
+    ]);
+  });
+
+  test("applying the second of two suggestions that read the same records that one", () => {
+    const content = "Pay {==old==}{>>@b: SUGGEST: new<<}{>>@a: please suggest an edit<<}{>>@b: SUGGEST: new<<}.";
+    const second = scanTokens(content).filter((t): t is CommentToken => t.type === "comment")[2];
+
+    expect(structuredSuggestionDecision(content, second, "accept", "apply", "Luis", "gui")?.comments).toEqual([
+      { author: "a", body: "please suggest an edit" },
+      { author: "b", body: "SUGGEST: new" },
+    ]);
   });
 
   test("a conflicting Apply & resolve group emits no ghost event", () => {
@@ -255,6 +291,107 @@ describe("structured suggestion decision events", () => {
       "first",
       "second longer",
     ]);
+  });
+});
+
+describe("what is kept of a comment that leaves the document (#108)", () => {
+  const resolve = (content: string) => {
+    const thread = groupThreads(scanTokens(content).filter((token): token is CommentToken => token.type === "comment"), content)[0];
+    return threadResolveDecision(content, thread, "Luis", "gui");
+  };
+
+  test("resolving a thread keeps every comment and the text it was about", () => {
+    const content = "The {==old mill==}{>>@Claude: Which one?<<}{>>By the river.<<} closed.";
+
+    expect(resolve(content)).toEqual({
+      id: expect.any(String),
+      timestamp: expect.any(String),
+      action: "resolve",
+      actor: "Luis",
+      source: "gui",
+      target: { kind: "thread", id: expect.any(String), threadId: expect.any(String), commentId: expect.any(String) },
+      anchor: "old mill",
+      originalText: "{==old mill==}{>>@Claude: Which one?<<}{>>By the river.<<}",
+      proposedText: null,
+      resultingText: "old mill",
+      comments: [{ author: "Claude", body: "Which one?" }, { author: null, body: "By the river." }],
+    });
+  });
+
+  test("a comment on no highlight keeps the paragraph it stood in, as it reads", () => {
+    const content = "First.\n\nThe {~~old~>new~~} mill{>>Which one?<<} {==closed==}{>>When?<<}\nin May.\n\nLast.";
+
+    const { anchor, paragraph } = resolve(content);
+
+    expect({ anchor, paragraph }).toEqual({ anchor: "", paragraph: "The new mill closed\nin May." });
+  });
+
+  test("a comment on a line of its own keeps the paragraph above, or the one below at the top", () => {
+    expect(resolve("First.\n\nSecond.\n\n{>>Too short?<<}\n\nLast.").paragraph).toBe("Second.");
+    expect(resolve("{>>Too short?<<}\n\nFirst.\n\nLast.").paragraph).toBe("First.");
+  });
+
+  test("the paragraph is still kept when markup elsewhere is broken", () => {
+    expect(resolve("The mill{>>Which one?<<} closed.\n\n{++half").paragraph).toBe("The mill closed.");
+    expect(resolve("{++half\n\nThe {~~old~>new~~} mill{>>Which one?<<} closed.").paragraph).toBe("The new mill closed.");
+  });
+
+  test("a comment in an empty document keeps no paragraph", () => {
+    expect(resolve("{>>Start here<<}")).not.toHaveProperty("paragraph");
+  });
+
+  test("resolving one comment keeps that comment", () => {
+    const content = "The mill{>>Which one?<<} closed.";
+    const event = commentResolveDecision(content, comment(content, "Which"), "Luis", "gui");
+
+    expect([event.action, event.comments, event.paragraph]).toEqual([
+      "resolve",
+      [{ author: null, body: "Which one?" }],
+      "The mill closed.",
+    ]);
+  });
+
+  test("deleting one reply takes out and records only that reply", () => {
+    const content = "The {==old mill==}{>>Which one?<<}{>>By the river.<<} closed.";
+    const { edit, event } = commentDeletion(content, comment(content, "river"), "Luis", "gui");
+
+    expect(content.slice(0, edit.from) + edit.insert + content.slice(edit.to)).toBe(
+      "The {==old mill==}{>>Which one?<<} closed.",
+    );
+    expect(event).toEqual({
+      id: expect.any(String),
+      timestamp: expect.any(String),
+      action: "delete",
+      actor: "Luis",
+      source: "gui",
+      target: { kind: "comment", id: expect.any(String), commentId: expect.any(String), threadId: expect.any(String) },
+      anchor: "old mill",
+      originalText: "{>>By the river.<<}",
+      proposedText: null,
+      resultingText: "",
+      comments: [{ author: null, body: "By the river." }],
+    });
+    expect(isDecisionEvent(event)).toBe(true);
+  });
+
+  test("deleting the last comment on a highlight takes the highlight with it", () => {
+    const content = "The {==old mill==}{>>Which one?<<} closed.";
+    const { edit, event } = commentDeletion(content, comment(content, "Which"), "Luis", "gui");
+
+    expect(content.slice(0, edit.from) + edit.insert + content.slice(edit.to)).toBe("The old mill closed.");
+    expect(event.originalText).toBe("{==old mill==}{>>Which one?<<}");
+  });
+
+  test("an event with damaged comments or paragraph is refused", () => {
+    const event = resolve("The mill{>>Which one?<<} closed.");
+
+    expect([
+      isDecisionEvent(event),
+      isDecisionEvent({ ...event, comments: undefined, paragraph: undefined }),
+      isDecisionEvent({ ...event, comments: [{ author: null }] }),
+      isDecisionEvent({ ...event, comments: "Which one?" }),
+      isDecisionEvent({ ...event, paragraph: 4 }),
+    ]).toEqual([true, true, false, false, false]);
   });
 });
 

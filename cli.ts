@@ -32,6 +32,7 @@ import {
 } from "./src/cli/background";
 import {
   findEditorFor,
+  agentAuthor,
   listenToEditor,
   servedDocumentMessage,
   servedOwnerOf,
@@ -237,7 +238,7 @@ try {
         allowedHosts,
         ...assets,
         ...(invocation.listen === "notify"
-          ? { onWakeLine: (line: string) => process.stdout.write(`${line}\n`), log: console.error }
+          ? { onWakeLine: (line: string) => process.stdout.write(`${line}\n`), wakeName: agentAuthor(), log: console.error }
           : {}),
       }),
     );

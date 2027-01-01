@@ -117,7 +117,7 @@ Use the port `acm edit` printed if it is not 12000. The home page, and the docum
 ## What ACM writes on disk
 
 - **The document**: ACM writes it only when you or an agent edit. Opening a file does not rewrite it.
-- **A `.acm/` folder beside it**: history, snapshots, provenance and the decision log. It carries its own `.gitignore`, so git ignores it.
+- **A `.acm/` folder beside it**: history, snapshots, provenance, the decision log, and when each review round was sent and answered. It carries its own `.gitignore`, so git ignores it.
 - **`$XDG_CONFIG_HOME/acm/`** (default `~/.config/acm/`): settings, seen state, your personal dictionary and the list of running editors.
 
 Changes saved to the document by another editor show up in ACM within about a second.

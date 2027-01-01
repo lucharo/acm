@@ -4,6 +4,7 @@ import { EditorState } from "@codemirror/state";
 import {
   composerAnchorExtension,
   composerAnchorField,
+  composerAnchorRange,
   setComposerAnchor,
 } from "./composerAnchor";
 
@@ -30,7 +31,10 @@ test("the selected review anchor stays decorated while the composer owns focus",
   expect(ranges(state)).toEqual([
     { from: 11, to: 24, className: "cm-composer-anchor" },
   ]);
+  // What a comment posts against once the selection itself is gone (#100).
+  expect(composerAnchorRange(state)).toEqual({ from: 11, to: 24 });
 
   state = state.update({ effects: setComposerAnchor.of(null) }).state;
   expect(ranges(state)).toEqual([]);
+  expect(composerAnchorRange(state)).toBeNull();
 });

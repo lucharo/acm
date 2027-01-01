@@ -41,7 +41,7 @@ import type {
   MarkdownTableModel,
   TableAlignment,
 } from "./markdownTable";
-import { appendRichBlocks, appendRichInline } from "./richMarkdown";
+import { appendRichBlocks, appendTableCell } from "./richMarkdown";
 import { appendMath, findMathRanges } from "./math";
 import { trimDetailsFromHtmlBlock } from "../lib/detailsBlocks";
 import { detailsBlocksInState, detailsDepthAt } from "./detailsFold";
@@ -345,13 +345,13 @@ class ImageWidget extends WidgetType {
     media.addEventListener("click", (event) => {
       if (handleModifiedWidgetLinkClick(event, view, wrap)) return;
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      // Goes on to App, which selects the image or opens its thread (see imageComment.ts).
       event.preventDefault();
-      event.stopPropagation();
       for (const prev of view.dom.querySelectorAll(".cm-md-image--selected")) {
         if (prev !== wrap) prev.classList.remove("cm-md-image--selected");
       }
       wrap.classList.add("cm-md-image--selected");
-      edit.focus();
+      edit.focus({ preventScroll: true });
     });
 
     wrap.appendChild(edit);
@@ -610,7 +610,7 @@ function tableCell(
     const review = tableCellReviewState(value, sourceRange?.from ?? model.from);
     const content = document.createElement("span");
     content.className = "cm-md-table-cell-content";
-    appendRichInline(content, review.markdown);
+    appendTableCell(content, review.markdown);
     cell.appendChild(content);
 
     const edit = document.createElement("button");
