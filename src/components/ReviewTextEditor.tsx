@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 
+import { useOpenDraft } from "../lib/openDrafts";
 import { MOD } from "../lib/platform";
 import MentionTextarea from "./Mentions";
 
@@ -8,7 +9,8 @@ interface ReviewTextEditorProps {
   value: string;
   label: string;
   onChange: (value: string) => void;
-  onSave: () => void;
+  /** False when the text could not be saved and the box stays open. */
+  onSave: () => boolean;
   onCancel: () => void;
   mobile?: boolean;
   /** The text is a comment, so `@` lists the document's people. */
@@ -43,6 +45,8 @@ export default function ReviewTextEditor({
   mobile = false,
   mentions = false,
 }: ReviewTextEditorProps) {
+  const original = useRef(value);
+  useOpenDraft(() => value === original.current || onSave());
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   useEffect(() => {
     const frame = requestAnimationFrame(() => {

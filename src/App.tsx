@@ -133,8 +133,10 @@ import type {
   CommentThread,
   SidebarCard,
 } from "./lib/types";
+import { useOpenDraft } from "./lib/openDrafts";
+import { SEND_KEYS } from "./lib/shortcuts";
+import AgentPill, { type AgentPillHandle, agentAvailable, askFeedback, saveStatusOf } from "./components/AgentPill";
 import { MentionContext } from "./components/Mentions";
-import AgentPill, { agentAvailable, askFeedback, saveStatusOf } from "./components/AgentPill";
 import { composerKeyOutsideBox } from "./components/commentKeys";
 
 
@@ -659,6 +661,8 @@ function Workspace({
     reportComposerError,
     revealReviewAnchor,
   );
+  useOpenDraft(() => !composing || !draft.trim() || postComment());
+  const agentPill = useRef<AgentPillHandle>(null);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -1616,6 +1620,7 @@ function Workspace({
       { id: "format-table", label: "Format table source at cursor", disabled: settings.richPreview, run: formatTableSource },
       { id: "comment", label: "Comment on selection", hint: `${MOD}${ALT}M`, disabled: !hasSelection, run: openComposer },
       { id: "suggest", label: "Suggest replacement", hint: `${MOD}${ALT}S`, disabled: !hasSelection, run: openSuggestionComposer },
+      { id: "send", label: "Send to agent", hint: SEND_KEYS, disabled: !agentAvailable(agentStatus), run: () => agentPill.current?.send() },
       { id: "last-thread", label: "Go to the last comment", disabled: threads.length === 0, run: goToLastThread },
       { id: "first-issue", label: "Jump to first markup issue", hint: diagnostics.length ? String(diagnostics.length) : undefined, disabled: diagnostics.length === 0, run: goToFirstIssue },
       { id: "theme-light", label: "Use light theme", disabled: settings.theme === "light", run: () => onChangeSettings({ theme: "light" }) },
@@ -1633,7 +1638,7 @@ function Workspace({
       { id: "spell-review", label: "Review spelling", disabled: !settings.spellcheck, run: openSpellReview },
       { id: "toc", label: tocOpen ? "Hide table of contents" : "Show table of contents", run: () => setTocOpen((o) => !o) },
     ];
-  }, [editor.viewRef, threads, cards, anchorRangeByCardId, wrapDoc, formatTableSource, hasSelection, openComposer, openSuggestionComposer, diagnostics.length, goToFirstIssue, requestPrint, settings, onChangeSettings, tocOpen, openSpellReview, commentsEdgeVisible, toggleCommentRail]);
+  }, [editor.viewRef, threads, cards, anchorRangeByCardId, wrapDoc, formatTableSource, hasSelection, openComposer, openSuggestionComposer, diagnostics.length, goToFirstIssue, requestPrint, settings, onChangeSettings, tocOpen, openSpellReview, commentsEdgeVisible, toggleCommentRail, agentStatus]);
 
 
   // ── Right-click context menu ──────────────────────────────────────────────────
@@ -1918,6 +1923,7 @@ function Workspace({
         issues={{ count: diagnostics.length, fixable: fixableCount, onReview: () => setReviewOpen(true) }}
         agentControl={
           <AgentPill
+            ref={agentPill}
             status={agentStatus}
             documentPath={documentPath}
             notifyEach={settings.notifyEachComment}
