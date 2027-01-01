@@ -70,7 +70,7 @@ import PrintDocument, { waitForPrintImages } from "./components/PrintDocument";
 import Launcher from "./components/Launcher";
 import { isHostKey, useHostReport } from "./host/host";
 import UnpostedStrip from "./components/UnpostedStrip";
-import { followCard, followToken } from "./lib/activeCard";
+import { followCard, followToken, mayMove } from "./lib/activeCard";
 import type { FollowIds } from "./lib/activeCard";
 import {
   NEW_COMMENT,
@@ -324,7 +324,13 @@ function Workspace({
 }: WorkspaceProps) {
   // `doc` mirrors the editor buffer so review surfaces can scan tokens.
   const [doc, setDoc] = useState(initialDoc);
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeId, setOpenId] = useState<string | null>(null);
+  const openedIn = useRef<unknown>(null); // the document's text as the open card was opened in it
+  const setActiveId = useCallback((id: string | null) => {
+    openedIn.current = editor.viewRef.current?.state.doc;
+    setOpenId(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [repositionKey, setRepositionKey] = useState(0);
   const [view, setView] = useState<EditorView | null>(null);
   const [tocOpen, setTocOpen] = useState(false);
@@ -653,21 +659,19 @@ function Workspace({
   // An id can come to name another copy of the same markup, by an agent's write, a paste or
   // an undo, and a stray Alt+Y must never accept the wrong suggestion: the open card stays
   // open only where it is certainly the same one, and what is typed in its box goes with it.
-  // (A decision made here opens the next card itself, so there a card is only ever moved.)
-  const fromOutside = useRef<string | null>(null); // the text an agent last wrote
   const [discards, setDiscards] = useState(0);
   const drawn = useRef({ doc, tokens, activeId });
   useLayoutEffect(() => {
     const before = drawn.current;
     drawn.current = { doc, tokens, activeId };
-    const outside = fromOutside.current === doc;
-    if (before.doc === doc || tokens.map((t) => t.id).join() === before.tokens.map((t) => t.id).join()) return;
+    if (before.doc === doc || !mayMove(before.tokens, tokens)) return;
     followUnposted(documentPath, before.doc, doc);
     const card = (id: string | null) => id && followCard(before.doc, doc, id);
     followOpenBoxes.current?.({ card, comment: (id) => id && followToken(before.doc, doc, id) });
-    if (before.activeId === activeId) setActiveId((id) => card(id) ?? (outside ? null : id));
+    // (a decision made here has opened the next card in the document as it is now)
+    if (before.activeId === activeId && openedIn.current !== editor.viewRef.current?.state.doc) setActiveId(card(activeId));
     setDiscards((n) => n + 1);
-  }, [doc, tokens, activeId, documentPath]);
+  }, [doc, tokens, activeId, documentPath, editor.viewRef, setActiveId]);
   // Words whose comment has gone: read again whenever the document's comments change.
   const stranded = useMemo(
     () => strandedUnposted(readUnposted(documentPath), new Set(tokens.map((t) => t.id))),
@@ -927,7 +931,6 @@ function Workspace({
   useEffect(() => {
     const handler = (content: string) => {
       editor.applyRemote(content);
-      fromOutside.current = content;
       setDoc(content);
       setActivePopover(null);
     };

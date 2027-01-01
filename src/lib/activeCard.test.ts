@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { followCard, followToken } from "./activeCard";
+import { followCard, followToken, mayMove } from "./activeCard";
 import { scanTokens } from "./criticmarkup";
 
 const NOTE = "{==no-dig==}{>>@Sam: is it?<<}";
@@ -41,6 +41,14 @@ describe("followToken", () => {
     const after = before.replace(`${NOTE} d`, `${NOTE}{>>@claude: yes<<} d`);
     const last = (doc: string) => scanTokens(doc).filter((t) => doc.slice(t.from).startsWith("{>>@Sam"))[1].id;
     expect(followToken(before, after, last(before))).toBe(last(after));
+  });
+
+  test("two copies that change places keep their ids, and each is followed", () => {
+    const before = `a ${TWIN} b\n\nc ${TWIN} d`;
+    const after = `c ${TWIN} d\n\na ${TWIN} b`;
+    expect(mayMove(scanTokens(before), scanTokens(after))).toBe(true);
+    expect(followToken(before, after, idAt(before, 0))).toBe(idAt(after, 1));
+    expect(mayMove(scanTokens(doc), scanTokens(doc.replace("One", "The first")))).toBe(false);
   });
 
   test("a copied sentence leaves nothing open: either could be the one", () => {

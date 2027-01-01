@@ -4,6 +4,7 @@
 // removed above it. The open card is followed only where it is certainly the
 // same one, so a shortcut never decides a different suggestion.
 import { groupCards, scanTokens } from "./criticmarkup";
+import type { CritToken } from "./criticmarkup";
 
 /** The line around each exact copy of the token text `raw`, in document order. */
 function copiesOf(text: string, raw: string): { id: string; line: string }[] {
@@ -56,4 +57,14 @@ export function followCard(before: string, after: string, id: string): string | 
 export interface FollowIds {
   card: (id: string | null) => string | null;
   comment: (id: string | null) => string | null;
+}
+
+/** Whether any id may name another token now: they are not the same ones in the same
+ *  order, or some are exact copies, which can change places without changing an id. */
+export function mayMove(before: readonly CritToken[], after: readonly CritToken[]): boolean {
+  return (
+    before.length !== after.length ||
+    before.some((t, i) => t.id !== after[i].id) ||
+    after.some((t) => t.id.includes("."))
+  );
 }

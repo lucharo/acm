@@ -116,6 +116,16 @@ test("a reply being typed stays while the document changes and while another car
   expect(box().value).toBe("half a reply");
 });
 
+test("a reply being typed stays when a comment is written above its thread's first one", () => {
+  const [sam] = cardsOf(DOC);
+  show(sam);
+  type("half a reply");
+  const after = DOC.replace("{>>@Sam", "{>>@Ann: first<<}{>>@Sam");
+  expect(cardsOf(after)[0].id).not.toBe(sam.id);
+  show(cardsOf(after)[0]); // (the sheet draws before the kept words have followed)
+  expect(box().value).toBe("half a reply");
+});
+
 test("a reply being typed is there again after the page is loaded again", () => {
   const [sam] = cardsOf(DOC);
   show(sam);
