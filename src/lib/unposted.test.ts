@@ -157,6 +157,21 @@ describe("words not posted yet", () => {
     }
   });
 
+  test("words a full store refused join what another tab kept there meanwhile", () => {
+    keep("gone", "posted since", 1);
+    const put = store.setItem;
+    store.setItem = () => {
+      throw new DOMException("full", "QuotaExceededError");
+    };
+    dropUnposted(PATH, "gone", store);
+    keep("mine", "here", 2);
+    store.setItem = put;
+    const other = { getItem: (k: string) => store.getItem(k), setItem: (k: string, v: string) => store.setItem(k, v), removeItem: (k: string) => store.removeItem(k) };
+    keepUnposted(PATH, { key: "theirs", text: "there", mode: "reply", quote: "", spot: null }, 3, other);
+    keep("mine", "here too", 4);
+    expect(readUnposted(PATH, other).map((u) => u.text)).toEqual(["here too", "there"]);
+  });
+
   test("a suggestion reworded to nothing is kept; one that reads as posted is not", () => {
     keep(rewordingKey("s"), "");
     expect(unpostedFor(PATH, rewordingKey("s"), store)?.text).toBe("");

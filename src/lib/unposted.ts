@@ -64,18 +64,25 @@ function isUnposted(value: unknown): value is Unposted {
 // What a full or switched-off store would not take, by store and document: kept here
 // while the page is open, since the boxes show what is kept when their card moves.
 const NO_STORE = {};
-const unsaved = new WeakMap<object, Map<string, Unposted[]>>();
+// Only what differs from the store, by box (null: dropped): another tab may keep words there meanwhile.
+const unsaved = new WeakMap<object, Map<string, Map<string, Unposted | null>>>();
+
+/** What the store holds for this document. */
+function stored(documentPath: string, store: Store | null): Unposted[] {
+  try {
+    const all: unknown = JSON.parse(store?.getItem(unpostedStorageKey(store, documentPath)) ?? "[]");
+    return Array.isArray(all) ? all.filter(isUnposted) : [];
+  } catch {
+    return [];
+  }
+}
 
 /** Everything kept for this document, newest first. */
 export function readUnposted(documentPath: string, store = browserStore()): Unposted[] {
   const held = unsaved.get(store ?? NO_STORE)?.get(documentPath);
-  if (held) return held;
-  try {
-    const stored: unknown = JSON.parse(store?.getItem(unpostedStorageKey(store, documentPath)) ?? "[]");
-    return Array.isArray(stored) ? stored.filter(isUnposted).sort((a, b) => b.at - a.at) : [];
-  } catch {
-    return [];
-  }
+  const all = stored(documentPath, store).filter((u) => !held?.has(u.key));
+  for (const u of held?.values() ?? []) if (u) all.push(u);
+  return all.sort((a, b) => b.at - a.at);
 }
 
 const listeners = new Set<() => void>();
@@ -87,12 +94,18 @@ export function onUnpostedChange(listener: () => void): () => void {
 }
 
 function write(documentPath: string, all: Unposted[], store: Store | null): void {
-  const held = unsaved.get(store ?? NO_STORE) ?? new Map<string, Unposted[]>();
-  unsaved.set(store ?? NO_STORE, held.set(documentPath, all));
+  const byDocument = unsaved.get(store ?? NO_STORE) ?? new Map<string, Map<string, Unposted | null>>();
+  unsaved.set(store ?? NO_STORE, byDocument);
+  const was = stored(documentPath, store);
+  const keys = new Set(all.map((u) => u.key));
+  const held = new Map<string, Unposted | null>();
+  for (const u of was) if (!keys.has(u.key)) held.set(u.key, null);
+  for (const u of all) if (!was.some((w) => JSON.stringify(w) === JSON.stringify(u))) held.set(u.key, u);
+  byDocument.set(documentPath, held);
   try {
     if (all.length === 0) store?.removeItem(unpostedStorageKey(store, documentPath));
     else store?.setItem(unpostedStorageKey(store, documentPath), JSON.stringify(all));
-    if (store) held.delete(documentPath);
+    if (store) byDocument.delete(documentPath);
   } catch {
     // (kept in `unsaved`)
   }
