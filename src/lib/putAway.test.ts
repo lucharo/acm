@@ -164,6 +164,34 @@ describe("where it goes back", () => {
     expect(at("Before **after**.", 16)).toBe("Before **after** saved.");
   });
 
+  test.each([
+    ["Before **bold words** after.", "bold words** after", "Before.", "**bold words** after"],
+    ["Before **bold words** after.", "words", "Before **bold ** after.", "words"],
+    ["See [the mill](http://x.y) now.", "mill](http://x.y) now", "See.", "[the mill](http://x.y) now"],
+    ["See [the mill](http://x.y) now.", "the mill", "See now.", "[the mill](http://x.y)"],
+  ])("takes no half of what is formatted: %s, %s", (content, selected, left, text) => {
+    const at = content.indexOf(selected);
+    const { from, to, passage } = takeOut(content, at, at + selected.length)!;
+    expect([content.slice(0, from) + content.slice(to), passage.text]).toEqual([left, text]);
+  });
+
+  test("of two sections called the same it goes to its own", () => {
+    const content = "# One\n\n## Notes\n\nFirst.\n\n# Two\n\n## Notes\n\nSecond one here.\n\nThird one there.\n";
+    const at = content.indexOf("Second");
+    const { passage } = takeOut(content, at, at + 16)!;
+    const now = "# One\n\n## Notes\n\nFirst.\n\n# Two\n\n## Notes\n\nAll new.\n";
+    const back = whereItWas(now, { ...passage, id: "a1", at: "2027-01-01T10:00:00.000Z", before: "nothing that is there ", after: "nor is this at all" });
+    expect(now.slice(0, back.from) + back.insert + now.slice(back.from)).toBe(`${now.trimEnd()}\n\nSecond one here.\n`);
+  });
+
+  test("a file saved with Windows line ends is read the same", () => {
+    const passage = { ...takeOut("One.\n\nTwo.\n", 0, 10)!.passage, id: "a1", at: "2027-01-01T10:00:00.000Z" };
+    const file = (awayFileStart("draft.md") + awayEntry(passage)).replace(/\n/g, "\r\n");
+    const [read] = readAwayFile(file);
+    expect(read.passage).toEqual(passage);
+    expect(file.slice(0, read.from) + file.slice(read.to)).toBe(awayFileStart("draft.md").replace(/\n/g, "\r\n"));
+  });
+
   test("an item of a lettered list leaves with its letter", () => {
     const content = "a. One\nb. Two\nc. Three\n";
     const { from, to, passage } = takeOut(content, content.indexOf("Two"), content.indexOf("Two") + 3)!;

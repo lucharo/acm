@@ -2,9 +2,10 @@
 // ordinary Markdown file beside it. Here is what a selection takes along, where a passage
 // goes back, and how that file is written and read.
 
+import { GFM, parser } from "@lezer/markdown";
 import { anchorThreadEnd, groupCards, groupThreads, inLiteral, scanTokens, suggestionAnchorStart, suggestionReplacement, threadAnchorHighlightFor, widenToLiterals, wrappableSpan } from "./criticmarkup";
 import { isComment, type CommentToken, type SuggestionToken } from "./types";
-import { documentHeadings } from "./headings";
+import { documentHeadings, type Heading } from "./headings";
 
 export interface Passage {
   id: string;
@@ -12,6 +13,8 @@ export interface Passage {
   at: string;
   /** The heading it stood under, "" before the first. */
   under: string;
+  /** The headings that one is in, outermost first: a long text has several called "Notes". */
+  within?: string[];
   text: string;
   /** The blank space that went with it, so that putting it back changes nothing. */
   lead: string;
@@ -25,6 +28,7 @@ export interface Passage {
 }
 
 const AROUND = 80;
+const markdown = parser.configure(GFM);
 const LABEL = "(?:\\d{1,9}|[a-zA-Z]|[ivxlcdm]{2,15}|[IVXLCDM]{2,15})"; // those listRenumber knows
 const MARKERS = new RegExp(`^\\s*(?:#{1,6}\\s+|>\\s?|[-*+]\\s+(?:\\[[ xX]\\]\\s+)?|${LABEL}[.)]\\s+)*$`);
 
@@ -38,8 +42,22 @@ function wholeChange(content: string, change: { from: number; to: number }, card
   return open > 0 ? { from: change.from, to: change.to } : { from, to: cardEnd };
 }
 
-/** What is taken out for a selection: never half of a comment, of a tracked change or of a
- *  code span, and no marks left around nothing. Null when it holds no text. */
+/** The formatted words, links and images in `content`, with what is between their marks. */
+function formatted(content: string) {
+  const found: { from: number; to: number; open: number; close: number }[] = [];
+  markdown.parse(content).iterate({
+    enter: ({ name, node }) => {
+      const mark = /^(?:Strong)?Emphasis$/.test(name) ? "EmphasisMark" : name === "Strikethrough" ? "StrikethroughMark" : /^(?:Link|Image)$/.test(name) ? "LinkMark" : null;
+      if (!mark) return;
+      const marks = node.getChildren(mark);
+      if (marks.length > 1) found.push({ from: node.from, to: node.to, open: marks[0].to, close: marks[1].from });
+    },
+  });
+  return found;
+}
+
+/** What is taken out for a selection: never half of a comment, of a tracked change, of a link
+ *  or of a code span, never one of the two marks around formatted words, and no marks left around nothing. Null when it holds no text. */
 function whole(content: string, from: number, to: number): { from: number; to: number } | null {
   let a = from;
   let b = to;
@@ -49,6 +67,7 @@ function whole(content: string, from: number, to: number): { from: number; to: n
   const tokens = scanTokens(content);
   // A tracked change has its own comments with it, not one further on that is about nothing.
   const cards = groupCards(tokens, content).filter((card) => card.kind === "suggestion");
+  const spans = formatted(content);
   for (let was = ""; was !== `${a} ${b}`; ) {
     was = `${a} ${b}`;
     ({ from: a, to: b } = widenToLiterals(content, a, b));
@@ -66,21 +85,36 @@ function whole(content: string, from: number, to: number): { from: number; to: n
       a = Math.min(a, all.from);
       b = Math.max(b, all.to);
     }
-    const mark = /(?:\*{1,3}|_{1,3}|~~)$/.exec(content.slice(Math.max(0, a - 3), a))?.[0];
-    if (mark && content.startsWith(mark, b)) {
-      a -= mark.length;
-      b += mark.length;
+    for (const span of spans) {
+      if (span.to <= a || span.from >= b) continue;
+      if (a >= span.open && b <= span.close && b - a < span.close - span.open) continue; // a part of it
+      a = Math.min(a, span.from);
+      b = Math.max(b, span.to);
     }
   }
   return { from: a, to: b };
 }
 
+/** The headings that `heading` is in, outermost first. */
+function outer(headings: readonly Heading[], heading: Heading): string[] {
+  const found: string[] = [];
+  let { level } = heading;
+  for (let i = headings.indexOf(heading) - 1; i >= 0; i -= 1) {
+    if (headings[i].level >= level) continue;
+    ({ level } = headings[i]);
+    found.unshift(headings[i].text);
+  }
+  return found;
+}
+
 /** A passage that leaves `cut.from` to `cut.to`, for the document without it. */
 function passageOf(content: string, cut: { from: number; to: number }, kept: Pick<Passage, "text" | "lead" | "tail" | "block">) {
-  const heading = documentHeadings(content, scanTokens(content)).findLast((one) => one.from <= cut.from);
+  const headings = documentHeadings(content, scanTokens(content));
+  const heading = headings.findLast((one) => one.from <= cut.from);
   return {
     ...kept,
     under: heading?.text ?? "",
+    within: heading ? outer(headings, heading) : [],
     before: content.slice(Math.max(0, cut.from - AROUND), cut.from),
     after: content.slice(cut.to, cut.to + AROUND),
     from: cut.from,
@@ -246,7 +280,10 @@ export function whereItWas(content: string, passage: Passage): Insertion & { fou
     }
   }
   const headings = documentHeadings(content, scanTokens(content));
-  const at = passage.under ? headings.findIndex((one) => one.text === passage.under) : -1;
+  const named = headings.filter((one) => passage.under && one.text === passage.under);
+  const there = named.filter((one) => outer(headings, one).join("\n") === passage.within?.join("\n"));
+  const [under] = (there.length > 0 ? there : named).sort((x, y) => Math.abs(x.from - passage.from) - Math.abs(y.from - passage.from));
+  const at = under ? headings.indexOf(under) : -1;
   const next = at < 0 ? undefined : headings.slice(at + 1).find((one) => one.level <= headings[at].level);
   const end = (next ? content.slice(0, content.lastIndexOf("\n", next.from - 1) + 1) : content).trimEnd().length;
   const apart = /^(?:\n[ \t]*(?:\n|$)|$)/.test(content.slice(end));
@@ -274,7 +311,7 @@ export function parsePassage(value: unknown): Passage | null {
   if (!p || typeof p !== "object") return null;
   const texts = [p.id, p.at, p.under, p.text, p.lead, p.tail, p.before, p.after].every((one) => typeof one === "string");
   return texts && /^[\w-]{1,40}$/.test(p.id) && !Number.isNaN(Date.parse(p.at)) && typeof p.block === "boolean" && Number.isInteger(p.from)
-    ? { id: p.id, at: p.at, under: p.under, text: p.text, lead: p.lead, tail: p.tail, block: p.block, before: p.before, after: p.after, from: p.from }
+    ? { id: p.id, at: p.at, under: p.under, ...(Array.isArray(p.within) && p.within.every((one) => typeof one === "string") ? { within: p.within } : {}), text: p.text, lead: p.lead, tail: p.tail, block: p.block, before: p.before, after: p.after, from: p.from }
     : null;
 }
 
@@ -282,19 +319,19 @@ export function parsePassage(value: unknown): Passage | null {
  *  person changed between the two comments is the passage now. */
 export function readAwayFile(file: string): { passage: Passage; from: number; to: number }[] {
   const found: { passage: Passage; from: number; to: number }[] = [];
-  const start = /(?:\n## From [^\n]*\n\n)?<!-- put-away ([\w-]+) (\{[^\n]*\}) -->\n/g;
+  const start = /(?:\r?\n## From [^\n]*\n\r?\n)?<!-- put-away ([\w-]+) (\{[^\n]*\}) -->\r?\n/g;
   for (let match = start.exec(file); match; match = start.exec(file)) {
-    const closing = `\n<!-- /put-away ${match[1]} -->`;
     const open = match.index + match[0].length;
-    const close = file.indexOf(closing, open - 1);
-    if (close < 0) continue;
+    const end = new RegExp(`\\r?\\n<!-- /put-away ${match[1]} -->(?:\\r?\\n)?`).exec(file.slice(open - 1));
+    if (!end) continue;
+    const close = open - 1 + end.index;
     let passage: Passage | null = null;
     try {
-      passage = parsePassage({ ...JSON.parse(match[2]), id: match[1], text: file.slice(open, close) });
+      passage = parsePassage({ ...JSON.parse(match[2]), id: match[1], text: file.slice(open, close).replace(/\r\n/g, "\n") });
     } catch {
       // Not as it was written: left alone in the file.
     }
-    const to = close + closing.length + (file[close + closing.length] === "\n" ? 1 : 0);
+    const to = close + end[0].length;
     if (passage) found.push({ passage, from: match.index, to });
     start.lastIndex = to;
   }

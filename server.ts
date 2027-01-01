@@ -29,7 +29,7 @@ import { KEEP_VERSIONS, merge3, mergeKeepingBoth, changedFragments } from "./src
 import { readConfig, SETTINGS_FILE, updateConfig } from "./src/server/config";
 import { registerInstance } from "./src/server/instances";
 import { recordHistory } from "./src/server/history";
-import { parsePassage } from "./src/lib/putAway";
+import { parsePassage, type Passage } from "./src/lib/putAway";
 import { addAway, readAway, removeAway } from "./src/server/putAway";
 import { ReviewRounds } from "./src/server/reviewRounds";
 import { readDocText, startsWithBomChar, strictUtf8, writeDocText } from "./src/server/docText";
@@ -197,9 +197,6 @@ export function startServer(opts: StartServerOptions): AcmServer {
   // agent-avoids-cursor guard. Treated as stale after a few seconds of editor quiet.
   let humanSel: { from: number; to: number; at: number } | null = null;
   const PRESENCE_TTL_MS = 4000;
-  /** How long the text of a passage may take to leave the document after the passage is kept:
-   *  a save is tried again while the connection is down, and nobody is held up by this one. */
-  const JUST_PUT_AWAY_MS = 60_000;
 
   // Doc history (#11): a git shadow record in <docDir>/.acm/history.git.
   // Baseline at boot, then a commit after each QUIET PERIOD of writes (saves
@@ -348,14 +345,16 @@ export function startServer(opts: StartServerOptions): AcmServer {
    *  keeps them (#98). Read from the file, since another editor on this document sees the
    *  same write from outside. Each passage accounts for its own, on its own words and in the
    *  write that takes it out: another thread may say the same. */
-  const accountedFor = new Set<string>();
+  const awayMove = ({ id, at }: Passage) => `${id} ${at}`;
+  // Those from before this editor left the document long ago.
+  const accounted = readAway(docPath).then((all) => new Set(all.map(awayMove)), () => new Set<string>());
   async function withoutPutAway(removed: readonly DecisionEvent[], before: string, after: string): Promise<DecisionEvent[]> {
     const words = (text: string) => text.replace(/\{==|==\}|\{--|--\}/g, ""); // a suggested cut is kept without its marks
     const times = (text: string, passage: string) => words(text).split(words(passage)).length;
     let rest = [...removed];
+    const accountedFor = await accounted;
     for (const passage of await readAway(docPath).catch(() => [])) {
-      if (Date.now() - Date.parse(passage.at) > JUST_PUT_AWAY_MS) continue;
-      const putAway = `${passage.id} ${passage.at}`;
+      const putAway = awayMove(passage);
       if (accountedFor.has(putAway)) continue;
       if (times(before, passage.text) <= times(after, passage.text)) continue;
       accountedFor.add(putAway);

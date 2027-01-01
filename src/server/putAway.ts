@@ -60,7 +60,7 @@ export function removeAway(docPath: string, id: string, text?: string): Promise<
     const entry = readAwayFile(file).find((one) => one.passage.id === id);
     if (!entry || (text !== undefined && entry.passage.text !== text)) return;
     const left = file.slice(0, entry.from) + file.slice(entry.to);
-    if (left.trim() === awayFileStart(basename(docPath)).trim()) await rm(awayPath(docPath), { force: true });
+    if (left.replace(/\r\n/g, "\n").trim() === awayFileStart(basename(docPath)).trim()) await rm(awayPath(docPath), { force: true });
     else await write(docPath, left);
   });
 }
