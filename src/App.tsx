@@ -83,6 +83,7 @@ import {
   TABLE_CELL_COMMENT_EVENT,
 } from "./editor/markdownPreview";
 import type { InlineEditEventDetail } from "./editor/markdownPreview";
+import { insertFootnote } from "./editor/footnoteInsert";
 import { flashRange } from "./editor/footnotes";
 import { unfoldDetailsEffects } from "./editor/detailsFold";
 import {
@@ -1276,6 +1277,13 @@ function Workspace({
     pushToast("Table source aligned. Undo restores the previous spacing.");
   }, [editor.viewRef, pushToast]);
 
+  const addFootnote = useCallback(() => {
+    const v = editor.viewRef.current;
+    if (!v) return;
+    if (!insertFootnote(v)) pushToast("A footnote cannot go inside code, a link address, a comment or another footnote.", "error");
+    v.focus();
+  }, [editor.viewRef, pushToast]);
+
   // ── Command palette (⌘K) ──────────────────────────────────────────────────────
   const [paletteOpen, setPaletteOpen] = useState(false);
   // Settings menu lives in the header but its open-state is lifted here so ⌘,
@@ -1618,6 +1626,7 @@ function Workspace({
       { id: "print", label: "Print / save as PDF", hint: `${MOD}P`, run: requestPrint },
       { id: "wrap", label: "Hard-wrap prose to 88 columns", hint: "acm wrap", run: wrapDoc },
       { id: "format-table", label: "Format table source at cursor", disabled: settings.richPreview, run: formatTableSource },
+      { id: "footnote", label: "Insert footnote", hint: "/footnote ↵", run: addFootnote },
       { id: "comment", label: "Comment on selection", hint: `${MOD}${ALT}M`, disabled: !hasSelection, run: openComposer },
       { id: "suggest", label: "Suggest replacement", hint: `${MOD}${ALT}S`, disabled: !hasSelection, run: openSuggestionComposer },
       { id: "send", label: "Send to agent", hint: SEND_KEYS, disabled: !agentAvailable(agentStatus), run: () => agentPill.current?.send() },
@@ -1638,7 +1647,7 @@ function Workspace({
       { id: "spell-review", label: "Review spelling", disabled: !settings.spellcheck, run: openSpellReview },
       { id: "toc", label: tocOpen ? "Hide table of contents" : "Show table of contents", run: () => setTocOpen((o) => !o) },
     ];
-  }, [editor.viewRef, threads, cards, anchorRangeByCardId, wrapDoc, formatTableSource, hasSelection, openComposer, openSuggestionComposer, diagnostics.length, goToFirstIssue, requestPrint, settings, onChangeSettings, tocOpen, openSpellReview, commentsEdgeVisible, toggleCommentRail, agentStatus]);
+  }, [editor.viewRef, threads, cards, anchorRangeByCardId, wrapDoc, formatTableSource, addFootnote, hasSelection, openComposer, openSuggestionComposer, diagnostics.length, goToFirstIssue, requestPrint, settings, onChangeSettings, tocOpen, openSpellReview, commentsEdgeVisible, toggleCommentRail, agentStatus]);
 
 
   // ── Right-click context menu ──────────────────────────────────────────────────
@@ -1939,6 +1948,7 @@ function Workspace({
             selectionTick={toolbarTick}
             hasSelection={hasSelection}
             onInsertLink={handleToolbarInsertLink}
+            onInsertFootnote={addFootnote}
             onAddComment={openComposer}
             onMakeSuggestion={openSuggestionComposer}
           />

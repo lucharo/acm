@@ -57,13 +57,14 @@ describe("selected-text authoring shortcuts", () => {
 });
 
 describe("shortcut cheat sheet", () => {
-  test("the Formatting group lists bold, italic, underline and table insertion (#38)", () => {
+  test("the Formatting group lists bold, italic, underline, table and footnote insertion (#38, #102)", () => {
     const formatting = shortcutGroups().find((g) => g.title === "Formatting");
     expect(formatting?.items).toEqual([
       { keys: `${MOD}B`, label: "Bold" },
       { keys: `${MOD}I`, label: "Italic" },
       { keys: `${MOD}U`, label: "Underline" },
       { keys: "/table ↵", label: "Insert table" },
+      { keys: "/footnote ↵", label: "Insert footnote" },
     ]);
   });
 });
