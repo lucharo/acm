@@ -69,7 +69,7 @@ export function postToView(
       changes: result.change,
       selection: { anchor: range.from + marker.length },
     });
-    return error ? { ok: false, error } : { ok: true, commentStart: range.from + marker.indexOf("{>>") };
+    return error ? { ok: false, error } : { ok: true, commentStart: range.from + marker.lastIndexOf("{>>") };
   }
   if (kind === "suggestion") return { ok: false, error: null };
   // Point comment: never inside markup or a code span; inside an existing anchor it
