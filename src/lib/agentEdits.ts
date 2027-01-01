@@ -7,6 +7,7 @@
 
 import {
   scanTokens,
+  spanCommentEdit,
   writtenParts,
   groupThreads,
   groupCards,
@@ -41,6 +42,8 @@ export interface RangedEdit {
   from: number;
   to: number;
   insert: string;
+  /** Where in `insert` the thread that ended at `to` now ends, when the edit moved one. */
+  threadEnd?: number;
 }
 
 function applyEdit(content: string, e: RangedEdit): string {
@@ -197,7 +200,7 @@ export function suggestionEdit(
   if (group) assertSuggestionGroupId(group);
   const at = uniqueProseIndex(content, span);
   const prefix = group ? `SUGGEST[g:${group}]: ` : "SUGGEST: ";
-  return { from: at, to: at + span.length, insert: `{==${span}==}` + formatComment(author, prefix + replacement) };
+  return spanCommentEdit(content, at, at + span.length, formatComment(author, prefix + replacement));
 }
 
 export function addSuggestion(content: string, span: string, author: string, replacement: string, group?: string): string {
@@ -219,7 +222,7 @@ export function anchoredCommentEdit(
   }
   const at = uniqueProseIndex(content, span);
   const comment = formatComment(author, group ? `NOTE[g:${group}]: ${text}` : text);
-  return { from: at, to: at + span.length, insert: `{==${span}==}${comment}` };
+  return spanCommentEdit(content, at, at + span.length, comment);
 }
 
 export function addAnchoredComment(content: string, span: string, author: string, text: string, group?: string): string {
@@ -252,10 +255,7 @@ export function addSuggestionsAt(
   let out = content;
   // Right to left, so earlier offsets stay valid as we splice.
   for (const s of [...wrappable].sort((a, b) => b.from - a.from)) {
-    const marker =
-      `{==${content.slice(s.from, s.to)}==}` +
-      formatComment(author, `SUGGEST[g:${group}]: ${s.replacement}`);
-    out = out.slice(0, s.from) + marker + out.slice(s.to);
+    out = applyEdit(out, spanCommentEdit(out, s.from, s.to, formatComment(author, `SUGGEST[g:${group}]: ${s.replacement}`)));
   }
   return { content: out, skipped };
 }
