@@ -3,7 +3,7 @@ acm — Agent CriticMarkup editor
 
 Usage:
   acm                         Explain ACM and list the main commands
-  acm edit                    Open the New / Open / Recent Documents launcher
+  acm edit                    Open the home page: your projects and recent files
   acm edit <file.md>          Open the file, creating it if missing
   acm skill                   Open your acm-user-preferences skill
   acm project                 List your projects

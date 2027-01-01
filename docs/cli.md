@@ -58,11 +58,11 @@ Prints a short overview.
 
 ## acm edit { data-toc-label="edit" }
 
-Opens one document in the editor, creating the file if it is missing. With no file, opens the launcher (**New**, **Open**, **Recent Documents**).
+Opens one document in the editor, creating the file if it is missing. With no file, opens the home page: a row of pages for each [project](#acm-project), then recent files that belong to none. It stays open while you write, so the browser's Back button returns to it.
 
 | Option | Meaning | Default |
 | --- | --- | --- |
-| `<file.md>` | The document to open | none: open the launcher |
+| `<file.md>` | The document to open | none: open the home page |
 | `--port <n>` | Port to serve on | `12000`, or the next free port |
 | `--allow-host <name>` | Also accept requests for this host name, such as the Mac's Tailscale name; repeat for several | `ACM_ALLOWED_HOSTS`, else this Mac's Tailscale name when Tailscale is up |
 | `--asset-root <dir>` | The folder images may load from | `ACM_ASSET_ROOT`, else the document's git repository, else its folder |
