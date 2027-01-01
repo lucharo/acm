@@ -41,6 +41,7 @@ import { EDIT_REQUEST_TEXT, noteGroupId, noteText, threadEditRequested, withNote
 import type { GroupNoteMember, ReviewGroupInfo } from "../lib/commentGroups";
 import { commentSegments } from "../lib/commentLinks";
 import { visibleReviewCards } from "../lib/visibleReviewCards";
+import type { FollowIds } from "../lib/activeCard";
 import { cardWords, dropUnposted, readUnposted, rewordable, rewordingKey, unpostedFor, useKeepUnposted } from "../lib/unposted";
 import { authorColor, groupColor } from "./authorColor";
 import { SuggestionDiff } from "./SuggestionDiff";
@@ -51,7 +52,7 @@ import ReviewTextEditor, { closeReviewEditorAfterSuccessfulSave } from "./Review
 interface CommentSidebarProps {
   /** Set here, called when the document changed from outside: the open reply and
    *  rewording boxes go with their card, or close where it cannot be told. */
-  followOpenBoxes?: MutableRefObject<((follow: (id: string | null) => string | null) => void) | null>;
+  followOpenBoxes?: MutableRefObject<((follow: FollowIds) => void) | null>;
   /** The open document: words typed here are kept for it until they are posted. */
   documentPath: string;
   /** Whether no other comment or suggestion has exactly the same words. */
@@ -374,8 +375,8 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   useEffect(() => {
     if (!followOpenBoxes) return;
     followOpenBoxes.current = (follow) => {
-      setReplyingId(follow);
-      setEditingId(follow);
+      setReplyingId(follow.card);
+      setEditingId(follow.comment);
     };
     return () => {
       followOpenBoxes.current = null;

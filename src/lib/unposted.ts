@@ -4,7 +4,7 @@
 // under its own key: a reply under its card's id, a reworded comment under
 // rewordingKey(its id), a new comment under NEW_COMMENT.
 import { useEffect, useRef } from "react";
-import { followToken } from "./activeCard";
+import { cardHolding, followToken } from "./activeCard";
 import { scanTokens } from "./criticmarkup";
 import type { SidebarCard } from "./types";
 
@@ -135,14 +135,35 @@ export function isSole(tokenIds: readonly string[], id: string): boolean {
  *  comment only where it is certainly that one. The document may have changed while it
  *  was closed, so words on a comment with an exact copy are set aside, and so is a new
  *  comment, whose box never survives a reload. */
-export function openUnposted(documentPath: string, tokenIds: readonly string[], store = browserStore()): void {
+export function openUnposted(documentPath: string, text: string, store = browserStore()): void {
   const all = readUnposted(documentPath, store);
-  const opened = all.map((u) => {
+  if (all.length === 0) return;
+  const ids = scanTokens(text).map((t) => t.id);
+  const sure = (u: Unposted, id: string) => (u.sole && isSole(ids, id) ? id : null);
+  write(documentPath, moved(all, text, ids, sure).map((u) => (u.key === NEW_COMMENT ? setAside(u) : u)), store);
+}
+
+/** The kept words, each under the key its token has in `text`, as `follow` says it. A
+ *  reply goes with the card that holds its comment; where two would share one box, the
+ *  one typed last has it. Words that have no sure place are set aside. */
+function moved(
+  all: readonly Unposted[],
+  text: string,
+  ids: readonly string[],
+  follow: (words: Unposted, id: string) => string | null,
+): Unposted[] {
+  const taken = new Set<string>();
+  return all.map((u) => {
     const id = tokenOf(u.key);
-    if (id === null) return u.key === NEW_COMMENT ? setAside(u) : u;
-    return u.sole && isSole(tokenIds, id) ? u : setAside(u);
+    if (id === null) return u;
+    const reworded = u.key.startsWith(REWORDING);
+    const token = follow(u, id);
+    const now = token && !reworded ? cardHolding(text, token) : token;
+    const key = now && reworded ? rewordingKey(now) : now;
+    if (!now || !key || taken.has(key)) return setAside(u);
+    taken.add(key);
+    return { ...u, key, sole: isSole(ids, now) };
   });
-  if (opened.some((u, i) => u !== all[i])) write(documentPath, opened, store);
 }
 
 export const wasNewComment = (words: Unposted) => words.key.startsWith(LEFT) && words.key.endsWith(`:${NEW_COMMENT}`);
@@ -154,17 +175,7 @@ export function followUnposted(documentPath: string, before: string, after: stri
   const all = readUnposted(documentPath, store);
   if (all.length === 0) return;
   const ids = scanTokens(after).map((t) => t.id);
-  write(
-    documentPath,
-    all.map((u) => {
-      const id = tokenOf(u.key);
-      if (id === null) return u;
-      const now = followToken(before, after, id);
-      if (now === null) return setAside(u);
-      return { ...u, key: u.key.startsWith(REWORDING) ? rewordingKey(now) : now, sole: isSole(ids, now) };
-    }),
-    store,
-  );
+  write(documentPath, moved(all, after, ids, (_words, id) => followToken(before, after, id)), store);
 }
 
 /** Kept words that no box will show again: their comment has gone, or a reload

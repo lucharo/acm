@@ -19,6 +19,7 @@ import { authorColor } from "./authorColor";
 import { SuggestionDiff } from "./SuggestionDiff";
 import { handleCommentKey } from "./commentKeys";
 import { standaloneAdditionTitle } from "./CommentSidebar";
+import type { FollowIds } from "../lib/activeCard";
 import { cardWords, dropUnposted, rewordable, rewordingKey, unpostedFor, useKeepUnposted } from "../lib/unposted";
 import ReviewTextEditor, { closeReviewEditorAfterSuccessfulSave } from "./ReviewTextEditor";
 
@@ -27,7 +28,7 @@ interface MobileCommentSheetProps {
   documentPath: string;
   /** Set here, called when the document changed from outside: the rewording box goes
    *  with its comment, or closes where it cannot be told. */
-  followOpenBoxes?: MutableRefObject<((follow: (id: string | null) => string | null) => void) | null>;
+  followOpenBoxes?: MutableRefObject<((follow: FollowIds) => void) | null>;
   /** Whether no other comment or suggestion has exactly the same words. */
   isSoleToken?: (tokenId: string) => boolean;
   /** The active card (thread or suggestion), or null when nothing is focused. */
@@ -145,7 +146,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
 
   useEffect(() => {
     if (!followOpenBoxes) return;
-    followOpenBoxes.current = (follow) => setEditingId(follow);
+    followOpenBoxes.current = (follow) => setEditingId(follow.comment);
     return () => {
       followOpenBoxes.current = null;
     };

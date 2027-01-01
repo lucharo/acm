@@ -5,7 +5,8 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { act, createElement } from "react";
 import type { Root } from "react-dom/client";
-import { followToken } from "../lib/activeCard";
+import { followCard, followToken } from "../lib/activeCard";
+import type { FollowIds } from "../lib/activeCard";
 import { groupCards, scanTokens } from "../lib/criticmarkup";
 import type { SidebarCard } from "../lib/types";
 import { followUnposted, rewordingKey, unpostedFor } from "../lib/unposted";
@@ -163,7 +164,7 @@ test("the margin's open reply stays with its comment when a copy of it is writte
   const one = "{==Plot 9==}{>>@Sam: which?<<}";
   const before = `We asked ${one} twice.`;
   const after = `Then ${one} came.\n\n${before}`;
-  const followOpenBoxes: { current: ((follow: (id: string | null) => string | null) => void) | null } = { current: null };
+  const followOpenBoxes: { current: ((follow: FollowIds) => void) | null } = { current: null };
   const draw = (doc: string) =>
     root.render(
       createElement(Sidebar, {
@@ -184,7 +185,10 @@ test("the margin's open reply stays with its comment when a copy of it is writte
   write("half a reply");
   act(() => {
     followUnposted(PATH, before, after);
-    followOpenBoxes.current!((id) => id && followToken(before, after, id));
+    followOpenBoxes.current!({
+      card: (id) => id && followCard(before, after, id),
+      comment: (id) => id && followToken(before, after, id),
+    });
     draw(after);
   });
   write("half a reply, and more");
