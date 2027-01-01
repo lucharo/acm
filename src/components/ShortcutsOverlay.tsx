@@ -8,8 +8,8 @@ import { isHosted } from "../host/host";
 import { MOD } from "../lib/platform";
 import { shortcutGroups } from "../lib/shortcuts";
 
-/** The keys a host keeps for itself (`isHostKey`). */
-const HOST_KEYS = [`${MOD}K`, `${MOD},`];
+/** The keys a host keeps for itself (`isHostKey`), and the one of the project list, which stays out of its window. */
+const HOST_KEYS = [`${MOD}K`, `${MOD},`, `${MOD}\\`];
 
 export default function ShortcutsOverlay({ onClose }: { onClose: () => void }) {
   useEffect(() => {

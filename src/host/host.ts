@@ -131,18 +131,22 @@ export function useHostReport(
     const onHide = () => tell.current(); // (a scroll just made has not been told yet)
     document.addEventListener("visibilitychange", onHide);
     const line = lineOfFragment(location.hash);
-    // After the editor's own landing on the last open comment, which waits a frame too.
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => {
-        if (line !== null && line <= view.state.doc.lines) {
-          const at = view.state.doc.line(line).from;
-          view.dispatch({ effects: [...unfoldAround(view.state, at), EditorView.scrollIntoView(at, { y: "start" })] });
-        }
-        view.scrollDOM.addEventListener("scroll", onScroll);
-        settled.current = onScroll;
-        onScroll();
-      });
-    });
+    // After the editor's own landings: on the last open comment, a frame from now, and on a reply brought back, two.
+    let wait = 3;
+    const start = () => {
+      if (--wait) {
+        frame = requestAnimationFrame(start);
+        return;
+      }
+      if (line !== null && line <= view.state.doc.lines) {
+        const at = view.state.doc.line(line).from;
+        view.dispatch({ effects: [...unfoldAround(view.state, at), EditorView.scrollIntoView(at, { y: "start" })] });
+      }
+      view.scrollDOM.addEventListener("scroll", onScroll);
+      settled.current = onScroll;
+      onScroll();
+    };
+    let frame = requestAnimationFrame(start);
     return () => {
       cancelAnimationFrame(frame);
       clearTimeout(settle);
