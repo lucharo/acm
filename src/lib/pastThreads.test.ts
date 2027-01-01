@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { threadResolveDecision, undecidedRemovals, type DecisionEvent } from "./decision";
+import { structuredSuggestionDecision, threadResolveDecision, undecidedRemovals, type DecisionEvent } from "./decision";
 import { groupThreads, scanTokens } from "./criticmarkup";
 import { formatPastThread, pastThreads } from "./pastThreads";
 import type { CommentToken } from "./types";
@@ -47,6 +47,23 @@ describe("past threads (#108)", () => {
     const first = resolve(both, "2026-12-29T09:15:00.000Z");
     expect(pastThreads([first], "The mill closed.\n\nA {==mill==}{>>@Luis: Cut?<<} turns.")).toHaveLength(1);
     expect(pastThreads([first], both)).toEqual([]);
+    // The other one goes too, a moment later and from outside.
+    const left = "The mill closed.\n\nA {==mill==}{>>@Luis: Cut?<<} turns.";
+    const second = at(undecidedRemovals(left, "The mill closed.\n\nA mill turns.", [], "External edit", "cli")[0], "2026-12-29T09:15:20.000Z");
+    expect(pastThreads([first, second], "The mill closed.\n\nA mill turns.")).toHaveLength(2);
+  });
+
+  test("nor does a like suggestion, or one that held more", () => {
+    const suggest = "{>>@claude: SUGGEST: works<<}";
+    const two = `The {==mill==}${suggest} closed.\n\nA {==mill==}${suggest}{>>@Luis: No.<<} turns.`;
+    const [first] = scanTokens(two).filter((t): t is CommentToken => t.type === "comment");
+    const rejected = structuredSuggestionDecision(two, first, "reject", "reject", "Luis", "gui")!;
+    expect(pastThreads([rejected], two.replace(`{==mill==}${suggest} closed`, "mill closed"))).toHaveLength(1);
+
+    const talk = "{>>@Luis: Cut?<<}";
+    const open = `{==mill==}${talk}{>>@claude: Yes.<<} and {==mill==}${talk}`;
+    const partly = `{==mill==}{>>@claude: Yes.<<} and {==mill==}${talk}`;
+    expect(pastThreads(undecidedRemovals(open, partly, [], "claude", "cli"), partly)).toHaveLength(1);
   });
 
   test("nor does one on no text, in another paragraph", () => {

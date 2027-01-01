@@ -41,8 +41,9 @@ const SAME_WRITE_MS = 60_000;
  *  the agent's own write as an outside edit, and record its comments once more. */
 function repeats(threads: readonly { event: DecisionEvent; comments: DecisionComment[] }[]): Set<DecisionEvent> {
   const told = new Map<string, number[]>();
+  // With how many like it stayed open: the next one to go of two alike is another thread.
   const keys = ({ event, comments }: (typeof threads)[number]) =>
-    comments.map((comment) => `${eventPlace(event)}\u0000${commentKey(comment)}`);
+    comments.map((comment) => `${event.alike ?? 0} ${eventPlace(event)}\u0000${commentKey(comment)}`);
   const outside = (event: DecisionEvent) => event.action === "delete" && event.actor === OUTSIDE_EDIT;
   for (const thread of threads) {
     if (outside(thread.event)) continue;

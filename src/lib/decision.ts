@@ -391,6 +391,7 @@ export function structuredSuggestionDecision(
   const edit = suggestionThreadEdit(content, comment, mode, discussion);
   if (!edit) return null;
   const resultingText = mode === "accept" ? proposedText : highlight.inner;
+  const taken = commentsTakenOut(content, edit, comment);
   const resultOffset = resultingText.length === 0 ? 0 : edit.insert.indexOf(resultingText);
   if (resultOffset < 0) return null;
   return createDecisionEvent({
@@ -412,7 +413,8 @@ export function structuredSuggestionDecision(
     proposedText,
     resultingText,
     proposer: comment.author,
-    ...commentsTakenOut(content, edit, comment),
+    ...taken,
+    ...stillOpen(applied(content, edit), highlight.inner, taken.comments),
   });
 }
 
@@ -465,17 +467,26 @@ export function structuredSuggestionGroupDecisions(
     });
 }
 
+const applied = (content: string, edit: { from: number; to: number; insert: string }) =>
+  content.slice(0, edit.from) + edit.insert + content.slice(edit.to);
+
+/** How many threads like the one these comments left are open in `after`, if any. */
+function stillOpen(after: string, place: string, comments: readonly DecisionComment[] = []): Pick<DecisionEvent, "alike"> {
+  const alike = comments.length > 0 ? threadsLike(threadPlaces(after), place, comments) : 0;
+  return alike ? { alike } : {};
+}
+
 /** The shared part of taking comments out of `[from, to)`: what they were about, what
  * they said, and the source before and after. */
 function removalRecord(
   content: string,
   anchor: string,
   edit: { from: number; to: number; insert: string },
-  after = content.slice(0, edit.from) + edit.insert + content.slice(edit.to),
+  after = applied(content, edit),
+  comments?: DecisionComment[],
 ): Omit<DecisionEventDraft, "action" | "actor" | "source" | "target"> {
   const paragraph = anchor ? "" : paragraphAround(content, edit.from, edit.to);
-  const taken = commentsTakenOut(content, edit);
-  const alike = taken.comments ? threadsLike(threadPlaces(after), anchor || paragraph, taken.comments) : 0;
+  const taken = comments ? { comments } : commentsTakenOut(content, edit);
   return {
     anchor,
     originalText: content.slice(edit.from, edit.to),
@@ -483,7 +494,7 @@ function removalRecord(
     resultingText: edit.insert,
     ...taken,
     ...(paragraph ? { paragraph } : {}),
-    ...(alike ? { alike } : {}),
+    ...stillOpen(after, anchor || paragraph, taken.comments),
   };
 }
 
@@ -686,7 +697,7 @@ export function undecidedRemovals(
       from: thread.from,
       to: thread.to,
       insert: "",
-    }, after);
+    }, after, comments.map(({ author, body }) => ({ author, body })));
     return [
       createDecisionEvent({
         action: "delete",
@@ -694,7 +705,6 @@ export function undecidedRemovals(
         source,
         target: { kind: "thread", id: thread.id, threadId: thread.id, beforeFrom: thread.from, beforeTo: thread.to },
         ...record,
-        comments: comments.map(({ author, body }) => ({ author, body })),
       }),
     ];
   });
