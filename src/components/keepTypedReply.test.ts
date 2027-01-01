@@ -266,3 +266,18 @@ test("a comment being reworded in the sheet keeps its words when its editor is o
   expect(editor().value).toBe("is it, really?");
   expect(unpostedFor(PATH, rewordingKey(sam.comments[0].id))?.text).toBe("is it, really?");
 });
+
+test("of two comments being reworded in a thread, the one whose editor is open stays open when the document changes", () => {
+  const doc = "{==a==}{>>@Sam: one<<}{>>@Ann: two<<} end";
+  const [sam, ann] = cardsOf(doc)[0].comments;
+  for (const [id, text] of [[sam.id, "one, reworded"], [ann.id, "two, reworded"]])
+    keepUnposted(PATH, { key: rewordingKey(id), text, mode: "reply", quote: "", spot: null });
+  const draw = (text: string) => act(() => root.render(createElement(UnderApp, { surface: "sheet", doc: text })));
+  const editor = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit comment"]')!;
+  draw(doc);
+  press("Edit comment"); // (the sheet opened on the first one's: that closes, and the second one's opens)
+  act(() => [...host.querySelectorAll("button")].filter((b) => b.textContent === "Edit comment").at(-1)!.click());
+  expect(editor().value).toBe("two, reworded");
+  draw(`{++New.++} ${doc}`);
+  expect(editor().value).toBe("two, reworded");
+});

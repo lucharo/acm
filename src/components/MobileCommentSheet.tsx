@@ -133,7 +133,8 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
     setBoxFor(active?.id ?? null);
     setDraft(reply?.text ?? "");
     setComposeMode(reply?.mode ?? "reply");
-    if (reworded || boxFor !== MOVED) {
+    // (the editor open in a card that only moved stays as it is)
+    if (boxFor !== MOVED || !active || !rewordable(active).some((t) => t.id === editingId)) {
       setEditingId(reworded?.id ?? null);
       setEditDraft(reworded ? unpostedFor(documentPath, rewordingKey(reworded.id))!.text : "");
       setEditOriginal(null);
