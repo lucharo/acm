@@ -236,6 +236,19 @@ describe("the ACM in the background", () => {
     expect(folders(ws)).toEqual([resolve(tmpdir())]);
   });
 
+  test("also when that editor ended before this ACM knew of it", async () => {
+    const ws = workspace();
+    const own = ws.start(["edit", "essay.md", "--no-open", "--port", "0", "--asset-root", tmpdir()]);
+    await readyAddress(own.stdout);
+    await Bun.sleep(300); // the list of recent documents is written just after
+    own.kill();
+    await own.exited;
+    await ws.run("edit", "--no-open");
+    await ws.run("edit", "essay.md", "--no-open");
+
+    expect(folders(ws)).toEqual([resolve(tmpdir())]);
+  });
+
   test("--port runs a separate one, and leaves it alone", async () => {
     const ws = workspace();
     const home = address(await ws.run("edit", "--no-open"));

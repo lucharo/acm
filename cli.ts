@@ -170,8 +170,7 @@ const allowedHosts = resolveAllowedHosts({
 });
 const remoteLine = allowedHosts.length ? `\n  also allowed: ${allowedHosts.join(", ")}` : "";
 const rememberRecentDocument = async (documentPath: string, assetRoot?: string) => {
-  // Its own image folder is only worth keeping where the next ACM would not use it anyway.
-  if (await recordRecentDocument(documentPath, undefined, { assetRoot: assetRoot === assetRootArg ? undefined : assetRoot })) return;
+  if (await recordRecentDocument(documentPath, undefined, { assetRoot })) return;
   console.error(
     "acm edit: warning: could not update Recent Documents; the editor remains available.",
   );
@@ -249,7 +248,7 @@ try {
           : {}),
       }),
     );
-    await rememberRecentDocument(target.path);
+    await rememberRecentDocument(target.path, assetRootArg);
     const url = `http://localhost:${acm.port}`;
     if (target.created) say(`Created new document: ${target.path}`);
     say(`\n  ACM ready → ${url}\n  editing: ${target.path}${remoteLine}${defaultLine}\n`);

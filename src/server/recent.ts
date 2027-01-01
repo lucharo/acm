@@ -5,13 +5,14 @@ import { liveInstances } from "./instances";
 
 const FILE = "recent-documents.json";
 /** More than is shown: a page left open finds its document again by this list. One that an
- *  editor has open is kept beyond it. */
+ *  editor has open is kept beyond it. After a restart the oldest pages of more than this
+ *  many have no address any more: they say so, and open again from their file. */
 const MAX_STORED = 500;
 
 interface StoredRecentDocument {
   path: string;
   openedAt: string;
-  /** The image folder its editor was given, when that is not the home page's own. */
+  /** The image folder its last editor was given: the next one gets it too. */
   assetRoot?: string;
 }
 
