@@ -157,6 +157,11 @@ describe("keepGroupTalk (#97)", () => {
     expect(applyRangedEdits(content, all)).toBe(`One a and ${added}${WHY}.`);
   });
 
+  test("a note in an example in code is no member", () => {
+    const note = "{==a==}{>>@claude: NOTE[g:x]: why<<}";
+    expect(noteGroupMembers(`One ${note}.\n\n\`\`\`\n${note}\n\`\`\`\n`).get("x")).toHaveLength(1);
+  });
+
   test("resolving a group's first note leaves the answers with the next one", () => {
     const content = "First {==a==}{>>@claude: NOTE[g:x]: one<<}{>>@Luis: NOTE[g:x]: to all<<} {==b==}{>>@claude: NOTE[g:x]: two<<}";
     const second = scanTokens(content).filter(isComment)[2].id;

@@ -199,6 +199,7 @@ export function noteGroupMembers(
   const allThreads = threads ?? groupThreads(comments, content);
   const out = new Map<string, GroupNoteMember[]>();
   for (const thread of [...allThreads].sort((a, b) => a.from - b.from)) {
+    if (inLiteral(content, thread.from)) continue; // an example in code
     const seen = new Set<string>();
     for (const comment of thread.comments) {
       const groupId = noteGroupId(comment.body);
