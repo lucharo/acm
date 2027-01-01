@@ -6,6 +6,7 @@
 // file and names never collide without -1/-2 suffix bookkeeping.
 
 import { existsSync, realpathSync } from "node:fs";
+import { rename } from "node:fs/promises";
 import { join, resolve, extname, basename, dirname, relative, isAbsolute, sep } from "node:path";
 import { IMAGE_EXTS, RENDERABLE_IMAGE_EXTS } from "../lib/imageTypes";
 
@@ -71,7 +72,13 @@ export async function saveAsset(
   const dest = join(docDir, rel);
   // Content-addressed: if the file exists its bytes are these bytes — skip the
   // rewrite (the dedup the name promises, without the redundant I/O).
-  if (!(await Bun.file(dest).exists())) await Bun.write(dest, bytes); // creates assets/ on first write
+  if (!(await Bun.file(dest).exists())) {
+    // Whole or not at all: an ACM that ends midway must not leave part of an image here,
+    // which the next try would take for the image.
+    const part = `${dest}.${crypto.randomUUID()}.part`;
+    await Bun.write(part, bytes); // creates assets/ on first write
+    await rename(part, dest);
+  }
   return { path: rel, stem: parts.stem };
 }
 

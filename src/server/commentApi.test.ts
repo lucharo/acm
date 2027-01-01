@@ -99,3 +99,19 @@ describe("POST /api/comment anchor", () => {
     }
   });
 });
+
+test("a server about to end lets no write begin", async () => {
+  const docPath = await freshDoc();
+  const acm = startServer({ docPath, port: 0, staticDir: "./dist" });
+  live.push(acm);
+
+  await acm.finishWrites();
+  void fetch(`http://127.0.0.1:${acm.port}/api/comment`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ documentPath: docPath, author: "claude", anchor: "It was loud.", text: "late" }),
+  }).catch(() => undefined); // never answered: the page keeps it and tries again
+  await Bun.sleep(150);
+
+  expect(await Bun.file(docPath).text()).toBe(DOC);
+});
