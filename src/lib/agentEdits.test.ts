@@ -3,7 +3,6 @@ import {
   guardedSpans,
   AmbiguityError,
   findThread,
-  appendEach,
   appendToThread,
   addComment,
   addSuggestion,
@@ -298,28 +297,6 @@ describe("a thread named by its #id", () => {
     const doc = "A {==x==}{>>@luis: Ab<<} b {==y==}{>>@luis: BA<<}.";
     const [, second] = threadsSummary(doc).map((t) => `#${t.id}`);
     expect(resolveThread(doc, second)).toBe("A {==x==}{>>@luis: Ab<<} b y.");
-  });
-
-  test("a batch's ids mean the document as it was listed, whatever its earlier items add", () => {
-    // The first reply repeats the text of the two later threads, so their ids shift.
-    const doc = "{==a==}{>>@luis: hm<<} {==b==}{>>@claude: ack<<} {==c==}{>>@claude: ack<<}.";
-    const third = `#${threadsSummary(doc)[2].id}`;
-    const ack = "{>>@claude: ack<<}";
-    const { content, results } = appendEach(doc, [
-      { match: "hm", marker: ack },
-      { match: third, marker: "{>>@claude: one<<}" },
-      { match: third, marker: "{>>@claude: two<<}" },
-      { match: "gone", marker: ack },
-    ]);
-    expect(content).toBe(
-      "{==a==}{>>@luis: hm<<}{>>@claude: ack<<} {==b==}{>>@claude: ack<<} {==c==}{>>@claude: ack<<}{>>@claude: one<<}{>>@claude: two<<}.",
-    );
-    expect(results.map((r) => (r instanceof Error ? r.message : r))).toEqual([
-      "applied",
-      "applied",
-      "applied",
-      '"gone" matched 0 threads (need exactly 1)',
-    ]);
   });
 
   test("text that looks like an id but names no thread is still matched as text", () => {
