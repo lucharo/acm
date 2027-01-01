@@ -35,6 +35,8 @@ running ACM editor; snapshot before every write):
   acm threads [--your-turn] [--json]
                                     List threads: #id, anchor, authors, count, flags;
                                     --json has each whole conversation
+  acm threads --resolved [words…]   Past threads in full, newest first; words search
+                                     the text, comments, names and dates
   acm comment "<span>" "<text>"     New comment anchored on the unique prose <span>
   acm reply "<phrase>" "<text>"     Reply to the thread matching <phrase> (= comment -r)
   acm suggest "<span>" "<new>"      Anchor a SUGGEST: on the unique prose <span>
