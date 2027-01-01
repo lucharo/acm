@@ -11,7 +11,8 @@
 // full comment text (no clamp), one thread at a time with prev/next-open nav so
 // review still flows like the desktop inbox.
 
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { MutableRefObject } from "react";
 import type { SidebarCard, CommentToken, SuggestionToken } from "../lib/types";
 import { suggestionReplacement } from "../lib/criticmarkup";
 import { canMarkSeen } from "../lib/seenState";
@@ -23,9 +24,21 @@ import MentionTextarea, { CommentText } from "./Mentions";
 import { groupIdsOf, groupTalk, groupTitle, noteGroupId, noteText, withNoteGroup } from "../lib/commentGroups";
 import type { ReviewGroupInfo } from "../lib/commentGroups";
 import { groupCountLabel, standaloneAdditionTitle } from "./CommentSidebar";
+import type { FollowIds } from "../lib/activeCard";
+import { cardWords, dropUnposted, groupReplyKey, keepUnposted, lastReworded, passGroupReply, rewordable, rewordingKey, unpostedFor, useKeepUnposted } from "../lib/unposted";
 import ReviewTextEditor, { closeReviewEditorAfterSuccessfulSave } from "./ReviewTextEditor";
 
+/** The box was for a card that may go by another id now. */
+const MOVED = "moved";
+
 interface MobileCommentSheetProps {
+  /** The open document: words typed here are kept for it until they are posted. */
+  documentPath: string;
+  /** Set here, called when the document changed from outside: the rewording box goes
+   *  with its comment, or closes where it cannot be told. */
+  followOpenBoxes?: MutableRefObject<((follow: FollowIds) => void) | null>;
+  /** What a comment or suggestion stands after, to know it by later (`spotOf`). */
+  spotOfToken?: (tokenId: string) => string | null;
   /** The active card (thread or suggestion), or null when nothing is focused. */
   active: SidebarCard | null;
   /** The review groups the active card belongs to, and what is said about all of each (#97). */
@@ -83,6 +96,9 @@ export function mobileReviewEntryLabel(
 
 export default function MobileCommentSheet(props: MobileCommentSheetProps) {
   const {
+    documentPath,
+    followOpenBoxes,
+    spotOfToken = () => null,
     active,
     groups,
     onGroupEdit,
@@ -119,6 +135,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
   const replyGroup = typeof composeMode === "object" ? groups.find(({ info }) => info.id === composeMode.group) : undefined;
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
+  const [editOriginal, setEditOriginal] = useState<string | null>(null);
 
   const open = active != null;
   const talk = new Set(active ? groups.flatMap(({ info }) => groupTalk([active], info.id).map((c) => c.id)) : []);
@@ -132,37 +149,100 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
           ? active.suggestion.newText
           : null;
 
-  // Reset the reply draft whenever the focused thread changes (e.g. "Next ›"), so a
-  // half-typed reply never bleeds onto a different thread. Keyed on the thread id,
-  // not the card object — `active` is rebuilt on unrelated doc edits, and resetting
-  // on those would wipe a reply mid-type.
-  // A reply to a whole group is kept while the group is there, also when the edit it was
-  // begun from is decided, which closes the card: the sheet goes to another of its edits.
-  const wasOn = useRef<string | null>(null);
+  // Each card has its own words: opening another one shows what was typed there
+  // before, and never a reply meant for a different thread. Keyed on the card's id,
+  // not the card object, which is rebuilt on every edit of the document.
+  // A reply to a whole group stays in the box while the group is there, also when the edit
+  // it was begun from is decided, which closes the card: the sheet goes to another of its edits.
+  const [boxFor, setBoxFor] = useState<string | null>(null);
   const markedSeen = useRef(false); // which goes on to the next card by itself
-  useEffect(() => {
-    const left = wasOn.current;
-    wasOn.current = active?.id ?? null;
-    setEditingId(null);
-    setEditDraft("");
-    const passedOn = markedSeen.current;
-    markedSeen.current = false;
-    if (replying && draft.trim()) {
-      const member = groupMember(replying);
-      const decided = left !== null && (passedOn || !isThere(left)); // not left by the person
-      if (member && (!active || (decided && !groupIdsOf(active.comments).includes(replying)))) return onGoTo(member);
-      if (active && member && groupIdsOf(active.comments).includes(replying)) {
-        // Down to one edit it is no group any more, and the reply is to that one.
-        if (!replyGroup) setComposeMode("reply");
-        return;
-      }
+  const toGroup = replying && draft.trim() ? groupMember(replying) : null;
+  const inGroup = toGroup !== null && active !== null && groupIdsOf(active.comments).includes(replying!);
+  const decided = boxFor !== null && (markedSeen.current || !isThere(boxFor)); // not left by the person
+  const goOn = boxFor !== (active?.id ?? null) && toGroup && !inGroup && (!active || decided) ? toGroup : null;
+  if (boxFor !== (active?.id ?? null) && !goOn) {
+    const reply = active && unpostedFor(documentPath, active.id);
+    const ofGroup = active && !reply ? groups.find(({ info }) => unpostedFor(documentPath, groupReplyKey(info.id))) : undefined;
+    const kept = active ? lastReworded(documentPath, [active]) : undefined;
+    const sameCard = boxFor === MOVED || active?.comments.some((t) => t.id === boxFor);
+    setBoxFor(active?.id ?? null);
+    if (!inGroup) {
+      setDraft(reply?.text ?? (ofGroup ? unpostedFor(documentPath, groupReplyKey(ofGroup.info.id))!.text : ""));
+      // (Suggest edit or Reply to all picked, nothing typed yet)
+      const picked = sameCard && (!replying || replyGroup) ? composeMode : "reply";
+      setComposeMode(reply?.mode ?? (ofGroup ? { group: ofGroup.info.id } : picked));
     }
-    setDraft("");
-    setComposeMode("reply");
-  }, [active?.id]);
+    // In a card that only moved or took another first comment, the open editor stays while its
+    // comment is there, and closes with it: never another comment's in its place.
+    if (!active || !rewordable(active).some((t) => t.id === editingId)) {
+      const reworded = sameCard ? undefined : kept;
+      setEditingId(reworded?.id ?? null);
+      setEditDraft(reworded ? unpostedFor(documentPath, rewordingKey(reworded.id))!.text : "");
+      setEditOriginal(null);
+    }
+  }
+  useEffect(() => {
+    markedSeen.current = false;
+    if (goOn) onGoTo(goOn);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active?.id, goOn?.id]);
+  // Down to one edit it is no group any more, and the reply is to that one.
+  const single = inGroup && !replyGroup ? replying : null;
+  useEffect(() => {
+    if (!single || !active) return;
+    const passed = passGroupReply(documentPath, groupReplyKey(single), { key: active.id, quote: cardWords(active), spot: spotOfToken(active.id) });
+    setComposeMode(passed?.mode ?? "reply");
+    if (passed) setDraft(passed.text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [single, active?.id]);
+  const sameBox = active !== null && boxFor === active.id;
+  const quote = active ? cardWords(active) : "";
+  const boxKey = !sameBox || single ? null : replyGroup ? groupReplyKey(replyGroup.info.id) : active.id;
+  const mode = composeMode === "suggestion" ? composeMode : "reply";
+  useKeepUnposted(documentPath, boxKey ? { key: boxKey, text: draft, mode, quote: replyGroup ? groupTitle(replyGroup.info.id) : quote, spot: spotOfToken(boxKey) } : null);
+  useKeepUnposted(
+    documentPath,
+    sameBox && editingId
+      ? { key: rewordingKey(editingId), text: editDraft === editOriginal ? null : editDraft, mode: "reply", quote, spot: spotOfToken(editingId) }
+      : null,
+  );
+
+  useLayoutEffect(() => {
+    if (!followOpenBoxes) return;
+    // What is kept has moved already: the box reads it again for the card it is on now.
+    followOpenBoxes.current = (follow) => {
+      setEditingId(follow.comment);
+      setBoxFor(MOVED);
+    };
+    return () => {
+      followOpenBoxes.current = null;
+    };
+  }, [followOpenBoxes]);
+  function openEdit(id: string, text: string) {
+    if (editingId === id) return;
+    setEditingId(id);
+    setEditDraft(unpostedFor(documentPath, rewordingKey(id))?.text ?? text);
+    setEditOriginal(text);
+  }
+  function closeEdit() {
+    if (editingId) dropUnposted(documentPath, rewordingKey(editingId));
+    setEditingId(null);
+  }
+  // What is typed goes along to the group or back to the card, unless something waits there.
+  function replyTo(group: string | null) {
+    const key = group === null ? active!.id : groupReplyKey(group);
+    const waiting = unpostedFor(documentPath, key);
+    if (waiting) setDraft(waiting.text);
+    else if (boxKey) {
+      const quoted = group === null ? quote : groupTitle(group);
+      keepUnposted(documentPath, { key, text: draft, mode: "reply", quote: quoted, spot: spotOfToken(key) });
+      dropUnposted(documentPath, boxKey);
+    }
+    setComposeMode(group === null ? (waiting?.mode ?? "reply") : { group });
+  }
 
   function close() {
-    setComposeMode("reply"); // what is written is let go of
+    setComposeMode("reply"); // a reply to a group is not followed to another of its edits
     onClose();
   }
 
@@ -172,6 +252,8 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
       if (replyGroup) onReplyToGroup(replyGroup.info.id, text, markSeen);
       else if (composeMode === "suggestion") onSuggestEdit(active, text);
       else (markSeen ? onReplyAndSeen : onReply)(active, text);
+      // (posting can open the next card at once, so this box never draws empty)
+      dropUnposted(documentPath, boxKey ?? active.id);
     }
     setDraft("");
     setComposeMode("reply");
@@ -181,13 +263,11 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
     return true;
   }, draft.trim() !== "");
 
-  const edit = (c: CommentToken) => {
-    setEditingId(c.id);
-    setEditDraft(suggestionReplacement(c.body) ?? noteText(c.body));
-  };
+  const edit = (c: CommentToken) => openEdit(c.id, suggestionReplacement(c.body) ?? noteText(c.body));
   const commentEditor = (c: CommentToken) => (
     <ReviewTextEditor
       value={editDraft}
+      original={editOriginal}
       label={suggestionReplacement(c.body) === null ? "Edit comment" : "Edit suggestion"}
       mentions={suggestionReplacement(c.body) === null}
       onChange={setEditDraft}
@@ -195,9 +275,9 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
         () => suggestionReplacement(c.body) === null
           ? onEditComment(c, withNoteGroup(editDraft.trim() ? noteGroupId(c.body) : null, editDraft))
           : onEditSuggestion(c, editDraft),
-        () => setEditingId(null),
+        closeEdit,
       )}
-      onCancel={() => setEditingId(null)}
+      onCancel={closeEdit}
       mobile
     />
   );
@@ -285,7 +365,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
                 <button
                   type="button"
                   aria-pressed={replyGroup?.info.id === group.info.id}
-                  onClick={() => setComposeMode(replyGroup?.info.id === group.info.id ? "reply" : { group: group.info.id })}
+                  onClick={() => replyTo(replyGroup?.info.id === group.info.id ? null : group.info.id)}
                   className={`${sheetBtn} border text-[var(--ink)] ${replyGroup?.info.id === group.info.id ? "border-[var(--ink)]" : "border-[var(--line-strong)]"}`}
                 >
                   Reply to all
@@ -297,13 +377,14 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
             editingId === active.suggestion.id ? (
               <ReviewTextEditor
                 value={editDraft}
+                original={editOriginal}
                 label="Edit suggestion"
                 onChange={setEditDraft}
                 onSave={() => closeReviewEditorAfterSuccessfulSave(
                   () => onEditSuggestion(active.suggestion, editDraft),
-                  () => setEditingId(null),
+                  closeEdit,
                 )}
-                onCancel={() => setEditingId(null)}
+                onCancel={closeEdit}
                 mobile
               />
             ) : (
@@ -315,10 +396,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
                 onEdit={
                   activeSuggestionProposal === null
                     ? null
-                    : () => {
-                        setEditingId(active.suggestion.id);
-                        setEditDraft(activeSuggestionProposal);
-                      }
+                    : () => openEdit(active.suggestion.id, activeSuggestionProposal)
                 }
               />
             )
@@ -384,7 +462,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
                 Cancel suggestion
               </button>
             ) : (
-              <button type="button" onClick={() => { setComposeMode("suggestion"); setDraft(""); }} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--crit-comment)]`}>
+              <button type="button" onClick={() => setComposeMode("suggestion")} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--crit-comment)]`}>
                 Suggest edit
               </button>
             )

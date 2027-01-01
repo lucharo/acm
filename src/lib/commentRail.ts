@@ -12,12 +12,21 @@ export const CARD_LEFT = 10;
 export const CARD_CONNECTOR_Y = 20;
 export const CONNECTOR_TEXT_GAP = 10;
 
+/** The comment cards' width beside the page in a reading area this wide; 0 where the page
+ *  would be too narrow for reading, and they go in the sheet at the bottom. In another
+ *  program's side panel the cards are narrower and stay beside the page for longer: there the
+ *  sheet would cover most of the document. */
+export function railTrackWidth(readingWidth: number, hosted: boolean): number {
+  if (readingWidth >= 800) return RAIL_TRACK_WIDTH;
+  return hosted && readingWidth >= 560 ? 284 : 0;
+}
+
 /** 3-column symmetric reading grid: keeps `<main>` dead centre on wide viewports
  *  (`W >= PAGE_TRACK_WIDTH + 2 * RAIL_TRACK_WIDTH`) with 0px shift when the
  *  comment rail opens or closes, shifts only the minimum necessary at
  *  intermediate widths, and shrinks `<main>` cleanly down to the mobile cutoff. */
-export function readingGridColumns(railExpanded: boolean): string {
-  const rightMin = railExpanded ? `${RAIL_TRACK_WIDTH}px` : "0px";
+export function readingGridColumns(railExpanded: boolean, railTrack = RAIL_TRACK_WIDTH): string {
+  const rightMin = railExpanded ? `${railTrack}px` : "0px";
   return `minmax(0, 1fr) minmax(0, ${PAGE_TRACK_WIDTH}px) minmax(${rightMin}, 1fr)`;
 }
 

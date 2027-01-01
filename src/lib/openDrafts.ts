@@ -22,6 +22,13 @@ export function useOpenDraft(post: () => boolean, unsent = false): void {
 /** Whether letting go of the open card would lose text in its box. */
 export const cardHoldsText = (): boolean => [...posters].some((poster) => poster.unsent);
 
+/** Whether a card on screen holds text that has not been posted. */
+export function cardHasDraft(cardId: string): boolean {
+  return [...document.querySelectorAll<HTMLElement>("[data-review-card]")].some(
+    (el) => el.dataset.reviewCard === cardId && [...el.querySelectorAll("textarea")].some((box) => box.value.trim()),
+  );
+}
+
 /** Post the text in every open comment box; false when any of it could not be. Each
  *  post renders before the next, so the next one places its text in the new document. */
 export function postOpenDrafts(): boolean {

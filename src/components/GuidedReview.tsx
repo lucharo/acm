@@ -7,11 +7,12 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "re
 import { createPortal } from "react-dom";
 import type { EditorView } from "@codemirror/view";
 import { closeGuidedPlace, keepGuidedPlace, openGuidedPlace } from "../editor/guidedPlace";
-import { noteGroupId, noteText } from "../lib/commentGroups";
+import { groupTitle, noteGroupId, noteText } from "../lib/commentGroups";
 import { suggestionGroupId, suggestionReplacement } from "../lib/criticmarkup";
 import { besideStop, type GuideStop } from "../lib/guide";
-import { useOpenDraft } from "../lib/openDrafts";
+import { cardHasDraft, useOpenDraft } from "../lib/openDrafts";
 import type { CommentToken } from "../lib/types";
+import { cardWords, dropUnposted, groupReplyKey, unpostedFor, useKeepUnposted } from "../lib/unposted";
 import { handleCommentKey, mayDiscardDraft } from "./commentKeys";
 import MentionTextarea, { CommentText } from "./Mentions";
 
@@ -47,6 +48,9 @@ export interface GuidedItemProps {
   onReject: () => void;
   onDone: () => void;
   onReply: (text: string) => void;
+  /** What is typed is kept for this document until it is posted, as in the item's own card. */
+  documentPath: string;
+  spotOfToken?: (tokenId: string) => string | null;
   /** Whether there is an unsent reply, which another guide must not take away. */
   onWriting: (writing: boolean) => void;
 }
@@ -82,10 +86,22 @@ export function GuidedItem(props: GuidedItemProps) {
   return shown ? createPortal(<ItemCard key={at} {...props} page={view.contentDOM} onLeave={onLeave} onWriting={tell} />, box) : null;
 }
 
-export function ItemCard({ stops, at, kind, onGo, onLeave, onSkip, onApply, onReject, onDone, onReply, onWriting, page }: Omit<GuidedItemProps, "view"> & { page?: HTMLElement }) {
+export function ItemCard({ stops, at, kind, onGo, onLeave, onSkip, onApply, onReject, onDone, onReply, onWriting, page, documentPath, spotOfToken = () => null }: Omit<GuidedItemProps, "view"> & { page?: HTMLElement }) {
   const stop = stops[at];
   const { step } = stop;
-  const [draft, setDraft] = useState<string | null>(null);
+  const replyKey = step.group ? groupReplyKey(step.group) : (stop.cards[0]?.id ?? null);
+  // (not while the card's own box is open with words in it: those are that box's)
+  const [own] = useState(() => replyKey !== null && cardHasDraft(replyKey));
+  const [draft, setDraft] = useState<string | null>(() => (replyKey && !own ? (unpostedFor(documentPath, replyKey)?.text ?? null) : null));
+  useKeepUnposted(
+    documentPath,
+    replyKey && !own && stop.cards.length > 0
+      ? { key: replyKey, text: draft ?? "", mode: "reply", quote: step.group ? groupTitle(step.group) : cardWords(stop.cards[0]), spot: spotOfToken(replyKey) }
+      : null,
+  );
+  const letGo = () => {
+    if (draft !== null && replyKey && !own) dropUnposted(documentPath, replyKey);
+  };
   const back = besideStop(stops, at, -1);
   const on = besideStop(stops, at, 1);
   const many = stop.ids.length > 1;
@@ -99,14 +115,20 @@ export function ItemCard({ stops, at, kind, onGo, onLeave, onSkip, onApply, onRe
 
   const post = () => {
     if (settled) return;
-    if (draft?.trim()) onReply(draft.trim());
+    if (draft?.trim()) {
+      letGo();
+      onReply(draft.trim());
+    }
     setDraft(null);
   };
   const close = () => {
     if (mayDiscardDraft(draft ?? "", (message) => window.confirm(message))) setDraft(null);
   };
   const leaving = (go: () => void) => () => {
-    if (mayDiscardDraft(draft ?? "", (message) => window.confirm(message))) go();
+    if (mayDiscardDraft(draft ?? "", (message) => window.confirm(message))) {
+      letGo();
+      go();
+    }
   };
   useOpenDraft(() => {
     if (writing) post();

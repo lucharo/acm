@@ -4,6 +4,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { groupCards, scanTokens } from "../lib/criticmarkup";
 import { groupIdsOf, groupTalk } from "../lib/commentGroups";
+import { readUnposted } from "../lib/unposted";
 import MobileCommentSheet from "./MobileCommentSheet";
 
 // The phone's sheet for a comment that belongs to two groups (#97).
@@ -27,6 +28,7 @@ afterAll(() => {
   if (registeredDom) GlobalRegistrator.unregister();
 });
 beforeEach(async () => {
+  localStorage.clear();
   const { createRoot } = await import("react-dom/client");
   done = [];
   const say = (what: string) => (...args: unknown[]) => void done.push([what, ...args]);
@@ -40,6 +42,7 @@ beforeEach(async () => {
       root.render(
       <MobileCommentSheet
         active={active}
+        documentPath="/docs/draft.md"
         groups={active ? ids.map((id) => ({ info: { id, edits: 2, notes: 0 }, talk: groupTalk([active], id) })) : []}
         onGroupEdit={say("edit")}
         onGroupResolveNotes={noop}
@@ -146,7 +149,7 @@ test("a reply goes to the group it was opened from", () => {
   expect(done).toEqual([["reply to group", "dates", "Yes to both", false]]);
 });
 
-test("marking that edit seen, which goes on to another card, keeps it; going on yourself lets go of it", () => {
+test("marking that edit seen, which goes on to another card, keeps it; so does going on yourself, for when you are back", () => {
   const more = `${text} Then {==x==}{>>@claude: plain<<} and {==d==}{>>@claude: SUGGEST[g:dates]: e<<}.`;
   show(more, 0, ["names", "dates"]);
   writeToDates();
@@ -156,6 +159,10 @@ test("marking that edit seen, which goes on to another card, keeps it; going on 
   show(more, 0, ["names", "dates"]);
   expect(host.querySelector("textarea")!.value).toBe("Yes to both");
   show(more, 1, []);
+  expect(host.querySelector("textarea")!.value).toBe("");
   show(more, 0, ["names", "dates"]);
-  expect(host.querySelector("textarea")?.value ?? "").toBe("");
+  expect(host.querySelector("textarea")!.value).toBe("Yes to both");
+  press(host, "Reply");
+  expect(done.at(-1)).toEqual(["reply to group", "dates", "Yes to both", false]);
+  expect(readUnposted("/docs/draft.md")).toEqual([]);
 });

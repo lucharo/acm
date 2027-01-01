@@ -7,6 +7,7 @@ import type { Root } from "react-dom/client";
 
 import { applicableSuggestionIds, groupCards, scanTokens } from "../lib/criticmarkup";
 import { guideStep, guideStops } from "../lib/guide";
+import { readUnposted } from "../lib/unposted";
 import { ItemCard, stopKind } from "./GuidedReview";
 
 const DOC =
@@ -32,6 +33,7 @@ afterAll(() => {
   if (registeredDom) GlobalRegistrator.unregister();
 });
 beforeEach(() => {
+  localStorage.clear();
   calls = [];
   host = document.body.appendChild(document.createElement("div"));
   page = document.body.appendChild(document.createElement("div"));
@@ -53,7 +55,7 @@ function show(at: number, settled = false, loose = false) {
   act(() =>
     root.render(
       <ItemCard
-        stops={stops} at={at} kind={stopKind(stops[at], loose ? new Set() : applicableSuggestionIds(DOC))}
+        documentPath="/docs/draft.md" stops={stops} at={at} kind={stopKind(stops[at], loose ? new Set() : applicableSuggestionIds(DOC))}
         onGo={call("go")} onLeave={call("leave")} onSkip={call("skip")} onApply={call("apply")}
         onReject={call("reject")} onDone={call("done")} onReply={call("reply")} onWriting={(now) => now && calls.push("writing")} page={page}
       />,
@@ -118,6 +120,23 @@ describe("the box of a guided review", () => {
     expect(host.querySelector("textarea")!.value).toBe("Not yet");
     expect(host.textContent).toContain("settled while you were writing");
     expect(buttons()).toEqual(["Cancel"]);
+  });
+
+  test.each([0, 2])("a reply begun on item %d is there again after a reload, and gone once posted", (at) => {
+    show(at);
+    act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === "Reply")!.click());
+    act(() => {
+      const box = host.querySelector("textarea")!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "Half a");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => root.unmount());
+    root = createRoot(host);
+    show(at);
+    expect(host.querySelector("textarea")!.value).toBe("Half a");
+    act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === "Reply")!.click());
+    expect(calls.at(-1)).toEqual(["reply", "Half a"]);
+    expect(readUnposted("/docs/draft.md")).toEqual([]);
   });
 
   test("Escape leaves from the text too, unless it was used there", () => {

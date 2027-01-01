@@ -5,6 +5,7 @@ import {
   CARD_LEFT,
   PAGE_TRACK_WIDTH,
   RAIL_TRACK_WIDTH,
+  railTrackWidth,
   cardAnchorRanges,
   commentEdgeVisible,
   commentRailExpanded,
@@ -145,6 +146,12 @@ describe("centred reading grid layout", () => {
     expect(CARD_CONNECTOR_Y).toBe(20);
     expect(readingGridColumns(false)).toBe("minmax(0, 1fr) minmax(0, 740px) minmax(0px, 1fr)");
     expect(readingGridColumns(true)).toBe("minmax(0, 1fr) minmax(0, 740px) minmax(320px, 1fr)");
+  });
+
+  test("keeps the cards beside the page in a narrower window where another program shows it", () => {
+    const at = (hosted: boolean) => [800, 799, 560, 559].map((width) => railTrackWidth(width, hosted));
+    expect(at(false)).toEqual([320, 0, 0, 0]);
+    expect(at(true)).toEqual([320, 284, 284, 0]);
   });
 });
 
