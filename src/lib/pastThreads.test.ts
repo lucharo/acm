@@ -250,6 +250,38 @@ describe("putting a past thread back (#108)", () => {
     expect([pastThreads(log, left).length, pastThreads(log, first).length, pastThreads(log, putBack(first, log[1]).text).length]).toEqual([2, 1, 0]);
   });
 
+  test("back on its own words, after the applied edit was changed back by hand", () => {
+    const before = "The {==mill==}{>>@Claude: SUGGEST: works<<}{>>@Luis: Why?<<} closed.";
+    const suggestion = scanTokens(before).find((t): t is CommentToken => t.type === "comment")!;
+    const log = committed([structuredSuggestionDecision(before, suggestion, "accept", "apply-resolve", "Luis", "gui")!], before, "The works closed.");
+    const back = putBack("The mill closed.", log[0]).text;
+    expect(back).toBe("The {==mill==}{>>@Luis: Why?<<} closed.");
+    expect([pastThreads(log, "The mill closed.").length, pastThreads(log, back).length, pastThreads(log, before).length]).toEqual([1, 0, 0]);
+  });
+
+  test("a shorter thread resolved before a longer one that says the same is told from it", () => {
+    const on = (...said: string[]) => `{==mill==}${said.map((text) => `{>>@Luis: ${text}<<}`).join("")}`;
+    const resolve = (content: string, n: number) => {
+      const thread = groupThreads(scanTokens(content).filter((t): t is CommentToken => t.type === "comment"), content)[n];
+      return threadResolveDecision(content, thread, "Luis", "gui");
+    };
+    const both = `The ${on("A")} closed.\n\nA ${on("A", "B")} turns.`;
+    const one = `The mill closed.\n\nA ${on("A", "B")} turns.`;
+    const none = "The mill closed.\n\nA mill turns.";
+    const log = [...committed([resolve(both, 0)], both, one), ...committed([resolve(one, 0)], one, none)];
+    const left = (content: string) => pastThreads(log, content).map(({ comments }) => comments.length);
+    expect(left(none).sort()).toEqual([1, 2]);
+    expect(left("The mill closed.\n\nA mill turns.".replace("mill", on("A")))).toEqual([2]);
+    expect(left(one)).toEqual([1]);
+  });
+
+  test("a code block that never closes does not take it in", () => {
+    const text = "Else.\n\n```\ncode";
+    const back = putBack(text, ask());
+    expect(back.text).toBe(`Else.\n\n${CUT}\n\n\`\`\`\ncode`);
+    expect(pastThreads([ask()], back.text)).toEqual([]);
+  });
+
   test("an example in code is left as it is", () => {
     const example = "Write `{==old mill==}{>>@Sam: Example<<}` for it.";
     const back = putBack(example, ask());

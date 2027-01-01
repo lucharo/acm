@@ -44,16 +44,21 @@ function stillGone<T extends Left>(threads: readonly T[], content: string): T[] 
   const gone = new Set<T>();
   const longestFirst = [...alike.values()].sort((a, b) => b[0].comments.length - a[0].comments.length);
   for (const like of longestFirst) {
-    const left = like.map(({ event }) => event.alike ?? 0); // open after each one went
     const { event, comments } = like[0];
+    // Open after each one went, without the longer ones that say as much and went since.
+    const left = like.map((thread) => {
+      const since = threads.slice(0, threads.indexOf(thread)).filter((later) => gone.has(later) && !like.includes(later) && eventPlace(later.event) === eventPlace(event) && without(comments, commentKey, later.comments.map(commentKey)).length === 0);
+      return Math.max(0, (thread.event.alike ?? 0) - since.length);
+    });
     const talk = talkOf(event, comments);
-    const inPlace = (one: (typeof open)[number]) => threadsLike([one], eventPlace(event), comments) > 0;
+    const inPlace = (said: readonly DecisionComment[]) => (one: (typeof open)[number]) => said.length > 0 && threadsLike([one], eventPlace(event), said) > 0;
     const elsewhere = isElsewhere(event, talk, content);
     const openNow = openLike(open, event, comments, content);
     const back = Math.max(0, openNow - Math.min(...left));
     for (let n = 0; n < back; n += 1) {
-      let at = open.findIndex(inPlace);
+      let at = open.findIndex(inPlace(comments));
       const held = at < 0 ? talk : comments;
+      if (at < 0) at = open.findIndex(inPlace(talk));
       if (at < 0) at = open.findIndex(elsewhere);
       if (at < 0) break;
       const { thread } = open[at];
@@ -119,7 +124,13 @@ export function putBackEdit(
     if (there) return add(there.from === was && !inLiteral(content, was) ? was : there.to);
   }
   const end = content.trimEnd().length;
-  return { from: end, to: end, insert: `\n\n${marker}`, atEnd: true, key };
+  const last = `${content.slice(0, end)}\n\n${marker}`;
+  if (!inLiteral(last, end + 2)) return { from: end, to: end, insert: `\n\n${marker}`, atEnd: true, key };
+  // A code block that never closes takes all that follows: it goes before that.
+  let at = end;
+  while (at > 0 && inLiteral(content, at - 1)) at -= 1;
+  at = content.lastIndexOf("\n", at - 1) + 1;
+  return { from: at, to: at, insert: `${at > 0 && !/\n[^\S\n]*\n$/.test(content.slice(0, at)) ? "\n" : ""}${marker}\n\n`, atEnd: true, key };
 }
 
 /** How long after a write an editor may still record it as an outside edit. It looks at the

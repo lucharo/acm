@@ -686,12 +686,12 @@ export function isElsewhere(event: DecisionEvent, talk: readonly DecisionComment
     timesIn(thread, talk) > 0;
 }
 
-/** How many threads like the one `event` took are in the document: with all of its comments
- *  on its words, or with what is left of them where it would be put back. */
+/** How many threads like the one `event` took are in the document, on its words or where it
+ *  would be put back: with all of its comments, or without the suggestion it applied. */
 export function openLike(open: readonly OpenThread[], event: DecisionEvent, comments: readonly DecisionComment[], content: string): number {
   const talk = talkOf(event, comments);
   const back = open.filter(isElsewhere(event, talk, content));
-  return threadsLike(open, eventPlace(event), comments) + back.reduce((sum, { thread }) => sum + timesIn(thread, talk), 0);
+  return threadsLike(open, eventPlace(event), talk.length > 0 ? talk : comments) + back.reduce((sum, { thread }) => sum + timesIn(thread, talk), 0);
 }
 
 /** The place of a recorded event, to compare with `threadPlaces`. */
