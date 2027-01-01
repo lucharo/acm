@@ -115,6 +115,7 @@ import {
   keptOpenedCards,
   visibleReviewCards,
 } from "./lib/visibleReviewCards";
+import { mentionPeople } from "./lib/mentions";
 import { isCardSeen, seenAfterDecisions, withCardSeen } from "./lib/seenState";
 import {
   commentResolveDecision,
@@ -132,7 +133,10 @@ import type {
   CommentThread,
   SidebarCard,
 } from "./lib/types";
-import AgentPill, { agentAvailable, askFeedback, saveStatusOf } from "./components/AgentPill";
+import { useOpenDraft } from "./lib/openDrafts";
+import { SEND_KEYS } from "./lib/shortcuts";
+import AgentPill, { type AgentPillHandle, agentAvailable, askFeedback, saveStatusOf } from "./components/AgentPill";
+import { MentionContext } from "./components/Mentions";
 import { composerKeyOutsideBox } from "./components/commentKeys";
 
 
@@ -369,6 +373,14 @@ function Workspace({
     anchoredCardIds,
     anchorRangeByCardId,
   } = useDocDerived(doc);
+
+  // Who `@` offers in a comment box, and the names drawn as such in comment text (#99).
+  const authorNames = JSON.stringify([...new Set(tokens.filter(isComment).map((c) => c.author?.trim() ?? ""))]);
+  const listeningNames = JSON.stringify(agentStatus?.names ?? []);
+  const mentions = useMemo(() => {
+    const people = mentionPeople(JSON.parse(authorNames), JSON.parse(listeningNames), settings.author);
+    return { people, names: [...people.map((p) => p.name), settings.author.trim()] };
+  }, [authorNames, listeningNames, settings.author]);
 
   // "Seen" tracking — content-keyed, non-destructive (state + persistence in
   // useConfigState).
@@ -651,6 +663,8 @@ function Workspace({
     reportComposerError,
     revealReviewAnchor,
   );
+  useOpenDraft(() => !composing || !draft.trim() || postComment());
+  const agentPill = useRef<AgentPillHandle>(null);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -1614,6 +1628,7 @@ function Workspace({
       { id: "format-table", label: "Format table source at cursor", disabled: settings.richPreview, run: formatTableSource },
       { id: "comment", label: "Comment on selection", hint: `${MOD}${ALT}M`, disabled: !hasSelection, run: openComposer },
       { id: "suggest", label: "Suggest replacement", hint: `${MOD}${ALT}S`, disabled: !hasSelection, run: openSuggestionComposer },
+      { id: "send", label: "Send to agent", hint: SEND_KEYS, disabled: !agentAvailable(agentStatus), run: () => agentPill.current?.send() },
       { id: "last-thread", label: "Go to the last comment", disabled: threads.length === 0, run: goToLastThread },
       { id: "first-issue", label: "Jump to first markup issue", hint: diagnostics.length ? String(diagnostics.length) : undefined, disabled: diagnostics.length === 0, run: goToFirstIssue },
       { id: "theme-light", label: "Use light theme", disabled: settings.theme === "light", run: () => onChangeSettings({ theme: "light" }) },
@@ -1631,7 +1646,7 @@ function Workspace({
       { id: "spell-review", label: "Review spelling", disabled: !settings.spellcheck, run: openSpellReview },
       { id: "toc", label: tocOpen ? "Hide table of contents" : "Show table of contents", run: () => setTocOpen((o) => !o) },
     ];
-  }, [editor.viewRef, threads, cards, anchorRangeByCardId, wrapDoc, formatTableSource, hasSelection, openComposer, openSuggestionComposer, diagnostics.length, goToFirstIssue, requestPrint, settings, onChangeSettings, tocOpen, openSpellReview, commentsEdgeVisible, toggleCommentRail]);
+  }, [editor.viewRef, threads, cards, anchorRangeByCardId, wrapDoc, formatTableSource, hasSelection, openComposer, openSuggestionComposer, diagnostics.length, goToFirstIssue, requestPrint, settings, onChangeSettings, tocOpen, openSpellReview, commentsEdgeVisible, toggleCommentRail, agentStatus]);
 
 
   // ── Right-click context menu ──────────────────────────────────────────────────
@@ -1868,6 +1883,12 @@ function Workspace({
   // (Inline SUGGEST rendering needs no push: the editor derives the anchored
   // pairs from the document itself — see suggestCardsField.)
 
+  const mobileReview = !commentRailWideEnough && !composing && hasVisibleCards && settings.commentRail !== "hide";
+  // Room below the document: for the margin cards past its end, or for its last lines to
+  // scroll clear of the open sheet (the sheet's `max-h` in MobileCommentSheet).
+  const mobileReach = mobileReview && activeCard ? "62vh" : null;
+  const editorScrollReach = railExpanded && scrollReach ? `${scrollReach}px` : mobileReach;
+
   // ── Mobile comment surface ────────────────────────────────────────────────────
   // On a phone the right-margin column is hidden (commentsVisible=false), so the
   // active thread/suggestion is shown in a bottom sheet instead. Navigation follows
@@ -1882,6 +1903,7 @@ function Workspace({
   }, [mobileCards, activeCard]);
 
   return (
+    <MentionContext value={mentions}>
     <div className="acm-workspace flex h-full flex-col bg-[var(--bg)]">
       <Header
         documentPath={documentPath}
@@ -1915,6 +1937,7 @@ function Workspace({
         issues={{ count: diagnostics.length, fixable: fixableCount, onReview: () => setReviewOpen(true) }}
         agentControl={
           <AgentPill
+            ref={agentPill}
             status={agentStatus}
             documentPath={documentPath}
             notifyEach={settings.notifyEachComment}
@@ -1970,8 +1993,8 @@ function Workspace({
                 className="h-full w-full"
                 onContextMenu={openEditorMenu}
                 style={
-                  railExpanded && scrollReach
-                    ? ({ ["--acm-scroll-reach" as string]: `${scrollReach}px` })
+                  editorScrollReach
+                    ? ({ ["--acm-scroll-reach" as string]: editorScrollReach })
                     : undefined
                   }
               />
@@ -2123,7 +2146,7 @@ function Workspace({
           onCancel={cancelComposer}
         />
       ) : null}
-      {!commentRailWideEnough && !composing && hasVisibleCards && settings.commentRail !== "hide" ? (
+      {mobileReview ? (
         <>
           <MobileCommentSheet
             active={activeCard}
@@ -2191,5 +2214,6 @@ function Workspace({
         alternateSides={settings.printAlternateSides}
       />
     </div>
+    </MentionContext>
   );
 }

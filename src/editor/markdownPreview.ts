@@ -41,7 +41,7 @@ import type {
   MarkdownTableModel,
   TableAlignment,
 } from "./markdownTable";
-import { appendRichBlocks, appendRichInline } from "./richMarkdown";
+import { appendRichBlocks, appendTableCell } from "./richMarkdown";
 import { appendMath, findMathRanges } from "./math";
 import { trimDetailsFromHtmlBlock } from "../lib/detailsBlocks";
 import { detailsBlocksInState, detailsDepthAt } from "./detailsFold";
@@ -609,7 +609,7 @@ function tableCell(
     const review = tableCellReviewState(value, sourceRange?.from ?? model.from);
     const content = document.createElement("span");
     content.className = "cm-md-table-cell-content";
-    appendRichInline(content, review.markdown);
+    appendTableCell(content, review.markdown);
     cell.appendChild(content);
 
     const edit = document.createElement("button");
