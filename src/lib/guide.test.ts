@@ -74,6 +74,16 @@ describe("guided review (#96)", () => {
     expect(states(guide, more.replace(first, "yard").replace("{==plot==}{>>@claude: SUGGEST[g:one-name]: yard<<}", "yard"))[2]).toBe("settled");
   });
 
+  test("a comment that is reworded keeps its step, and one that is removed does not pass it on", () => {
+    const text = "The {==mill==}{>>@claude: Which one?<<}{>>@claude: There are two.<<} closed.";
+    const one = make(text, "Which one");
+    const reworded = text.replace("Which one?", "Which mill?");
+    expect(states(one, reworded)).toEqual(["open"]);
+    expect(states(one, reworded.replace("two.<<}", "two.<<}{>>@claude: Say which.<<}"))).toEqual(["open"]);
+    expect(states(one, text.replace("{>>@claude: Which one?<<}", ""))).toEqual(["settled"]);
+    expect(states(one, "The mill closed.")).toEqual(["settled"]);
+  });
+
   test("a suggestion that is reworded keeps its step, and one that is decided does not pass it on", () => {
     const two = DOC.replace("SUGGEST: in June<<}", "SUGGEST: in June<<}{>>@claude: SUGGEST: in July<<}");
     const own = make(two, "in June", "Is this right");

@@ -23,8 +23,8 @@ export interface GuideTarget {
    *  change. */
   by: string | null;
   kind: string;
-  /** For a suggestion, the ids of all of that kind they had there, itself among them, in the
-   *  order of the text: one that is reworded gets another id, and is known by its turn. */
+  /** The ids of all of that kind they had there, itself among them, in the order of the text:
+   *  one that is reworded gets another id, and is known by its turn. */
   beside: string[];
 }
 
@@ -96,9 +96,9 @@ function allTargets(content: string): Map<string, GuideTarget[]> {
   return all;
 }
 
-/** Whether both are the same person's suggestion in the same place, whatever it proposes. */
+/** Whether both are the same person's comment or suggestion in the same place, whatever it says. */
 const sameKind = (a: GuideTarget, b: GuideTarget) =>
-  a.kind !== "comment" && a.kind === b.kind && a.by === b.by && a.on === b.on && a.before === b.before;
+  a.kind === b.kind && a.by === b.by && a.on === b.on && a.before === b.before;
 
 /** The id each target has now, for those still there. Of several that read the same it is the
  *  one in its place; one whose surroundings were edited is known only while none has gone. */
@@ -133,8 +133,10 @@ function currentIds(guide: Guide, content: string): Map<GuideTarget, string> {
     if (beside.length < was.beside.length) continue; // one was decided, not reworded
     const changed = was.beside.filter((id) => !beside.includes(id));
     const fresh = beside.filter((id) => !was.beside.includes(id));
-    // With another one added beside it the turn says nothing: the last is then the one to decide.
-    const reworded = beside.length === was.beside.length ? fresh[changed.indexOf(was.id)] : fresh.at(-1);
+    // With another one added beside it the turn says nothing: the last suggestion is then the
+    // one to decide, while another comment is an answer, after it.
+    const turn = was.kind === "comment" || beside.length === was.beside.length;
+    const reworded = turn ? fresh[changed.indexOf(was.id)] : fresh.at(-1);
     if (reworded) found.set(was, reworded);
   }
   return found;
