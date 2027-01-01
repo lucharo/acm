@@ -30,7 +30,7 @@ import { readConfig, SETTINGS_FILE, updateConfig } from "./src/server/config";
 import { registerInstance } from "./src/server/instances";
 import { recordHistory } from "./src/server/history";
 import { ReviewRounds } from "./src/server/reviewRounds";
-import { ProgressTracker, STATUS_NOTE_MAX } from "./src/server/agentProgress";
+import { placeAfter, ProgressTracker, STATUS_NOTE_MAX } from "./src/server/agentProgress";
 import { readDocText, startsWithBomChar, strictUtf8, writeDocText } from "./src/server/docText";
 import { saveAsset, assetRootFor, resolveAsset } from "./src/server/asset";
 import { IMAGE_EXTS_LABEL } from "./src/lib/imageTypes";
@@ -250,10 +250,12 @@ export function startServer(opts: StartServerOptions): AcmServer {
     },
   );
   const progress = new ProgressTracker();
-  const lookAtProgress = (wake: AgentWake, summary: ThreadSummary[]) => {
+  let progressText = initialContent; // at the last look
+  const lookAtProgress = (wake: AgentWake, summary: ThreadSummary[], content: string) => {
     const pending = wake.pending(summary);
     const unsent = summary.filter((thread) => thread.awaitingAgent && !pending.some((p) => p.id === thread.id));
-    progress.look(pending, unsent, summary.filter((thread) => !thread.awaitingAgent));
+    progress.look(pending, unsent, summary.filter((thread) => !thread.awaitingAgent), placeAfter(progressText, content));
+    progressText = content;
   };
   const listeningCount = () => wakeListeners.size + (opts.onWakeLine ? 1 : 0);
   const listeningNames = () =>
@@ -299,7 +301,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
         const [wake, rounds] = await Promise.all([agentWake, reviewRounds]);
         const { content, summary, settings } = await summarizeLatest();
         void rounds.look(summary, wake.pending(summary), content);
-        lookAtProgress(wake, summary);
+        lookAtProgress(wake, summary, content);
         const events = wake.detect(summary, settings.notifyEachComment);
         for (const event of events) emitWake(formatWakeLine(event));
         if (events.length > 0) {
@@ -963,7 +965,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
         const [wake, rounds] = await Promise.all([agentWake, reviewRounds]);
         const { content, summary } = await summarizeLatest();
         void rounds.look(summary, wake.pending(summary), content); // the last round's answer may be in it too
-        lookAtProgress(wake, summary);
+        lookAtProgress(wake, summary, content);
         const event = wake.review(summary);
         const sent = { comments: event.comments, editRequests: event.editRequests };
         const heard = listeningCount(); // before emitting: a woken --wait listener leaves at once

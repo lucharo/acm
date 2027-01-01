@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { threadsSummary } from "../lib/agentEdits";
-import { ProgressTracker } from "./agentProgress";
+import { placeAfter, ProgressTracker } from "./agentProgress";
 
 function tracker() {
   let minute = 0;
@@ -12,8 +12,8 @@ function tracker() {
   return { progress, shown, at: (m: number) => (minute = m) };
 }
 
-/** Sent threads by letter, each on words of its own. */
-const threads = (...ids: string[]) => ids.map((id) => ({ id, anchor: `words ${id}`, from: 0, contentKey: `says ${id}` }));
+/** Sent threads by letter, each on words of its own, in a place of its own. */
+const threads = (...ids: string[]) => ids.map((id) => ({ id, anchor: `words ${id}`, from: id.charCodeAt(0) * 100, contentKey: `says ${id}` }));
 
 describe("how far the agent is (#119)", () => {
   test("counts the answers from the document, and is ready at the last", () => {
@@ -86,10 +86,10 @@ describe("how far the agent is (#119)", () => {
   test("nor is rewording a sent comment, which gives its thread a new id", () => {
     const { progress, shown } = tracker();
     progress.handedOver(threads("a", "b"));
-    progress.look(threads("b"), [{ id: "a, reworded", anchor: "words a", from: 0, contentKey: "says a, reworded" }]);
+    progress.look(threads("b"), [{ id: "a, reworded", anchor: "words a", from: 9700, contentKey: "says a, reworded" }]);
     expect(shown()).toEqual(["working", "0 of 1", null]);
     // A comment written since, somewhere else, is not that one: b was answered.
-    progress.look([], [{ id: "a, reworded", anchor: "words a", from: 0, contentKey: "says a, reworded" }, { id: "c", anchor: "words c", from: 0, contentKey: "says c" }]);
+    progress.look([], [{ id: "a, reworded", anchor: "words a", from: 9700, contentKey: "says a, reworded" }, { id: "c", anchor: "words c", from: 9900, contentKey: "says c" }]);
     expect(shown()).toEqual(["ready", "1 of 1", null]);
   });
 
@@ -130,9 +130,23 @@ describe("how far the agent is (#119)", () => {
   test("a sent comment whose words are edited is not answered", () => {
     const all = (text: string) => threadsSummary(text, new Set(), "Luis");
     const { progress, shown } = tracker();
-    progress.handedOver(all("The {==mill==}{>>@Luis: Which?<<} closed."));
-    progress.look([], all("The {==old mill==}{>>@Luis: Which?<<} closed."));
+    const before = "The {==mill==}{>>@Luis: Which?<<} closed.";
+    const after = "The {==old mill==}{>>@Luis: Which?<<} closed.";
+    progress.handedOver(all(before));
+    progress.look([], all(after), [], placeAfter(before, after));
     expect(shown()).toBeNull();
+  });
+
+  test.each([
+    ["reworded, with text written before it", "In May, the {==mill==}{>>@Luis: Which one?<<} closed.\n\nA bridge.", null],
+    ["resolved, with one that says the same elsewhere", "The mill closed.\n\nA {==bridge==}{>>@Luis: Which?<<}.", ["ready", "1 of 1", null]],
+  ])("a sent comment is %s", (_, after, expected) => {
+    const all = (text: string) => threadsSummary(text, new Set(), "Luis");
+    const before = "The {==mill==}{>>@Luis: Which?<<} closed.\n\nA bridge.";
+    const { progress, shown } = tracker();
+    progress.handedOver(all(before));
+    progress.look([], all(after), [], placeAfter(before, after));
+    expect(shown()).toEqual(expected);
   });
 
   test("a new comment on the same words elsewhere leaves a resolved one answered", () => {
@@ -145,7 +159,7 @@ describe("how far the agent is (#119)", () => {
 
   test("an answer counts beside an older comment on the same words that was never sent", () => {
     const { progress, shown } = tracker();
-    const older = { id: "older", anchor: "words a", from: 0, contentKey: "says older" };
+    const older = { id: "older", anchor: "words a", from: 40, contentKey: "says older" };
     progress.look([], [older]);
     progress.handedOver(threads("a"));
     progress.look([], [older]);

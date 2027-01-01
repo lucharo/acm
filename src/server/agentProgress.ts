@@ -5,6 +5,7 @@
 // its answers in one go, and may still be at work after the last one. In memory only, as
 // the sent state is.
 
+import { textChangeHunks } from "../lib/merge";
 import type { AgentProgress } from "../lib/types";
 
 export const STATUS_NOTE_MAX = 80;
@@ -15,7 +16,7 @@ export const STATUS_NOTE_MAX = 80;
 export interface RoundThread {
   id: string;
   anchor: string | null;
-  /** Where it starts: that tells a reworded comment from a new one, here or on the same words elsewhere. */
+  /** Where its comments start: that tells a reworded one from a new one, here or elsewhere. */
   from: number;
   contentKey: string;
 }
@@ -30,6 +31,24 @@ function without(threads: readonly RoundThread[], others: readonly RoundThread[]
     return at < 0;
   };
   return threads.filter(unless((a, b) => a.anchor === b.anchor)).filter(unless(() => true));
+}
+
+interface Place {
+  from: number;
+  to: number;
+}
+
+/** Where a position of `before` is in `after`: one place, or the whole of a passage that was
+ *  rewritten around it (empty when that was cut). */
+export function placeAfter(before: string, after: string): (from: number) => Place {
+  let hunks: ReturnType<typeof textChangeHunks> | undefined;
+  return (from) => {
+    hunks ??= textChangeHunks(before, after);
+    const around = hunks.find((h) => h.beforeFrom < from && from < h.beforeTo);
+    if (around) return { from: around.afterFrom, to: around.afterTo };
+    const at = hunks.reduce((sum, h) => (h.beforeTo <= from ? sum + (h.afterTo - h.afterFrom) - (h.beforeTo - h.beforeFrom) : sum), from);
+    return { from: at, to: at };
+  };
 }
 
 export class ProgressTracker {
@@ -64,8 +83,14 @@ export class ProgressTracker {
   /** The document changed: `pending` threads wait on the agent, and `unsent` ones wait for
    *  a Send. A thread the person writes in again, or rewords, goes from the first to the
    *  second: it is no longer part of the round, not answered. `theirs` are the threads with
-   *  an agent's word last: a new one that goes on from a sent thread is its answer. */
-  look(pending: readonly RoundThread[], unsent: readonly RoundThread[], theirs: readonly RoundThread[] = []): void {
+   *  an agent's word last: a new one that goes on from a sent thread is its answer. `placeNow`
+   *  says where a place of the last look is now: a comment there is the sent one, reworded. */
+  look(
+    pending: readonly RoundThread[],
+    unsent: readonly RoundThread[],
+    theirs: readonly RoundThread[] = [],
+    placeNow: (from: number) => Place = (from) => ({ from, to: from }),
+  ): void {
     const replies = without(theirs, this.theirs);
     const gone = without(this.pending, pending);
     const written = without(unsent, this.unsent);
@@ -78,10 +103,8 @@ export class ProgressTracker {
         replies.splice(reply, 1);
         continue;
       }
-      const same = written.findIndex((t) => t.contentKey === thread.contentKey); // its words were edited
-      const at = same >= 0 ? same : written.findIndex(
-        (t) => t.anchor === thread.anchor && (t.id === thread.id || t.from === thread.from),
-      );
+      const place = placeNow(thread.from);
+      const at = written.findIndex((t) => place.from <= t.from && t.from <= place.to);
       if (at < 0) continue;
       written.splice(at, 1);
       takenBack += 1;
