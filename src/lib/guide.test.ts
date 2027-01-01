@@ -191,3 +191,13 @@ test("settling a group of notes leaves another group's edit in the same thread t
   const { edits } = settleGroup(content, groupCards(scanTokens(content), content), "x", "Sam");
   expect(applyRangedEdits(content, edits)).toBe("A {==a==}{>>@claude: SUGGEST[g:y]: c<<} and b.");
 });
+
+test("a suggestion reworded after the one right before it was applied is still a step", () => {
+  const second = "{==two==}{>>@claude: SUGGEST: 2<<}";
+  const content = `Say {==one==}{>>@claude: SUGGEST: 1<<} and ${second} now.`;
+  const guide: Guide = { author: "claude", id: "g", steps: scanTokens(content).filter((t) => t.type === "comment").map(({ id }) => guideStep(content, `#${id}`, "Take it", "Sam")) };
+  const state = (text: string) => guideStops(guide, text, groupCards(scanTokens(text), text), "Sam").map((stop) => stop.state);
+  expect(state(`Say 1 and ${second} now.`)).toEqual(["settled", "open"]);
+  expect(state("Say 1 and {==two==}{>>@claude: SUGGEST: a pair<<} now.")).toEqual(["settled", "open"]);
+  expect(state("Say 1 and 2 now.")).toEqual(["settled", "settled"]);
+});

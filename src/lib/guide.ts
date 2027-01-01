@@ -162,7 +162,17 @@ function currentIds(guide: Guide, content: string): Map<GuideTarget, string> {
   }
   const all = [...now.values()].flat();
   for (const was of targets) {
-    const beside = found.has(was) ? [] : (all.find((is) => sameKind(was, is))?.beside ?? []);
+    if (found.has(was)) continue;
+    const there = all.find((is) => sameKind(was, is));
+    if (!there) {
+      // Reworded after something right before it was decided: known by its words, by what
+      // follows them, and by being the only one there.
+      const ones = was.on ? all.filter((is) => is.kind === was.kind && is.by === was.by && is.on === was.on && is.after === was.after) : [];
+      const taken = [...found.values()];
+      if (ones.length === 1 && !taken.includes(ones[0].id)) found.set(was, ones[0].id);
+      continue;
+    }
+    const { beside } = there;
     if (beside.length < was.beside.length) continue; // one was decided, not reworded
     const changed = was.beside.filter((id) => !beside.includes(id));
     const fresh = beside.filter((id) => !was.beside.includes(id));
