@@ -88,7 +88,7 @@ export function startLauncherServer(opts: StartLauncherOptions): AcmLauncherServ
       const { pathname } = new URL(req.url);
       if (pathname.startsWith("/d/")) return door.pass(req, server);
       if (pathname === "/api/session" && req.method === "GET") {
-        return Response.json({ mode: "launcher", cwd, recent: await listRecentDocuments() });
+        return Response.json({ mode: "launcher", cwd, pid: process.pid, recent: await listRecentDocuments() });
       }
       if (pathname === "/api/settings" && req.method === "GET") {
         return Response.json(await readConfig<Record<string, unknown>>(SETTINGS_FILE, {}));
@@ -155,7 +155,7 @@ export function startLauncherServer(opts: StartLauncherOptions): AcmLauncherServ
         const target = prepareDocumentTarget(expandHome(body.path), cwd, body.create ? "create" : "open");
         if (!target.ok) return Response.json({ error: target.message }, { status: target.status });
         try {
-          return Response.json({ url: await door.open(target.path), path: target.path, created: target.created });
+          return Response.json({ ...(await door.open(target.path, body.again === true)), path: target.path, created: target.created });
         } catch (error) {
           return Response.json(
             { error: `ACM could not open the document: ${(error as Error).message}` },
