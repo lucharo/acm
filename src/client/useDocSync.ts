@@ -582,7 +582,7 @@ export function useDocSync(opts: UseDocSyncOptions): UseDocSyncResult {
             }
           })
           .catch(() => undefined);
-        void fetch("/api/guide")
+        void fetch(at("/api/guide"))
           .then((res) => (res.ok ? (res.json() as Promise<{ guide: Guide | null }>) : null))
           .then((read) => {
             if (read && mounted.current && !closed && !guidePushed) setGuide(read.guide);
