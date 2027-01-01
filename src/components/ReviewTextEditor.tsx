@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import { MOD } from "../lib/platform";
+import MentionTextarea from "./Mentions";
 
 interface ReviewTextEditorProps {
   value: string;
@@ -10,6 +11,8 @@ interface ReviewTextEditorProps {
   onSave: () => void;
   onCancel: () => void;
   mobile?: boolean;
+  /** The text is a comment, so `@` lists the document's people. */
+  mentions?: boolean;
 }
 
 export function reviewEditKeyAction(event: {
@@ -38,6 +41,7 @@ export default function ReviewTextEditor({
   onSave,
   onCancel,
   mobile = false,
+  mentions = false,
 }: ReviewTextEditorProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   useEffect(() => {
@@ -57,11 +61,13 @@ export default function ReviewTextEditor({
 
   return (
     <div className="space-y-2" onClick={(event) => event.stopPropagation()}>
-      <textarea
+      <MentionTextarea
+        mentions={mentions}
+        mobile={mobile}
         ref={textareaRef}
         rows={mobile ? 4 : 3}
         value={value}
-        onChange={(event) => onChange(event.target.value)}
+        onText={onChange}
         onKeyDown={onKeyDown}
         aria-label={label}
         className={[

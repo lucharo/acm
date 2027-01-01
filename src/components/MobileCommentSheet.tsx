@@ -18,6 +18,7 @@ import { canMarkSeen } from "../lib/seenState";
 import { authorColor } from "./authorColor";
 import { SuggestionDiff } from "./SuggestionDiff";
 import { handleCommentKey } from "./commentKeys";
+import MentionTextarea, { CommentText } from "./Mentions";
 import { standaloneAdditionTitle } from "./CommentSidebar";
 import ReviewTextEditor, { closeReviewEditorAfterSuccessfulSave } from "./ReviewTextEditor";
 
@@ -230,6 +231,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
                 <ReviewTextEditor
                   value={editDraft}
                   label={suggestionReplacement(c.body) === null ? "Edit comment" : "Edit suggestion"}
+                  mentions={suggestionReplacement(c.body) === null}
                   onChange={setEditDraft}
                   onSave={() => closeReviewEditorAfterSuccessfulSave(
                     () => suggestionReplacement(c.body) === null
@@ -255,10 +257,12 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
 
           {/* Reply box — full-width, mobile keyboard friendly */}
           <div className="mt-3">
-            <textarea
+            <MentionTextarea
+              mobile
+              mentions={composeMode === "reply"}
               rows={2}
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onText={setDraft}
               onKeyDown={(e) => handleCommentKey(e, () => submit(false), () => submit(true), onClose)}
               aria-label={composeMode === "suggestion" ? "Suggested replacement" : "Reply"}
               placeholder={composeMode === "suggestion" ? "Write the replacement text…" : "Reply…"}
@@ -391,7 +395,7 @@ function CommentBody({
 }) {
   const repl = suggestionReplacement(comment.body);
   if (repl === null) {
-    return <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-[var(--ink)]">{comment.body}</p>;
+    return <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-[var(--ink)]"><CommentText body={comment.body} /></p>;
   }
   return (
     <div>
