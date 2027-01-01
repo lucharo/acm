@@ -165,7 +165,7 @@ function Said({ stop, cards }: { stop: GuideStop; cards: readonly SidebarCard[] 
     <div className="space-y-1.5 text-[13.5px] leading-relaxed">
       {talk.map((c, i) => (
         <p key={c.id} className={`whitespace-pre-wrap [overflow-wrap:anywhere] ${i ? "border-l-2 border-[var(--line-strong)] pl-2 text-[var(--muted)]" : ""}`}>
-          {i ? `${c.author ?? "anonymous"}: ` : null}
+          {i || talk[1] ? `${c.author ?? "anonymous"}: ` : null}
           <CommentText body={noteText(c.body)} />
         </p>
       ))}
