@@ -2035,7 +2035,16 @@ function Workspace({
     const { step, ids, cards: mine } = stops[at];
     const card = mine[0];
     const edit = mine.flatMap((c) => c.comments).find((c) => ids.includes(c.id));
+    /** A reply begun in the item's own card would go with it: that card is shown instead. */
+    const beingWritten = () => {
+      const held = mine.find((c) => cardHasDraft(c.id) || (c.id === activeCard?.id && cardHoldsText()));
+      if (!held) return false;
+      openFromText(held);
+      pushToast("You have begun a reply in this comment. Send it or cancel it first.");
+      return true;
+    };
     const decide = (mode: "accept" | "reject") => () => {
+      if (beingWritten()) return;
       const discussion = mode === "accept" ? defaultApplyDiscussion : "keep-discussion";
       if (step.group) runGroupEdit(step.group, mode, discussion);
       else if (card?.kind === "suggestion") (mode === "accept" ? acceptToken : rejectToken)(card.suggestion);
@@ -2046,6 +2055,7 @@ function Workspace({
       onApply: decide("accept"),
       onReject: decide("reject"),
       onDone: () => {
+        if (beingWritten()) return;
         // Edits that can't be applied are settled with their threads, as notes are.
         if (step.group && mine.some((c) => c.comments.some((one) => suggestionGroupId(one.body) === step.group))) resolveCards(mine);
         else if (step.group) resolveNoteGroup(step.group);

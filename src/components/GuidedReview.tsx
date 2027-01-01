@@ -25,6 +25,9 @@ export const stepCount = (n: number) => `${n} item${n === 1 ? "" : "s"}`;
 
 /** What the item in front of the person asks of them, for the buttons it gets. */
 export function stopKind(stop: GuideStop, applicable: ReadonlySet<string>): "edit" | "comment" {
+  // A group is decided as one: with an edit that can't be applied, none is (#104).
+  const edits = stop.step.group ? stop.cards.flatMap((card) => card.comments.filter((c) => stop.ids.includes(c.id) && suggestionReplacement(c.body) !== null)) : [];
+  if (edits.some((c) => !applicable.has(c.id))) return "comment";
   const edit = stop.cards.some(
     (card) => (card.kind === "suggestion" && stop.ids.includes(card.suggestion.id)) ||
       card.comments.some((c) => stop.ids.includes(c.id) && applicable.has(c.id)),
@@ -194,7 +197,7 @@ function Said({ stop, kind }: { stop: GuideStop; kind: "edit" | "comment" }) {
   const talk = step.group ? stop.talk : stop.cards[0].comments.filter((c) => suggestionReplacement(c.body) === null);
   // A single edit is in the text; a single note is nowhere else.
   const members = stop.cards.flatMap((card) => card.comments.filter((c) => stop.ids.includes(c.id)));
-  const lines = step.group && (members.length > 1 || members.some((c) => noteGroupId(c.body))) ? members.map(memberWords) : [];
+  const lines = step.group && (kind === "comment" || members.length > 1) ? members.map(memberWords) : [];
   if (talk.length === 0 && lines.length === 0 && loose === undefined) return null;
   return (
     <div className="space-y-1.5 text-[13.5px] leading-relaxed">
@@ -203,6 +206,9 @@ function Said({ stop, kind }: { stop: GuideStop; kind: "edit" | "comment" }) {
           {loose.trim() ? `Suggested: ${loose.trim()}` : "Suggested: a cut"}
           <span className="block text-[13px] text-[var(--muted)]">It can't be applied by itself: make the change in the text, or reply.</span>
         </p>
+      ) : null}
+      {step.group && kind === "comment" && members.some((c) => suggestionReplacement(c.body) !== null) ? (
+        <p className="text-[13px] text-[var(--muted)]">{members.length > 1 ? "These can't be applied together" : "It can't be applied by itself"}: make the change in the text, or reply.</p>
       ) : null}
       {talk.map((c, i) => (
         <p key={c.id} className={`whitespace-pre-wrap [overflow-wrap:anywhere] ${i ? "border-l-2 border-[var(--line-strong)] pl-2 text-[var(--muted)]" : ""}`}>

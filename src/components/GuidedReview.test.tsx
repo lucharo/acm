@@ -81,6 +81,13 @@ describe("the box of a guided review", () => {
     expect(buttons()).toEqual(["Done", "Reply", "Skip"]);
   });
 
+  test("a group with an edit that can't be applied is settled with Done, and shows its wording", () => {
+    show(2, false, true);
+    expect(buttons()).toEqual(["Done", "Reply", "Skip"]);
+    expect(host.textContent).toContain("These can't be applied together");
+    expect(host.textContent).toContain("yardA cut");
+  });
+
   test("the arrows go back and on, Escape leaves, and a reply box keeps its keys", () => {
     show(1);
     const item = host.querySelector("[data-guided-item]")!;
