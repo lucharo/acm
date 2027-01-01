@@ -116,15 +116,19 @@ function tokenOf(key: string): string | null {
   return key.startsWith(REWORDING) ? key.slice(REWORDING.length) : key;
 }
 
+const setAside = (u: Unposted): Unposted => ({ ...u, key: `${LEFT}${u.at}:${u.key}` });
+
 /** On opening a document: a new comment's box never survives a reload, so its words
  *  are set aside under a key that the next new comment does not write over. */
 export function setAsideNewComment(documentPath: string, store = browserStore()): void {
   const all = readUnposted(documentPath, store);
   if (!all.some((u) => u.key === NEW_COMMENT)) return;
-  write(documentPath, all.map((u) => (u.key === NEW_COMMENT ? { ...u, key: `${LEFT}${u.at}` } : u)), store);
+  write(documentPath, all.map((u) => (u.key === NEW_COMMENT ? setAside(u) : u)), store);
 }
 
-/** The document changed from outside: words follow a card whose id changed with it. */
+/** The document changed from outside: words follow a card whose id changed with it.
+ *  Words whose card has gone, or cannot be told from a copy of it, are set aside, so
+ *  they never turn up on another card that comes to have the same id. */
 export function followUnposted(documentPath: string, before: string, after: string, store = browserStore()): void {
   const all = readUnposted(documentPath, store);
   if (all.length === 0) return;
@@ -132,8 +136,10 @@ export function followUnposted(documentPath: string, before: string, after: stri
     documentPath,
     all.map((u) => {
       const id = tokenOf(u.key);
-      const now = id === null ? null : followToken(before, after, id);
-      return now === null || now === id ? u : { ...u, key: u.key.startsWith(REWORDING) ? rewordingKey(now) : now };
+      if (id === null) return u;
+      const now = followToken(before, after, id);
+      if (now === null) return setAside(u);
+      return now === id ? u : { ...u, key: u.key.startsWith(REWORDING) ? rewordingKey(now) : now };
     }),
     store,
   );
@@ -160,11 +166,11 @@ export function lastTypedInto(kept: readonly Unposted[], tokenIds: ReadonlySet<s
 /** Keep what an open box holds as it changes. Only a change after the box first
  *  drew is written, so an empty box drawn by a reload drops nothing. */
 export function useKeepUnposted(documentPath: string, words: Omit<Unposted, "at"> | null): void {
-  const last = useRef<{ key: string; text: string } | null>(words && { key: words.key, text: words.text });
+  const last = useRef(words);
   useEffect(() => {
     const before = last.current;
-    last.current = words && { key: words.key, text: words.text };
-    if (!words || (before?.key === words.key && before.text === words.text)) return;
+    last.current = words;
+    if (!words || (before?.key === words.key && before.text === words.text && before.mode === words.mode)) return;
     if (before?.key !== words.key && words.text === "") return;
     keepUnposted(documentPath, words);
   });

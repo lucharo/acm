@@ -643,6 +643,7 @@ function Workspace({
     quote: selected ? shortWords(editor.viewRef.current!.state.sliceDoc(selected.from, selected.to)) : "",
   });
   useHostReport(view, documentPath, saveState, connected);
+  const followOpenBoxes = useRef<((follow: (id: string | null) => string | null) => void) | null>(null);
   // Words whose comment has gone: read again whenever the document's comments change.
   const [discards, setDiscards] = useState(0);
   const stranded = useMemo(
@@ -911,7 +912,9 @@ function Workspace({
       editor.applyRemote(content);
       setDoc(content);
       followUnposted(documentPath, before, content);
-      setActiveId((id) => id && followToken(before, content, id));
+      const follow = (id: string | null) => id && followToken(before, content, id);
+      setActiveId(follow);
+      followOpenBoxes.current?.(follow);
       setActivePopover(null);
     };
     remoteRef.current = handler;
@@ -1998,6 +2001,7 @@ function Workspace({
                 <div className="h-full w-80">
                   <CommentSidebar
                     documentPath={documentPath}
+                    followOpenBoxes={followOpenBoxes}
                     view={view}
                     cards={cards}
                     richPreview={settings.richPreview}
