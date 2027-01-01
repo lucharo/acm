@@ -180,6 +180,25 @@ describe("keepGroupTalk (#97)", () => {
     expect(applyRangedEdits(content, all)).toBe(`One a and ${note}${WHY}{==b==}{>>@claude: new<<}.`);
   });
 
+  test.each([["said before", WHY], ["nothing said yet", ""]])("a reply to the group written with it goes along, %s", (_, why) => {
+    const own = "{>>@Luis: only this one<<}";
+    const reply = "{>>@claude: NOTE[g:x]: answer<<}";
+    const content = `One ${EDIT("a")}${own}${why} and ${EDIT("b")}.`;
+    const [thread] = groupThreads(scanTokens(content).filter(isComment), content);
+    const comment = thread.comments[0];
+    const accept = { edits: [suggestionThreadEdit(content, comment, "accept", "keep-discussion")!], events: [] };
+    const kept = keepGroupTalk(content, [{ edits: [{ from: thread.to, to: thread.to, insert: reply }], events: [] }, accept]);
+    expect(combinePlans(content, kept)).toMatchObject({ conflicts: [], content: `One {==new a==}${own} and ${EDIT("b")}${why}${reply}.` });
+  });
+
+  test("an example of the group's tag in the new wording keeps nothing", () => {
+    const content = `One ${EDIT("a")}${WHY} and ${EDIT("b")}.`;
+    const [thread] = groupThreads(scanTokens(content).filter(isComment), content);
+    const example = "`{>>@claude: SUGGEST[g:x]: y<<}`";
+    const [kept] = keepGroupTalk(content, [{ edits: [{ from: thread.from - "{==a==}".length, to: thread.to, insert: example }], events: [] }]);
+    expect(applyRangedEdits(content, kept.edits)).toBe(`One ${example} and ${EDIT("b")}${WHY}.`);
+  });
+
   test("a note in an example in code is no member", () => {
     const note = "{==a==}{>>@claude: NOTE[g:x]: why<<}";
     expect(noteGroupMembers(`One ${note}.\n\n\`\`\`\n${note}\n\`\`\`\n`).get("x")).toHaveLength(1);

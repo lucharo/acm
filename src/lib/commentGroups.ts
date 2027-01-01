@@ -95,8 +95,12 @@ export function keepGroupTalk<P extends { edits: RangedEdit[]; events: DecisionE
       const talk = groupTalk([thread], group);
       const about = new Set(groupTalk(threads, group).map((c) => c.raw));
       const isMember = (c: CommentToken) => groupIdsOf([c])[0] === group && !about.has(c.raw);
-      const holdsMember = (text: string) => scanTokens(text).some((c) => isComment(c) && isMember(c));
-      if (talk.length === 0 || holdsMember(taken.edit.insert)) continue;
+      const holdsMember = (text: string) => liveComments(text).some(isMember);
+      // A reply to the group that the same write adds there goes along.
+      const replies = edits.filter(
+        ({ old }) => old.from === old.to && old.from === thread.to && groupIdsOf(liveComments(old.insert))[0] === group && groupTalk([{ comments: [...thread.comments, ...liveComments(old.insert)] }], group).length > talk.length,
+      );
+      if (talk.length + replies.length === 0 || holdsMember(taken.edit.insert)) continue;
       // Else one that is changed too, and still holds one of the group's edits after that.
       const others = threads.filter((t) => t !== thread && groupIdsOf(t.comments).includes(group));
       const heir = others.find((t) => !changing(t));
@@ -122,7 +126,8 @@ export function keepGroupTalk<P extends { edits: RangedEdit[]; events: DecisionE
         taken.unwrapped = true;
       }
       taken.talk.push(...talk);
-      const said = talk.map((c) => c.raw).join("");
+      const said = talk.map((c) => c.raw).join("") + replies.map(({ edit }) => edit.insert).join("");
+      for (const { edit } of replies) edit.insert = "";
       if (last) {
         const { edit } = last;
         const end = (partly && edit.threadEnd) ?? edit.insert.length;
