@@ -30,7 +30,8 @@ import {
 import { readDecisionRecoveryEvents } from "../server/decisionRecovery";
 import { readDocumentProvenanceRange } from "../server/provenance";
 import type { DecisionEvent } from "../lib/decision";
-import { commentKey, groupThreads, scanTokens } from "../lib/criticmarkup";
+import { commentKey, groupCards, groupThreads, scanTokens } from "../lib/criticmarkup";
+import { withCardSeen } from "../lib/seenState";
 import type { CommentToken } from "../lib/types";
 
 const CLI = resolve(import.meta.dir, "../../cli.ts");
@@ -445,6 +446,12 @@ test("decisions --json reads the complete persisted event on a cold CLI start", 
   });
 });
 
+test("decisions names the paragraph of a comment that was on no highlight", async () => {
+  await appendDecisionEvent(doc, { ...DECISION, anchor: "", paragraph: "The mill closed." });
+
+  expect(run("decisions").out).toEndWith(" — The mill closed.\n");
+});
+
 test("decisions --json returns valid events plus complete corruption diagnostics", async () => {
   await appendDecisionEvent(doc, DECISION);
   appendFileSync(decisionLogPath(doc), "{broken\n");
@@ -515,6 +522,32 @@ test("threads reads the same per-document seen slice as the GUI", () => {
   expect(unseen.out).toContain("1 threads, 1 unseen");
 }, 15_000);
 
+test("threads counts a suggestion as unseen only once the person has commented on it, until it is marked seen", () => {
+  const content = "Walk {++at dawn++}{>>@claude: earlier?<<}{>>@Sam: yes<<}, then {--slowly--}{>>@claude: cut?<<} home.\n";
+  writeFileSync(doc, content);
+  const configDir = join(dir, "config", "acm");
+  mkdirSync(configDir, { recursive: true });
+  const threadsWith = (seen: Iterable<string>) => {
+    writeFileSync(
+      join(configDir, "settings.json"),
+      JSON.stringify({ settings: { author: "Sam" }, seenByDocument: { [resolve(doc)]: [...seen] } }),
+    );
+    const { code, out } = run("threads");
+    expect(code).toBe(0);
+    return out.trim().split("\n");
+  };
+
+  const before = threadsWith([]);
+  expect(before[0]).toContain("[suggestion] [your turn]");
+  expect(before[1]).toContain("[suggestion]");
+  expect(before.at(-1)).toBe("2 threads, 1 unseen, 1 your turn");
+
+  const after = threadsWith(withCardSeen(new Set(), groupCards(scanTokens(content), content)[0], true));
+  expect(after[0]).toContain("[suggestion] [seen] [your turn]");
+  expect(after[1]).not.toContain("[seen]");
+  expect(after.at(-1)).toBe("2 threads, 0 unseen, 1 your turn");
+}, 15_000);
+
 test("threads marks the agent's turn by the editor's author name (#31)", () => {
   writeFileSync(doc, "{==one==}{>>@claude: tighten?<<}{>>@Luis: yes<<} and {==two==}{>>@Luis: why?<<}{>>@claude: because<<}\n");
   const configDir = join(dir, "config", "acm");
@@ -572,6 +605,7 @@ test("accept persists a complete CLI decision only after the edit lands", async 
       proposedText: "new words",
       resultingText: "new words",
       proposer: "maya",
+      comments: [{ author: "maya", body: "SUGGEST: new words" }],
     },
   ]);
 });
@@ -621,6 +655,7 @@ test("resolve persists the removed thread markup and retained anchor prose", asy
       originalText: "{==wording==}{>>@maya: Discuss this<<}",
       proposedText: null,
       resultingText: "wording",
+      comments: [{ author: "maya", body: "Discuss this" }],
     },
   ]);
 });
@@ -658,6 +693,7 @@ test("reject persists the declined proposal and retained original wording", asyn
       proposedText: "new words",
       resultingText: "old words",
       proposer: "maya",
+      comments: [{ author: "maya", body: "SUGGEST: new words" }],
     },
   ]);
 });
@@ -698,6 +734,7 @@ test("accepting a suggestion group records every applied member with its group i
       proposedText: index === 0 ? "new one" : "new two",
       resultingText: index === 0 ? "new one" : "new two",
       proposer: "maya",
+      comments: [{ author: "maya", body: comment.body }],
     })),
   );
 });

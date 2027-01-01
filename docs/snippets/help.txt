@@ -6,6 +6,16 @@ Usage:
   acm edit                    Open the New / Open / Recent Documents launcher
   acm edit <file.md>          Open the file, creating it if missing
   acm skill                   Open your acm-user-preferences skill
+  acm project                 List your projects
+  acm project new <name>      Start a project: a folder of documents, sources and
+                              notes, in ~/Documents/writing unless --folder names
+                              one (yours or new); --about "<what it is>"
+  acm project show <name>     What a project holds; --json for agents
+  acm project add <name> <file.md>...
+                              Put documents that live elsewhere in a project
+  acm project remove <name> [<file.md>...]
+                              Take documents out, or forget the project; no file
+                              is moved or deleted
   acm serve <file.md> --auth cloudflare|iap|header ...
                               Serve one document to the people (and agents) a
                               sign-in proxy lets in, such as Cloudflare Access in
@@ -51,7 +61,7 @@ running ACM editor; snapshot before every write):
   acm spell replace "<w>" "<fix>"   Fix every flagged <w> in the doc (case-preserving)
   acm spell suggest [word…]         One SUGGEST[g:spelling] card per flagged word
   acm history [n]                   The doc's version history (auto-recorded)
-  acm decisions [n] [--json]        Durable accept/reject/resolve decision history
+  acm decisions [n] [--json]        Every accept, reject, resolve and delete, with what was said
   acm restore <sha>                 Restore a history version (snapshots first)
     (verbs take --doc <file>, --author <name>; matching fails safe on ambiguity;
      a <phrase> can be a thread's "#id")

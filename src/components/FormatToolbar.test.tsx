@@ -8,7 +8,7 @@ const noop = () => {};
 describe("FormatToolbar", () => {
   test("offers Bold, Italic, Underline in that order, each naming its shortcut (#38)", () => {
     const html = renderToStaticMarkup(
-      <FormatToolbar view={null} selectionTick={0} hasSelection={false} onAddComment={noop} onMakeSuggestion={noop} />,
+      <FormatToolbar view={null} selectionTick={0} hasSelection={false} onInsertFootnote={noop} onAddComment={noop} onMakeSuggestion={noop} />,
     );
 
     const labels = [...html.matchAll(/title="([^"]+)" aria-label="(Bold|Italic|Underline|Insert link)"/g)].map(
@@ -24,7 +24,7 @@ describe("FormatToolbar", () => {
 
   test("offers Bulleted list, Numbered list, and Checklist in order", () => {
     const html = renderToStaticMarkup(
-      <FormatToolbar view={null} selectionTick={0} hasSelection={false} onAddComment={noop} onMakeSuggestion={noop} />,
+      <FormatToolbar view={null} selectionTick={0} hasSelection={false} onInsertFootnote={noop} onAddComment={noop} onMakeSuggestion={noop} />,
     );
 
     const labels = [...html.matchAll(/title="([^"]+)" aria-label="(Bulleted list|Numbered list|Checklist)"/g)].map(

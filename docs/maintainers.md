@@ -63,3 +63,4 @@ The history tests run real git. A document's history is a bare git repository at
 | [0005](adr/0005-server-side-merge-authority.md) | Server-side merge authority |
 | [0006](adr/0006-local-only-no-accounts.md) | Local only, no accounts |
 | [0007](adr/0007-proxy-verified-authors.md) | Behind an identity-aware proxy, the proxy's user is the author |
+| [0008](adr/0008-projects-are-a-grouping.md) | Projects are a grouping |
