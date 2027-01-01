@@ -52,7 +52,7 @@ export class ProgressTracker {
     let takenBack = 0;
     for (const thread of gone) {
       const same = written.findIndex((t) => t.id === thread.id);
-      const at = same >= 0 ? same : written.findIndex((t) => t.anchor === thread.anchor);
+      const at = same >= 0 ? same : written.findIndex((t) => t.anchor !== null && t.anchor === thread.anchor);
       if (at < 0) continue;
       written.splice(at, 1);
       takenBack += 1;

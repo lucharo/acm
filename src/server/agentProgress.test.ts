@@ -92,6 +92,13 @@ describe("how far the agent is (#119)", () => {
     expect(shown()).toEqual(["ready", "1 of 1", null]);
   });
 
+  test("an answer counts although a comment on no words is written at the same moment", () => {
+    const { progress, shown } = tracker();
+    progress.handedOver([{ id: "a", anchor: null }]);
+    progress.look([], [{ id: "b", anchor: null }]);
+    expect(shown()).toEqual(["ready", "1 of 1", null]);
+  });
+
   test("a new comment while the agent works changes nothing", () => {
     const { progress, shown } = tracker();
     progress.handedOver(threads("a", "b", "c"));

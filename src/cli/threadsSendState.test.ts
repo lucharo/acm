@@ -219,7 +219,7 @@ test("acm status with no editor open says so and is no failure", async () => {
   stop();
   const said = await acm("status", docPath, ["ready"]);
   expect([said.code, said.out]).toEqual([0, ""]);
-  expect(said.err).toContain("no local editor is open");
+  expect(said.err).toContain("no editor is open");
 });
 
 test("a page cannot speak for the agent: the status route takes only the CLI", async () => {

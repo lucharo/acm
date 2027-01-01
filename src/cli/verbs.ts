@@ -551,7 +551,11 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
     // Only the open page shows it, so with none there is nothing to do, and nothing wrong.
     const live = await liveServerFor(docPath);
     if (!live || live.proxied) {
-      console.error(`acm status: no local editor is open on ${docPath}, so there is no page to show it on`);
+      console.error(
+        live
+          ? `acm status: ${docPath} is open through acm serve, whose page does not show this`
+          : `acm status: no editor is open on ${docPath}, so there is no page to show it on`,
+      );
       return;
     }
     const res = await fetch(`http://127.0.0.1:${live.port}/api/agent/status`, {
