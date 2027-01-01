@@ -203,6 +203,19 @@ export const acmTheme: Extension = EditorView.theme(
       textDecoration: "underline",
       textUnderlineOffset: "2px",
     },
+    // Beside a note being written: back to its mark (footnoteInsert.ts).
+    ".cm-footnote-back": {
+      marginLeft: "0.6em",
+      padding: "0.1em 0.6em",
+      border: "1px solid var(--line-strong)",
+      borderRadius: "6px",
+      background: "var(--panel)",
+      color: "var(--muted)",
+      fontFamily: "inherit",
+      fontSize: "0.8em",
+      whiteSpace: "nowrap",
+      cursor: "pointer",
+    },
     // Brief highlight on the target a footnote jump lands on.
     ".cm-footnote-flash": {
       backgroundColor: "var(--crit-hl-bg-strong)",

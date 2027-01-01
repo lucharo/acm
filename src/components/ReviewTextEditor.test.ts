@@ -14,7 +14,7 @@ describe("review text editor", () => {
         value: "revised wording",
         label: "Edit suggestion",
         onChange: () => {},
-        onSave: () => {},
+        onSave: () => true,
         onCancel: () => {},
       }),
     );

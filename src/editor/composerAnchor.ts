@@ -4,7 +4,7 @@
 // for exactly that interval; the document and CodeMirror selection stay unchanged.
 
 import { Prec, StateEffect, StateField } from "@codemirror/state";
-import type { Extension } from "@codemirror/state";
+import type { EditorState, Extension } from "@codemirror/state";
 import { Decoration, EditorView } from "@codemirror/view";
 import type { DecorationSet } from "@codemirror/view";
 
@@ -42,6 +42,13 @@ export const composerAnchorField = StateField.define<DecorationSet>({
   },
   provide: (field) => EditorView.decorations.from(field),
 });
+
+/** The captured range where it is now, moved along by every edit since; null once its
+ *  text is gone. */
+export function composerAnchorRange(state: EditorState): ComposerAnchorRange | null {
+  const mark = state.field(composerAnchorField, false)?.iter();
+  return mark?.value ? { from: mark.from, to: mark.to } : null;
+}
 
 // Highest precedence keeps the blue composing mark inside Markdown/CriticMarkup
 // presentation marks, so their own backgrounds cannot cover it.
