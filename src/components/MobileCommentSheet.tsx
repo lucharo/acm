@@ -136,12 +136,12 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
   if (boxFor !== (active?.id ?? null)) {
     const reply = active && unpostedFor(documentPath, active.id);
     const kept = active ? lastReworded(documentPath, [active]) : undefined;
+    const sameCard = boxFor === MOVED || active?.comments.some((t) => t.id === boxFor);
     setBoxFor(active?.id ?? null);
     setDraft(reply?.text ?? "");
-    setComposeMode(reply?.mode ?? "reply");
+    setComposeMode(reply?.mode ?? (sameCard ? composeMode : "reply")); // (Suggest edit picked, nothing typed yet)
     // In a card that only moved or took another first comment, the open editor stays while its
     // comment is there, and closes with it: never another comment's in its place.
-    const sameCard = boxFor === MOVED || active?.comments.some((t) => t.id === boxFor);
     if (!active || !rewordable(active).some((t) => t.id === editingId)) {
       const reworded = sameCard ? undefined : kept;
       setEditingId(reworded?.id ?? null);
