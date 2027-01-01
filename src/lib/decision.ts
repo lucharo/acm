@@ -69,7 +69,8 @@ export interface DecisionEvent {
   comments?: DecisionComment[];
   /** For a comment on no highlighted text (`anchor` is ""): the paragraph it stood in. */
   paragraph?: string;
-  /** How many other threads with these comments stayed open on the same words. */
+  /** How many other threads with these comments were open on the same words after it. Set
+   *  when the write is committed, from the text that is on disk then. */
   alike?: number;
 }
 
@@ -298,13 +299,34 @@ export function rebaseDecisionEventsAfterChange(
   return events.map((event) => mapTargetRange(event, before, after, "after"));
 }
 
+/** Each event with how many threads like the one it took were open after it. `after` is the
+ *  text the write left: of events that took like threads in one write, the first had the
+ *  others still to come. */
+function withLikeThreads(events: readonly DecisionEvent[], after: string): DecisionEvent[] {
+  if (!events.some((event) => event.comments?.length)) return [...events];
+  const open = threadPlaces(after);
+  const later = new Map<string, number>();
+  return [...events].reverse().map((event) => {
+    if (!event.comments?.length) return event;
+    const { alike: _, ...rest } = event;
+    const key = likeKey(event, event.comments);
+    const alike = threadsLike(open, eventPlace(event), event.comments) + (later.get(key) ?? 0);
+    later.set(key, (later.get(key) ?? 0) + 1);
+    return alike ? { ...rest, alike } : rest;
+  }).reverse();
+}
+
+/** The same for two events that took threads that say the same in the same place. */
+export const likeKey = (event: DecisionEvent, comments: readonly DecisionComment[]): string =>
+  JSON.stringify([eventPlace(event), ...comments.map(commentKey).sort()]);
+
 /** Rebase transaction-time coordinates onto the exact snapshots committed by the server. */
 export function rebaseDecisionEventsForCommit(
   events: readonly DecisionEvent[],
   documents: { base: string; mine: string; theirs: string; committed: string },
 ): DecisionEvent[] {
   const afterRebased = rebaseDecisionEventsAfterChange(
-    events,
+    withLikeThreads(events, documents.committed),
     documents.mine,
     documents.committed,
   );
@@ -414,7 +436,6 @@ export function structuredSuggestionDecision(
     resultingText,
     proposer: comment.author,
     ...taken,
-    ...stillOpen(applied(content, edit), highlight.inner, taken.comments),
   });
 }
 
@@ -436,7 +457,6 @@ export function structuredSuggestionGroupDecisions(
     (token): token is CommentToken => token.type === "comment",
   );
   const remainingEdits = [...edits];
-  const after = [...edits].sort((a, b) => b.from - a.from).reduce(applied, content);
   return comments
     .filter((comment) => suggestionGroupId(comment.body) === groupId && !unticked?.has(comment.id))
     .flatMap((comment) => {
@@ -458,7 +478,7 @@ export function structuredSuggestionGroupDecisions(
       const localFrom = (event.target.afterFrom ?? edit.from) - edit.from;
       const localTo = (event.target.afterTo ?? edit.from) - edit.from;
       return [{
-        ...withStillOpen(event, after),
+        ...event,
         target: {
           ...event.target,
           afterFrom: edit.from + shift + localFrom,
@@ -468,27 +488,12 @@ export function structuredSuggestionGroupDecisions(
     });
 }
 
-const applied = (content: string, edit: { from: number; to: number; insert: string }) =>
-  content.slice(0, edit.from) + edit.insert + content.slice(edit.to);
-
-/** How many threads like the one these comments left are open in `after`, if any. */
-function stillOpen(after: string, place: string, comments: readonly DecisionComment[] = []): Pick<DecisionEvent, "alike"> {
-  const alike = comments.length > 0 ? threadsLike(threadPlaces(after), place, comments) : 0;
-  return alike ? { alike } : {};
-}
-
-/** `event` with that count taken from the text all the changes of its write leave. */
-export function withStillOpen({ alike: _, ...event }: DecisionEvent, after: string): DecisionEvent {
-  return { ...event, ...stillOpen(after, eventPlace(event), event.comments) };
-}
-
 /** The shared part of taking comments out of `[from, to)`: what they were about, what
  * they said, and the source before and after. */
 function removalRecord(
   content: string,
   anchor: string,
   edit: { from: number; to: number; insert: string },
-  after = applied(content, edit),
   comments?: DecisionComment[],
 ): Omit<DecisionEventDraft, "action" | "actor" | "source" | "target"> {
   const paragraph = anchor ? "" : paragraphAround(content, edit.from, edit.to);
@@ -500,7 +505,6 @@ function removalRecord(
     resultingText: edit.insert,
     ...taken,
     ...(paragraph ? { paragraph } : {}),
-    ...stillOpen(after, anchor || paragraph, taken.comments),
   };
 }
 
@@ -639,6 +643,7 @@ export function undecidedRemovals(
   const is = scanTokens(after).filter(isCommentToken);
   if (was.length === 0) return [];
   const threads = threadPlaces(before);
+  const threadsAfter = threadPlaces(after);
   const keysById = (places: ReturnType<typeof threadPlaces>) => {
     const keys = new Map(
       places.flatMap(({ thread, place }) => thread.comments.map((c) => [c.id, placedKey(c, place)] as const)),
@@ -646,7 +651,7 @@ export function undecidedRemovals(
     return (comment: CommentToken) => keys.get(comment.id) ?? "";
   };
   const wasPlaced = keysById(threads);
-  const isPlaced = keysById(threadPlaces(after));
+  const isPlaced = keysById(threadsAfter);
   if (without(was, wasPlaced, is.map(isPlaced)).length === 0) return [];
   // Of comments that say the same, those the write decided on, or that are still there, are
   // told by their place first, then by whether the write touched them.
@@ -687,23 +692,30 @@ export function undecidedRemovals(
   if (gone.length === 0) return [];
   const added = without(is, commentKey, was.map(commentKey));
   if (added.length > 0) {
+    // A large change is one hunk: another comment in it is the same one, reworded, only on the
+    // same words or some of them.
+    const anchorOf = (places: ReturnType<typeof threadPlaces>, { id }: CommentToken) =>
+      places.find(({ thread }) => thread.comments.some((c) => c.id === id))?.anchor ?? "";
     gone = gone.filter((comment) => {
-      const index = added.findIndex(
-        (candidate) => candidate.author === comment.author && sameChange(comment, candidate),
-      );
+      const anchor = anchorOf(threads, comment);
+      const index = added.findIndex((candidate) => {
+        if (candidate.author !== comment.author || !sameChange(comment, candidate)) return false;
+        const now = anchorOf(threadsAfter, candidate);
+        return !anchor || !now ? anchor === now : anchor.includes(now) || now.includes(anchor);
+      });
       if (index >= 0) added.splice(index, 1);
       return index < 0;
     });
   }
   const lost = new Set(gone.map((comment) => comment.id));
-  return threads.flatMap(({ thread, anchor }) => {
+  const removals = threads.flatMap(({ thread, anchor }) => {
     const comments = thread.comments.filter((comment) => lost.has(comment.id));
     if (comments.length === 0) return [];
     const record = removalRecord(before, anchor, {
       from: thread.from,
       to: thread.to,
       insert: "",
-    }, after, comments.map(({ author, body }) => ({ author, body })));
+    }, comments.map(({ author, body }) => ({ author, body })));
     return [
       createDecisionEvent({
         action: "delete",
@@ -714,4 +726,5 @@ export function undecidedRemovals(
       }),
     ];
   });
+  return withLikeThreads(removals, after);
 }

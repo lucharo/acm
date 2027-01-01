@@ -3,7 +3,7 @@
 // was about and every comment in it. Used by `acm threads --resolved`.
 
 import { commentKey, scanTokens } from "./criticmarkup";
-import { eventPlace, OUTSIDE_EDIT, threadPlaces, threadsLike, type DecisionAction, type DecisionComment, type DecisionEvent } from "./decision";
+import { eventPlace, likeKey, OUTSIDE_EDIT, threadPlaces, threadsLike, type DecisionAction, type DecisionComment, type DecisionEvent } from "./decision";
 
 export interface PastThread {
   id: string;
@@ -28,8 +28,6 @@ interface Left {
   comments: DecisionComment[];
 }
 
-const timeOf = ({ event }: Left) => Date.parse(event.timestamp);
-
 /** `threads`, newest first, without those that are in the document again (undone, or put
  *  back): together and in the same place, since many threads hold the same few words
  *  ("please suggest an edit"). Of threads that say the same on the same text it can only
@@ -38,19 +36,17 @@ function stillGone<T extends Left>(threads: readonly T[], content: string): T[] 
   const open = threadPlaces(content);
   const alike = new Map<string, T[]>();
   for (const thread of threads) {
-    const key = JSON.stringify([eventPlace(thread.event), ...thread.comments.map(commentKey).sort()]);
+    const key = likeKey(thread.event, thread.comments);
     alike.set(key, [...(alike.get(key) ?? []), thread]);
   }
   const gone = new Set<T>();
   for (const like of alike.values()) {
+    const left = like.map(({ event }) => event.alike ?? 0); // open after each one went
     const openNow = threadsLike(open, eventPlace(like[0].event), like[0].comments);
-    const back = openNow - (like[0].event.alike ?? 0);
-    // As many as there ever were at once: some can have gone in one write.
-    const most = Math.max(
-      ...like.map((one) => (one.event.alike ?? 0) + like.filter((other) => Math.abs(timeOf(other) - timeOf(one)) < 1000).length),
-    );
-    const shown = back <= 0 ? like : like.slice(back, back + Math.max(0, most - openNow));
-    for (const thread of shown) gone.add(thread);
+    const back = Math.max(0, openNow - left[0]);
+    // There were never more of them than this, however often one was resolved and asked again.
+    const most = Math.max(...left) + 1;
+    for (const thread of back ? like.slice(back, back + Math.max(0, most - openNow)) : like) gone.add(thread);
   }
   return threads.filter((thread) => gone.has(thread));
 }

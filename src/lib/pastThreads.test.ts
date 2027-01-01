@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { structuredSuggestionDecision, structuredSuggestionGroupDecisions, threadResolveDecision, undecidedRemovals, type DecisionEvent } from "./decision";
+import { rebaseDecisionEventsForCommit, structuredSuggestionDecision, structuredSuggestionGroupDecisions, threadResolveDecision, undecidedRemovals, type DecisionEvent } from "./decision";
 import { groupThreads, scanTokens } from "./criticmarkup";
 import { formatPastThread, pastThreads } from "./pastThreads";
 import type { CommentToken } from "./types";
@@ -9,6 +9,9 @@ function resolve(content: string, timestamp: string) {
   const comments = scanTokens(content).filter((t): t is CommentToken => t.type === "comment");
   return at(threadResolveDecision(content, groupThreads(comments, content)[0], "Luis", "gui"), timestamp);
 }
+/** As the log holds them once the write that took `base` to `mine` landed on `theirs`. */
+const committed = (events: DecisionEvent[], base: string, mine: string, theirs = base, committed = mine) =>
+  rebaseDecisionEventsForCommit(events, { base, mine, theirs, committed });
 const MILL = "The {==old mill==}{>>@Luis: Which one?<<}{>>@Claude: By the river.\nIt has two wheels.<<} closed.";
 const events = [
   resolve(MILL, "2026-12-29T09:15:00.000Z"),
@@ -44,13 +47,18 @@ describe("past threads (#108)", () => {
 
   test("nor does one on the same words elsewhere, until both are open", () => {
     const both = "The {==mill==}{>>@Luis: Cut?<<} closed.\n\nA {==mill==}{>>@Luis: Cut?<<} turns.";
-    const first = resolve(both, "2026-12-29T09:15:00.000Z");
-    expect(pastThreads([first], "The mill closed.\n\nA {==mill==}{>>@Luis: Cut?<<} turns.")).toHaveLength(1);
+    const left = "The mill closed.\n\nA {==mill==}{>>@Luis: Cut?<<} turns.";
+    const none = "The mill closed.\n\nA mill turns.";
+    const [first] = committed([resolve(both, "2026-12-29T09:15:00.000Z")], both, left);
+    expect(pastThreads([first], left)).toHaveLength(1);
     expect(pastThreads([first], both)).toEqual([]);
     // The other one goes too, a moment later and from outside.
-    const left = "The mill closed.\n\nA {==mill==}{>>@Luis: Cut?<<} turns.";
-    const second = at(undecidedRemovals(left, "The mill closed.\n\nA mill turns.", [], "External edit", "cli")[0], "2026-12-29T09:15:20.000Z");
-    expect(pastThreads([first, second], "The mill closed.\n\nA mill turns.")).toHaveLength(2);
+    const second = at(undecidedRemovals(left, none, [], "External edit", "cli")[0], "2026-12-29T09:15:20.000Z");
+    expect(pastThreads([first, second], none)).toHaveLength(2);
+    // Or someone resolves it who had not seen the first go.
+    const other = "The {==mill==}{>>@Luis: Cut?<<} closed.\n\nA mill turns.";
+    const [third] = committed([resolve(both, "2026-12-29T09:16:00.000Z")], both, other, left, none);
+    expect(pastThreads([first, third], left)).toHaveLength(1);
   });
 
   test("of two that say the same and went in one write, putting one back leaves the other", () => {
@@ -61,7 +69,8 @@ describe("past threads (#108)", () => {
     expect(pastThreads(gone, `${one}\n\n${other}`)).toEqual([]);
 
     const suggest = "{==mill==}{>>@claude: SUGGEST[g:x]: works<<}";
-    const rejected = structuredSuggestionGroupDecisions(`The ${suggest}. A ${suggest}.`, "x", "reject", "reject", "Luis", "gui");
+    const two = `The ${suggest}. A ${suggest}.`;
+    const rejected = committed(structuredSuggestionGroupDecisions(two, "x", "reject", "reject", "Luis", "gui"), two, "The mill. A mill.");
     expect(pastThreads(rejected, `The mill. A ${suggest}.`)).toHaveLength(1);
   });
 
@@ -76,7 +85,8 @@ describe("past threads (#108)", () => {
     const two = `The {==mill==}${suggest} closed.\n\nA {==mill==}${suggest}{>>@Luis: No.<<} turns.`;
     const [first] = scanTokens(two).filter((t): t is CommentToken => t.type === "comment");
     const rejected = structuredSuggestionDecision(two, first, "reject", "reject", "Luis", "gui")!;
-    expect(pastThreads([rejected], two.replace(`{==mill==}${suggest} closed`, "mill closed"))).toHaveLength(1);
+    const after = two.replace(`{==mill==}${suggest} closed`, "mill closed");
+    expect(pastThreads(committed([rejected], two, after), after)).toHaveLength(1);
 
     const talk = "{>>@Luis: Cut?<<}";
     const open = `{==mill==}${talk}{>>@claude: Yes.<<} and {==mill==}${talk}`;

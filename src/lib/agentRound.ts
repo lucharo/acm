@@ -3,7 +3,7 @@
 // against the document as the agent read it, so no item can match, or shift the ids of,
 // what another one just wrote; the plans are then applied together here, or not at all.
 
-import { withStillOpen, type DecisionEvent } from "./decision";
+import type { DecisionEvent } from "./decision";
 import { markupFaults, splice } from "./agentEdits";
 import type { RangedEdit } from "./agentEdits";
 
@@ -115,6 +115,5 @@ export function combinePlans(
       return { ...event, target: { ...event.target, afterFrom: afterFrom + shift, afterTo: afterTo + shift } };
     }),
   );
-  const after = splice(content, edits).text;
-  return { content: after, events: events.map((event) => withStillOpen(event, after)), conflicts, repeated, buried, buriesOld, formed };
+  return { content: splice(content, edits).text, events, conflicts, repeated, buried, buriesOld, formed };
 }
