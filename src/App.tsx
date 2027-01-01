@@ -125,6 +125,7 @@ import {
   inlineSuggestionDecision,
   structuredSuggestionGroupDecisions,
   threadResolveDecision,
+  withStillOpen,
   type DecisionEvent,
   type DecisionQueueUpdate,
 } from "./lib/decision";
@@ -1449,7 +1450,8 @@ function Workspace({
       const content = v.state.doc.toString();
       const { edits, threads: resolved, skipped } = noteGroupResolveEdits(content, groupId, unticked);
       if (edits.length) {
-        const events = resolved.map((thread) => threadResolveDecision(content, thread, settings.author, "gui"));
+        const after = v.state.update({ changes: edits }).newDoc.toString();
+        const events = resolved.map((thread) => withStillOpen(threadResolveDecision(content, thread, settings.author, "gui"), after));
         v.dispatch({ changes: edits, annotations: decisionAnnotations(events) });
         setActiveId(null);
       }

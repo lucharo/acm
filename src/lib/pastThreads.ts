@@ -23,12 +23,36 @@ function commentsOf(event: DecisionEvent): DecisionComment[] {
   );
 }
 
-/** Whether an event's comments are in the document again, together and in the same place:
- *  many threads hold the same few words ("please suggest an edit"), and some of those that
- *  do on the same text were open all along. */
-function reopened(content: string): (event: DecisionEvent, comments: DecisionComment[]) => boolean {
+interface Left {
+  event: DecisionEvent;
+  comments: DecisionComment[];
+}
+
+const timeOf = ({ event }: Left) => Date.parse(event.timestamp);
+
+/** `threads`, newest first, without those that are in the document again (undone, or put
+ *  back): together and in the same place, since many threads hold the same few words
+ *  ("please suggest an edit"). Of threads that say the same on the same text it can only
+ *  tell how many are back, from how many were open after each one went. */
+function stillGone<T extends Left>(threads: readonly T[], content: string): T[] {
   const open = threadPlaces(content);
-  return (event, comments) => threadsLike(open, eventPlace(event), comments) > (event.alike ?? 0);
+  const alike = new Map<string, T[]>();
+  for (const thread of threads) {
+    const key = JSON.stringify([eventPlace(thread.event), ...thread.comments.map(commentKey).sort()]);
+    alike.set(key, [...(alike.get(key) ?? []), thread]);
+  }
+  const gone = new Set<T>();
+  for (const like of alike.values()) {
+    const openNow = threadsLike(open, eventPlace(like[0].event), like[0].comments);
+    const back = openNow - (like[0].event.alike ?? 0);
+    // As many as there ever were at once: some can have gone in one write.
+    const most = Math.max(
+      ...like.map((one) => (one.event.alike ?? 0) + like.filter((other) => Math.abs(timeOf(other) - timeOf(one)) < 1000).length),
+    );
+    const shown = back <= 0 ? like : like.slice(back, back + Math.max(0, most - openNow));
+    for (const thread of shown) gone.add(thread);
+  }
+  return threads.filter((thread) => gone.has(thread));
 }
 
 /** How long after a write an editor may still record it as an outside edit. It looks at the
@@ -39,10 +63,10 @@ const SAME_WRITE_MS = 60_000;
 
 /** Events that only repeat what another one tells: an editor that is just starting can see
  *  the agent's own write as an outside edit, and record its comments once more. */
-function repeats(threads: readonly { event: DecisionEvent; comments: DecisionComment[] }[]): Set<DecisionEvent> {
+function repeats(threads: readonly Left[]): Set<DecisionEvent> {
   const told = new Map<string, number[]>();
   // With how many like it stayed open: the next one to go of two alike is another thread.
-  const keys = ({ event, comments }: (typeof threads)[number]) =>
+  const keys = ({ event, comments }: Left) =>
     comments.map((comment) => `${event.alike ?? 0} ${eventPlace(event)}\u0000${commentKey(comment)}`);
   const outside = (event: DecisionEvent) => event.action === "delete" && event.actor === OUTSIDE_EDIT;
   for (const thread of threads) {
@@ -62,14 +86,15 @@ function repeats(threads: readonly { event: DecisionEvent; comments: DecisionCom
 /** Newest first. A thread that is back in the document (undone, or put back) is not past;
  *  `search` keeps those that hold every word, in the text, a comment, a name or the date. */
 export function pastThreads(events: readonly DecisionEvent[], content: string, search: readonly string[] = []): PastThread[] {
-  const isOpen = reopened(content);
   const words = search.flatMap((text) => text.toLowerCase().split(/\s+/)).filter(Boolean);
   const threads = events
     .map((event) => ({ event, comments: commentsOf(event) }))
-    .filter(({ event, comments }) => comments.length > 0 && !isOpen(event, comments));
+    .filter(({ comments }) => comments.length > 0)
+    .reverse()
+    // A record that was written late, after a failed attempt, still goes where it belongs.
+    .sort((a, b) => b.event.timestamp.localeCompare(a.event.timestamp));
   const repeated = repeats(threads);
-  return threads
-    .filter(({ event }) => !repeated.has(event))
+  return stillGone(threads.filter(({ event }) => !repeated.has(event)), content)
     .map(({ event, comments }) => ({
       id: event.id,
       time: event.timestamp,
@@ -83,10 +108,7 @@ export function pastThreads(events: readonly DecisionEvent[], content: string, s
         .join("\n")
         .toLowerCase();
       return words.every((word) => text.includes(word));
-    })
-    .reverse()
-    // A record that was written late, after a failed attempt, still goes where it belongs.
-    .sort((a, b) => b.time.localeCompare(a.time));
+    });
 }
 
 const DONE: Record<DecisionAction, string> = {

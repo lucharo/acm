@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { structuredSuggestionDecision, threadResolveDecision, undecidedRemovals, type DecisionEvent } from "./decision";
+import { structuredSuggestionDecision, structuredSuggestionGroupDecisions, threadResolveDecision, undecidedRemovals, type DecisionEvent } from "./decision";
 import { groupThreads, scanTokens } from "./criticmarkup";
 import { formatPastThread, pastThreads } from "./pastThreads";
 import type { CommentToken } from "./types";
@@ -51,6 +51,24 @@ describe("past threads (#108)", () => {
     const left = "The mill closed.\n\nA {==mill==}{>>@Luis: Cut?<<} turns.";
     const second = at(undecidedRemovals(left, "The mill closed.\n\nA mill turns.", [], "External edit", "cli")[0], "2026-12-29T09:15:20.000Z");
     expect(pastThreads([first, second], "The mill closed.\n\nA mill turns.")).toHaveLength(2);
+  });
+
+  test("of two that say the same and went in one write, putting one back leaves the other", () => {
+    const [one, other] = ["The {==mill==}{>>@Luis: Cut?<<} closed.", "A {==mill==}{>>@Luis: Cut?<<} turns."];
+    const gone = undecidedRemovals(`${one}\n\n${other}`, "The mill closed.\n\nA mill turns.", [], "claude", "cli");
+    expect(pastThreads(gone, "The mill closed.\n\nA mill turns.")).toHaveLength(2);
+    expect(pastThreads(gone, `The mill closed.\n\n${other}`)).toHaveLength(1);
+    expect(pastThreads(gone, `${one}\n\n${other}`)).toEqual([]);
+
+    const suggest = "{==mill==}{>>@claude: SUGGEST[g:x]: works<<}";
+    const rejected = structuredSuggestionGroupDecisions(`The ${suggest}. A ${suggest}.`, "x", "reject", "reject", "Luis", "gui");
+    expect(pastThreads(rejected, `The mill. A ${suggest}.`)).toHaveLength(1);
+  });
+
+  test("one resolved, asked again and resolved again is back once it is open", () => {
+    const twice = [resolve(MILL, "2026-12-29T09:15:00.000Z"), resolve(MILL, "2026-12-30T09:15:00.000Z")];
+    expect(pastThreads(twice, "The old mill closed.")).toHaveLength(2);
+    expect(pastThreads(twice, MILL)).toEqual([]);
   });
 
   test("nor does a like suggestion, or one that held more", () => {

@@ -436,6 +436,7 @@ export function structuredSuggestionGroupDecisions(
     (token): token is CommentToken => token.type === "comment",
   );
   const remainingEdits = [...edits];
+  const after = [...edits].sort((a, b) => b.from - a.from).reduce(applied, content);
   return comments
     .filter((comment) => suggestionGroupId(comment.body) === groupId && !unticked?.has(comment.id))
     .flatMap((comment) => {
@@ -457,7 +458,7 @@ export function structuredSuggestionGroupDecisions(
       const localFrom = (event.target.afterFrom ?? edit.from) - edit.from;
       const localTo = (event.target.afterTo ?? edit.from) - edit.from;
       return [{
-        ...event,
+        ...withStillOpen(event, after),
         target: {
           ...event.target,
           afterFrom: edit.from + shift + localFrom,
@@ -474,6 +475,11 @@ const applied = (content: string, edit: { from: number; to: number; insert: stri
 function stillOpen(after: string, place: string, comments: readonly DecisionComment[] = []): Pick<DecisionEvent, "alike"> {
   const alike = comments.length > 0 ? threadsLike(threadPlaces(after), place, comments) : 0;
   return alike ? { alike } : {};
+}
+
+/** `event` with that count taken from the text all the changes of its write leave. */
+export function withStillOpen({ alike: _, ...event }: DecisionEvent, after: string): DecisionEvent {
+  return { ...event, ...stillOpen(after, eventPlace(event), event.comments) };
 }
 
 /** The shared part of taking comments out of `[from, to)`: what they were about, what
