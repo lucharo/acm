@@ -159,7 +159,7 @@ export default function Toc({ view, headings, pinned, onClose, onJump }: TocProp
         <nav
           ref={nav}
           aria-label="Table of contents"
-          onClick={(event) => event.stopPropagation()} // not a click on the page, which lets go of the open card
+          data-toc // a click in it is none on the page, which lets go of the open card
           className="pointer-events-auto absolute left-0 top-4"
           onPointerEnter={(event) => event.pointerType === "mouse" && setHovered(true)}
           onPointerLeave={() => {

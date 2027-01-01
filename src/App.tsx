@@ -1223,7 +1223,7 @@ function Workspace({
     const inText = editor.viewRef.current?.dom.contains(target);
     if (inText && focusCommentAtPoint(e.clientX, e.clientY, target)) return;
     // A dot has already opened its card on mousedown.
-    if (target.closest("[data-review-card], .cm-crit-comment-anchor, button, input, textarea, [role=menu]")) return;
+    if (target.closest("[data-review-card], [data-toc], .cm-crit-comment-anchor, button, input, textarea, [role=menu]")) return;
     hideOpenedSeen();
   };
 
