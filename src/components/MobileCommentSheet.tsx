@@ -151,6 +151,27 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
     return true;
   });
 
+  const edit = (c: CommentToken) => {
+    setEditingId(c.id);
+    setEditDraft(suggestionReplacement(c.body) ?? noteText(c.body));
+  };
+  const commentEditor = (c: CommentToken) => (
+    <ReviewTextEditor
+      value={editDraft}
+      label={suggestionReplacement(c.body) === null ? "Edit comment" : "Edit suggestion"}
+      mentions={suggestionReplacement(c.body) === null}
+      onChange={setEditDraft}
+      onSave={() => closeReviewEditorAfterSuccessfulSave(
+        () => suggestionReplacement(c.body) === null
+          ? onEditComment(c, withNoteGroup(editDraft.trim() ? noteGroupId(c.body) : null, editDraft))
+          : onEditSuggestion(c, editDraft),
+        () => setEditingId(null),
+      )}
+      onCancel={() => setEditingId(null)}
+      mobile
+    />
+  );
+
   return (
     <div
       className={`fixed inset-x-0 bottom-0 z-40 transition-transform duration-200 ease-out ${
@@ -199,11 +220,21 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
                 <span className="font-semibold">{groupTitle(group.info.id)}</span>{" "}
                 <span className="text-[var(--muted)]">{groupCountLabel(group.info)}</span>
               </p>
-              {group.talk.map((c, i) => (
-                <p key={c.id} className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-                  {i > 0 ? <span className="font-medium">{c.author ?? "anonymous"}: </span> : null}
-                  <CommentText body={noteText(c.body)} />
-                </p>
+              {group.talk.map((c, i) => editingId === c.id ? <div key={c.id}>{commentEditor(c)}</div> : (
+                <div key={c.id} className="flex items-start gap-2">
+                  <p className="min-w-0 flex-1 whitespace-pre-wrap py-1 [overflow-wrap:anywhere]">
+                    {i > 0 ? <span className="font-medium">{c.author ?? "anonymous"}: </span> : null}
+                    <CommentText body={noteText(c.body)} />
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => edit(c)}
+                    aria-label="Edit comment"
+                    className="-my-1 min-h-11 shrink-0 rounded-lg px-2 text-[13px] font-medium text-[var(--muted)] hover:bg-[var(--line)] hover:text-[var(--ink)]"
+                  >
+                    Edit
+                  </button>
+                </div>
               ))}
               <div className="mt-2 flex flex-wrap gap-2">
                 {group.info.edits > 0 ? (
@@ -275,31 +306,14 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
               <div className="mb-1 flex justify-end">
                 <button
                   type="button"
-                  onClick={() => {
-                    const replacement = suggestionReplacement(c.body);
-                    setEditingId(c.id);
-                    setEditDraft(replacement ?? noteText(c.body));
-                  }}
+                  onClick={() => edit(c)}
                   className="min-h-11 rounded-lg px-3 text-[13px] font-medium text-[var(--muted)] hover:bg-[var(--line)] hover:text-[var(--ink)]"
                 >
                   {suggestionReplacement(c.body) === null ? "Edit comment" : "Edit suggestion"}
                 </button>
               </div>
               {editingId === c.id ? (
-                <ReviewTextEditor
-                  value={editDraft}
-                  label={suggestionReplacement(c.body) === null ? "Edit comment" : "Edit suggestion"}
-                  mentions={suggestionReplacement(c.body) === null}
-                  onChange={setEditDraft}
-                  onSave={() => closeReviewEditorAfterSuccessfulSave(
-                    () => suggestionReplacement(c.body) === null
-                      ? onEditComment(c, withNoteGroup(editDraft.trim() ? noteGroupId(c.body) : null, editDraft))
-                      : onEditSuggestion(c, editDraft),
-                    () => setEditingId(null),
-                  )}
-                  onCancel={() => setEditingId(null)}
-                  mobile
-                />
+                commentEditor(c)
               ) : (
                 <CommentBody
                   comment={c}

@@ -215,18 +215,20 @@ describe("layoutSidebarCards", () => {
     expect(out.get("c1")).toEqual({ anchorY: 433, cardY: 413, startX: -35 });
   });
 
-  test("the active card stays below its group's card, and the two go to their place together", () => {
+  test("the active card stays below its groups' cards, and they go to their place together", () => {
     const cards = [
       { id: "above", anchorY: 190, startX: -30, height: 100 },
       { id: "group", anchorY: 220, startX: -30, height: 90 },
+      { id: "other", anchorY: 220, startX: -30, height: 50 },
       { id: "first", anchorY: 220, startX: -30, height: 120 },
     ];
-    const at = (headerId: string | null) => {
-      const out = layoutSidebarCards(cards, "first", { headerId });
-      return [out.get("group")!.cardY, out.get("first")!.cardY];
+    const at = (...headerIds: string[]) => {
+      const out = layoutSidebarCards(cards, "first", { headerIds });
+      return ["group", "other", "first"].map((id) => out.get(id)!.cardY);
     };
-    expect(at("group")).toEqual([200, 306]);
-    expect(at(null)).toEqual([286, 200]); // any other active card floats over the rest
+    expect(at("group", "other")).toEqual([200, 306, 372]);
+    expect(at("group")[2]).toBe(306);
+    expect(at()).toEqual([286, 392, 200]); // any other active card floats over the rest
   });
 
   test("clamps cards near the top of the document to minTop", () => {

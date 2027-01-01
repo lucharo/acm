@@ -143,6 +143,7 @@ import { MentionContext } from "./components/Mentions";
 import { GuidedItem, GuidedOffer, stopKind } from "./components/GuidedReview";
 import { type Guide, guideStops, nextOpenStop } from "./lib/guide";
 import { composerKeyOutsideBox } from "./components/commentKeys";
+import { at } from "./client/address";
 
 
 
@@ -594,7 +595,7 @@ function Workspace({
       from: String(selectionRange.from),
       to: String(selectionRange.to),
     });
-    void fetch(`/api/provenance?${query}`, { signal: controller.signal })
+    void fetch(at(`/api/provenance?${query}`), { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error(`provenance request failed (${response.status})`);
         return response.json() as Promise<{ segments?: ProvenanceSegment[] }>;

@@ -100,6 +100,7 @@ import type {
   EditableLink,
   EditableMath,
 } from "./inlineEditModels";
+import { at } from "../client/address";
 
 export const TABLE_CELL_COMMENT_EVENT = "acm:table-cell-comment";
 export const EDIT_LINK_EVENT = "acm:edit-link";
@@ -281,7 +282,7 @@ class ImageWidget extends WidgetType {
     const img = document.createElement("img");
     const src = /^(https?:|data:)/i.test(this.url)
       ? this.url
-      : `/api/asset?path=${encodeURIComponent(this.url)}`;
+      : at(`/api/asset?path=${encodeURIComponent(this.url)}`);
     img.src = src;
     img.alt = this.alt;
     // Dragging a rendered image would put its /api/asset URL on the drag — a
