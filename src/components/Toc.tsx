@@ -110,6 +110,7 @@ export default function Toc({ view, headings, pinned, onClose, onJump }: TocProp
     const onEscape = (event: globalThis.KeyboardEvent) => {
       const at = event.target as HTMLElement | null;
       if (event.key !== "Escape" || event.defaultPrevented || at?.closest("input, textarea, select, [role=dialog]")) return;
+      event.preventDefault(); // this press closes the list, and nothing behind it
       giveBack.current = nav.current?.contains(at) ?? false;
       close();
     };
