@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { followToken } from "./activeCard";
+import { followCard, followToken } from "./activeCard";
 import { scanTokens } from "./criticmarkup";
 
 const NOTE = "{==no-dig==}{>>@Sam: is it?<<}";
@@ -33,6 +33,18 @@ describe("followToken", () => {
   test("a copied sentence leaves nothing open: either could be the one", () => {
     const before = `a ${TWIN} b`;
     expect(followToken(before, `${before}\n\n${before}`, idAt(before, 0))).toBeNull();
+  });
+
+  test("one of two equal paragraphs deleted leaves neither open: the one left could be either", () => {
+    const before = `Top.\n\n${NOTE}\n\n${NOTE}\n\nEnd.`;
+    const after = `Top.\n\n${NOTE}\n\nEnd.`;
+    for (const t of scanTokens(before)) expect(followToken(before, after, t.id)).toBeNull();
+  });
+
+  test("a comment written above a thread's first one renames the thread, and it is followed", () => {
+    const after = doc.replace("{>>@Sam", "{>>@Priya: first<<}{>>@Sam");
+    expect(followCard(doc, after, thread(doc))).toBe(thread(after));
+    expect(followToken(doc, after, thread(doc))).not.toBe(thread(after));
   });
 
   test("copies that cannot be told apart leave nothing open", () => {

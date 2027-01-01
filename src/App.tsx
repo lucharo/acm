@@ -70,7 +70,8 @@ import PrintDocument, { waitForPrintImages } from "./components/PrintDocument";
 import Launcher from "./components/Launcher";
 import { isHostKey, useHostReport } from "./host/host";
 import UnpostedStrip from "./components/UnpostedStrip";
-import { followToken } from "./lib/activeCard";
+import { followCard, followToken } from "./lib/activeCard";
+import type { FollowIds } from "./lib/activeCard";
 import {
   NEW_COMMENT,
   dropUnposted,
@@ -646,9 +647,9 @@ function Workspace({
   });
   useHostReport(view, documentPath, saveState, connected);
   // (as the first render draws the boxes, before one shows what was kept)
-  useState(() => openUnposted(documentPath, tokens.map((t) => t.id)));
+  useState(() => openUnposted(documentPath, doc));
   const isSoleToken = (tokenId: string) => isSole(tokens.map((t) => t.id), tokenId);
-  const followOpenBoxes = useRef<((follow: (id: string | null) => string | null) => void) | null>(null);
+  const followOpenBoxes = useRef<((follow: FollowIds) => void) | null>(null);
   // Words whose comment has gone: read again whenever the document's comments change.
   const [discards, setDiscards] = useState(0);
   const stranded = useMemo(
@@ -905,7 +906,7 @@ function Workspace({
 
   // Register the remote-update handler: rebase the editor (scroll-preserving) and
   // mirror into `doc`. applyRemote tags the transaction so it won't echo-save.
-  // The open card stays open only where it is certainly the same one (followToken):
+  // The open card stays open only where it is certainly the same one (followCard):
   // an id can come to name another copy of the same markup, and a stray Alt+Y must
   // never accept the wrong suggestion. What is typed in its box goes with it.
   // Also drains any update buffered before this ran.
@@ -915,9 +916,9 @@ function Workspace({
       editor.applyRemote(content);
       setDoc(content);
       followUnposted(documentPath, before, content);
-      const follow = (id: string | null) => id && followToken(before, content, id);
-      setActiveId(follow);
-      followOpenBoxes.current?.(follow);
+      const card = (id: string | null) => id && followCard(before, content, id);
+      setActiveId(card);
+      followOpenBoxes.current?.({ card, comment: (id) => id && followToken(before, content, id) });
       setActivePopover(null);
     };
     remoteRef.current = handler;

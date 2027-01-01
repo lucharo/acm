@@ -11,6 +11,7 @@ import {
   rewordingKey,
   strandedUnposted,
   unpostedFor,
+  unpostedStorageKey,
 } from "./unposted";
 
 const PATH = "/docs/allotment.md";
@@ -64,7 +65,7 @@ describe("words not posted yet", () => {
     keep(NEW_COMMENT, "first thought", 5);
     expect(strandedUnposted(readUnposted(PATH, store), new Set())).toEqual([]);
 
-    openUnposted(PATH, [], store);
+    openUnposted(PATH, "", store);
     keep(NEW_COMMENT, "second thought", 6);
     expect(strandedUnposted(readUnposted(PATH, store), new Set()).map((u) => u.text)).toEqual(["first thought"]);
   });
@@ -99,13 +100,30 @@ describe("words not posted yet", () => {
   });
 
   test("opened again, words go back only to a comment that is certainly theirs", () => {
-    keep("only", "a");
-    keep("copied", "b", 2);
-    keep("was-copied", "c", 3, false);
-    openUnposted(PATH, ["only", "copied", "copied.1", "was-copied"], store);
-    expect(unpostedFor(PATH, "only", store)?.text).toBe("a");
-    const ids = new Set(["only", "copied", "copied.1", "was-copied"]);
-    expect(strandedUnposted(readUnposted(PATH, store), ids).map((u) => u.text)).toEqual(["c", "b"]);
+    const text = "1 {--only--} 2 {--copied--} 3 {--copied--} 4 {--was copied--}";
+    const ids = scanTokens(text).map((t) => t.id);
+    keep(ids[0], "a");
+    keep(ids[1], "b", 2);
+    keep(ids[3], "c", 3, false);
+    openUnposted(PATH, text, store);
+    expect(unpostedFor(PATH, ids[0], store)?.text).toBe("a");
+    expect(strandedUnposted(readUnposted(PATH, store), new Set(ids)).map((u) => u.text)).toEqual(["c", "b"]);
+  });
+
+  test("a reply goes with its thread when a comment is written above the thread's first one", () => {
+    const before = "x {==a==}{>>@Sam: why?<<}{>>@Ann: hm<<} y";
+    const after = before.replace("{>>@Sam", "{>>@Priya: first<<}{>>@Sam");
+    const [sam] = scanTokens(before).filter((t) => t.type === "comment");
+    const [priya, samNow] = scanTokens(after).filter((t) => t.type === "comment");
+    const back = { live: () => followUnposted(PATH, before, after, store), reopened: () => openUnposted(PATH, after, store) };
+    for (const go of Object.values(back)) {
+      keep(sam.id, "because");
+      keep(rewordingKey(sam.id), "why not?");
+      go();
+      expect(unpostedFor(PATH, priya.id, store)?.text).toBe("because");
+      expect(unpostedFor(PATH, rewordingKey(samNow.id), store)?.text).toBe("why not?");
+      store.removeItem(unpostedStorageKey(PATH));
+    }
   });
 
   test("a suggestion reworded to nothing is kept; one that reads as posted is not", () => {
