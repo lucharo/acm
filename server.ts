@@ -36,7 +36,10 @@ import { IMAGE_EXTS_LABEL } from "./src/lib/imageTypes";
 import {
   isDecisionEvent,
   rebaseDecisionEventsForCommit,
+  OUTSIDE_EDIT,
+  undecidedRemovals,
   type DecisionEvent,
+  type DecisionSource,
 } from "./src/lib/decision";
 import {
   appendDecisionEvent as appendDecisionEventToStore,
@@ -127,6 +130,8 @@ export interface AcmServer {
   port: number;
   docPath: string;
   serverEpoch: string;
+  /** Let the write in hand finish, record and all, and begin no other: for a process about to end. */
+  finishWrites: () => Promise<void>;
   stop: () => void;
 }
 
@@ -160,6 +165,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
   const { port } = opts;
   const serverEpoch = crypto.randomUUID();
   let reviewSkillServer: AcmServer | undefined;
+  let ending = false;
 
   // ── Source-of-truth state ───────────────────────────────────────────────────
   let version = 0;
@@ -332,6 +338,22 @@ export function startServer(opts: StartServerOptions): AcmServer {
     return guardedSpans(theirs, next).some((span) => span.from <= hi && lo <= span.to);
   }
 
+  /** Keep the comments a write takes out without a decision (#108). The write has landed
+   *  by now, so a log that fails costs a warning, not the save. */
+  async function logUndecidedRemovals(
+    before: string,
+    after: string,
+    decided: readonly DecisionEvent[],
+    actor: string,
+    source: DecisionSource,
+  ): Promise<void> {
+    try {
+      await appendDecisionEvents(docPath, undecidedRemovals(before, after, decided, actor, source));
+    } catch (error) {
+      console.error(`ACM warning: removed comments could not be recorded: ${(error as Error).message}`);
+    }
+  }
+
   async function commitWrite(
     mine: string,
     base: string,
@@ -388,11 +410,15 @@ export function startServer(opts: StartServerOptions): AcmServer {
         } catch (error) {
           console.error(`ACM warning: provenance could not be recorded: ${(error as Error).message}`);
         }
+        // An edit made outside that the watcher has not reported yet: it never will now.
+        const unreported = Bun.hash(theirs) === lastKnownHash ? undefined : contentByVersion.get(version);
         lastKnownHash = Bun.hash(toWrite); // hash the BYTES WRITTEN so the watcher drops our echo
         version++;
         recordVersion(toWrite);
         pushUpdate(toWrite); // broadcast the FINAL (possibly merged) bytes to every client
         recordHistorySoon("edit");
+        if (unreported !== undefined) await logUndecidedRemovals(unreported, theirs, [], OUTSIDE_EDIT, "cli");
+        await logUndecidedRemovals(theirs, toWrite, decisionEvents, attribution.author, identity.source === "human" ? "gui" : "cli");
         return { ok: true, content: toWrite, version, decisionEvents };
       },
     );
@@ -545,6 +571,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
           const skillPath = create ? createUserReviewSkill() : findUserReviewSkill();
           if (!skillPath) return Response.json({ error: NO_REVIEW_PREFERENCES }, { status: 404 });
           if (skillPath === docPath) return Response.json({ url: new URL(req.url).origin });
+          if (ending) return Response.json({ error: "ACM is closing" }, { status: 503 });
           reviewSkillServer ??= startServer({ docPath: skillPath, port: 0, staticDir, staticAssets, auxiliary: true, log: opts.log });
           return Response.json({ url: `http://localhost:${reviewSkillServer.port}` });
         } catch (error) {
@@ -1081,6 +1108,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
         recordVersion(content); // so a later in-flight save can merge against it
         pushUpdate(content);
         recordHistorySoon("external edit");
+        await logUndecidedRemovals(before, content, [], OUTSIDE_EDIT, "cli");
       });
     }, delayMs);
   };
@@ -1133,6 +1161,16 @@ export function startServer(opts: StartServerOptions): AcmServer {
     port: boundPort,
     docPath,
     serverEpoch,
+    finishWrites: async () => {
+      ending = true;
+      await reviewSkillServer?.finishWrites();
+      await new Promise<void>((finished) => {
+        void withLock(() => {
+          finished();
+          return new Promise<never>(() => {}); // the lock is never given back
+        });
+      });
+    },
     stop: () => {
       reviewSkillServer?.stop();
       for (const listener of wakeListeners) listener.close(); // attached listeners see the end

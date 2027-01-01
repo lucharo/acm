@@ -58,12 +58,12 @@ Prints a short overview.
 
 ## acm edit { data-toc-label="edit" }
 
-Opens one document in the editor, creating the file if it is missing. With no file, opens the home page: a row of pages for each [project](#acm-project), then recent files that belong to none. It stays open while you write, so the browser's Back button returns to it. Every document opened from it is at the same address, under `/d/`, and stays open there if the agent that had it stops.
+Opens one document in the editor, creating the file if it is missing. With no file, opens the home page: a row of pages for each [project](#acm-project), then recent files that belong to none. ACM then stays running in the background, and every document opened from the home page, or with `acm edit <file.md>` while it runs, is at the same address, under `/d/`. A document stays open there when the command or the agent that opened it ends. A newer ACM takes the place of an older one the next time you run `acm edit`; open pages reconnect, and so do agents listening from it.
 
 | Option | Meaning | Default |
 | --- | --- | --- |
 | `<file.md>` | The document to open | none: open the home page |
-| `--port <n>` | Port to serve on | `12000`, or the next free port |
+| `--port <n>` | Run a separate ACM in this terminal, on this port or the next free one, until `Ctrl+C`. `--allow-host` and `--asset-root` also run a separate one, and so does an `ACM_ASSET_ROOT` other than the one ACM was started with | none: use the ACM in the background, at the address it had last (`12000` the first time) |
 | `--allow-host <name>` | Also accept requests for this host name, such as the Mac's Tailscale name; repeat for several | `ACM_ALLOWED_HOSTS`, else this Mac's Tailscale name when Tailscale is up |
 | `--asset-root <dir>` | The folder images may load from | `ACM_ASSET_ROOT`, else the document's git repository, else its folder |
 | `--no-open` | Do not open a browser tab (`ACM_NO_OPEN=1` does the same; a set `$BROWSER` is used as the opener) | open one |
@@ -76,6 +76,10 @@ Opens one document in the editor, creating the file if it is missing. With no fi
 ```
 
 The old spelling `acm notes.md` is refused with a hint to use `acm edit notes.md`.
+
+## acm stop { data-toc-label="stop" }
+
+Stops the ACM in the background, and with it the documents open there. Editors started in a terminal of their own stay.
 
 ## acm skill { data-toc-label="skill" }
 
@@ -123,6 +127,7 @@ Lists every comment thread, SUGGEST cards included: id, message count, authors, 
 - `[edit requested]` marks a thread where someone asked for an edit (**Ask agent to edit**, or a reply reading `please suggest an edit`) and no SUGGEST card has answered yet.
 - `[your turn]` marks a thread whose latest comment is yours (the editor's **Author** setting) and that you have sent: the agent owes it an answer. The last line counts them.
 - `[not sent yet]` marks a thread whose latest comment is yours but that you have not sent to the agent: you are still writing, so an agent leaves it alone. It is counted on its own in the last line, never as `[your turn]`. The sent state lives in the open editor's memory, so with no editor open on the document every waiting thread reads as `[your turn]`, and after the editor restarts you press **Send** again. An editor that is open but does not answer makes every waiting thread read as `[not sent yet]`, with the reason on stderr: unknown never means the agent's turn.
+- `--resolved` lists the threads that are no longer in the document instead, newest first, with every comment in full: resolved ones, suggestions that were applied or rejected, and comments that were deleted or went with their text. Words after it search the text, the comments, the names and the dates: `acm threads --resolved towpath sam 2026-12-30`. A thread that is back in the document isn't listed.
 - `--your-turn` lists only the `[your turn]` threads. The last line still counts the whole document.
 - `--json` prints the same list as JSON, with every comment of a thread in full under `comments` (`author`, `body`). A thread not sent yet has `awaitingSend: true` and `awaitingAgent: false`.
 
