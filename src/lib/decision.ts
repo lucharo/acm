@@ -67,6 +67,8 @@ export interface DecisionEvent {
   proposer?: string | null;
   /** Every comment this decision took out of the document, in order. */
   comments?: DecisionComment[];
+  /** Comments it took to another thread, which are still in the document. */
+  moved?: DecisionComment[];
   /** For a comment on no highlighted text (`anchor` is ""): the paragraph it stood in. */
   paragraph?: string;
   /** How many other threads with these comments were open on the same words after it. Set
@@ -156,6 +158,7 @@ export function isDecisionEvent(value: unknown): value is DecisionEvent {
       event.proposer === null ||
       (typeof event.proposer === "string" && event.proposer.trim().length > 0)) &&
     (event.comments === undefined || (Array.isArray(event.comments) && event.comments.every(isDecisionComment))) &&
+    (event.moved === undefined || (Array.isArray(event.moved) && event.moved.every(isDecisionComment))) &&
     optionalString(event.paragraph) &&
     (event.alike === undefined || typeof event.alike === "number")
   );
@@ -688,11 +691,13 @@ export function undecidedRemovals(
         hunk.afterFrom <= now.to && hunk.afterTo >= now.from,
     );
   // The same words at another place are the same comment only if the write left it alone (its
-  // text changed around it) or changed both places as one. Else one went and one is new.
+  // text changed around it), a decision moved it, or both places changed as one. Else one went
+  // and one is new.
+  const moved = new Set(decided.flatMap((event) => event.moved ?? []).map(commentKey));
   let gone = left.filter((comment) => {
     const index = elsewhere.findIndex(
       ({ key, now, elsewhere }) =>
-        key === commentKey(comment) && !elsewhere && (!now || !touched(comment) || sameChange(comment, now)),
+        key === commentKey(comment) && !elsewhere && (!now || !touched(comment) || moved.has(key) || sameChange(comment, now)),
     );
     if (index >= 0) elsewhere.splice(index, 1);
     return index < 0;

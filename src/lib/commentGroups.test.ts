@@ -16,7 +16,7 @@ import {
 import { isComment } from "./types";
 import { addAnchoredComment } from "./agentEdits";
 import { combinePlans } from "./agentRound";
-import { structuredSuggestionDecision, structuredSuggestionGroupDecisions, threadResolveDecision } from "./decision";
+import { structuredSuggestionDecision, structuredSuggestionGroupDecisions, threadResolveDecision, undecidedRemovals } from "./decision";
 
 const FACTS =
   "Some {==fact one==}{>>@claude: NOTE[g:facts]: Source A.<<} and " +
@@ -88,6 +88,18 @@ describe("keepGroupTalk (#97)", () => {
 
   test.each(["keep-discussion", "resolve-thread"] as const)("deciding the edit that holds it alone moves it on (%s)", (discussion) => {
     expect(decide(`One ${EDIT("a")}${WHY} and ${EDIT("b")}.`, "new a", discussion)).toBe(`One new a and ${EDIT("b")}${WHY}.`);
+  });
+
+  test("what moved to another paragraph is not recorded as removed, and what really went is", () => {
+    const content = `One ${EDIT("a")}${WHY}.\n\nIn between nothing changes.\n\nThen ${EDIT("b")}.`;
+    const comment = scanTokens(content).filter(isComment)[0];
+    const event = structuredSuggestionDecision(content, comment, "accept", "apply-resolve", "Luis", "gui")!;
+    const [kept] = keepGroupTalk(content, [{ edits: [suggestionThreadEdit(content, comment, "accept", "resolve-thread")!], events: [event] }]);
+    const after = applyRangedEdits(content, kept.edits);
+    const removed = (text: string) => undecidedRemovals(content, text, kept.events, "Luis", "gui").flatMap((e) => e.comments!.map((c) => noteText(c.body)));
+    expect(after).toContain(`${EDIT("b")}${WHY}`);
+    expect(removed(after)).toEqual([]);
+    expect(removed(after.replace(WHY, ""))).toEqual(["why", "fine"]);
   });
 
   test("what was said on that edit alone stays there", () => {
