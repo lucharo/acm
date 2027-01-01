@@ -802,6 +802,7 @@ export function undecidedRemovals(
         source,
         target: { kind: "thread", id: thread.id, threadId: thread.id, beforeFrom: thread.from, beforeTo: thread.to },
         ...record,
+        ...(comments.length < thread.comments.length ? { turn: thread.comments.findIndex((comment) => lost.has(comment.id)) } : {}),
       }),
     ];
   });

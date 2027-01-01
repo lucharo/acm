@@ -55,7 +55,8 @@ function stillGone<T extends Left>(threads: readonly T[], content: string): T[] 
     const inPlace = (said: readonly DecisionComment[]) => (one: (typeof open)[number]) => said.length > 0 && threadsLike([one], eventPlace(event), said) > 0;
     const elsewhere = isElsewhere(event, talk, content);
     const openNow = openLike(open, event, comments, content);
-    const back = Math.max(0, openNow - Math.min(...left));
+    // Not more than there are: another one that is back on no text is that of other words.
+    const back = Math.min(like.length, Math.max(0, openNow - Math.min(...left)));
     for (let n = 0; n < back; n += 1) {
       let at = open.findIndex(inPlace(comments));
       const held = at < 0 ? talk : comments;

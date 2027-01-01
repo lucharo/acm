@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { commentDeletion, rebaseDecisionEventsForCommit, structuredSuggestionDecision, structuredSuggestionGroupDecisions, threadResolveDecision, undecidedRemovals, type DecisionEvent } from "./decision";
 import { groupThreads, scanTokens } from "./criticmarkup";
-import { canPutBack, formatPastThread, pastThreads, putBackEdit, textIsGone } from "./pastThreads";
+import { canPutBack, formatPastThread, pastThreadEvents, pastThreads, putBackEdit, textIsGone } from "./pastThreads";
 import type { CommentToken } from "./types";
 
 const at = (event: DecisionEvent, timestamp: string) => ({ ...event, timestamp });
@@ -28,6 +28,26 @@ describe("past threads (#108)", () => {
 
   test("one recorded late is still listed by when it happened", () => {
     expect(pastThreads([...events].reverse(), "").map((t) => t.about)).toEqual(["I walk daily.", "old mill"]);
+  });
+
+  test("two that say the same and are both back at the end are both back", () => {
+    const text = "The {==mill==}{>>@Luis: Cut?<<} closed.\n\nA {==wheel==}{>>@Luis: Cut?<<} turns.";
+    const gone = undecidedRemovals(text, "Nothing is left.", [], "External edit", "cli");
+    let now = "Nothing is left.";
+    for (const left of [1, 0]) {
+      const { event } = pastThreadEvents(gone, now)[0];
+      const edit = putBackEdit(now, event)!;
+      now = now.slice(0, edit.from) + edit.insert + now.slice(edit.to);
+      expect(pastThreads(gone, now)).toHaveLength(left);
+    }
+  });
+
+  test("one comment of a thread that an outside edit took goes back in its turn", () => {
+    const [ask, answer] = ["{>>@Luis: please suggest an edit<<}", "{>>@claude: SUGGEST: windmill<<}"];
+    const text = `The {==mill==}${ask}${answer} closed.`;
+    const now = text.replace(ask, "");
+    const edit = putBackEdit(now, undecidedRemovals(text, now, [], "External edit", "cli")[0])!;
+    expect(now.slice(0, edit.from) + edit.insert + now.slice(edit.to)).toBe(text);
   });
 
   test("a thread that is back in the document is not past", () => {
