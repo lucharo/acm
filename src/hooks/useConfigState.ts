@@ -6,6 +6,7 @@
 // the server isn't overwritten before it's been read.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { hostScheme } from "../host/host";
 import { FONT_STACKS, loadSettings, withoutRetiredSettings } from "../lib/viewSettings";
 import type { ViewSettings } from "../lib/viewSettings";
 import {
@@ -169,8 +170,8 @@ export function useViewSettings() {
     // knows data-theme="light|dark", so resolution happens here.
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
-      root.dataset.theme =
-        settings.theme === "system" ? (mq.matches ? "dark" : "light") : settings.theme;
+      root.dataset.theme = hostScheme ??
+        (settings.theme === "system" ? (mq.matches ? "dark" : "light") : settings.theme);
     };
     apply();
     root.style.setProperty("--editor-font", FONT_STACKS[settings.font]);

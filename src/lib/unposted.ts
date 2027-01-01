@@ -104,6 +104,14 @@ export function readUnposted(documentPath: string, store = browserStore()): Unpo
   return all.sort((a, b) => b.at - a.at);
 }
 
+const listeners = new Set<() => void>();
+
+/** Hear every change to what is kept; returns how to stop. */
+export function onUnpostedChange(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
 /** Keep `all` where `was` was read: only the boxes that differ are written, and one the
  *  store refuses waits in `unsaved` for the next write. */
 function write(documentPath: string, was: readonly Unposted[], all: readonly Unposted[], store: Store | null): void {
@@ -121,6 +129,7 @@ function write(documentPath: string, was: readonly Unposted[], all: readonly Unp
   });
   const before = new Map(was.map((u) => [u.key, JSON.stringify(u)]));
   for (const u of all) if (before.get(u.key) !== JSON.stringify(u)) change(u.key, u);
+  for (const listener of listeners) listener(); // (what is kept reads the same from here on)
   if (!store) return;
   const save = (which: (c: Change) => boolean) => {
     for (const [key, c] of [...held]) {

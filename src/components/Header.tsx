@@ -13,6 +13,7 @@ import { documentFileName } from "../lib/documentTitle";
 import { canOpenReviewSkill, openReviewSkill, reviewSkillExists } from "../client/reviewSkill";
 import { ACM_BUILD, ACM_VERSION } from "../version";
 import { formatBuild } from "../buildInfo";
+import { isHosted } from "../host/host";
 import type { BuildInfo } from "../buildInfo";
 
 export interface HeaderProps {
@@ -222,7 +223,7 @@ export default function Header(props: HeaderProps) {
           type="button"
           onClick={() => onSetSettingsOpen(!settingsOpen)}
           className={`${headerIconButtonClass} ${settingsOpen ? "bg-[var(--line)] text-[var(--ink)]" : ""}`}
-          title={`Settings (${MOD},)`}
+          title={isHosted ? "Settings" : `Settings (${MOD},)`}
           aria-label="Settings"
           aria-haspopup="menu"
           aria-expanded={settingsOpen}
@@ -266,6 +267,7 @@ export default function Header(props: HeaderProps) {
               ) : null}
               {settingsTab === "display" ? (
               <>
+              {isHosted ? null : <>
               <FontPicker value={settings.font} onChange={(font) => onChangeSettings({ font })} />
               <Segmented<Theme>
                 label="Theme"
@@ -277,6 +279,7 @@ export default function Header(props: HeaderProps) {
                 ]}
                 onChange={(theme) => onChangeSettings({ theme })}
               />
+              </>}
               <div className="my-1 border-t border-[var(--line)]" />
               <div className="px-2 py-1.5">
                 <div className="mb-1 text-[10px] font-medium text-[var(--faint)]">
@@ -367,10 +370,10 @@ export default function Header(props: HeaderProps) {
                   onSetSettingsOpen(false);
                   onWrap();
                 }}
-                title="Reflow prose to 88 columns. Markup-safe (never splits a comment or suggestion) and undoable. Also in the ⌘K palette, or `acm wrap` from the shell."
+                title={`Reflow prose to 88 columns. Markup-safe (never splits a comment or suggestion) and undoable. Also ${isHosted ? "" : "in the ⌘K palette, or "}\`acm wrap\` from the shell.`}
                 className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-[13px] text-[var(--ink)] hover:bg-[var(--line)]"
               >
-                Hard-wrap prose <span className="text-[11px] text-[var(--faint)]">88 cols · ⌘K</span>
+                Hard-wrap prose <span className="text-[11px] text-[var(--faint)]">88 cols{isHosted ? "" : " · ⌘K"}</span>
               </button>
               <button
                 type="button"

@@ -6,6 +6,7 @@ import {
   followUnposted,
   keepUnposted,
   lastTypedInto,
+  onUnpostedChange,
   openUnposted,
   readUnposted,
   respotUnposted,
@@ -71,6 +72,15 @@ describe("words not posted yet", () => {
     full = false;
     keep("a", "half a reply, and more", 3);
     expect(store.getItem(unpostedStorageKey(store, PATH, "a"))).toContain("half a reply, and more");
+  });
+
+  test("with storage switched off, each change is still told to who listens", () => {
+    const heard: number[] = [];
+    const off = onUnpostedChange(() => heard.push(readUnposted("/off.md", null).length));
+    keepUnposted("/off.md", { key: "a", text: "half", mode: "reply", quote: "", spot: null }, 1, null);
+    dropUnposted("/off.md", "a", null);
+    off();
+    expect(heard).toEqual([1, 0]);
   });
 
   test("words go back to their comment after the text before it changed while it was open", () => {
