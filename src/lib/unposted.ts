@@ -5,7 +5,7 @@
 // rewordingKey(its id), a new comment under NEW_COMMENT.
 import { useEffect, useRef } from "react";
 import { PROXY_USER_KEY, UNPOSTED_PREFIX } from "../client/session";
-import { cardHolding, followToken } from "./activeCard";
+import { cardHolding, followIds } from "./activeCard";
 import { scanTokens } from "./criticmarkup";
 import type { CritToken } from "./criticmarkup";
 import type { SidebarCard } from "./types";
@@ -194,23 +194,20 @@ function tokenOf(key: string): string | null {
 
 const setAside = (u: Unposted): Unposted => ({ ...u, key: `${LEFT}${u.at}:${u.key}` });
 
-/** A token's id without its count among exact copies (`scanTokens`). */
-const wordsId = (id: string) => id.replace(/\.\d+$/, "");
-
 /** The text above `from` on its own line or, where that is empty, the line of text above. */
 function wordsAbove(text: string, from: number): string {
   const above = text.slice(0, from);
   return above.slice(above.lastIndexOf("\n") + 1) || `${above.trimEnd().split("\n").at(-1)}\n`;
 }
 
-/** What the token `id` stands after: its line up to it or, where it starts a line, the
- *  line of text above. Null where another token has exactly the same words. */
+/** What the token `id` stands after, then its own text: its line up to it or, where it
+ *  starts a line, the line of text above. Null where another token has the same text. */
 export function spotOf(text: string, tokens: readonly CritToken[], id: string): string | null {
-  const copies = tokens.filter((t) => wordsId(t.id) === wordsId(id));
-  if (copies.length !== 1) return null;
+  const token = tokens.find((t) => t.id === id);
+  if (!token || tokens.some((t) => t !== token && t.raw === token.raw)) return null;
   // (a comment written above it in its own thread changes nothing)
-  const above = text.slice(0, copies[0].from).replace(/\{>>[\s\S]*?<<\}/g, "");
-  return wordsAbove(above, above.length);
+  const above = text.slice(0, token.from).replace(/\{>>[\s\S]*?<<\}/g, "");
+  return wordsAbove(above, above.length) + token.raw;
 }
 
 /** On opening a document, before a box shows what was kept: words go back to their
@@ -235,11 +232,12 @@ function moved(
   tokens: readonly CritToken[],
   follow: (words: Unposted, id: string) => string | null,
 ): Unposted[] {
+  const holding = cardHolding(text, tokens);
   const places = all.map((u) => {
     const id = tokenOf(u.key);
     const token = id === null ? null : follow(u, id);
     if (!token) return null;
-    const now = u.key.startsWith(REWORDING) ? token : cardHolding(text, token);
+    const now = u.key.startsWith(REWORDING) ? token : holding(token);
     return now ? { key: u.key.startsWith(REWORDING) ? rewordingKey(now) : now, now } : null;
   });
   const taken = new Map<string, Unposted>();
@@ -259,15 +257,21 @@ export const wasNewComment = (words: Unposted) => words.key.startsWith(LEFT) && 
 /** The document changed under the boxes: words follow a card whose id changed with it.
  *  Words whose card has gone, or cannot be told from a copy of it, are set aside, so
  *  they never turn up on another card that comes to have the same id. */
-export function followUnposted(documentPath: string, before: string, after: string, store = browserStore()): void {
+export function followUnposted(
+  documentPath: string,
+  before: string,
+  after: string,
+  store = browserStore(),
+  old = scanTokens(before),
+  now = scanTokens(after),
+): void {
   const all = readUnposted(documentPath, store);
   if (all.length === 0) return;
-  const tokens = scanTokens(after);
-  const ids = (list: readonly CritToken[]) => new Set(list.map((t) => t.id));
-  const [old, now] = [ids(scanTokens(before)), ids(tokens)];
+  const { comment } = followIds(before, after, old, now);
+  const has = (tokens: readonly CritToken[], id: string) => tokens.some((t) => t.id === id);
   // (words another tab keeps may be at their place in the new text already)
-  const follow = (_words: Unposted, id: string) => (old.has(id) ? followToken(before, after, id) : now.has(id) ? id : null);
-  write(documentPath, all, moved(all, after, tokens, follow), store);
+  const follow = (_words: Unposted, id: string) => (has(old, id) ? comment(id) : has(now, id) ? id : null);
+  write(documentPath, all, moved(all, after, now, follow), store);
 }
 
 /** The text around the comments changed and no comment did: what each stands after, as it is now. */

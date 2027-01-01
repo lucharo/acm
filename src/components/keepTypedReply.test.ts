@@ -5,7 +5,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { act, createElement, useLayoutEffect, useRef, useState } from "react";
 import type { Root } from "react-dom/client";
-import { followCard, followToken } from "../lib/activeCard";
+import { followIds } from "../lib/activeCard";
 import type { FollowIds } from "../lib/activeCard";
 import { groupCards, scanTokens } from "../lib/criticmarkup";
 import type { SidebarCard } from "../lib/types";
@@ -172,8 +172,8 @@ function UnderApp({ surface, doc }: { surface: "sheet" | "margin"; doc: string }
     before.current = doc;
     if (was === doc) return;
     followUnposted(PATH, was, doc);
-    boxes.current?.({ card: (id) => id && followCard(was, doc, id), comment: (id) => id && followToken(was, doc, id) });
-    setOpenId((id) => id && followToken(was, doc, id));
+    boxes.current?.(followIds(was, doc));
+    setOpenId(followIds(was, doc).comment);
   }, [doc]);
   const open = cardsOf(doc).find((c) => c.id === openId || c.comments.some((t) => t.id === openId)) ?? null;
   return surface === "sheet"

@@ -69,7 +69,7 @@ import type { ToastItem } from "./components/Toast";
 import PrintDocument, { waitForPrintImages } from "./components/PrintDocument";
 import Launcher from "./components/Launcher";
 import UnpostedStrip from "./components/UnpostedStrip";
-import { followCard, followToken, mayMove } from "./lib/activeCard";
+import { followIds, mayMove } from "./lib/activeCard";
 import type { FollowIds } from "./lib/activeCard";
 import {
   NEW_COMMENT,
@@ -707,19 +707,19 @@ function Workspace({
   // an undo, and a stray Alt+Y must never accept the wrong suggestion: the open card stays
   // open only where it is certainly the same one, and what is typed in its box goes with it.
   const [discards, setDiscards] = useState(0);
-  const drawn = useRef({ doc, cards, activeId });
+  const drawn = useRef({ doc, tokens, cards, activeId });
   useLayoutEffect(() => {
     const before = drawn.current;
-    drawn.current = { doc, cards, activeId };
+    drawn.current = { doc, tokens, cards, activeId };
     if (before.doc === doc) return;
     if (!mayMove(before.cards, cards)) return respotUnposted(documentPath, doc, tokens);
-    followUnposted(documentPath, before.doc, doc);
-    const comment = (id: string | null) => id && followToken(before.doc, doc, id);
-    followOpenBoxes.current?.({ card: (id) => id && followCard(before.doc, doc, id), comment });
-    setOpenedSeen((ids) => (ids.length ? ids.flatMap((id) => followCard(before.doc, doc, id) ?? []) : ids));
+    followUnposted(documentPath, before.doc, doc, undefined, before.tokens, tokens);
+    const follow = followIds(before.doc, doc, before.tokens, tokens);
+    followOpenBoxes.current?.(follow);
+    setOpenedSeen((ids) => (ids.length ? ids.flatMap((id) => follow.card(id) ?? []) : ids));
     // (the card is found by any comment in it: its own id can be another suggestion's by now.
     // A decision made here has opened the next card in the document as it is now)
-    if (openedIn.current !== editor.viewRef.current?.state.doc) setActiveId(comment(activeId));
+    if (openedIn.current !== editor.viewRef.current?.state.doc) setActiveId(follow.comment(activeId));
     setDiscards((n) => n + 1);
   }, [doc, cards, tokens, activeId, documentPath, editor.viewRef, setActiveId]);
   // Words whose comment has gone: read again whenever the document's comments change.
