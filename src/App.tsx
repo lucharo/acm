@@ -702,6 +702,8 @@ function Workspace({
 
   /** Whether a passage is to be in the drawer, for what an undo changes while one waits. */
   const isAway = useRef(new Map<string, boolean>());
+  /** How often each has moved, for one that waits to see whether another move came first. */
+  const moves = useRef(new Map<string, number>());
   /** Those whose text has left, and that no file has yet. */
   const unkept = useRef(new Set<string>());
   useEffect(() => {
@@ -718,6 +720,7 @@ function Workspace({
   const follow = useCallback(
     async (passage: Passage, away: boolean) => {
       isAway.current.set(passage.id, away);
+      moves.current.set(passage.id, (moves.current.get(passage.id) ?? 0) + 1);
       unkept.current[away ? "add" : "delete"](passage.id);
       for (let told = false; away && isAway.current.get(passage.id); ) {
         try {
@@ -785,8 +788,10 @@ function Workspace({
       if (!v) return;
       if (isAway.current.get(id) === false) return; // it is on its way back
       isAway.current.set(id, false);
+      const moved = moves.current.get(id);
       // As its file has it now: a person or an agent may have written in it since.
       const passage = await readPassages().then((all) => all.find((one) => one.id === id), awayFailed);
+      if (moves.current.get(id) !== moved) return; // an undo or redo moved it meanwhile
       if (!passage) return void isAway.current.delete(id);
       const found = bringBack(v, passage, here);
       void follow(passage, false);

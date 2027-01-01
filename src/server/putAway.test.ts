@@ -180,6 +180,19 @@ describe("passages put away from a document (#98)", () => {
     expect((await readDecisionHistory(docPath)).decisionEvents).toEqual([]);
   });
 
+  test("removing another passage that reads the same is logged", async () => {
+    const dir = folder();
+    const docPath = join(dir, "draft.md");
+    const mill = "The {==mill==}{>>@Ana: Which one?<<} closed.";
+    writeFileSync(docPath, `${DOC}\n${mill}\n`);
+    const { send, serverEpoch, version } = await open(docPath);
+    const { passage, left } = cut(mill);
+    await send("POST", "/api/away", { passage });
+    const saved = await (await send("PUT", "/api/doc", { serverEpoch, baseVersion: version, content: `${left}\n${mill}\n` })).json() as { version: number };
+    expect((await send("PUT", "/api/doc", { serverEpoch, baseVersion: saved.version, content: `${left}\n` })).status).toBe(200);
+    expect((await readDecisionHistory(docPath)).decisionEvents).toHaveLength(1);
+  });
+
   test("its comments are not logged as removed, and others that go at the same time are", async () => {
     const dir = folder();
     const docPath = join(dir, "draft.md");

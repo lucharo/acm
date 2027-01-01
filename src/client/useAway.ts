@@ -34,9 +34,16 @@ export function useAway(documentPath: string | undefined): Away {
     return () => window.removeEventListener("focus", look);
   }, [ask]);
 
+  // One after another: a passage let go of and kept again must not be let go of last.
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
   const change = useCallback(
-    async (method: string, what: object) =>
-      void await ask({ method, headers: { "content-type": "application/json" }, body: JSON.stringify({ documentPath, ...what }) }),
+    (method: string, what: object): Promise<void> => {
+      const done = queue.current.then(async () =>
+        void await ask({ method, headers: { "content-type": "application/json" }, body: JSON.stringify({ documentPath, ...what }) }),
+      );
+      queue.current = done.catch(() => {});
+      return done;
+    },
     [ask, documentPath],
   );
   const keep = useCallback((passage: Passage) => change("POST", { passage }), [change]);

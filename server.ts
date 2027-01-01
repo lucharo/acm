@@ -347,13 +347,17 @@ export function startServer(opts: StartServerOptions): AcmServer {
    *  keeps them (#98). Read from the file, since another editor on this document sees the
    *  same write from outside. Each passage accounts for its own, on its own words and in the
    *  write that takes it out: another thread may say the same. */
+  const accountedFor = new Set<string>();
   async function withoutPutAway(removed: readonly DecisionEvent[], before: string, after: string): Promise<DecisionEvent[]> {
     const words = (text: string) => text.replace(/\{==|==\}|\{--|--\}/g, ""); // a suggested cut is kept without its marks
     const times = (text: string, passage: string) => words(text).split(words(passage)).length;
     let rest = [...removed];
     for (const passage of await readAway(docPath).catch(() => [])) {
       if (Date.now() - Date.parse(passage.at) > JUST_PUT_AWAY_MS) continue;
+      const putAway = `${passage.id} ${passage.at}`;
+      if (accountedFor.has(putAway)) continue;
       if (times(before, passage.text) <= times(after, passage.text)) continue;
+      accountedFor.add(putAway);
       const said = scanTokens(passage.text).flatMap((token) => (token.type === "comment" ? [commentKey(token)] : []));
       rest = rest.filter((event) => {
         if (event.anchor && !passage.text.includes(event.anchor)) return true;

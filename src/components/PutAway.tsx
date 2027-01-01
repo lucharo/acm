@@ -15,9 +15,9 @@ interface PassagesProps {
   onDelete: (passage: Passage) => void;
 }
 
-/** A passage as it is read: without comments, addresses and marks. */
+/** A passage as it is read: without comments, addresses and marks. A suggested cut is shown. */
 const plain = (text: string) =>
-  acceptedProse(text).replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, "$1").replace(/^[ \t]*(?:#{1,6} |> ?|[-*+] )/gm, "").replace(/\*\*|__|`/g, "").replace(/[ \t]{2,}/g, " ").trim();
+  acceptedProse(text.replace(/\{--([^]*?)--\}/g, "$1")).replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, "$1").replace(/^[ \t]*(?:#{1,6} |> ?|[-*+] )/gm, "").replace(/\*\*|__|`/g, "").replace(/[ \t]{2,}/g, " ").trim();
 
 const words = "min-h-10 rounded px-1.5 text-[13px] text-[var(--muted)] hover:bg-[var(--line)] hover:text-[var(--ink)] pointer-fine:min-h-7";
 
