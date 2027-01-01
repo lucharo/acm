@@ -4,10 +4,13 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { parseGuide, type Guide } from "../lib/guide";
+import { realpathOr } from "./asset";
 import { selfIgnoreAcmDir } from "./history";
 
+/** Beside the file itself, so a link to it leads to the same guide. */
 export function guidePath(docPath: string): string {
-  return join(dirname(docPath), ".acm", "guide", `${basename(docPath)}.json`);
+  const file = realpathOr(docPath);
+  return join(dirname(file), ".acm", "guide", `${basename(file)}.json`);
 }
 
 /** The document's guide, or null when it has none that can be read. */
@@ -24,7 +27,7 @@ export async function writeGuide(docPath: string, guide: Guide | null): Promise<
   const path = guidePath(docPath);
   if (!guide) return rm(path, { force: true });
   await mkdir(dirname(path), { recursive: true });
-  selfIgnoreAcmDir(join(dirname(docPath), ".acm"));
+  selfIgnoreAcmDir(dirname(dirname(path)));
   await writeFile(`${path}.tmp`, `${JSON.stringify(guide, null, 2)}\n`);
   await rename(`${path}.tmp`, path); // an editor never reads half of it
 }

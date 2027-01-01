@@ -320,7 +320,7 @@ function Workspace({
   saveState,
   lastSavedAt,
   agentStatus,
-  guide,
+  guide: latestGuide,
   hasUnsavedContent,
   remoteRef,
   pendingRemote,
@@ -830,16 +830,18 @@ function Workspace({
   // once neither a visible card nor a composer needs it.
   // A guided review shows its items in the page (#96), so the margin cards step aside,
   // unless the person opens one of them from the text or writes a comment.
+  const [guide, setGuide] = useState(latestGuide);
+  const [guideWriting, setGuideWriting] = useState(false);
   const stops = useMemo(() => (guide ? guideStops(guide, doc, cards, settings.author) : []), [guide, doc, cards, settings.author]);
   const [guideAt, setGuideAt] = useState<number | null>(null);
   const [guideStarted, setGuideStarted] = useState(false);
   const guidePutAwayKey = `acm-guide-put-away:${encodeURIComponent(documentPath)}`;
   const [guidePutAway, setGuidePutAway] = useState(() => localStorage.getItem(guidePutAwayKey));
   const guideTime = guide?.time ?? null;
-  const [guideShown, setGuideShown] = useState(guideTime);
-  if (guideShown !== guideTime) {
-    // Another guide, or none any more: never go on with it by itself.
-    setGuideShown(guideTime);
+  if ((latestGuide?.time ?? null) !== guideTime && !guideWriting) {
+    // Another guide, or none any more: never go on with it by itself, and only once the
+    // reply being written in this one is sent or dropped.
+    setGuide(latestGuide);
     setGuideAt(null);
     setGuideStarted(false);
   }
@@ -1646,7 +1648,6 @@ function Workspace({
     setGuidePutAway(guideTime);
     if (guideTime) localStorage.setItem(guidePutAwayKey, guideTime);
   };
-  /** Take the item at `guideAt` as dealt with, and go to the next one still open. */
   /** Go on to the next item, read from the text as it now is. One that is still open stays
    *  on show unless it is skipped: its edit was refused, or only some of a group went. */
   const goOnFrom = (at: number, skip: boolean) => {
@@ -1662,7 +1663,7 @@ function Workspace({
     pushToast(left > 0 ? `That was the last one. ${left} left open.` : "That was the last one.");
   };
   // Settled in another way while it is open (an undo elsewhere, the agent, a tab): pass on.
-  const guideGone = guiding && stops[guideAt].state === "settled";
+  const guideGone = guiding && !guideWriting && stops[guideAt].state === "settled";
   useEffect(() => {
     if (guideGone && guideAt !== null) goToStop(nextOpenStop(stops, guideAt));
   }, [guideGone, guideAt, stops, goToStop]);
@@ -2261,6 +2262,7 @@ function Workspace({
           onGo={goToStop}
           onLeave={() => goToStop(null)}
           onSkip={() => goOnFrom(guideAt, true)}
+          onWriting={setGuideWriting}
           {...guideActions(guideAt)}
         />
       ) : null}

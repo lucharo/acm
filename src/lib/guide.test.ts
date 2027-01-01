@@ -56,6 +56,31 @@ describe("guided review (#96)", () => {
     expect(states(make(text, `#${one.id}`), text.replace(`{==old ==}${cut}`, ""))).toEqual(["settled"]);
   });
 
+  test("two that read the same in places that read the same keep the order they were given", () => {
+    const cut = "{==mill==}{>>@claude: Cut?<<}";
+    const text = `He went to the old ${cut} then.\n\nShe went to the old ${cut} too.\n`;
+    const [one, two] = scanTokens(text).filter((t) => t.type === "comment");
+    const both = make(text, `#${two.id}`, `#${one.id}`);
+    const ids = (content: string) => guideStops(both, content, groupCards(scanTokens(content), content), "Sam").map((stop) => stop.ids[0]);
+    expect(ids(text)).toEqual([two.id, one.id]);
+    expect(ids(text.replaceAll("to the old", "to an old"))).toEqual([two.id, one.id]);
+  });
+
+  test("an edit that joined a group since is part of its step, and none is once its own are decided", () => {
+    const first = "{==garden==}{>>@claude: SUGGEST[g:one-name]: yard<<}";
+    const more = DOC.replace("He left", "He {==left==}{>>@claude: SUGGEST[g:one-name]: went<<}");
+    const ids = (content: string) => guideStops(guide, content, groupCards(scanTokens(content), content), "Sam")[2].ids.length;
+    expect([ids(DOC), ids(more), ids(more.replace(first, "yard"))]).toEqual([2, 3, 2]);
+    expect(states(guide, more.replace(first, "yard").replace("{==plot==}{>>@claude: SUGGEST[g:one-name]: yard<<}", "yard"))[2]).toBe("settled");
+  });
+
+  test("a group spoken of in two threads is answered where its replies go", () => {
+    const why = (text: string) => `{>>@claude: NOTE[g:one-name]: ${text}<<}`;
+    const spoken = DOC.replace("one-name]: yard<<} and", `one-name]: yard<<}${why("Two names.")} and`).replace("one-name]: yard<<}.", `one-name]: yard<<}${why("Here too.")}.`);
+    expect(states(guide, spoken)[2]).toBe("open");
+    expect(states(guide, spoken.replace("Two names.<<}", "Two names.<<}{>>@Sam: NOTE[g:one-name]: Garden.<<}"))[2]).toBe("answered");
+  });
+
   test("a thread that waits on the agent can't be a step", () => {
     const waiting = "A mill{>>@Sam: Which one?<<}.\n";
     expect(() => make(waiting, "Which one")).toThrow("waits on you");

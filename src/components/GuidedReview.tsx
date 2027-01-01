@@ -3,10 +3,10 @@
 // under its own paragraph, so the person can write right there; the margin cards step aside
 // meanwhile. It starts only when the person starts it, and can be left at any point.
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import type { EditorView } from "@codemirror/view";
-import { closeGuidedPlace, openGuidedPlace } from "../editor/guidedPlace";
+import { closeGuidedPlace, keepGuidedPlace, openGuidedPlace } from "../editor/guidedPlace";
 import { groupTalk, noteGroupId, noteText } from "../lib/commentGroups";
 import { suggestionGroupId, suggestionReplacement } from "../lib/criticmarkup";
 import { besideStop, type GuideStop } from "../lib/guide";
@@ -46,6 +46,8 @@ export interface GuidedItemProps {
   onReject: () => void;
   onDone: () => void;
   onReply: (text: string) => void;
+  /** Whether there is an unsent reply, which another guide must not take away. */
+  onWriting: (writing: boolean) => void;
 }
 
 /** The item the person is on, in the page. */
@@ -57,7 +59,8 @@ export function GuidedItem(props: GuidedItemProps) {
     el.contentEditable = "false";
     return el;
   });
-  const shown = stops[at].cards.length > 0;
+  const [writing, setWriting] = useState(false);
+  const shown = stops[at].cards.length > 0 || writing;
   const from = useRef(0);
   from.current = stops[at].cards[0]?.from ?? from.current;
   useEffect(() => {
@@ -66,19 +69,35 @@ export function GuidedItem(props: GuidedItemProps) {
     // The box is moved, not made again, so the focus it had is lost: give it back.
     box.querySelector<HTMLElement>("[data-guided-item]")?.focus({ preventScroll: true });
   }, [view, at, shown, box]);
+  useEffect(() => {
+    if (stops[at].cards.length > 0) keepGuidedPlace(view, from.current);
+  }, [view, stops, at]);
   useEffect(() => () => closeGuidedPlace(view), [view]);
-  return shown ? createPortal(<ItemCard key={at} {...props} onLeave={onLeave} />, box) : null;
+  const { onWriting } = props;
+  const tell = useCallback((now: boolean) => {
+    setWriting(now);
+    onWriting(now);
+  }, [onWriting]);
+  return shown ? createPortal(<ItemCard key={at} {...props} page={view.contentDOM} onLeave={onLeave} onWriting={tell} />, box) : null;
 }
 
-export function ItemCard({ stops, at, cards, kind, onGo, onLeave, onSkip, onApply, onReject, onDone, onReply }: Omit<GuidedItemProps, "view">) {
+export function ItemCard({ stops, at, cards, kind, onGo, onLeave, onSkip, onApply, onReject, onDone, onReply, onWriting, page }: Omit<GuidedItemProps, "view"> & { page?: HTMLElement }) {
   const stop = stops[at];
   const { step } = stop;
   const [draft, setDraft] = useState<string | null>(null);
   const back = besideStop(stops, at, -1);
   const on = besideStop(stops, at, 1);
   const many = stop.ids.length > 1;
+  const settled = stop.state === "settled"; // while a reply was being written
+
+  const writing = !!draft?.trim();
+  useEffect(() => {
+    onWriting(writing);
+  }, [writing, onWriting]);
+  useEffect(() => () => onWriting(false), [onWriting]);
 
   const post = () => {
+    if (settled) return;
     if (draft?.trim()) onReply(draft.trim());
     setDraft(null);
   };
@@ -89,9 +108,22 @@ export function ItemCard({ stops, at, cards, kind, onGo, onLeave, onSkip, onAppl
     if (mayDiscardDraft(draft ?? "", (message) => window.confirm(message))) go();
   };
   useOpenDraft(() => {
-    if (draft?.trim()) post();
-    return true;
+    if (writing) post();
+    return !writing || !settled;
   });
+
+  // Escape leaves from the text too, unless something there had a use for it.
+  const leave = useRef(() => {});
+  leave.current = leaving(onLeave);
+  useEffect(() => {
+    const onEscape = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || !page?.contains(e.target as Node)) return;
+      e.preventDefault();
+      leave.current();
+    };
+    window.addEventListener("keydown", onEscape);
+    return () => window.removeEventListener("keydown", onEscape);
+  }, [page]);
 
   const onKeyDown = (e: KeyboardEvent) => {
     if ((e.target as HTMLElement).tagName === "TEXTAREA" || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -117,7 +149,7 @@ export function ItemCard({ stops, at, cards, kind, onGo, onLeave, onSkip, onAppl
         <button type="button" aria-label="Next" title="Next (→)" disabled={on === null} onClick={leaving(() => on !== null && onGo(on))} className={icon}><Chevron d="M9 18l6-6-6-6" /></button>
         <button type="button" aria-label="Leave the guided review" title="Leave; go on with it later (Esc)" onClick={leaving(onLeave)} className={icon}><Chevron d="M18 6 6 18M6 6l12 12" /></button>
       </div>
-      <Said stop={stop} cards={cards} />
+      {settled ? <p className="text-[13px] text-[var(--muted)]">This was settled while you were writing. Copy what you want to keep.</p> : <Said stop={stop} cards={cards} />}
       {stop.state === "answered" ? <p className="mt-2 text-[13px] text-[var(--muted)]">You answered this one. It waits on the agent.</p> : null}
       {draft === null ? (
         <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -145,7 +177,7 @@ export function ItemCard({ stops, at, cards, kind, onGo, onLeave, onSkip, onAppl
             className="block max-h-40 w-full resize-none overflow-y-auto rounded-md border border-[var(--line-strong)] bg-[var(--bg)] px-2 py-1.5 text-[16px] leading-relaxed text-[var(--ink)] outline-none [field-sizing:content] focus:border-[var(--accent)] pointer-fine:text-[13.5px]"
           />
           <div className="mt-2 flex items-center gap-2">
-            <button type="button" className={solid} onClick={post}>Reply</button>
+            {settled ? null : <button type="button" className={solid} onClick={post}>Reply</button>}
             <button type="button" className={bare} onClick={close}>Cancel</button>
           </div>
         </div>

@@ -82,6 +82,17 @@ export function openGuidedPlace(view: EditorView, pos: number, box: HTMLElement)
   });
 }
 
+/** Put the box back under its paragraph when the text around it was replaced. */
+export function keepGuidedPlace(view: EditorView, pos: number): void {
+  const now = view.state.field(place, false);
+  if (!now) return;
+  const lines = itemLines(view, Math.min(pos, view.state.doc.length));
+  if (lines.from === now.from && lines.to === now.to) return;
+  const focused = now.box.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
+  view.dispatch({ effects: setPlace.of({ ...lines, box: now.box }) });
+  focused?.focus({ preventScroll: true }); // the box may have been taken out to move it
+}
+
 export function closeGuidedPlace(view: EditorView): void {
   if (view.state.field(place, false)) view.dispatch({ effects: setPlace.of(null) });
 }

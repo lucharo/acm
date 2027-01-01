@@ -18,6 +18,7 @@ let createRoot: typeof import("react-dom/client").createRoot;
 let root: Root;
 let host: HTMLElement;
 let calls: unknown[];
+let page: HTMLElement; // where the document is written
 
 beforeAll(async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -33,26 +34,28 @@ afterAll(() => {
 beforeEach(() => {
   calls = [];
   host = document.body.appendChild(document.createElement("div"));
+  page = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
 });
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  page.remove();
 });
 
 const call = (name: string) => (value?: unknown) => void calls.push(value === undefined ? name : [name, value]);
 
-function show(at: number) {
+function show(at: number, settled = false) {
   const cards = groupCards(scanTokens(DOC), DOC);
   const first = scanTokens(DOC).find((t) => t.type === "comment" && t.body.startsWith("SUGGEST[g:x]"))!;
   const steps = ["Which one", "in June", `#${first.id}`].map((phrase) => guideStep(DOC, phrase, `About ${phrase}`, "Sam"));
-  const stops = guideStops({ author: "claude", time: "", steps }, DOC, cards, "Sam");
+  const stops = guideStops({ author: "claude", time: "", steps }, DOC, cards, "Sam").map((stop) => (settled ? { ...stop, ids: [], cards: [], state: "settled" as const } : stop));
   act(() =>
     root.render(
       <ItemCard
         stops={stops} at={at} cards={cards} kind={stopKind(stops[at], applicableSuggestionIds(DOC))}
         onGo={call("go")} onLeave={call("leave")} onSkip={call("skip")} onApply={call("apply")}
-        onReject={call("reject")} onDone={call("done")} onReply={call("reply")}
+        onReject={call("reject")} onDone={call("done")} onReply={call("reply")} onWriting={(now) => now && calls.push("writing")} page={page}
       />,
     ),
   );
@@ -97,7 +100,22 @@ describe("the box of a guided review", () => {
     window.confirm = () => false;
     for (const name of ["ArrowRight", "Escape"]) key(host.querySelector("button")!, name);
     window.confirm = asked;
-    expect(calls).toEqual([]);
+    expect(calls).toEqual(["writing"]);
+    show(1, true); // the agent settled it meanwhile
     expect(host.querySelector("textarea")!.value).toBe("Not yet");
+    expect(host.textContent).toContain("settled while you were writing");
+    expect(buttons()).toEqual(["Cancel"]);
+  });
+
+  test("Escape leaves from the text too, unless it was used there", () => {
+    show(1);
+    const use = (e: Event) => e.preventDefault();
+    page.addEventListener("keydown", use);
+    key(page, "Escape");
+    page.removeEventListener("keydown", use);
+    key(document.body, "Escape");
+    expect(calls).toEqual([]);
+    key(page, "Escape");
+    expect(calls).toEqual(["leave"]);
   });
 });

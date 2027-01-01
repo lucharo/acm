@@ -3,10 +3,10 @@
 // wanted. The items stay ordinary comments and suggestions in the file; a guide only points
 // at them by id, and how far the person is follows from the document, never from a record.
 
-import { noteGroupId, groupTalk } from "./commentGroups";
+import { noteGroupId, groupTalk, groupThread } from "./commentGroups";
 import { anchorHighlightFor, applicableSuggestionIds, groupCards, groupThreads, scanTokens, suggestionGroupId } from "./criticmarkup";
 import { findThread } from "./agentEdits";
-import { isComment, type CommentToken, type SidebarCard } from "./types";
+import { isComment, type SidebarCard } from "./types";
 
 /** A comment or suggestion as it was when the guide was made. Its id comes from its words,
  *  numbered when others read the same, and those numbers move up when one of them goes: so
@@ -86,9 +86,15 @@ function currentIds(guide: Guide, content: string): Map<GuideTarget, string> {
   const found = new Map<GuideTarget, string>();
   const taken = new Set<string>();
   const targets = guide.steps.flatMap((step) => step.targets);
+  const inPlace = (was: GuideTarget, is: GuideTarget) => is.on === was.on && is.before === was.before;
+  // While as many read the same as then, the number in the id still says which one it is.
+  const numbered = (was: GuideTarget, is: GuideTarget) => is.id === was.id && is.alike === was.alike;
   const same: ((was: GuideTarget, is: GuideTarget) => boolean)[] = [
-    (was, is) => is.on === was.on && is.before === was.before,
+    (was, is) => inPlace(was, is) && numbered(was, is),
+    inPlace,
+    (was, is) => is.on === was.on && numbered(was, is),
     (was, is) => is.on === was.on && is.alikeOn >= was.alikeOn,
+    numbered,
     (was, is) => is.alike >= was.alike,
   ];
   for (const matches of same) {
@@ -107,11 +113,15 @@ function currentIds(guide: Guide, content: string): Map<GuideTarget, string> {
 export function guideStops(guide: Guide, content: string, cards: readonly SidebarCard[], person: string): GuideStop[] {
   const current = currentIds(guide, content);
   return guide.steps.map((step) => {
-    const ids = step.targets.flatMap((target) => current.get(target) ?? []);
+    const left = step.targets.flatMap((target) => current.get(target) ?? []);
+    // Apply and Reject are on the whole group, so what joined it since is shown too.
+    const ids = step.group && left.length > 0 ? groupIds(cards, step.group) : left;
     const mine = cards.filter((card) => holds(card, ids)).sort((a, b) => a.from - b.from);
     if (mine.length === 0) return { step, ids, cards: mine, state: "settled" };
-    // What is said about a whole group counts, not a word on one of its edits.
-    const said = step.group ? groupTalk(cards, step.group) : mine[0].comments;
+    // What is said about a whole group counts, not a word on one of its edits; and there
+    // where a reply to the group goes.
+    const thread = step.group && groupThread(cards, step.group);
+    const said = step.group ? groupTalk(thread ? [thread] : [], step.group) : mine[0].comments;
     return { step, ids, cards: mine, state: said.at(-1)?.author === person.trim() ? "answered" : "open" };
   });
 }
@@ -135,7 +145,7 @@ export function guideStep(content: string, phrase: string, ask: string, person: 
   const tokens = scanTokens(content);
   const thread = findThread(content, phrase);
   const tagged = thread.comments.map((c) => suggestionGroupId(c.body) ?? noteGroupId(c.body)).find(Boolean) ?? null;
-  const ids = tagged ? groupIds(content, tagged) : [ownId()];
+  const ids = tagged ? groupIds(groupCards(tokens, content), tagged) : [ownId()];
   const all = [...allTargets(content).values()].flat();
   const step = { targets: ids.flatMap((id) => all.find((target) => target.id === id) ?? []), group: tagged, ask };
   const [stop] = guideStops({ author: "", time: "", steps: [step] }, content, groupCards(tokens, content), person);
@@ -150,10 +160,10 @@ export function guideStep(content: string, phrase: string, ask: string, person: 
   }
 }
 
-function groupIds(content: string, group: string): string[] {
-  const comments = scanTokens(content).filter((t): t is CommentToken => isComment(t));
-  const edits = comments.filter((c) => suggestionGroupId(c.body) === group);
-  const notes = groupThreads(comments, content).flatMap((th) => th.comments.find((c) => noteGroupId(c.body) === group) ?? []);
+/** The edits of a group, or its notes when it has no edits. */
+function groupIds(cards: readonly SidebarCard[], group: string): string[] {
+  const edits = cards.flatMap((card) => card.comments.filter((c) => suggestionGroupId(c.body) === group));
+  const notes = cards.flatMap((card) => card.comments.find((c) => noteGroupId(c.body) === group) ?? []);
   return (edits.length ? edits : notes).map((c) => c.id);
 }
 
