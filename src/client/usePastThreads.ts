@@ -2,8 +2,8 @@
 // They are read from the decision log, which the server writes a moment after the text.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { scanTokens } from "../lib/criticmarkup";
-import { isDecisionEvent, type DecisionEvent } from "../lib/decision";
+import { commentKey } from "../lib/criticmarkup";
+import { isDecisionEvent, threadPlaces, type DecisionEvent } from "../lib/decision";
 import { pastThreadEvents, type PastThreadEvent } from "../lib/pastThreads";
 import { at } from "./address";
 
@@ -17,9 +17,9 @@ export function usePastThreads(content: string, saved: boolean): PastThreadEvent
     return () => clearTimeout(timer);
   }, [content]);
 
-  // Read the log again only when comments came or went, not after each save.
+  // Read the log again only when comments came, went or changed place, not after each save.
   const comments = useMemo(
-    () => scanTokens(settled).flatMap((token) => (token.type === "comment" ? [token.id] : [])).join(" "),
+    () => JSON.stringify(threadPlaces(settled).map(({ thread, place }) => [place, thread.comments.map(commentKey)])),
     [settled],
   );
   const [events, setEvents] = useState<DecisionEvent[]>([]);

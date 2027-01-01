@@ -11,6 +11,8 @@ import { authorColor } from "./authorColor";
 import { CommentText } from "./Mentions";
 
 const AT_ONCE = 50;
+/** A comment of more than this can run past the lines shown at first. */
+const LONG = 160;
 
 interface ResolvedListProps {
   past: readonly PastThreadEvent[];
@@ -63,6 +65,7 @@ function Entry({ item, content, author, onPutBack, mobile }: { item: PastThreadE
   const [going, setGoing] = useState(false); // put back: the list drops it a moment later
   const gone = textIsGone(content, event);
   const more = thread.comments.length - 1;
+  const long = more > 0 || thread.comments[0].body.length > LONG;
   const done = DONE[thread.action];
   const tap = mobile ? "min-h-11 px-4 text-[14px]" : "";
   const size = mobile ? "text-[15px]" : "text-[13px]";
@@ -101,9 +104,9 @@ function Entry({ item, content, author, onPutBack, mobile }: { item: PastThreadE
             Put back
           </button>
         ) : null}
-        {more > 0 ? (
+        {long ? (
           <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className={`${words} ${mobile ? "min-h-11 text-[14px]" : ""}`}>
-            {all ? "Show less" : `${more} more`}
+            {all ? "Show less" : more > 0 ? `${more} more` : "Show all"}
           </button>
         ) : null}
       </div>

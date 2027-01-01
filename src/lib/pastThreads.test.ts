@@ -194,6 +194,27 @@ describe("putting a past thread back (#108)", () => {
     expect(canPutBack({ ...applied, comments: comments.slice(0, 1) })).toBe(false);
   });
 
+  test("goes where it was, beside the thread there now, before the same words elsewhere", () => {
+    const now = "The {==old mill==}{>>@Sam: Where?<<} closed. An old mill turns.";
+    expect(putBack(now, ask()).text).toBe(`The {==old mill==}{>>@Sam: Where?<<}${CUT} closed. An old mill turns.`);
+  });
+
+  test("of two that say the same, one put at the end leaves the other in the list", () => {
+    const both = [ask(), { ...ask(`A {==river==}${CUT} ran.`), timestamp: "2026-12-29T09:20:00.000Z" }];
+    expect(pastThreads(both, `Nothing left.\n\n${CUT}\n`)).toHaveLength(1);
+  });
+
+  test("keeps a suggestion that was not the one applied", () => {
+    const comments = [{ author: "Claude", body: "SUGGEST: new mill" }, { author: "Sam", body: "SUGGEST: mill" }];
+    const applied: DecisionEvent = { ...ask(), action: "apply-resolve", proposedText: "new mill", resultingText: "new mill", comments };
+    expect(putBack("An old mill turns. The new mill closed.", applied).text).toBe("An old mill turns. The {==new mill==}{>>@Sam: SUGGEST: mill<<} closed.");
+  });
+
+  test("one on no text is not put inside a comment that says the same", () => {
+    const gone = "The end.{>>@Sam: I walk daily.<<}";
+    expect(putBack(gone, ask(`I walk daily.${CUT}\n\nThe end.`))).toEqual({ text: `${gone}\n\n${CUT}`, atEnd: true });
+  });
+
   test("one on no text goes after its paragraph", () => {
     const text = `I walk daily.${CUT}\n\nI run.`;
     expect(putBack("I walk daily.\n\nI run.", ask(text)).text).toBe(text);

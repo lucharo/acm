@@ -828,7 +828,8 @@ function Workspace({
   // A new composer belongs to the comment rail just like an existing thread. Keep
   // the surface mounted for its final fade, but collapse the column immediately
   // once neither a visible card nor a composer needs it.
-  const railNeeded = commentRailExpanded(settings.commentRail, hasVisibleCards, composing);
+  const showResolved = reviewTab === "resolved" && past.length > 0 && !composing && activeCard === null;
+  const railNeeded = commentRailExpanded(settings.commentRail, hasVisibleCards || showResolved, composing);
   const [railMounted, setRailMounted] = useState(railNeeded);
   useEffect(() => {
     if (railNeeded && commentRailWideEnough) {
@@ -1966,7 +1967,6 @@ function Workspace({
   // (Inline SUGGEST rendering needs no push: the editor derives the anchored
   // pairs from the document itself — see suggestCardsField.)
 
-  const showResolved = reviewTab === "resolved" && past.length > 0 && !composing && activeCard === null;
   const mobileReview = !commentRailWideEnough && !composing && hasVisibleCards && settings.commentRail !== "hide";
   // Room below the document: for the margin cards past its end, or for its last lines to
   // scroll clear of the open sheet (the sheet's `max-h` in MobileCommentSheet).
@@ -2315,11 +2315,11 @@ function Workspace({
           onClose={() => setReviewTab("open")}
         />
       ) : null}
-      {!commentRailWideEnough && !hasVisibleCards && past.length > 0 && !showResolved && !composing && settings.commentRail !== "hide" ? (
+      {past.length > 0 && !showResolved && !composing && settings.commentRail !== "hide" && (commentRailWideEnough ? !railNeeded : !hasVisibleCards) ? (
         <button
           type="button"
           onClick={() => setReviewTab("resolved")}
-          className="fixed bottom-3 left-3 z-30 min-h-11 rounded-full border border-[var(--line-strong)] bg-[var(--panel)] px-4 text-[13px] font-medium tabular-nums text-[var(--ink)] shadow-lg"
+          className={`fixed z-30 rounded-full border border-[var(--line-strong)] bg-[var(--panel)] text-[13px] font-medium tabular-nums ${commentRailWideEnough ? "right-3 top-[4.25rem] px-3 py-1 text-[var(--muted)] hover:text-[var(--ink)]" : "bottom-3 left-3 min-h-11 px-4 text-[var(--ink)] shadow-lg"}`}
         >
           {past.length} resolved
         </button>
