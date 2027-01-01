@@ -2139,6 +2139,7 @@ function Workspace({
       goOnFrom(at, false);
     };
     return {
+      onBegin: () => !beingWritten(),
       onApply: decide("accept"),
       onReject: decide("reject"),
       onDone: () => {

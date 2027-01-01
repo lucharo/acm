@@ -48,6 +48,8 @@ export interface GuidedItemProps {
   onReject: () => void;
   onDone: () => void;
   onReply: (text: string) => void;
+  /** False when a reply is begun in the item's own card: that one is shown instead. */
+  onBegin: () => boolean;
   /** What is typed is kept for this document until it is posted, as in the item's own card. */
   documentPath: string;
   spotOfToken?: (tokenId: string) => string | null;
@@ -86,12 +88,12 @@ export function GuidedItem(props: GuidedItemProps) {
   return shown ? createPortal(<ItemCard key={at} {...props} page={view.contentDOM} onLeave={onLeave} onWriting={tell} />, box) : null;
 }
 
-export function ItemCard({ stops, at, kind, onGo, onLeave, onSkip, onApply, onReject, onDone, onReply, onWriting, page, documentPath, spotOfToken = () => null }: Omit<GuidedItemProps, "view"> & { page?: HTMLElement }) {
+export function ItemCard({ stops, at, kind, onGo, onLeave, onSkip, onApply, onReject, onDone, onReply, onBegin, onWriting, page, documentPath, spotOfToken = () => null }: Omit<GuidedItemProps, "view"> & { page?: HTMLElement }) {
   const stop = stops[at];
   const { step } = stop;
   const replyKey = step.group ? groupReplyKey(step.group) : (stop.cards[0]?.id ?? null);
   // (not while the card's own box is open with words in it: those are that box's)
-  const [own] = useState(() => replyKey !== null && cardHasDraft(replyKey));
+  const [own, setOwn] = useState(() => replyKey !== null && cardHasDraft(replyKey));
   const [draft, setDraft] = useState<string | null>(() => (replyKey && !own ? (unpostedFor(documentPath, replyKey)?.text ?? null) : null));
   useKeepUnposted(
     documentPath,
@@ -99,6 +101,11 @@ export function ItemCard({ stops, at, kind, onGo, onLeave, onSkip, onApply, onRe
       ? { key: replyKey, text: draft ?? "", mode: "reply", quote: step.group ? groupTitle(step.group) : cardWords(stop.cards[0]), spot: spotOfToken(replyKey) }
       : null,
   );
+  const begin = () => {
+    if (!onBegin()) return;
+    setOwn(false);
+    setDraft((replyKey && unpostedFor(documentPath, replyKey)?.text) ?? "");
+  };
   const letGo = () => {
     if (draft !== null && replyKey && !own) dropUnposted(documentPath, replyKey);
   };
@@ -184,7 +191,7 @@ export function ItemCard({ stops, at, kind, onGo, onLeave, onSkip, onApply, onRe
           ) : (
             <button type="button" className={solid} title={many ? "Resolve these notes, and go on" : "Resolve this comment, and go on"} onClick={onDone}>Done</button>
           )}
-          <button type="button" className={quiet} onClick={() => setDraft("")}>Reply</button>
+          <button type="button" className={quiet} onClick={begin}>Reply</button>
           <button type="button" className={bare} title="Leave it as it is, and go on" onClick={onSkip}>Skip</button>
         </div>
       ) : (

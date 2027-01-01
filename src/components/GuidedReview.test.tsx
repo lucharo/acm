@@ -19,6 +19,7 @@ let createRoot: typeof import("react-dom/client").createRoot;
 let root: Root;
 let host: HTMLElement;
 let calls: unknown[];
+let begin: boolean; // no reply is begun in the item's own card
 let page: HTMLElement; // where the document is written
 
 beforeAll(async () => {
@@ -34,6 +35,7 @@ afterAll(() => {
 });
 beforeEach(() => {
   localStorage.clear();
+  begin = true;
   calls = [];
   host = document.body.appendChild(document.createElement("div"));
   page = document.body.appendChild(document.createElement("div"));
@@ -57,7 +59,7 @@ function show(at: number, settled = false, loose = false) {
       <ItemCard
         documentPath="/docs/draft.md" stops={stops} at={at} kind={stopKind(stops[at], loose ? new Set() : applicableSuggestionIds(DOC))}
         onGo={call("go")} onLeave={call("leave")} onSkip={call("skip")} onApply={call("apply")}
-        onReject={call("reject")} onDone={call("done")} onReply={call("reply")} onWriting={(now) => now && calls.push("writing")} page={page}
+        onReject={call("reject")} onDone={call("done")} onReply={call("reply")} onBegin={() => begin} onWriting={(now) => now && calls.push("writing")} page={page}
       />,
     ),
   );
@@ -120,6 +122,27 @@ describe("the box of a guided review", () => {
     expect(host.querySelector("textarea")!.value).toBe("Not yet");
     expect(host.textContent).toContain("settled while you were writing");
     expect(buttons()).toEqual(["Cancel"]);
+  });
+
+  test("with a reply begun in the item's own card, Reply opens no second box, until that one is done", () => {
+    const card = document.body.appendChild(document.createElement("div"));
+    card.dataset.reviewCard = groupCards(scanTokens(DOC), DOC)[0].id;
+    card.append(Object.assign(document.createElement("textarea"), { value: "Half" }));
+    begin = false;
+    show(0);
+    const reply = () => act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === "Reply")!.click());
+    reply();
+    expect(host.querySelector("textarea")).toBeNull();
+    card.remove();
+    begin = true;
+    show(0);
+    reply();
+    act(() => {
+      const box = host.querySelector("textarea")!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "Whole");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(readUnposted("/docs/draft.md").map((u) => u.text)).toEqual(["Whole"]);
   });
 
   test.each([0, 2])("a reply begun on item %d is there again after a reload, and gone once posted", (at) => {
