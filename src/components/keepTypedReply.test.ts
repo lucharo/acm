@@ -280,4 +280,6 @@ test("of two comments being reworded in a thread, the one whose editor is open s
   expect(editor().value).toBe("two, reworded");
   draw(`{++New.++} ${doc}`);
   expect(editor().value).toBe("two, reworded");
+  draw(`{++New.++} ${doc.replace("{>>@Sam", "{>>@Kim: zero<<}{>>@Sam")}`); // (the thread takes the new first one's id)
+  expect(editor().value).toBe("two, reworded");
 });

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { isolateBrowserStateForUser, parseAcmSession } from "./session";
+import { keepUnposted, readUnposted } from "../lib/unposted";
 
 describe("parseAcmSession", () => {
   test("accepts a document session", () => {
@@ -87,28 +88,19 @@ describe("isolateBrowserStateForUser", () => {
     expect(storage.getItem("acm-decision-outbox:%2Fd.md")).toBe("[bob-pending]");
   });
 
-  test("parks another person's unposted words, out of sight, and gives them back", () => {
-    const storage = memoryStorage({ "acm-proxy-user": "ada@example.org", "acm-unposted:%2Fd.md": "[ada-words]" });
-    isolateBrowserStateForUser(storage, "bob@example.org");
-    expect(storage.getItem("acm-unposted:%2Fd.md")).toBeNull();
-    isolateBrowserStateForUser(storage, "ada@example.org");
-    expect(storage.getItem("acm-unposted:%2Fd.md")).toBe("[ada-words]");
-  });
-
-  test("words that fill most of the storage are parked and given back too", () => {
-    const words = "w".repeat(600);
-    const storage = memoryStorage({ "acm-proxy-user": "ada@example.org", "acm-settings": "s".repeat(200), "acm-unposted:%2Fd.md": words });
+  test("another person's unposted words stay where they are, out of sight, and are there for them again", () => {
+    const storage = memoryStorage({ "acm-proxy-user": "ada@example.org" });
+    const words = { key: "c-1", text: "ada's", mode: "reply", quote: "", spot: null } as const;
+    keepUnposted("/d.md", words, 1, storage);
     const put = storage.setItem.bind(storage);
     storage.setItem = (key, value) => {
-      let used = key.length + value.length;
-      for (let i = 0; i < storage.length; i += 1) used += storage.key(i)!.length + storage.getItem(storage.key(i)!)!.length;
-      if (used > 900) throw new DOMException("full", "QuotaExceededError");
+      if (value.length > 20) throw new DOMException("full", "QuotaExceededError");
       put(key, value);
     };
     isolateBrowserStateForUser(storage, "bob@example.org");
-    expect(storage.getItem("acm-unposted:%2Fd.md")).toBeNull();
+    expect(readUnposted("/d.md", storage)).toEqual([]);
     isolateBrowserStateForUser(storage, "ada@example.org");
-    expect(storage.getItem("acm-unposted:%2Fd.md")).toBe(words);
+    expect(readUnposted("/d.md", storage)).toMatchObject([{ text: "ada's" }]);
   });
 
   test("the same person keeps their cache", () => {
