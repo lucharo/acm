@@ -284,6 +284,17 @@ test("Send posts a rewording that came back after a reload, and leaves an untouc
   expect(edits).toHaveLength(1);
 });
 
+test("after a reload the rewording typed last is the one open, beside the text and in the sheet", () => {
+  const doc = "{==a==}{>>@Sam: one<<}{>>@Ann: two<<} end";
+  const [sam, ann] = cardsOf(doc)[0].comments;
+  keepUnposted(PATH, { key: rewordingKey(sam.id), text: "one, reworded", mode: "reply", quote: "", spot: null }, 1);
+  keepUnposted(PATH, { key: rewordingKey(ann.id), text: "two, reworded", mode: "reply", quote: "", spot: null }, 2);
+  for (const surface of ["sheet", "margin"] as const) {
+    act(() => root.render(createElement(UnderApp, { surface, doc, key: surface })));
+    expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit comment"]')!.value).toBe("two, reworded");
+  }
+});
+
 test("of two comments being reworded in a thread, the one whose editor is open stays open when the document changes", () => {
   const doc = "{==a==}{>>@Sam: one<<}{>>@Ann: two<<} end";
   const [sam, ann] = cardsOf(doc)[0].comments;

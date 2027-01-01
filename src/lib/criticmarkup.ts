@@ -111,7 +111,7 @@ export function isStandaloneInsertion(
 export function scanTokens(text: string): CritToken[] {
   const tokens: CritToken[] = [];
   // CONTENT-DERIVED ids (#19): hash of the raw markup, plus an occurrence index
-  // for byte-identical duplicates. Positional ids made every card below an
+  // when the document already has that hash (a duplicate, or two texts that collide). Positional ids made every card below an
   // added/removed construct remount (id reindex); content ids survive unrelated
   // edits, so card identity — and the active selection — stays put.
   const occurrences = new Map<string, number>();
@@ -130,9 +130,10 @@ export function scanTokens(text: string): CritToken[] {
       continue;
     }
 
-    const n = occurrences.get(match.raw) ?? 0;
-    occurrences.set(match.raw, n + 1);
-    tokens.push(buildToken(n === 0 ? hashId(match.raw) : `${hashId(match.raw)}.${n}`, match));
+    const hash = hashId(match.raw);
+    const n = occurrences.get(hash) ?? 0;
+    occurrences.set(hash, n + 1);
+    tokens.push(buildToken(n === 0 ? hash : `${hash}.${n}`, match));
     // A highlight wrapping tracked changes: re-enter its inner so the nested
     // {++/--/~~} constructs get their own (contained) tokens too. Everything
     // else continues strictly after the match — no overlap.
@@ -143,8 +144,7 @@ export function scanTokens(text: string): CritToken[] {
 }
 
 /** djb2 over the raw construct text, base36 — short, stable, non-cryptographic
- *  (collisions are disambiguated by the occurrence index only for IDENTICAL raws;
- *  cross-raw hash collisions are vanishingly unlikely at document scale). */
+ *  (the occurrence index tells collisions apart, so an id names one construct). */
 function hashId(s: string): string {
   let h = 5381;
   for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;

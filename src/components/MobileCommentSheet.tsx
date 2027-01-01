@@ -23,7 +23,7 @@ import { handleCommentKey } from "./commentKeys";
 import MentionTextarea, { CommentText } from "./Mentions";
 import { standaloneAdditionTitle } from "./CommentSidebar";
 import type { FollowIds } from "../lib/activeCard";
-import { cardWords, dropUnposted, rewordable, rewordingKey, unpostedFor, useKeepUnposted } from "../lib/unposted";
+import { cardWords, dropUnposted, lastReworded, rewordable, rewordingKey, unpostedFor, useKeepUnposted } from "../lib/unposted";
 import ReviewTextEditor, { closeReviewEditorAfterSuccessfulSave } from "./ReviewTextEditor";
 
 /** The box was for a card that may go by another id now. */
@@ -135,7 +135,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
   const [boxFor, setBoxFor] = useState<string | null>(null);
   if (boxFor !== (active?.id ?? null)) {
     const reply = active && unpostedFor(documentPath, active.id);
-    const kept = active ? rewordable(active).find((t) => unpostedFor(documentPath, rewordingKey(t.id))) : undefined;
+    const kept = active ? lastReworded(documentPath, [active]) : undefined;
     setBoxFor(active?.id ?? null);
     setDraft(reply?.text ?? "");
     setComposeMode(reply?.mode ?? "reply");

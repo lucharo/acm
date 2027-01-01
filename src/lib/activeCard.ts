@@ -7,7 +7,7 @@ import { groupCards, scanTokens } from "./criticmarkup";
 import type { CritToken } from "./criticmarkup";
 import type { SidebarCard } from "./types";
 
-/** The token `id` of `before` where `after` certainly still holds it (under the same id),
+/** The token `id` of `before` where `after` certainly still holds it, by its id there,
  *  else null. Words that stand once in both are the same ones. Exact copies could have
  *  changed places, come or gone, so each must stand outside what changed: the text from
  *  the first difference to the last. */
@@ -20,7 +20,8 @@ export function followToken(before: string, after: string, id: string): string |
   const copies = (text: string, tokens: readonly CritToken[]) => tokens.filter((t) => text.slice(t.from, t.to) === raw);
   const was = copies(before, old);
   const now = copies(after, scanTokens(after));
-  if (was.length === 1 && now.length === 1) return id;
+  const there = now[was.indexOf(token)]?.id ?? null;
+  if (was.length === 1 && now.length === 1) return there;
 
   const most = Math.min(before.length, after.length);
   let from = 0;
@@ -28,7 +29,7 @@ export function followToken(before: string, after: string, id: string): string |
   let end = 0;
   while (end < most - from && before[before.length - 1 - end] === after[after.length - 1 - end]) end += 1;
   const apart = (text: string, tokens: readonly CritToken[]) => tokens.every((t) => t.to <= from || t.from >= text.length - end);
-  return apart(before, was) && apart(after, now) ? id : null;
+  return apart(before, was) && apart(after, now) ? there : null;
 }
 
 /** The card of `text` that holds the token `id`: a card goes by its first comment, or
