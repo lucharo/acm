@@ -146,7 +146,7 @@ running ACM editor; snapshot before every write):
   acm spell replace "<w>" "<fix>"   Fix every flagged <w> in the doc (case-preserving)
   acm spell suggest [word…]         One SUGGEST[g:spelling] card per flagged word
   acm history [n]                   The doc's version history (auto-recorded)
-  acm decisions [n] [--json]        Durable accept/reject/resolve decision history
+  acm decisions [n] [--json]        Every accept, reject, resolve and delete, with what was said
   acm restore <sha>                 Restore a history version (snapshots first)
     (verbs take --doc <file>, --author <name>; matching fails safe on ambiguity)
 

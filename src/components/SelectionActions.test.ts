@@ -25,6 +25,14 @@ describe("selection action toolbar positioning", () => {
     ).toEqual({ left: 132, top: 48, placement: "below" });
   });
 
+  test("stays in view for an image taller than the window", () => {
+    const tall = { left: 100, right: 700, top: -300, bottom: 1300 };
+    const position = selectionToolbarPosition(tall, tall, { top: 40, bottom: 760 }, 1000);
+    expect(position?.placement).toBe("below");
+    expect(position!.top).toBeGreaterThan(40);
+    expect(position!.top).toBeLessThan(760 - 36);
+  });
+
   test("hides when the selected text is outside the editor viewport", () => {
     expect(
       selectionToolbarPosition(
