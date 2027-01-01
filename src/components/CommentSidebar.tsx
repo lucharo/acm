@@ -759,7 +759,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     <div ref={containerRef} className="relative h-full w-full">
       {/* Zero-inbox counter: open (unseen) comments remaining (top-right, always shown).
           Click it to jump to the first open comment. */}
-      {!composerOpen ? <div ref={statusRef} className="absolute right-3 top-3 z-20 select-none transition-opacity duration-150">
+      {!composerOpen ? <div ref={statusRef} className="absolute right-3 top-[var(--status-top,0.75rem)] z-20 select-none transition-opacity duration-150">
         <div
           className={`flex h-6 items-center rounded-full text-[11px] font-medium text-[var(--panel)] shadow-sm ${unseenCount > 0 ? "bg-[var(--accent)]" : "bg-[var(--crit-ins)]"}`}
         >

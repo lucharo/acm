@@ -1455,7 +1455,7 @@ function Workspace({
       if (!v) return;
       const after = v.state.doc;
       const open = (text: string, event: DecisionEvent) => threadsLike(threadPlaces(text), eventPlace(event), event.comments ?? []);
-      pushToast("Resolved. Kept in Resolved.", "info", {
+      pushToast("Resolved. Kept in the Resolved list.", "info", {
         label: "Undo",
         run: () => {
           if (v.state.doc.eq(after)) undo(v);
@@ -2127,7 +2127,10 @@ function Workspace({
                     </div>
                   ) : null}
                   {/* Kept while the other list shows, with a reply that is being written. */}
-                  <div className={showResolved ? "hidden" : "relative min-h-0 flex-1"}>
+                  <div
+                    className={showResolved ? "hidden" : "relative min-h-0 flex-1"}
+                    style={past.length > 0 && !composing ? ({ "--status-top": "-2.125rem" } as React.CSSProperties) : undefined} // beside the tabs
+                  >
                   <CommentSidebar
                     view={view}
                     cards={cards}

@@ -74,9 +74,9 @@ function stillGone<T extends Left>(threads: readonly T[], content: string): T[] 
       const { thread } = open[at];
       open[at] = { ...open[at], thread: { ...thread, comments: without(thread.comments, commentKey, like[0].comments.map(commentKey)) } };
     }
-    // There were never more of them than this, however often one was resolved and asked again.
+    // There were never more of them than this, however often one was resolved, undone and asked again.
     const most = Math.max(...left) + 1;
-    for (const thread of back ? like.slice(back, back + Math.max(0, most - openNow)) : like) gone.add(thread);
+    for (const thread of like.slice(back, back + Math.max(0, most - openNow))) gone.add(thread);
   }
   return threads.filter((thread) => gone.has(thread));
 }
