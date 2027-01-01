@@ -1428,6 +1428,7 @@ function Workspace({
     (events: readonly DecisionEvent[]) => {
       const v = editor.viewRef.current;
       if (!v) return;
+      setToasts((ts) => ts.filter((t) => !t.action)); // an Undo from before is settled by this
       let last: { from: number; atEnd: boolean; key: string } | null = null;
       for (const event of events) {
         const edit = putBackEdit(v.state.doc.toString(), event);
@@ -2337,7 +2338,7 @@ function Workspace({
       ) : null}
 
       <ContextMenu menu={menu} onClose={() => setMenu(null)} />
-      <ToastStack toasts={toasts} onDismiss={dismissToast} atTop={!commentRailWideEnough && (activeCard !== null || showResolved)} />
+      <ToastStack toasts={toasts} onDismiss={dismissToast} place={commentRailWideEnough ? "corner" : activeCard !== null || showResolved ? "under-header" : "above-buttons"} />
       <PrintDocument
         result={printResult}
         style={settings.printStyle}

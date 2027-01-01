@@ -12,11 +12,11 @@ export interface ToastItem {
   action?: { label: string; run: () => void };
 }
 
-/** `atTop`: out of the way of a sheet that fills the bottom of a phone. */
-export default function ToastStack({ toasts, onDismiss, atTop = false }: { toasts: ToastItem[]; onDismiss: (id: number) => void; atTop?: boolean }) {
+/** `place`: on a phone they stand above its buttons, or under the header while a sheet fills the bottom. */
+export default function ToastStack({ toasts, onDismiss, place = "corner" }: { toasts: ToastItem[]; onDismiss: (id: number) => void; place?: "corner" | "above-buttons" | "under-header" }) {
   if (toasts.length === 0) return null;
   return (
-    <div className={`pointer-events-none fixed right-4 z-50 flex flex-col items-end gap-2 ${atTop ? "top-16" : "bottom-4"}`}>
+    <div className={`pointer-events-none fixed right-4 z-50 flex flex-col items-end gap-2 ${{ corner: "bottom-4", "above-buttons": "bottom-18", "under-header": "top-32" }[place]}`}>
       {toasts.map((t) => (
         <div
           key={t.id}
