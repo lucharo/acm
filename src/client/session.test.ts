@@ -95,6 +95,22 @@ describe("isolateBrowserStateForUser", () => {
     expect(storage.getItem("acm-unposted:%2Fd.md")).toBe("[ada-words]");
   });
 
+  test("words that fill most of the storage are parked and given back too", () => {
+    const words = "w".repeat(600);
+    const storage = memoryStorage({ "acm-proxy-user": "ada@example.org", "acm-settings": "s".repeat(200), "acm-unposted:%2Fd.md": words });
+    const put = storage.setItem.bind(storage);
+    storage.setItem = (key, value) => {
+      let used = key.length + value.length;
+      for (let i = 0; i < storage.length; i += 1) used += storage.key(i)!.length + storage.getItem(storage.key(i)!)!.length;
+      if (used > 900) throw new DOMException("full", "QuotaExceededError");
+      put(key, value);
+    };
+    isolateBrowserStateForUser(storage, "bob@example.org");
+    expect(storage.getItem("acm-unposted:%2Fd.md")).toBeNull();
+    isolateBrowserStateForUser(storage, "ada@example.org");
+    expect(storage.getItem("acm-unposted:%2Fd.md")).toBe(words);
+  });
+
   test("the same person keeps their cache", () => {
     const storage = memoryStorage({ "acm-proxy-user": "ada@example.org", "acm-settings": "{}" });
     expect(isolateBrowserStateForUser(storage, "ada@example.org")).toBe(false);
