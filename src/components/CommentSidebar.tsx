@@ -21,7 +21,7 @@ import type { CSSProperties, MouseEvent as ReactMouseEvent, ReactNode } from "re
 import type { EditorView } from "@codemirror/view";
 import { MOD } from "../lib/platform";
 import type { SidebarCard, CommentToken, SuggestionToken } from "../lib/types";
-import { suggestionGroupId, suggestionReplacement } from "../lib/criticmarkup";
+import { inLiteral, suggestionGroupId, suggestionReplacement } from "../lib/criticmarkup";
 import type { SuggestionGroupMember } from "../lib/criticmarkup";
 import {
   ADDED_CARD_INSET,
@@ -387,7 +387,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   // Decided down to one edit, a group is no group any more: a reply being written to it goes
   // on as one to the edit that is left.
   const lastOfGroup = replyingId?.startsWith(groupCardId("")) && !ordered.some((card) => card.id === replyingId)
-    ? cards.find((card) => groupIdsOf(card.comments).some((id) => groupCardId(id) === replyingId))?.id
+    ? cards.find((card) => groupIdsOf(card.comments).some((id) => groupCardId(id) === replyingId) && !inLiteral(view?.state.doc.toString() ?? "", card.from))?.id
     : undefined;
   useEffect(() => {
     if (lastOfGroup) setReplyingId(lastOfGroup);
