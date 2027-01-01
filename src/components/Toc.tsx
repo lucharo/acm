@@ -33,9 +33,13 @@ function useActiveHeading(view: EditorView | null, headings: readonly Heading[])
       write: setActive,
     };
     const update = () => view.requestMeasure(request);
-    update();
+    const observer = new ResizeObserver(update); // also once now
+    observer.observe(el);
     el.addEventListener("scroll", update, { passive: true });
-    return () => el.removeEventListener("scroll", update);
+    return () => {
+      observer.disconnect();
+      el.removeEventListener("scroll", update);
+    };
   }, [view, headings]);
 
   return active;
@@ -134,13 +138,13 @@ export default function Toc({ view, headings, pinned, onClose, onJump }: TocProp
   const activeBar = headingAt(bars, active ?? -1);
 
   return (
-    <div ref={column} className="relative z-30 col-start-1 min-w-0">
+    <div ref={column} className="pointer-events-none relative z-30 col-start-1 min-w-0">
       {shown ? (
         <nav
           ref={nav}
           aria-label="Table of contents"
           onClick={(event) => event.stopPropagation()} // not a click on the page, which lets go of the open card
-          className="absolute left-0 top-4"
+          className="pointer-events-auto absolute left-0 top-4"
           onPointerEnter={(event) => event.pointerType === "mouse" && setHovered(true)}
           onPointerLeave={() => setHovered(false)}
           onKeyDown={onKeyDown}
