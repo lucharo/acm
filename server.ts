@@ -22,13 +22,15 @@ import { readFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { dirname, basename, resolve } from "node:path";
 import type { ServerMessage } from "./src/lib/types";
-import { insertComment } from "./src/lib/criticmarkup";
+import { formatComment, insertComment } from "./src/lib/criticmarkup";
 import { addAnchoredComment, guardedSpans, threadsSummary } from "./src/lib/agentEdits";
 import { AgentWake, formatWakeLine, listenerName, readLatest, wakeSettings } from "./src/server/agentWake";
 import { KEEP_VERSIONS, merge3, mergeKeepingBoth, changedFragments } from "./src/lib/merge";
 import { readConfig, SETTINGS_FILE, updateConfig } from "./src/server/config";
 import { registerInstance } from "./src/server/instances";
 import { recordHistory } from "./src/server/history";
+import { parsePassage } from "./src/lib/putAway";
+import { addAway, readAway, removeAway } from "./src/server/putAway";
 import { ReviewRounds } from "./src/server/reviewRounds";
 import { readDocText, startsWithBomChar, strictUtf8, writeDocText } from "./src/server/docText";
 import { saveAsset, assetRootFor, resolveAsset } from "./src/server/asset";
@@ -348,7 +350,12 @@ export function startServer(opts: StartServerOptions): AcmServer {
     source: DecisionSource,
   ): Promise<void> {
     try {
-      await appendDecisionEvents(docPath, undecidedRemovals(before, after, decided, actor, source));
+      const removed = undecidedRemovals(before, after, decided, actor, source);
+      if (removed.length === 0) return;
+      // Comments that went along with a passage put away are kept with it (#98).
+      const kept = (await readAway(docPath)).map((passage) => passage.text).join("\n");
+      const isKept = (event: DecisionEvent) => !!event.comments?.every((c) => kept.includes(formatComment(c.author ?? "", c.body)));
+      await appendDecisionEvents(docPath, removed.filter((event) => !isKept(event)));
     } catch (error) {
       console.error(`ACM warning: removed comments could not be recorded: ${(error as Error).message}`);
     }
@@ -752,6 +759,27 @@ export function startServer(opts: StartServerOptions): AcmServer {
             { status: 500 },
           );
         }
+      }
+
+      // /api/away → the passages put away from this document (#98), in a file beside it.
+      // GET reads them, POST keeps one more, DELETE lets one go; each answers with them all.
+      if (pathname === "/api/away") {
+        const change = req.method === "GET" ? null : await jsonBody(req);
+        if (req.method !== "GET" && req.method !== "POST" && req.method !== "DELETE") return new Response("Method not allowed", { status: 405 });
+        if (req.method !== "GET" && !change) return badJson();
+        if (change && !decisionDocumentMatches(change)) return decisionDocumentMismatch();
+        const passage = req.method === "POST" ? parsePassage(change!.passage) : null;
+        if (req.method === "POST" && !passage) return badField("passage is not one that was put away");
+        if (req.method === "DELETE" && typeof change!.id !== "string") return badField("id must be a string");
+        return withLock(async () => {
+          try {
+            if (passage) await addAway(docPath, passage);
+            else if (change) await removeAway(docPath, change.id as string);
+            return Response.json({ passages: await readAway(docPath) });
+          } catch (error) {
+            return new Response((error as Error).message, { status: 500 });
+          }
+        });
       }
 
       // POST /api/comment → in-app comment via the shared grammar. `anchor` is either

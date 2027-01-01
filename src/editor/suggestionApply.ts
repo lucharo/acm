@@ -1,3 +1,4 @@
+import type { StateEffect } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 
 import { suggestionThreadEdit } from "../lib/criticmarkup";
@@ -16,6 +17,7 @@ export function runSuggestionDecision(
   discussion: SuggestionDiscussion,
   actor: string,
   onRefused: (message: string) => void,
+  effects: readonly StateEffect<unknown>[] = [],
 ): boolean {
   const content = view.state.doc.toString();
   const effectiveDiscussion = mode === "accept" ? discussion : "keep-discussion";
@@ -30,6 +32,6 @@ export function runSuggestionDecision(
     mode === "reject" ? "reject" : effectiveDiscussion === "resolve-thread" ? "apply-resolve" : "apply";
   const event = structuredSuggestionDecision(content, comment, mode, action, actor, "gui");
   if (!event) return false;
-  view.dispatch({ changes: edit, annotations: decisionAnnotations([event]) });
+  view.dispatch({ changes: edit, effects, annotations: decisionAnnotations([event]) });
   return true;
 }

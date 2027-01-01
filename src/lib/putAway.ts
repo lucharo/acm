@@ -1,0 +1,240 @@
+// Passages put away (#98): taken out of the document, with their comments, and kept in an
+// ordinary Markdown file beside it. Here is what a selection takes along, where a passage
+// goes back, and how that file is written and read.
+
+import { anchorThreadEnd, inLiteral, scanTokens, widenToLiterals } from "./criticmarkup";
+import { documentHeadings } from "./headings";
+
+export interface Passage {
+  id: string;
+  /** When it was put away. */
+  at: string;
+  /** The heading it stood under, "" before the first. */
+  under: string;
+  text: string;
+  /** The blank space that went with it, so that putting it back changes nothing. */
+  lead: string;
+  tail: string;
+  /** Whole lines, and not a part of a paragraph. */
+  block: boolean;
+  /** What the document says around the place it left, and where that was. */
+  before: string;
+  after: string;
+  from: number;
+}
+
+const AROUND = 80;
+const MARKERS = /^\s*(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)*$/;
+
+/** What is taken out for a selection: never half of a comment, of a tracked change or of a
+ *  code span, and no marks left around nothing. Null when it holds no text. */
+function whole(content: string, from: number, to: number): { from: number; to: number } | null {
+  let a = from;
+  let b = to;
+  while (a < b && /\s/.test(content[a])) a++;
+  while (b > a && /\s/.test(content[b - 1])) b--;
+  if (a === b) return null;
+  const tokens = scanTokens(content);
+  for (let was = ""; was !== `${a} ${b}`; ) {
+    was = `${a} ${b}`;
+    ({ from: a, to: b } = widenToLiterals(content, a, b));
+    for (const token of tokens) {
+      if (token.to <= a || token.from >= b) continue;
+      const open = token.from + 3;
+      const close = token.to - 3;
+      const within = a >= open && b <= close;
+      if (within && (content.slice(open, a).trim() || content.slice(b, close).trim())) continue; // a part of it
+      a = Math.min(a, token.from);
+      b = Math.max(b, token.type === "comment" ? token.to : anchorThreadEnd(content, token.to, tokens));
+    }
+    const mark = /(?:\*{1,3}|_{1,3}|~~)$/.exec(content.slice(Math.max(0, a - 3), a))?.[0];
+    if (mark && content.startsWith(mark, b)) {
+      a -= mark.length;
+      b += mark.length;
+    }
+  }
+  return { from: a, to: b };
+}
+
+/** A passage that leaves `cut.from` to `cut.to`, for the document without it. */
+function passageOf(content: string, cut: { from: number; to: number }, kept: Pick<Passage, "text" | "lead" | "tail" | "block">) {
+  const heading = documentHeadings(content, scanTokens(content)).findLast((one) => one.from <= cut.from);
+  return {
+    ...kept,
+    under: heading?.text ?? "",
+    before: content.slice(Math.max(0, cut.from - AROUND), cut.from),
+    after: content.slice(cut.to, cut.to + AROUND),
+    from: cut.from,
+  };
+}
+
+export type Taken = Omit<Passage, "id" | "at">;
+
+/** What putting the selection away takes out of the document, or null when there is no text in it. */
+export function takeOut(content: string, from: number, to: number): { from: number; to: number; passage: Taken } | null {
+  const range = whole(content, from, to);
+  if (!range) return null;
+  let { from: a, to: b } = range;
+  const lineStart = content.lastIndexOf("\n", a - 1) + 1;
+  const lineEnd = content.indexOf("\n", b) < 0 ? content.length : content.indexOf("\n", b);
+  let lead = "";
+  let tail = "";
+  const lines = MARKERS.test(content.slice(lineStart, a)) && !content.slice(b, lineEnd).trim();
+  if (lines) {
+    a = lineStart;
+    b = lineEnd;
+    const ownParagraph = a === 0 || /\n[ \t]*\n$/.test(content.slice(0, a));
+    if (!content.slice(b).trim()) lead = /\n*$/.exec(content.slice(0, a))![0];
+    else tail = ownParagraph ? /^(?:\n[ \t]*)*\n/.exec(content.slice(b))![0] : "\n";
+  } else {
+    const spaceBefore = a === lineStart || /\s/.test(content[a - 1]);
+    if (spaceBefore && content[b] === " ") tail = " ";
+    else if (content[a - 1] === " " && /^(?:$|[\n.,;:!?)])/.test(content.slice(b, b + 1))) lead = " ";
+  }
+  const text = content.slice(a, b);
+  const cut = { from: a - lead.length, to: b + tail.length };
+  return { ...cut, passage: passageOf(content, cut, { text, lead, tail, block: lines || /\n[ \t]*\n/.test(text) }) };
+}
+
+/** The same for a suggested deletion: `text` leaves with the decision on it, not by itself. */
+export function takenByDeletion(content: string, from: number, to: number, text: string): Taken {
+  const lineStart = content.lastIndexOf("\n", from - 1) + 1;
+  const ends = scanTokens(content).filter((token) => token.type !== "comment" && token.from <= from && token.to >= to);
+  const end = anchorThreadEnd(content, ends[0]?.to ?? to, scanTokens(content));
+  const lineEnd = content.indexOf("\n", end) < 0 ? content.length : content.indexOf("\n", end);
+  const block = /\n[ \t]*\n/.test(text) || (!content.slice(lineStart, from).trim() && !content.slice(end, lineEnd).trim());
+  return passageOf(content, { from, to: end }, { text, lead: "", tail: "", block });
+}
+
+interface Insertion {
+  from: number;
+  insert: string;
+  /** Where the passage itself starts in the document after it. */
+  textFrom: number;
+}
+
+const inserted = (from: number, lead: string, text: string, tail: string): Insertion => ({
+  from,
+  insert: lead + text + tail,
+  textFrom: from + lead.length,
+});
+
+/** Out of any comment, tracked change or code span that `pos` is inside. */
+function outside(content: string, pos: number): number {
+  const tokens = scanTokens(content);
+  for (const token of tokens) {
+    if (token.from < pos && pos < token.to) pos = anchorThreadEnd(content, token.to, tokens);
+  }
+  if (pos > 0 && pos < content.length && inLiteral(content, pos) && inLiteral(content, pos - 1)) pos = widenToLiterals(content, pos - 1, pos + 1).to;
+  return pos;
+}
+
+/** `text` as a paragraph of its own: where `pos` is, or after the paragraph it is in. */
+function asParagraph(content: string, pos: number, text: string): Insertion {
+  const lineStart = content.lastIndexOf("\n", pos - 1) + 1;
+  const free = !content.slice(lineStart, pos).trim() && (lineStart === 0 || /\n[ \t]*\n$/.test(content.slice(0, lineStart)));
+  if (free && outside(content, lineStart) === lineStart && !(lineStart > 0 && inLiteral(content, lineStart) && inLiteral(content, lineStart - 1))) {
+    const rest = content.slice(lineStart);
+    return inserted(lineStart, "", text, !rest.trim() ? "" : /^[ \t]*\n/.test(rest) ? "\n" : "\n\n");
+  }
+  let end = outside(content, pos);
+  for (;;) {
+    const gap = /\n[ \t]*(?=\n|$)/.exec(content.slice(end));
+    const at = gap ? end + gap.index : content.length;
+    if (at >= content.length || (outside(content, at) === at && !(inLiteral(content, at) && inLiteral(content, at - 1)))) {
+      end = at;
+      break;
+    }
+    end = at + 1;
+  }
+  return inserted(end, content.slice(0, end).trim() ? "\n\n" : "", text, "");
+}
+
+function within(content: string, pos: number, text: string): Insertion {
+  const at = outside(content, pos);
+  const lead = at > 0 && !/[\s([{"'“‘]/.test(content[at - 1]) ? " " : "";
+  const tail = /^[\p{L}\p{N}]/u.test(content.slice(at, at + 2)) ? " " : "";
+  return inserted(at, lead, text, tail);
+}
+
+export function atCursor(content: string, pos: number, passage: Passage): Insertion {
+  return (passage.block ? asParagraph : within)(content, pos, passage.text);
+}
+
+/** Every position in `content` that has `before` just before it and `after` just after. */
+function places(content: string, before: string, after: string): number[] {
+  const around = before + after;
+  const found: number[] = [];
+  for (let at = content.indexOf(around); at >= 0; at = content.indexOf(around, at + 1)) found.push(at + before.length);
+  return found;
+}
+
+/** Where a passage goes back: where it was, as far as the text around it still says so, else
+ *  at the end of its section ("section") or of the document ("end"). */
+export function whereItWas(content: string, passage: Passage): Insertion & { found: "place" | "section" | "end" } {
+  const { before, after, text, lead, tail } = passage;
+  const nearest = (all: number[]) => all.reduce((best, one) => (Math.abs(one - passage.from) < Math.abs(best - passage.from) ? one : best));
+  for (const length of [AROUND, 40, 20, 10]) {
+    const all = before || after ? places(content, before.slice(-length), after.slice(0, length)) : content ? [] : [0];
+    if (all.length > 0) return { ...inserted(nearest(all), lead, text, tail), found: "place" };
+  }
+  for (const length of [AROUND, 40, 20]) {
+    for (const [left, right] of [[before.slice(-length), ""], ["", after.slice(0, length)]]) {
+      const all = (left + right).trim().length >= 10 ? places(content, left, right) : [];
+      if (all.length > 0) return { ...atCursor(content, nearest(all), passage), found: "place" };
+    }
+  }
+  const headings = documentHeadings(content, scanTokens(content));
+  const at = passage.under ? headings.findIndex((one) => one.text === passage.under) : -1;
+  const next = at < 0 ? undefined : headings.slice(at + 1).find((one) => one.level <= headings[at].level);
+  const end = (next ? content.slice(0, content.lastIndexOf("\n", next.from - 1) + 1) : content).trimEnd().length;
+  return { ...asParagraph(content, end, text), found: at < 0 ? "end" : "section" };
+}
+
+// ── The file ─────────────────────────────────────────────────────────────────────
+
+/** What the file of `name` starts with. */
+export const awayFileStart = (name: string) =>
+  `# Put away from ${name}\n\nPassages taken out of the document in ACM and kept for later. They are not part of it.\n`;
+
+/** One passage as it is written there: under a heading for a reader, between two comments
+ *  that Markdown does not show. */
+export function awayEntry(passage: Passage): string {
+  const { id, text, ...rest } = passage;
+  const about = JSON.stringify(rest).replace(/--/g, "-\\u002d").replace(/>/g, "\\u003e"); // may not end the comment
+  const day = new Date(passage.at).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+  const title = passage.under ? `From “${passage.under}”, ${day}` : `From the start, ${day}`;
+  return `\n## ${title}\n\n<!-- put-away ${id} ${about} -->\n${text}\n<!-- /put-away ${id} -->\n`;
+}
+
+export function parsePassage(value: unknown): Passage | null {
+  const p = value as Passage | null;
+  if (!p || typeof p !== "object") return null;
+  const texts = [p.id, p.at, p.under, p.text, p.lead, p.tail, p.before, p.after].every((one) => typeof one === "string");
+  return texts && /^[\w-]{1,40}$/.test(p.id) && !Number.isNaN(Date.parse(p.at)) && typeof p.block === "boolean" && Number.isInteger(p.from)
+    ? { id: p.id, at: p.at, under: p.under, text: p.text, lead: p.lead, tail: p.tail, block: p.block, before: p.before, after: p.after, from: p.from }
+    : null;
+}
+
+/** The passages in the file, with where each is in it, from its heading to its end. What a
+ *  person changed between the two comments is the passage now. */
+export function readAwayFile(file: string): { passage: Passage; from: number; to: number }[] {
+  const found: { passage: Passage; from: number; to: number }[] = [];
+  const start = /(?:\n## From [^\n]*\n\n)?<!-- put-away ([\w-]+) (\{[^\n]*\}) -->\n/g;
+  for (let match = start.exec(file); match; match = start.exec(file)) {
+    const closing = `\n<!-- /put-away ${match[1]} -->`;
+    const open = match.index + match[0].length;
+    const close = file.indexOf(closing, open - 1);
+    if (close < 0) continue;
+    let passage: Passage | null = null;
+    try {
+      passage = parsePassage({ ...JSON.parse(match[2]), id: match[1], text: file.slice(open, close) });
+    } catch {
+      // Not as it was written: left alone in the file.
+    }
+    const to = close + closing.length + (file[close + closing.length] === "\n" ? 1 : 0);
+    if (passage) found.push({ passage, from: match.index, to });
+    start.lastIndex = to;
+  }
+  return found;
+}

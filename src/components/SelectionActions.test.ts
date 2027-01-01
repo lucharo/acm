@@ -22,7 +22,7 @@ describe("selection action toolbar positioning", () => {
         { top: 0, bottom: 760 },
         320,
       ),
-    ).toEqual({ left: 132, top: 48, placement: "below" });
+    ).toEqual({ left: 180, top: 48, placement: "below" });
   });
 
   test("stays in view for an image taller than the window", () => {

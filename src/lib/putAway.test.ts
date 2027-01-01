@@ -1,0 +1,119 @@
+import { describe, expect, test } from "bun:test";
+import { atCursor, awayEntry, awayFileStart, readAwayFile, takeOut, takenByDeletion, whereItWas, type Passage } from "./putAway";
+
+const DOC = `# The mill
+
+The old mill closed. Nobody crossed the yard. The gate rusted.
+
+## After
+
+A bakery opened in the {==dry store==}{>>@Claude: Which one?<<}{>>@Luis: The north one.<<} in 1972.
+
+- bread
+- cake
+
+The river came back.
+`;
+
+const put = (content: string, edit: { from: number; insert: string }) => content.slice(0, edit.from) + edit.insert + content.slice(edit.from);
+function away(content: string, text: string) {
+  const from = content.indexOf(text);
+  const taken = takeOut(content, from, from + text.length)!;
+  const passage: Passage = { id: "a1", at: "2027-01-01T10:00:00.000Z", ...taken.passage };
+  return { passage, left: content.slice(0, taken.from) + content.slice(taken.to) };
+}
+
+describe("what is put away (#98)", () => {
+  test.each([
+    ["a sentence", "Nobody crossed the yard.", "closed. The gate"],
+    ["the last sentence of a paragraph", "The gate rusted.", "the yard.\n\n## After"],
+    ["a paragraph", "The old mill closed. Nobody crossed the yard. The gate rusted.", "# The mill\n\n## After"],
+    ["a heading, chosen by its words", "After", "rusted.\n\nA bakery"],
+    ["an item of a list", "cake", "- bread\n\nThe river"],
+    ["the end of the document", "The river came back.", "- cake\n"],
+  ])("%s leaves no gap, and goes back as it was", (_, text, around) => {
+    const { passage, left } = away(DOC, text);
+    expect(left).toContain(around);
+    expect(put(left, whereItWas(left, passage))).toBe(DOC);
+  });
+
+  test("words with a comment on them take the whole thread along", () => {
+    const { passage, left } = away(DOC, "opened in the {==dry");
+    expect(passage.text).toBe("opened in the {==dry store==}{>>@Claude: Which one?<<}{>>@Luis: The north one.<<}");
+    expect(left).toContain("A bakery in 1972.");
+    expect(away(DOC, "dry store").passage.text).toStartWith("{==dry store==}{>>@Claude");
+    expect(away(DOC, "dry").passage.text).toBe("dry");
+  });
+
+  test("marks around nothing are not left behind", () => {
+    expect(away("One **two** three.", "two").left).toBe("One three.");
+    expect(away("Run `bun test` now.", "test").passage.text).toBe("`bun test`");
+  });
+
+  test("a choice without text is none", () => {
+    expect(takeOut(DOC, 10, 12)).toBeNull();
+  });
+});
+
+describe("where it goes back", () => {
+  const sentence = away(DOC, "Nobody crossed the yard.");
+
+  test("text edited on one side still says where it was", () => {
+    const edited = sentence.left.replace("The gate rusted.", "Then the gate fell.");
+    expect(put(edited, whereItWas(edited, sentence.passage))).toContain("mill closed. Nobody crossed the yard. Then the gate");
+  });
+
+  test("with the words around it gone, at the end of its section, else of the document", () => {
+    const { passage } = away(DOC, "A bakery opened in the {==dry store==}{>>@Claude: Which one?<<}{>>@Luis: The north one.<<} in 1972.");
+    const section = whereItWas("# Mill\n\nOne.\n\n## After\n\nTwo.\n\n## End\n\nThree.\n", passage);
+    expect(section.found).toBe("section");
+    expect(put("# Mill\n\nOne.\n\n## After\n\nTwo.\n\n## End\n\nThree.\n", section)).toContain("Two.\n\nA bakery opened in the {==dry store==}{>>@Claude: Which one?<<}{>>@Luis: The north one.<<} in 1972.\n\n## End");
+    const end = whereItWas("One.\n", passage);
+    expect([end.found, put("One.\n", end).startsWith("One.\n\nA bakery")]).toEqual(["end", true]);
+  });
+
+  test("of two places that read the same, the nearer one", () => {
+    const twice = `${"x ".repeat(60)}Same here. Cut me. Same there.\n\n${"y ".repeat(60)}\n\n${"x ".repeat(60)}Same here. Same there.`;
+    const { passage, left } = away(twice, "Cut me.");
+    expect(put(left, whereItWas(left, passage))).toBe(twice);
+  });
+
+  test("at the cursor it never goes inside a comment or a code block", () => {
+    const at = DOC.indexOf("Which");
+    expect(put(DOC, atCursor(DOC, at, sentence.passage))).toContain("The north one.<<} Nobody crossed the yard. in 1972.");
+    const code = "One.\n\n```\na\n\nb\n```\n\nTwo.\n";
+    const { passage } = away(DOC, "The river came back.");
+    expect(put(code, atCursor(code, code.indexOf("a\n"), passage))).toBe("One.\n\n```\na\n\nb\n```\n\nThe river came back.\n\nTwo.\n");
+  });
+
+  test("a paragraph at a cursor on an empty line stands by itself", () => {
+    const { passage } = away(DOC, "The river came back.");
+    expect(put("One.\n\n\n\nTwo.\n", atCursor("One.\n\n\n\nTwo.\n", 6, passage))).toContain("One.\n\nThe river came back.\n\n");
+    expect(put("", atCursor("", 0, passage))).toBe("The river came back.");
+  });
+
+  test("a suggested deletion goes back where it was once applied", () => {
+    const content = "One. {--Two is long enough.--}{>>@Claude: says it twice<<} Three is the rest of it.";
+    const passage: Passage = { id: "d", at: "2027-01-01T10:00:00.000Z", ...takenByDeletion(content, 5, 30, "Two is long enough.") };
+    const applied = "One.  Three is the rest of it.";
+    expect(put(applied, whereItWas(applied, passage))).toBe("One. Two is long enough. Three is the rest of it.");
+  });
+});
+
+describe("the file beside the document", () => {
+  const passages: Passage[] = [
+    { ...away(DOC, "Nobody crossed the yard.").passage, id: "a1" },
+    { ...away(DOC, "A bakery opened in the {==dry store==}{>>@Claude: Which one?<<}{>>@Luis: The north one.<<} in 1972.").passage, id: "b2", before: "ends --> here --", under: "" },
+  ];
+  const file = awayFileStart("mill.md") + passages.map(awayEntry).join("");
+
+  test("is read back as it was written", () => {
+    expect(readAwayFile(file).map(({ passage }) => passage)).toEqual(passages);
+    expect(file).toContain("## From “The mill”, 1 January 2027\n\n<!-- put-away a1 ");
+  });
+
+  test("a passage a person rewrote there is the passage now, and a broken one is left alone", () => {
+    expect(readAwayFile(file.replace("Nobody crossed", "No one crossed"))[0].passage.text).toBe("No one crossed the yard.");
+    expect(readAwayFile(file.replace("<!-- /put-away a1 -->", "")).map(({ passage }) => passage.id)).toEqual(["b2"]);
+  });
+});

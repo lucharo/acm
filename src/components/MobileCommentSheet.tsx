@@ -47,6 +47,7 @@ interface MobileCommentSheetProps {
   onApplySuggestion: (comment: CommentToken) => void;
   onApplyAndResolveSuggestion: (comment: CommentToken) => void;
   onRejectSuggestionEdit: (comment: CommentToken) => void;
+  onPutAwayDeletion: (suggestion: CommentToken | SuggestionToken) => void;
   applicableSuggestionIds: Set<string>;
   /** SUGGEST comment id → the anchored text it would replace (#32). */
   suggestionAnchorTextById?: Map<string, string>;
@@ -90,6 +91,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
     onApplySuggestion,
     onApplyAndResolveSuggestion,
     onRejectSuggestionEdit,
+    onPutAwayDeletion,
     applicableSuggestionIds,
     suggestionAnchorTextById,
     onAcceptSuggestion,
@@ -197,6 +199,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
                 card={active}
                 richPreview={richPreview}
                 onAccept={() => onAcceptSuggestion(active)}
+                onPutAway={active.suggestion.type === "delete" ? () => onPutAwayDeletion(active.suggestion) : null}
                 onReject={() => onRejectSuggestion(active)}
                 onEdit={
                   activeSuggestionProposal === null
@@ -254,6 +257,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
                   anchorText={suggestionAnchorTextById?.get(c.id)}
                   onApply={() => onApplySuggestion(c)}
                   onApplyAndResolve={() => onApplyAndResolveSuggestion(c)}
+                  onPutAway={() => onPutAwayDeletion(c)}
                   onReject={() => onRejectSuggestionEdit(c)}
                 />
               )}
@@ -325,12 +329,14 @@ function SuggestionBlock({
   onAccept,
   onReject,
   onEdit,
+  onPutAway,
 }: {
   card: Extract<SidebarCard, { kind: "suggestion" }>;
   richPreview: boolean;
   onAccept: () => void;
   onReject: () => void;
   onEdit: (() => void) | null;
+  onPutAway: (() => void) | null;
 }) {
   const s = card.suggestion;
   const badge = s.type === "substitute" ? "Replace" : s.type === "insert" ? "Add" : "Delete";
@@ -378,7 +384,17 @@ function SuggestionBlock({
           ✗ Reject
         </button>
       </div>
+      {onPutAway ? <PutAwayRow onPutAway={onPutAway} /> : null}
     </div>
+  );
+}
+
+/** A deletion has a third answer: out of the page, and kept for later (#98). */
+function PutAwayRow({ onPutAway }: { onPutAway: () => void }) {
+  return (
+    <button type="button" onClick={onPutAway} className={`${sheetBtn} mt-2 w-full border border-[var(--line-strong)] text-[var(--ink)]`}>
+      Put away
+    </button>
   );
 }
 
@@ -388,6 +404,7 @@ function CommentBody({
   applicable,
   onApply,
   onApplyAndResolve,
+  onPutAway,
   onReject,
   anchorText,
 }: {
@@ -396,6 +413,7 @@ function CommentBody({
   anchorText?: string;
   onApply: () => void;
   onApplyAndResolve: () => void;
+  onPutAway: () => void;
   onReject: () => void;
 }) {
   const repl = suggestionReplacement(comment.body);
@@ -431,6 +449,7 @@ function CommentBody({
           >
             Apply &amp; resolve
           </button>
+          {repl === "" ? <PutAwayRow onPutAway={onPutAway} /> : null}
         </div>
       ) : (
         <p className="mt-1 text-[11px] italic text-[var(--faint)]">no anchored span to apply to</p>

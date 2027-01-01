@@ -15,6 +15,7 @@
 //
 // Threads: comments sharing an anchor render as one card (root + replies).
 
+import { Archive } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { MouseEvent as ReactMouseEvent } from "react";
@@ -109,6 +110,8 @@ interface CommentSidebarProps {
   onApplyAndResolveSuggestion: (comment: CommentToken) => void;
   /** Reject a structured `SUGGEST:` comment — keep the original span (mirror of Apply). */
   onRejectSuggestionEdit: (comment: CommentToken) => void;
+  /** Apply a suggested deletion and keep its text for later (#98). */
+  onPutAwayDeletion: (suggestion: CommentToken | SuggestionToken) => void;
   /** Ids of SUGGEST: comments with a resolvable anchor → their Apply is real.
    *  A SUGGEST: not in this set shows the proposal but no (dead) Apply button. */
   applicableSuggestionIds: Set<string>;
@@ -279,6 +282,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     onGroupApplyAndResolve,
     onLocate,
     onRejectSuggestionEdit,
+    onPutAwayDeletion,
     applicableSuggestionIds,
     suggestionAnchorTextById,
     onAcceptSuggestion,
@@ -973,6 +977,17 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                                   </svg>
                                 </button>
                               ) : null}
+                              {s.type === "delete" ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); onPutAwayDeletion(s); }}
+                                  title="Put away: take it out of the page and keep it for later"
+                                  aria-label="Put away"
+                                  className="flex h-6 w-6 items-center justify-center rounded-full border border-[var(--line-strong)] text-[var(--muted)] hover:bg-[var(--line)] hover:text-[var(--ink)]"
+                                >
+                                  <Archive size={12} strokeWidth={2} aria-hidden="true" />
+                                </button>
+                              ) : null}
                               <button
                                 type="button"
                                 onClick={(e) => { e.stopPropagation(); onAcceptSuggestion(card); }}
@@ -1218,6 +1233,16 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                                     <svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
                                     Reject
                                   </button>
+                                  {repl === "" ? (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => { e.stopPropagation(); onPutAwayDeletion(c); }}
+                                      title="Take it out of the page and keep it for later"
+                                      className="rounded-md border border-[var(--line-strong)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink)]"
+                                    >
+                                      Put away
+                                    </button>
+                                  ) : null}
                                 </div>
                               ) : (
                                 // SUGGEST: with no resolvable anchor span — show the proposal

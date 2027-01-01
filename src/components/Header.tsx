@@ -25,6 +25,8 @@ export interface HeaderProps {
   onWrap: () => void;
   tocOpen: boolean;
   onToggleToc: () => void;
+  /** The button for what is put away, when there is any. */
+  putAway?: ReactNode;
   commentRailVisible: boolean;
   commentsSurface: "rail" | "sheet";
   onToggleCommentRail: () => void;
@@ -92,6 +94,7 @@ export default function Header(props: HeaderProps) {
     onWrap,
     tocOpen,
     onToggleToc,
+  putAway,
     commentRailVisible,
     commentsSurface,
     onToggleCommentRail,
@@ -160,6 +163,7 @@ export default function Header(props: HeaderProps) {
             <Eye size={17} strokeWidth={1.7} aria-hidden="true" />
           )}
         </button>
+        {putAway}
         <VersionInfo />
       </div>
 

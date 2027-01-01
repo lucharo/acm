@@ -46,6 +46,8 @@ import {
   setComposerAnchor as setComposerAnchorEffect,
 } from "./composerAnchor";
 import type { ComposerAnchorRange } from "./composerAnchor";
+import { passageHistory } from "./putAway";
+import type { Passage } from "../lib/putAway";
 import type { DecisionEvent, DecisionQueueUpdate } from "../lib/decision";
 
 export interface UseCodeMirrorOptions {
@@ -57,6 +59,8 @@ export interface UseCodeMirrorOptions {
   onShowShortcuts?: () => void;
   /** Bottom-right toast — image drop/paste reports where the file was saved. */
   onToast?: ToastFn;
+  /** An undo or redo took a passage out of the text again, or put it back (#98). */
+  onPassageUndone?: (passage: Passage, away: boolean) => void;
   lineNumbers?: boolean;
   page?: boolean;
   bionic?: boolean;
@@ -262,6 +266,7 @@ export function useCodeMirror(opts: UseCodeMirrorOptions): UseCodeMirrorResult {
         // reaches the app shell's freshest handler (same pattern as onUpdate).
         imageInsert((msg, kind) => optsRef.current.onToast?.(msg, kind)),
         richPaste, // after imageInsert: a copied picture is a file first
+        passageHistory((passage, away) => optsRef.current.onPassageUndone?.(passage, away)),
         footnotes,
         footnoteInsert,
         composerAnchorExtension,

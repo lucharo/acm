@@ -30,10 +30,11 @@ export function selectionAuthoringShortcut(event: {
   ctrlKey: boolean;
   altKey: boolean;
   shiftKey: boolean;
-}): "comment" | "suggestion" | null {
+}): "comment" | "suggestion" | "put-away" | null {
   if (!(event.metaKey || event.ctrlKey) || !event.altKey || event.shiftKey) return null;
   if (event.code === "KeyM") return "comment";
   if (event.code === "KeyS") return "suggestion";
+  if (event.code === "KeyX") return "put-away";
   return null;
 }
 
@@ -69,6 +70,7 @@ export function shortcutGroups(): ShortcutGroup[] {
         { keys: `${MOD},`, label: "Settings" },
         { keys: `${MOD}/`, label: "Show this cheat sheet" },
         ...(at("/") === "/" ? [] : [{ keys: `${MOD}\\`, label: "Show or hide the project's list" }]),
+        { keys: `${MOD}${ALT}X`, label: "Put selected text away for later" },
         { keys: `${MOD}S`, label: "Save now" },
         { keys: `${MOD}P`, label: "Print / save as PDF" },
         { keys: `${MOD}A`, label: "Select all" },

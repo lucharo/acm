@@ -1,0 +1,105 @@
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { startServer, type AcmServer } from "../../server";
+import { takeOut, type Passage } from "../lib/putAway";
+import { readDecisionHistory } from "./decisions";
+
+const DOC = "# Mill\n\nOne.\n\nThe {==mill==}{>>@Ana: Which one?<<} closed.\n\nTwo {==words==}{>>@Ana: Cut?<<}.\n";
+const live: AcmServer[] = [];
+let configHome: string | undefined;
+
+beforeAll(() => {
+  configHome = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), "acm-away-xdg-"));
+});
+afterAll(() => {
+  if (configHome === undefined) delete process.env.XDG_CONFIG_HOME;
+  else process.env.XDG_CONFIG_HOME = configHome;
+});
+afterEach(() => {
+  while (live.length) live.pop()!.stop();
+});
+
+async function open(docPath: string) {
+  const srv = startServer({ docPath, port: 0, staticDir: "./dist" });
+  live.push(srv);
+  const url = `http://127.0.0.1:${srv.port}`;
+  const { path: documentPath, serverEpoch, version } = (await (await fetch(`${url}/api/doc`)).json()) as { path: string; serverEpoch: string; version: number };
+  const send = (method: string, route: string, body: object) =>
+    fetch(`${url}${route}`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify({ documentPath, ...body }) });
+  const ids = async (response: Promise<Response> | Response) => ((await (await response).json()) as { passages: Passage[] }).passages.map(({ id }) => id);
+  return { url, send, ids, serverEpoch, version };
+}
+function folder() {
+  const dir = mkdtempSync(join(tmpdir(), "acm-away-"));
+  writeFileSync(join(dir, "draft.md"), DOC);
+  return dir;
+}
+function cut(text: string, id = "a1") {
+  const from = DOC.indexOf(text);
+  const { from: start, to, passage } = takeOut(DOC, from, from + text.length)!;
+  return { passage: { id, at: "2027-01-01T10:00:00.000Z", ...passage }, left: DOC.slice(0, start) + DOC.slice(to) };
+}
+
+describe("passages put away from a document (#98)", () => {
+  test("are kept in a file beside it, and the file goes with the last one", async () => {
+    const dir = folder();
+    const { url, send, ids } = await open(join(dir, "draft.md"));
+    const file = join(dir, "draft.put-away.md");
+    expect(await ids(fetch(`${url}/api/away`))).toEqual([]);
+    expect(await ids(send("POST", "/api/away", { passage: cut("One.").passage }))).toEqual(["a1"]);
+    expect(await ids(send("POST", "/api/away", { passage: cut("The {==mill==}", "b2").passage }))).toEqual(["b2", "a1"]);
+    expect(readFileSync(file, "utf8")).toContain("{>>@Ana: Which one?<<}");
+    expect(await ids(send("DELETE", "/api/away", { id: "a1" }))).toEqual(["b2"]);
+    expect(await ids(send("DELETE", "/api/away", { id: "b2" }))).toEqual([]);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  test("what a person wrote in that file stays", async () => {
+    const dir = folder();
+    const { send } = await open(join(dir, "draft.md"));
+    await send("POST", "/api/away", { passage: cut("One.").passage });
+    const file = join(dir, "draft.put-away.md");
+    writeFileSync(file, `${readFileSync(file, "utf8")}\nMy own note.\n`);
+    await send("DELETE", "/api/away", { id: "a1" });
+    expect(readFileSync(file, "utf8")).toContain("My own note.");
+    expect(readFileSync(file, "utf8")).not.toContain("put-away a1");
+  });
+
+  test("a link to the document leads to the same passages", async () => {
+    const dir = folder();
+    const other = mkdtempSync(join(tmpdir(), "acm-away-link-"));
+    symlinkSync(join(dir, "draft.md"), join(other, "linked.md"));
+    const { send } = await open(join(other, "linked.md"));
+    await send("POST", "/api/away", { passage: cut("One.").passage });
+    expect(existsSync(join(dir, "draft.put-away.md"))).toBe(true);
+  });
+
+  test("a wrong request writes nothing, and a file that can't be written says why", async () => {
+    const dir = folder();
+    const { send } = await open(join(dir, "draft.md"));
+    const file = join(dir, "draft.put-away.md");
+    const statuses = [];
+    for (const [method, body] of [["POST", {}], ["POST", { passage: { id: "a1" } }], ["DELETE", {}], ["PUT", {}], ["POST", { passage: cut("One.").passage, documentPath: "/other.md" }]] as const) {
+      statuses.push((await send(method, "/api/away", body)).status);
+    }
+    expect([statuses, existsSync(file)]).toEqual([[400, 400, 400, 405, 409], false]);
+    mkdirSync(file);
+    const refused = await send("POST", "/api/away", { passage: cut("One.").passage });
+    expect([refused.status, await refused.text()]).toEqual([500, expect.stringContaining("EISDIR")]);
+  });
+
+  test("its comments are not logged as removed, and others that go at the same time are", async () => {
+    const dir = folder();
+    const docPath = join(dir, "draft.md");
+    const { send, serverEpoch, version } = await open(docPath);
+    const { passage, left } = cut("The {==mill==}{>>@Ana: Which one?<<} closed.");
+    await send("POST", "/api/away", { passage });
+    const content = left.replace("{==words==}{>>@Ana: Cut?<<}", "words");
+    expect((await send("PUT", "/api/doc", { serverEpoch, baseVersion: version, content })).status).toBe(200);
+    const { decisionEvents } = await readDecisionHistory(docPath);
+    expect(decisionEvents.flatMap((event) => event.comments ?? []).map(({ body }) => body)).toEqual(["Cut?"]);
+  });
+});
