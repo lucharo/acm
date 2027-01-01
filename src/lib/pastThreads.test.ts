@@ -259,6 +259,15 @@ describe("putting a past thread back (#108)", () => {
     expect([pastThreads(log, "The mill closed.").length, pastThreads(log, back).length, pastThreads(log, before).length]).toEqual([1, 0, 0]);
   });
 
+  test("one whose words are inside a longer highlight now goes to the end, and is back there", () => {
+    const thread = "The {==old mill==}{>>@Luis: Cut this?<<} closed.";
+    const [first] = groupThreads(scanTokens(thread).filter((t): t is CommentToken => t.type === "comment"), thread);
+    const log = [threadResolveDecision(thread, first, "Luis", "gui")];
+    const back = putBack("The {==old mill closed==}{>>@Ana: Which one?<<}.", log[0]);
+    expect(back.atEnd).toBe(true);
+    expect(pastThreads(log, back.text)).toEqual([]);
+  });
+
   test("a shorter thread resolved before a longer one that says the same is told from it", () => {
     const on = (...said: string[]) => `{==mill==}${said.map((text) => `{>>@Luis: ${text}<<}`).join("")}`;
     const resolve = (content: string, n: number) => {
@@ -273,6 +282,10 @@ describe("putting a past thread back (#108)", () => {
     expect(left(none).sort()).toEqual([1, 2]);
     expect(left("The mill closed.\n\nA mill turns.".replace("mill", on("A")))).toEqual([2]);
     expect(left(one)).toEqual([1]);
+    const twice = both.replace(on("A", "B"), on("A", "A"));
+    const then = one.replace(on("A", "B"), on("A", "A"));
+    const again = [...committed([resolve(twice, 0)], twice, then), ...committed([resolve(then, 0)], then, none)];
+    expect(pastThreads(again, none.replace("mill", on("A"))).map(({ comments }) => comments.length)).toEqual([2]);
   });
 
   test("a code block that never closes does not take it in", () => {

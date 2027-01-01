@@ -4,7 +4,7 @@
 // Resolved list, which can put one back.
 
 import { acceptedMarkdown, commentKey, formatComment, inLiteral, scanTokens, spanCommentEdit, wrappableSpan } from "./criticmarkup";
-import { eventPlace, isApplied, isElsewhere, likeKey, OUTSIDE_EDIT, talkOf, openLike, standsIn, threadPlaces, threadsLike, without, type DecisionAction, type DecisionComment, type DecisionEvent } from "./decision";
+import { eventPlace, isApplied, isElsewhere, likeKey, OUTSIDE_EDIT, talkOf, openLike, standsIn, threadPlaces, threadsLike, timesIn, without, type DecisionAction, type DecisionComment, type DecisionEvent } from "./decision";
 
 export interface PastThread {
   id: string;
@@ -47,8 +47,8 @@ function stillGone<T extends Left>(threads: readonly T[], content: string): T[] 
     const { event, comments } = like[0];
     // Open after each one went, without the longer ones that say as much and went since.
     const left = like.map((thread) => {
-      const since = threads.slice(0, threads.indexOf(thread)).filter((later) => gone.has(later) && !like.includes(later) && eventPlace(later.event) === eventPlace(event) && without(comments, commentKey, later.comments.map(commentKey)).length === 0);
-      return Math.max(0, (thread.event.alike ?? 0) - since.length);
+      const since = threads.slice(0, threads.indexOf(thread)).filter((later) => gone.has(later) && !like.includes(later) && eventPlace(later.event) === eventPlace(event));
+      return Math.max(0, (thread.event.alike ?? 0) - since.reduce((sum, later) => sum + timesIn(later, comments), 0));
     });
     const talk = talkOf(event, comments);
     const inPlace = (said: readonly DecisionComment[]) => (one: (typeof open)[number]) => said.length > 0 && threadsLike([one], eventPlace(event), said) > 0;

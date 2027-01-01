@@ -632,7 +632,7 @@ export function threadPlaces(content: string): OpenThread[] {
 }
 
 /** How many times a thread holds all of `comments`. */
-function timesIn(thread: CommentThread, comments: readonly DecisionComment[]): number {
+export function timesIn(thread: { comments: readonly DecisionComment[] }, comments: readonly DecisionComment[]): number {
   const keys = thread.comments.map(commentKey);
   const wanted = comments.map(commentKey);
   const count = (all: string[], key: string) => all.filter((one) => one === key).length;
@@ -674,15 +674,14 @@ export function standsIn(content: string, text: string): boolean {
   return false;
 }
 
-/** Which open threads are a past one put back where its own words no longer are: on what
- *  they became, or by itself. One in another paragraph was always there. */
+/** Which open threads are a past one put back where it could not go on its own words: on
+ *  what they became, or by itself. One in another paragraph was always there. */
 export function isElsewhere(event: DecisionEvent, talk: readonly DecisionComment[], content: string) {
   const about = eventPlace(event);
-  const gone = !standsIn(content, about);
   return ({ thread, anchor, place }: OpenThread) =>
     talk.length > 0 &&
     place !== about &&
-    (anchor ? anchor === event.resultingText : gone && isAlone(content, thread)) &&
+    (anchor ? anchor === event.resultingText : isAlone(content, thread)) &&
     timesIn(thread, talk) > 0;
 }
 
