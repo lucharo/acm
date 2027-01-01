@@ -205,6 +205,17 @@ describe("passages put away from a document (#98)", () => {
     expect(passages.map((one) => [one.at, one.text])).toEqual([[at, "One, and more."]]);
   });
 
+  test("another thread that says the same on a part of its words is logged", async () => {
+    const dir = folder();
+    const docPath = join(dir, "draft.md");
+    const [mill, windmill] = ["The {==mill==}{>>@Ana: Which one?<<} closed.", "A {==windmill==}{>>@Ana: Which one?<<} turns."];
+    writeFileSync(docPath, `${mill}\n\nBetween.\n\n${windmill}\n`);
+    const { send, serverEpoch, version } = await open(docPath);
+    await send("POST", "/api/away", { passage: { id: "a1", at: new Date().toISOString(), ...takeOut(windmill, 0, windmill.length)!.passage } });
+    expect((await send("PUT", "/api/doc", { serverEpoch, baseVersion: version, content: "Between.\n" })).status).toBe(200);
+    expect((await readDecisionHistory(docPath)).decisionEvents.map((event) => event.anchor)).toEqual(["mill"]);
+  });
+
   test("its comments are not logged as removed, and others that go at the same time are", async () => {
     const dir = folder();
     const docPath = join(dir, "draft.md");

@@ -42,6 +42,7 @@ import {
   undecidedRemovals,
   type DecisionEvent,
   type DecisionSource,
+  threadPlaces,
 } from "./src/lib/decision";
 import {
   appendDecisionEvent as appendDecisionEventToStore,
@@ -358,17 +359,20 @@ export function startServer(opts: StartServerOptions): AcmServer {
       if (accountedFor.has(putAway)) continue;
       if (times(before, passage.text) <= times(after, passage.text)) continue;
       accountedFor.add(putAway);
-      const said = scanTokens(passage.text).flatMap((token) => (token.type === "comment" ? [commentKey(token)] : []));
+      const kept = threadPlaces(passage.text).map(({ thread, anchor }) => ({ anchor, said: thread.comments.map(commentKey) }));
       rest = rest.filter((event) => {
-        if (event.anchor && !passage.text.includes(event.anchor)) return true;
-        const left = [...said];
-        for (const comment of event.comments ?? []) {
-          const at = left.indexOf(commentKey(comment));
-          if (at < 0) return true;
-          left.splice(at, 1);
-        }
-        said.splice(0, said.length, ...left);
-        return false;
+        const gone = (event.comments ?? []).map(commentKey);
+        return !kept.some((thread) => {
+          if (event.anchor && (thread.anchor ? thread.anchor !== event.anchor : !passage.text.includes(event.anchor))) return false;
+          const left = [...thread.said];
+          for (const one of gone) {
+            const at = left.indexOf(one);
+            if (at < 0) return false;
+            left.splice(at, 1);
+          }
+          thread.said = left;
+          return true;
+        });
       });
     }
     return rest;

@@ -138,6 +138,12 @@ describe("where it goes back", () => {
     expect(at("```\nlet a;\n```\n\nTwo.\n", 14, false)).toBe("```\nlet a;\n```\n\nNew.\n\nTwo.\n");
   });
 
+  test("an item of a lettered list leaves with its letter", () => {
+    const content = "a. One\nb. Two\nc. Three\n";
+    const { from, to, passage } = takeOut(content, content.indexOf("Two"), content.indexOf("Two") + 3)!;
+    expect([content.slice(0, from) + content.slice(to), passage.text]).toEqual(["a. One\nc. Three\n", "b. Two"]);
+  });
+
   test("the middle item of a numbered list goes back between the two that were numbered anew", () => {
     const content = "1. One\n2. Two\n3. Three\n4. Four\n\nAfter.\n";
     const { from, to, passage } = takeOut(content, content.indexOf("Two"), content.indexOf("Two") + 3)!;

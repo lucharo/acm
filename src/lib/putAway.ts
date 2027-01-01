@@ -25,7 +25,7 @@ export interface Passage {
 }
 
 const AROUND = 80;
-const MARKERS = /^\s*(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)*$/;
+const MARKERS = /^\s*(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|(?:\d{1,9}|[a-zA-Z]|[ivxlcdm]{2,15}|[IVXLCDM]{2,15})[.)]\s+)*$/; // the labels listRenumber knows
 
 /** A tracked change with the comments of its card, and a highlight that holds nothing else.
  *  When the comments are about more than the change, they stay. */
@@ -209,7 +209,7 @@ export function atCursor(content: string, pos: number, passage: Passage): Insert
 /** Every position in `content` that has `before` just before it and `after` just after. */
 function places(content: string, before: string, after: string): number[] {
   // The numbers of a list change when one of its items leaves.
-  const numberless = (text: string) => text.replace(/^[ \t]*\d+(?=[.)][ \t])/gm, (label) => label.replace(/\d/g, "0"));
+  const numberless = (text: string) => text.replace(/^[ \t]*(?:\d+|[a-zA-Z])(?=[.)][ \t])/gm, (label) => label.replace(/[^ \t]/g, "0"));
   content = numberless(content);
   const around = numberless(before + after);
   const found: number[] = [];
