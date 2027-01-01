@@ -3,7 +3,10 @@
 // `acm edit <file> --notify` or `--wait` attached to this editor; click for the
 // Notify-on-each-comment setting), on the right Send, which hands everything
 // waiting on the agent over as one wake line.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useState } from "react";
+import type { Ref } from "react";
+import { postOpenDrafts } from "../lib/openDrafts";
+import { SEND_KEYS, isSendShortcut } from "../lib/shortcuts";
 import type { AgentProgress, AgentStatus } from "../lib/types";
 
 type Feedback = (message: string, kind?: "info" | "error") => void;
@@ -13,6 +16,8 @@ function plural(n: number, word: string) {
 }
 
 export const NO_AGENT_HINT = "No agent is listening: start one with acm edit <file.md> --notify";
+
+const NOTHING_TO_SEND = "Nothing new to send to the agent";
 
 /** An agent is listening now: acm edit --notify, or a --wait that has not been woken yet. */
 export function agentAvailable(status: AgentStatus | null): boolean {
@@ -37,7 +42,7 @@ export function agentPillLabels(status: AgentStatus | null) {
       ? NO_AGENT_HINT
       : total > 0
         ? "Send the comments waiting on the agent as one message"
-        : "Nothing new to send to the agent",
+        : NOTHING_TO_SEND,
   };
 }
 
@@ -104,7 +109,9 @@ export function sendFeedback(body: { listening: number; sent: AgentStatus["toSen
       kind: "error",
     };
   }
-  return { message: `Sent ${what || "nothing"} to the agent.`, kind: "info" };
+  // Only the shortcut can ask with nothing waiting: the button is off then.
+  if (!what) return { message: NOTHING_TO_SEND, kind: "info" };
+  return { message: `Sent ${what} to the agent.`, kind: "info" };
 }
 
 /** What the person is told after Ask agent to edit. The button only adds an edit
@@ -149,6 +156,8 @@ export function saveStatusOf(saveState: string, unsavedContent: boolean): SaveSt
 export function sendDecision(saveStatus: SaveStatus): "send" | "wait" | "cancel" {
   return saveStatus === "saved" ? "send" : saveStatus === "pending" ? "wait" : "cancel";
 }
+
+export const SEND_DRAFT_LEFT = "Not sent: the text in the open box could not be posted.";
 
 export const SEND_NOT_SAVED = "Not sent: your latest edits have not saved. Send again once the editor shows Saved.";
 
@@ -201,7 +210,13 @@ export function AgentSettings({
   );
 }
 
+export interface AgentPillHandle {
+  /** What the shortcut does: post the text in open comment boxes, then Send. */
+  send: () => void;
+}
+
 interface AgentPillProps {
+  ref?: Ref<AgentPillHandle>;
   status: AgentStatus | null;
   documentPath: string | null;
   notifyEach: boolean;
@@ -215,6 +230,7 @@ interface AgentPillProps {
 }
 
 export default function AgentPill({
+  ref,
   status,
   documentPath,
   notifyEach,
@@ -261,9 +277,10 @@ export default function AgentPill({
         body: JSON.stringify({ documentPath }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const feedback = sendFeedback(await res.json());
+      const body = await res.json();
+      const feedback = sendFeedback(body);
       onFeedback(feedback.message, feedback.kind);
-      if (feedback.kind === "info") setJustSent(true);
+      if (feedback.kind === "info" && body.sent.comments + body.sent.editRequests > 0) setJustSent(true);
     } catch (error) {
       onFeedback(`Could not reach the editor: ${(error as Error).message}`, "error");
     }
@@ -286,6 +303,31 @@ export default function AgentPill({
     flushSave();
     setQueued(true);
   };
+
+  // Mod-Alt-Enter, and the palette's Send to agent. With no agent listening it is as
+  // off as the button, and says why. Otherwise it always goes through the queue: what
+  // it just posted is not in `saveStatus` until the next render, and the server, not
+  // the pill's count, knows whether anything new is waiting.
+  const sendWithDrafts = () => {
+    if (queued) return;
+    if (!labels.listening) return onFeedback(labels.sendTitle, "error");
+    if (!postOpenDrafts()) return onFeedback(SEND_DRAFT_LEFT, "error");
+    flushSave();
+    setQueued(true);
+  };
+  useImperativeHandle(ref, () => ({ send: sendWithDrafts }));
+  useEffect(() => {
+    // Capture: the key is Send's wherever the focus is, never also the box's Enter
+    // or the document's.
+    const onKey = (event: KeyboardEvent) => {
+      if (!isSendShortcut(event)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) sendWithDrafts();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  });
 
   return (
     <div
@@ -334,7 +376,7 @@ export default function AgentPill({
         onClick={onSend}
         disabled={!labels.canSend || queued}
         className="flex items-center rounded-r-full border-l border-[var(--line-strong)] px-2.5 font-medium text-[var(--ink)] hover:bg-[var(--line)] disabled:font-normal disabled:text-[var(--faint)] disabled:hover:bg-transparent"
-        title={labels.sendTitle}
+        title={`${labels.sendTitle} (${SEND_KEYS})`}
       >{queued ? "Saving…" : justSent ? "Sent" : labels.send}</button> : null}
       {open ? (
         <>

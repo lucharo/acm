@@ -1,3 +1,5 @@
+import { parseProject, type ProjectCommand } from "./project";
+
 export interface EditInvocation {
   kind: "edit";
   file?: string;
@@ -74,6 +76,7 @@ export type Invocation =
   | { kind: "version" }
   | { kind: "agent"; verb: string; args: string[] }
   | { kind: "verb-help"; text: string }
+  | { kind: "project"; command: ProjectCommand }
   | EditInvocation
   | ServeInvocation
   | { kind: "error"; message: string };
@@ -99,6 +102,16 @@ Usage:
   acm edit                    Open the New / Open / Recent Documents launcher
   acm edit <file.md>          Open the file, creating it if missing
   acm skill                   Open your acm-user-preferences skill
+  acm project                 List your projects
+  acm project new <name>      Start a project: a folder of documents, sources and
+                              notes, in ~/Documents/writing unless --folder names
+                              one (yours or new); --about "<what it is>"
+  acm project show <name>     What a project holds; --json for agents
+  acm project add <name> <file.md>...
+                              Put documents that live elsewhere in a project
+  acm project remove <name> [<file.md>...]
+                              Take documents out, or forget the project; no file
+                              is moved or deleted
   acm serve <file.md> --auth cloudflare|iap|header ...
                               Serve one document to the people (and agents) a
                               sign-in proxy lets in, such as Cloudflare Access in
@@ -135,7 +148,7 @@ running ACM editor; snapshot before every write):
   acm spell replace "<w>" "<fix>"   Fix every flagged <w> in the doc (case-preserving)
   acm spell suggest [word…]         One SUGGEST[g:spelling] card per flagged word
   acm history [n]                   The doc's version history (auto-recorded)
-  acm decisions [n] [--json]        Durable accept/reject/resolve decision history
+  acm decisions [n] [--json]        Every accept, reject, resolve and delete, with what was said
   acm restore <sha>                 Restore a history version (snapshots first)
     (verbs take --doc <file>, --author <name>; matching fails safe on ambiguity)
 
@@ -184,9 +197,16 @@ export function verbHelp(verb: string): string {
     while (i + 1 < lines.length && /^ {6,}\S/.test(lines[i + 1]) && !/^\s+acm /.test(lines[i + 1])) usage.push(lines[++i]);
   }
   if (usage.length === 0) return HELP_TEXT; // e.g. the deprecated `apply`
+  // project works on no document.
   // import writes a new file of its own (positional out.md): no --doc, no snapshot.
-  if (verb === "import") return `Usage:\n${usage.join("\n")}`;
+  if (verb === "import" || verb === "project") return `Usage:\n${usage.join("\n")}`;
   return `Usage:\n${usage.join("\n")}\n\n${VERB_OPTIONS}`;
+}
+
+/** --help or -h, but not after `--`, where everything is text. */
+function asksForHelp(args: string[]): boolean {
+  const options = args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
+  return options.includes("--help") || options.includes("-h");
 }
 
 export function parseInvocation(
@@ -200,11 +220,17 @@ export function parseInvocation(
   if (first === "-v" || first === "--version") return { kind: "version" };
   if (isAgentVerb(first)) {
     const args = argv.slice(1);
-    const flags = args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
-    if (flags.includes("--help") || flags.includes("-h")) return { kind: "verb-help", text: verbHelp(first) };
+    if (asksForHelp(args)) return { kind: "verb-help", text: verbHelp(first) };
     return { kind: "agent", verb: first, args };
   }
   if (first === "serve") return parseServe(argv.slice(1));
+  if (first === "project") {
+    const args = argv.slice(1);
+    if (asksForHelp(args)) return { kind: "verb-help", text: verbHelp(first) };
+    const command = parseProject(args);
+    if ("error" in command) return { kind: "error", message: `acm project: ${command.error}` };
+    return { kind: "project", command };
+  }
   if (first !== "edit" && first !== "skill") {
     if (!first.startsWith("-")) {
       return {

@@ -10,6 +10,7 @@ import { resolveAllowedHosts } from "./src/server/http";
 import { tailscaleDnsName } from "./src/server/tailscale";
 import { openBrowser } from "./src/server/browserOpen";
 import { HELP_TEXT, OVERVIEW_TEXT, parseInvocation } from "./src/cli/invocation";
+import { runProject } from "./src/cli/project";
 import { isAgentVerb, runAgentVerb } from "./src/cli/verbs";
 import { ACM_BUILD, ACM_VERSION } from "./src/version";
 import { formatBuild } from "./src/buildInfo";
@@ -20,6 +21,7 @@ import { recordRecentDocument } from "./src/server/recent";
 import { findUserReviewSkill, NO_REVIEW_PREFERENCES } from "./src/server/reviewSkill";
 import {
   findEditorFor,
+  agentAuthor,
   listenToEditor,
   servedDocumentMessage,
   servedOwnerOf,
@@ -90,6 +92,10 @@ if (invocation.kind === "agent") {
   }
   await runAgentVerb(invocation.verb, invocation.args);
   process.exit(0);
+}
+
+if (invocation.kind === "project") {
+  process.exit(await runProject(invocation.command));
 }
 
 const assets = await loadStaticAssets();
@@ -199,7 +205,7 @@ try {
         allowedHosts,
         ...assets,
         ...(invocation.listen === "notify"
-          ? { onWakeLine: (line: string) => process.stdout.write(`${line}\n`), log: console.error }
+          ? { onWakeLine: (line: string) => process.stdout.write(`${line}\n`), wakeName: agentAuthor(), log: console.error }
           : {}),
       }),
     );

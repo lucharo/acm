@@ -123,6 +123,14 @@ try {
     throw new Error(`compiled acm --version printed ${JSON.stringify(printed.stdout.toString())}, not acm ${version}`);
   }
 
+  // Projects live in SQLite, which must work inside the binary.
+  const projectFolder = join(dir, "smoke-project");
+  const made = Bun.spawnSync([binary, "project", "new", "Smoke", "--folder", projectFolder], { cwd: dir, env: isolatedEnv });
+  const listed = Bun.spawnSync([binary, "project"], { cwd: dir, env: isolatedEnv });
+  if (made.exitCode !== 0 || listed.stdout.toString() !== `Smoke  ${projectFolder}\n`) {
+    throw new Error(`compiled acm project failed:\n${made.stderr.toString()}${listed.stderr.toString()}`);
+  }
+
   const documentPath = join(dir, "explicit.md");
   const direct = Bun.spawn([binary, "edit", documentPath, "--no-open", "--port", "0"], {
     cwd: dir,

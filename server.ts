@@ -24,7 +24,7 @@ import { dirname, basename, resolve } from "node:path";
 import type { ServerMessage } from "./src/lib/types";
 import { insertComment } from "./src/lib/criticmarkup";
 import { addAnchoredComment, threadsSummary, type ThreadSummary } from "./src/lib/agentEdits";
-import { AgentWake, formatWakeLine, readLatest, wakeSettings } from "./src/server/agentWake";
+import { AgentWake, formatWakeLine, listenerName, readLatest, wakeSettings } from "./src/server/agentWake";
 import { KEEP_VERSIONS, merge3, mergeKeepingBoth, changedSpan, changedFragments } from "./src/lib/merge";
 import { readConfig, SETTINGS_FILE, updateConfig } from "./src/server/config";
 import { registerInstance } from "./src/server/instances";
@@ -95,6 +95,8 @@ export interface StartServerOptions {
   auxiliary?: boolean;
   /** `acm edit --notify` (#31): receives one line per wake; counts as a listener. */
   onWakeLine?: (line: string) => void;
+  /** The name the `onWakeLine` agent comments under. */
+  wakeName?: string;
   /** Where the startup line goes (default stdout; --notify keeps stdout for wake lines). */
   log?: (line: string) => void;
   /** Watches the document's folder (default fs.watch; test seam for a watcher that
@@ -224,6 +226,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
   // its first line. The page hears the listener count and what is waiting.
   interface WakeListener {
     once: boolean;
+    name: string;
     send: (line: string) => void;
     close: () => void;
   }
@@ -249,6 +252,8 @@ export function startServer(opts: StartServerOptions): AcmServer {
     progress.look(pending, unsent.map((thread) => thread.id));
   };
   const listeningCount = () => wakeListeners.size + (opts.onWakeLine ? 1 : 0);
+  const listeningNames = () =>
+    [...new Set([opts.onWakeLine ? (opts.wakeName ?? "") : "", ...[...wakeListeners].map((l) => l.name)])].filter(Boolean);
   let lastAgentMessage = "";
   let statusRevision = 0;
   async function publishAgentStatus() {
@@ -261,6 +266,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
       type: "agent",
       listening: listeningCount(),
       toSend: wake.toSend(summary),
+      names: listeningNames(),
       progress: progress.current(),
     };
     const text = JSON.stringify(msg);
@@ -922,6 +928,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
           listening: listeningCount(),
           toSend: wake.toSend(summary),
           progress: progress.current(),
+          names: listeningNames(),
           notifyEachComment: settings.notifyEachComment,
           sentKeys: wake.sentKeys(summary),
         });
@@ -996,6 +1003,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
         let keepAlive: ReturnType<typeof setInterval> | undefined;
         const listener: WakeListener = {
           once,
+          name: listenerName(req.headers.get("x-acm-agent-name")),
           send: (line) => {
             if (!open) return;
             if (controller) controller.enqueue(encoder.encode(`${line}\n`));

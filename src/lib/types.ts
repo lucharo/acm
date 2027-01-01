@@ -143,6 +143,8 @@ export interface AgentProgress {
 export interface AgentStatus {
   listening: number;
   toSend: { comments: number; editRequests: number };
+  /** The names the listening agents comment under. */
+  names: string[];
   /** How far the agent is with what was sent (#119); null when nothing is under way. */
   progress: AgentProgress | null;
 }

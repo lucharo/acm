@@ -572,7 +572,7 @@ export function useDocSync(opts: UseDocSyncOptions): UseDocSyncResult {
           .then((res) => (res.ok ? (res.json() as Promise<AgentStatus>) : null))
           .then((status) => {
             if (status && mounted.current && !closed && !agentPushed) {
-              setAgentStatus({ listening: status.listening, toSend: status.toSend, progress: status.progress });
+              setAgentStatus({ listening: status.listening, toSend: status.toSend, names: status.names, progress: status.progress });
             }
           })
           .catch(() => undefined);
@@ -666,7 +666,7 @@ export function useDocSync(opts: UseDocSyncOptions): UseDocSyncResult {
         const msg = JSON.parse(ev.data as string) as ServerMessage;
         if (msg.type === "agent") {
           agentPushed = true;
-          setAgentStatus({ listening: msg.listening, toSend: msg.toSend, progress: msg.progress });
+          setAgentStatus({ listening: msg.listening, toSend: msg.toSend, names: msg.names, progress: msg.progress });
           return;
         }
         if (msg.type !== "update") return;
