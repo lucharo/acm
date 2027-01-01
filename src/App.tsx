@@ -1638,12 +1638,13 @@ function Workspace({
   }, []);
   const openStops = stops.filter((stop) => stop.state === "open").length;
   const startGuide = useCallback(() => {
+    if (guiding) return; // already at an item, maybe with a reply half written
     const first = nextOpenStop(stops, -1);
     if (first === null) return;
     setGuidePutAway(null);
     localStorage.removeItem(guidePutAwayKey);
     goToStop(first);
-  }, [stops, guidePutAwayKey, goToStop]);
+  }, [guiding, stops, guidePutAwayKey, goToStop]);
   const putGuideAway = () => {
     setGuidePutAway(guideTime);
     if (guideTime) localStorage.setItem(guidePutAwayKey, guideTime);

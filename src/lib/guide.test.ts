@@ -74,6 +74,19 @@ describe("guided review (#96)", () => {
     expect(states(guide, more.replace(first, "yard").replace("{==plot==}{>>@claude: SUGGEST[g:one-name]: yard<<}", "yard"))[2]).toBe("settled");
   });
 
+  test("an example in code is no part of a group", () => {
+    const edit = (word: string) => `{==${word}==}{>>@claude: SUGGEST[g:one-name]: yard<<}`;
+    const text = `${DOC}\n\`\`\`\n${edit("lot")}\n\`\`\`\n`;
+    const own = make(text, `#${group.id}`);
+    expect(own.steps[0].targets).toHaveLength(2);
+    expect(states(own, text.replace(edit("garden"), "yard").replace(edit("plot"), "yard"))).toEqual(["settled"]);
+  });
+
+  test("a person with no name answers too", () => {
+    const stops = (content: string) => guideStops(guide, content, groupCards(scanTokens(content), content), " ").map((stop) => stop.state);
+    expect(stops(DOC.replace("Which one?<<}", "Which one?<<}{>>The old one.<<}")).slice(0, 3)).toEqual(["open", "answered", "open"]);
+  });
+
   test("a group spoken of in two threads is answered where its replies go", () => {
     const why = (text: string) => `{>>@claude: NOTE[g:one-name]: ${text}<<}`;
     const spoken = DOC.replace("one-name]: yard<<} and", `one-name]: yard<<}${why("Two names.")} and`).replace("one-name]: yard<<}.", `one-name]: yard<<}${why("Here too.")}.`);

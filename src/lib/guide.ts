@@ -3,8 +3,8 @@
 // wanted. The items stay ordinary comments and suggestions in the file; a guide only points
 // at them by id, and how far the person is follows from the document, never from a record.
 
-import { noteGroupId, groupTalk, groupThread } from "./commentGroups";
-import { anchorHighlightFor, applicableSuggestionIds, groupCards, groupThreads, scanTokens, suggestionGroupId } from "./criticmarkup";
+import { groupIdsOf, noteGroupId, groupTalk, groupThread } from "./commentGroups";
+import { anchorHighlightFor, applicableSuggestionIds, groupCards, groupThreads, inLiteral, scanTokens, suggestionGroupId } from "./criticmarkup";
 import { findThread } from "./agentEdits";
 import { isComment, type SidebarCard } from "./types";
 
@@ -48,6 +48,10 @@ export interface GuideStop {
   /** `answered`: the person has the last word, and it waits on the agent. */
   state: "open" | "answered" | "settled";
 }
+
+/** The cards that hold some of `group`, without an example in code. */
+const cardsOf = (cards: readonly SidebarCard[], content: string, group: string) =>
+  cards.filter((card) => groupIdsOf(card.comments).includes(group) && !inLiteral(content, card.from));
 
 const holds = (card: SidebarCard, ids: readonly string[]) =>
   (card.kind === "suggestion" && ids.includes(card.suggestion.id)) || card.comments.some((c) => ids.includes(c.id));
@@ -115,14 +119,16 @@ export function guideStops(guide: Guide, content: string, cards: readonly Sideba
   return guide.steps.map((step) => {
     const left = step.targets.flatMap((target) => current.get(target) ?? []);
     // Apply and Reject are on the whole group, so what joined it since is shown too.
-    const ids = step.group && left.length > 0 ? groupIds(cards, step.group) : left;
+    const inGroup = step.group ? cardsOf(cards, content, step.group) : [];
+    const ids = step.group && left.length > 0 ? groupIds(inGroup, step.group) : left;
     const mine = cards.filter((card) => holds(card, ids)).sort((a, b) => a.from - b.from);
     if (mine.length === 0) return { step, ids, cards: mine, state: "settled" };
     // What is said about a whole group counts, not a word on one of its edits; and there
     // where a reply to the group goes.
-    const thread = step.group && groupThread(cards, step.group);
+    const thread = step.group && groupThread(inGroup, step.group);
     const said = step.group ? groupTalk(thread ? [thread] : [], step.group) : mine[0].comments;
-    return { step, ids, cards: mine, state: said.at(-1)?.author === person.trim() ? "answered" : "open" };
+    const last = said.at(-1);
+    return { step, ids, cards: mine, state: last && (last.author ?? "") === person.trim() ? "answered" : "open" };
   });
 }
 
@@ -145,7 +151,7 @@ export function guideStep(content: string, phrase: string, ask: string, person: 
   const tokens = scanTokens(content);
   const thread = findThread(content, phrase);
   const tagged = thread.comments.map((c) => suggestionGroupId(c.body) ?? noteGroupId(c.body)).find(Boolean) ?? null;
-  const ids = tagged ? groupIds(groupCards(tokens, content), tagged) : [ownId()];
+  const ids = tagged ? groupIds(cardsOf(groupCards(tokens, content), content, tagged), tagged) : [ownId()];
   const all = [...allTargets(content).values()].flat();
   const step = { targets: ids.flatMap((id) => all.find((target) => target.id === id) ?? []), group: tagged, ask };
   const [stop] = guideStops({ author: "", time: "", steps: [step] }, content, groupCards(tokens, content), person);
