@@ -86,7 +86,9 @@ export function createFrontDoor(openDocument: OpenDocument) {
 
   /** The port that has the document now. The list of running editors is read each time: a
    *  port can pass to another document when its editor ends. The path that editor uses is
-   *  kept, since a page refuses a document that comes back under another one. */
+   *  kept, since a page refuses a document that comes back under another one. So a page
+   *  whose file comes back by a link to it says so and keeps its edits until it is
+   *  reloaded: images and the link itself can lead elsewhere from there. */
   async function portOf(id: string, path: string): Promise<number> {
     const editors = await editorsOf(path);
     const editor = editors.find((entry) => entry.pid === process.pid) ?? editors[0];
