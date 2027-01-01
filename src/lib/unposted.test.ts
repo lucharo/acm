@@ -8,6 +8,7 @@ import {
   lastTypedInto,
   openUnposted,
   readUnposted,
+  respotUnposted,
   rewordingKey,
   spotOf,
   strandedUnposted,
@@ -51,6 +52,31 @@ describe("words not posted yet", () => {
       throw new DOMException("full", "QuotaExceededError");
     };
     expect(() => keep("a", "half a reply")).not.toThrow();
+  });
+
+  test("what a full store would not take is kept while the page is open, over the older words it holds", () => {
+    keep("a", "half");
+    let full = true;
+    const saves = store.setItem;
+    store.setItem = (k, v) => {
+      if (full) throw new Error("QuotaExceededError");
+      saves(k, v);
+    };
+    keep("a", "half a reply", 2);
+    expect(unpostedFor(PATH, "a", store)?.text).toBe("half a reply");
+    full = false;
+    keep("a", "half a reply, and more", 3);
+    expect(store.getItem(unpostedStorageKey(PATH))).toContain("half a reply, and more");
+  });
+
+  test("words go back to their comment after the text before it changed while it was open", () => {
+    const text = "In March.\n\nPlot 9{>>@Sam: which?<<} did.";
+    const [sam] = scanTokens(text);
+    keep(sam.id, "the east one", 1, spotOf(text, [sam], sam.id));
+    const edited = text.replace("Plot 9", "The ninth plot");
+    respotUnposted(PATH, edited, scanTokens(edited), store);
+    openUnposted(PATH, edited, store);
+    expect(unpostedFor(PATH, sam.id, store)?.text).toBe("the east one");
   });
 
   test("words are stranded once their comment has gone, whether a reply or a rewording", () => {
