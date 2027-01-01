@@ -259,6 +259,14 @@ describe("putting a past thread back (#108)", () => {
     expect([pastThreads(log, "The mill closed.").length, pastThreads(log, back).length, pastThreads(log, before).length]).toEqual([1, 0, 0]);
   });
 
+  test("a reply goes back to its thread, however long that is, and not to the same word further on", () => {
+    const talk = `The {==mill==}{>>@Ana: ${"A long comment. ".repeat(9)}<<}{>>@Luis: Reply<<}.\n\nOther mill.`;
+    const reply = scanTokens(talk).filter((t): t is CommentToken => t.type === "comment")[1];
+    const { edit, event } = commentDeletion(talk, reply, "Luis", "gui");
+    const without = talk.slice(0, edit.from) + edit.insert + talk.slice(edit.to);
+    expect(putBack(without, event)).toEqual({ text: talk, atEnd: false });
+  });
+
   test("one whose words are inside a longer highlight now goes to the end, and is back there", () => {
     const thread = "The {==old mill==}{>>@Luis: Cut this?<<} closed.";
     const [first] = groupThreads(scanTokens(thread).filter((t): t is CommentToken => t.type === "comment"), thread);

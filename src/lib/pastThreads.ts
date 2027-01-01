@@ -92,7 +92,6 @@ export function putBackEdit(
   const marker = talk.map((comment) => formatComment(comment.author ?? "", comment.body)).join("");
   const key = commentKey(talk[0]);
   const was = event.target.beforeFrom ?? 0;
-  const nearest = (a: number, b: number) => Math.abs(a - was) - Math.abs(b - was);
   const add = (at: number) => ({ from: at, to: at, insert: marker, atEnd: false, key });
 
   const became = event.resultingText ?? "";
@@ -101,7 +100,12 @@ export function putBackEdit(
     const places: number[] = [];
     for (let at = content.indexOf(text); at >= 0; at = content.indexOf(text, at + 1)) places.push(at);
     const open = threadPlaces(content).filter(({ anchor }) => anchor === text);
-    for (const at of places.sort(nearest)) {
+    // A reply went from behind the others, which may be long: a place reaches to its thread's end.
+    const away = (at: number) => {
+      const on = open.find(({ thread }) => thread.from >= at && !content.slice(at + text.length + 3, thread.from).trim());
+      return Math.max(0, at - was, was - (on?.thread.to ?? at));
+    };
+    for (const at of places.sort((a, b) => away(a) - away(b))) {
       const end = at + text.length;
       if (wrappableSpan(content, at, end)) return { ...spanCommentEdit(content, at, end, marker), atEnd: false, key };
       if (inLiteral(content, at)) continue; // an example in code

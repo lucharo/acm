@@ -1443,10 +1443,14 @@ function Workspace({
       const textTokens = scanTokens(text);
       const all = groupCards(textTokens, text);
       const card = all.find((c) => c.to >= last.from && c.comments.some((comment) => commentKey(comment) === last.key));
-      if (card) (commentRailWideEnough ? focusThread : focusMobileReviewCard)(card, cardAnchorRanges(text, all, textTokens));
+      if (card) {
+        // Seen comments may be hidden: this one shows until another is opened.
+        if (!settings.showSeen && isCardSeen(card, seen, settings.author)) setOpenedSeen((ids) => [...ids, card.id]);
+        (commentRailWideEnough ? focusThread : focusMobileReviewCard)(card, cardAnchorRanges(text, all, textTokens));
+      }
       if (last.atEnd) pushToast("The words it was about are no longer in the document, so it is at the end.");
     },
-    [editor.viewRef, commentRailWideEnough, focusThread, focusMobileReviewCard, pushToast],
+    [editor.viewRef, settings.showSeen, settings.author, seen, commentRailWideEnough, focusThread, focusMobileReviewCard, pushToast],
   );
 
   /** Say where resolved threads went. Undo takes the change back, or, once something else was
