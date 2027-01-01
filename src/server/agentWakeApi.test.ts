@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer, type AcmServer } from "../../server";
+import { writeGuide } from "./guide";
 import { readRounds, type RoundEntry } from "./reviewRounds";
 
 /** The header the acm CLI sends; a stream without it is refused. */
@@ -421,4 +422,26 @@ describe("the review rounds the editor records (#109)", () => {
     await comment("Luis", "Too wordy?");
     expect(await rounds(docPath, 1)).toEqual(["sent"]);
   }, 20_000);
+});
+
+describe("the guided review an open page is offered (#96)", () => {
+  test("a page reads it, and hears of a new one", async () => {
+    const { acm, base, docPath } = await boot();
+    const read = async () => ((await (await fetch(`${base}/api/guide`)).json()) as { guide: unknown }).guide;
+    expect(await read()).toBeNull();
+    const guide = { author: "claude", time: "2027-01-01T10:00:00.000Z", steps: [{ ids: ["a"], group: null, ask: "Say which" }] };
+    const pushed = new Promise((done) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${acm.server.port}/ws`);
+      ws.onmessage = (event) => {
+        const message = JSON.parse(event.data as string) as { type: string };
+        if (message.type === "guide") done(message);
+      };
+      ws.onopen = async () => {
+        await writeGuide(docPath, guide);
+        await fetch(`${base}/api/guide`, { method: "POST" });
+      };
+    });
+    expect(await pushed).toEqual({ type: "guide", guide });
+    expect(await read()).toEqual(guide);
+  });
 });

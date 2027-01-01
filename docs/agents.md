@@ -14,6 +14,7 @@ The [installer](getting-started.md#install) adds the `acm-review` skill for Clau
 
 - which markup to write where: inline suggestions in free prose, SUGGEST cards on text that already has a comment on it;
 - to sign every comment with `@name:` so you can tell voices apart;
+- to put a long review in the order you should take it, so you can go through it item by item;
 - to group edits that belong together, so you accept them with one **Apply all**;
 - to write through the `acm` commands rather than editing the file blindly.
 

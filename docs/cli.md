@@ -127,6 +127,19 @@ Lists every comment thread, SUGGEST cards included: id, message count, authors, 
 - `[group <id>]` is the group a thread's edit or note belongs to, and `[about the group]` says its last comment is about all of it.
 - `--json` prints the same list as JSON, with every comment of a thread in full under `comments` (`author`, `body`). A thread not sent yet has `awaitingSend: true` and `awaitingAgent: false`.
 
+## acm guide { data-toc-label="guide" }
+
+Puts threads in the order the person should take them, each with a line on what is wanted: `acm guide "<phrase>" "<what is wanted>" ["<phrase>" "<what is wanted>" …]`. The open page then offers a [guided review](reviewing.md#go-through-a-review-one-item-at-a-time).
+
+```bash
+acm guide "which mill" "Say which mill you mean" "#1x2y3z" "Take or leave the shorter ending"
+```
+
+- A `<phrase>` finds a thread as in `acm reply`. One edit of a group stands for the whole group.
+- The document itself doesn't change. The order is kept in `.acm/guide/` beside it, and a new one replaces it.
+- With no words it prints where each step stands: `open`, `answered` (your turn) or `settled`. `--clear` takes the guide away.
+- A thread that waits on you can't be a step: answer it first.
+
 ## acm comment { data-toc-label="comment" }
 
 Adds a new comment on a span of prose: `acm comment "<span>" "<text>"`.

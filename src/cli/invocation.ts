@@ -131,6 +131,10 @@ running ACM editor; snapshot before every write):
   acm threads [--your-turn] [--json]
                                     List threads: #id, anchor, authors, count, flags;
                                     --json has each whole conversation
+  acm guide "<phrase>" "<what is wanted>" […]
+                                    Put threads in the order to take them: the page offers
+                                     to go through them one by one. No words: where
+                                     it stands; --clear: none
   acm comment "<span>" "<text>"     New comment anchored on the unique prose <span>
   acm reply "<phrase>" "<text>"     Reply to the thread matching <phrase> (= comment -r)
   acm suggest "<span>" "<new>"      Anchor a SUGGEST: on the unique prose <span>

@@ -95,6 +95,7 @@ acm reply --group <id> "<text>"   # one reply for a whole group: its reason, or 
 acm suggest "<span>" "<new>"      # suggest replacing a unique span
 acm accept|reject "<phrase>"      # by the proposed wording; for a deletion, by the text it removes
 acm resolve "<phrase>"            # remove the matching thread
+acm guide "<phrase>" "<wanted>" … # the order for them to take threads in, one by one
 acm accept|reject --group <id>    # a whole group at once
 acm reply --batch <edits.json>    # many replies: [{id, match, insert}], insert is full markup "{>>@you: …<<}"
 acm spell --json                  # list misspelled words
@@ -162,6 +163,18 @@ A thread marked `[about the group]` asks about all of it; `acm reply` to it answ
   itself plus the new line. If that card shows raw markup, reject it, run `acm heal`, and add the definition directly.
 - **Notes of one kind** (sources, fact checks): `acm comment … --group <id>` gives one **Resolve all**. Leave a note
   ungrouped when it needs an answer.
+
+### Put a long review in order
+
+With more than about five things for them to decide or write, say in which order to take them: what the rest depends
+on first, wording last. They then go through them one at a time, in the page, when they choose to.
+
+`acm guide "<phrase>" "<what is wanted>" "<phrase>" "<what is wanted>" …`
+
+- Name only what needs them, not every thread. One edit of a group stands for the whole group.
+- What is wanted is one short line that starts with what to do: "Say which mill you mean", "Take or leave the
+  shorter ending".
+- Run it last, once the threads are in the document. `acm guide` alone shows where they are.
 
 ## Working through a review
 

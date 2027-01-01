@@ -3,6 +3,8 @@
 // This file is the single source of truth for the data shapes that cross module
 // boundaries. Do not redefine these types elsewhere.
 
+import type { Guide } from "./guide";
+
 /** The five CriticMarkup constructs ACM understands. */
 export type CritType = "insert" | "delete" | "substitute" | "highlight" | "comment";
 
@@ -143,7 +145,8 @@ export type ServerMessage =
       version: number;
       serverEpoch: string;
     }
-  | ({ type: "agent" } & AgentStatus);
+  | ({ type: "agent" } & AgentStatus)
+  | { type: "guide"; guide: Guide | null };
 
 /** Severity of a bottom-right toast (Toast.tsx / imageInsert.ts / App). */
 export type ToastKind = "info" | "error";

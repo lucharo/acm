@@ -1,0 +1,87 @@
+// The box of a guided review (#96): which buttons an item gets and what its keys do. Where it
+// stands in the page is the editor's part, and is not tested here.
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { act } from "react";
+import type { Root } from "react-dom/client";
+
+import { applicableSuggestionIds, groupCards, scanTokens } from "../lib/criticmarkup";
+import { guideStep, guideStops } from "../lib/guide";
+import { ItemCard, stopKind } from "./GuidedReview";
+
+const DOC =
+  "The {==mill==}{>>@claude: Which one?<<} closed {==in May==}{>>@claude: SUGGEST: in June<<}{>>@claude: The sign says June.<<}.\n\n" +
+  "A {==garden==}{>>@claude: SUGGEST[g:x]: yard<<}{>>@claude: NOTE[g:x]: One name.<<} and a {==plot==}{>>@claude: SUGGEST[g:x]: <<}.\n";
+
+let registeredDom = false;
+let createRoot: typeof import("react-dom/client").createRoot;
+let root: Root;
+let host: HTMLElement;
+let calls: unknown[];
+
+beforeAll(async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  if (typeof globalThis.document === "undefined") {
+    GlobalRegistrator.register();
+    registeredDom = true;
+  }
+  ({ createRoot } = await import("react-dom/client"));
+});
+afterAll(() => {
+  if (registeredDom) GlobalRegistrator.unregister();
+});
+beforeEach(() => {
+  calls = [];
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+});
+
+const call = (name: string) => (value?: unknown) => void calls.push(value === undefined ? name : [name, value]);
+
+function show(at: number) {
+  const cards = groupCards(scanTokens(DOC), DOC);
+  const first = scanTokens(DOC).find((t) => t.type === "comment" && t.body.startsWith("SUGGEST[g:x]"))!;
+  const steps = ["Which one", "in June", `#${first.id}`].map((phrase) => guideStep(DOC, phrase, `About ${phrase}`, "Sam"));
+  const stops = guideStops({ author: "claude", time: "", steps }, cards, "Sam");
+  act(() =>
+    root.render(
+      <ItemCard
+        stops={stops} at={at} cards={cards} kind={stopKind(stops[at], applicableSuggestionIds(DOC))}
+        onGo={call("go")} onLeave={call("leave")} onSkip={call("skip")} onApply={call("apply")}
+        onReject={call("reject")} onDone={call("done")} onReply={call("reply")}
+      />,
+    ),
+  );
+}
+const buttons = () => [...host.querySelectorAll("button")].map((b) => b.textContent).filter(Boolean);
+const key = (el: Element, name: string) =>
+  act(() => void el.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })));
+
+describe("the box of a guided review", () => {
+  test.each([
+    [0, ["Done", "Reply", "Skip"], "Which one?"],
+    [1, ["Apply", "Reject", "Reply", "Skip"], "The sign says June."],
+    [2, ["Apply all 2", "Reject all", "Reply", "Skip"], "One name.yardA cut"],
+  ])("item %d offers what it can be answered with, and says what was said", (at, offered, said) => {
+    show(at);
+    expect(buttons()).toEqual(offered);
+    expect(host.textContent).toContain(said);
+  });
+
+  test("the arrows go back and on, Escape leaves, and a reply box keeps its keys", () => {
+    show(1);
+    const item = host.querySelector("[data-guided-item]")!;
+    for (const name of ["ArrowLeft", "ArrowRight", "Escape"]) key(item, name);
+    expect(calls).toEqual([["go", 0], ["go", 2], "leave"]);
+    act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === "Reply")!.click());
+    const box = host.querySelector("textarea")!;
+    key(box, "ArrowRight");
+    key(box, "Escape");
+    expect(calls).toHaveLength(3);
+    expect(host.querySelector("textarea")).toBeNull();
+  });
+});

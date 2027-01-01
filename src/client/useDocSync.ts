@@ -11,6 +11,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentStatus, DocState, ServerMessage } from "../lib/types";
+import type { Guide } from "../lib/guide";
 import {
   decisionEventsAcknowledged,
   isDecisionEvent,
@@ -94,6 +95,8 @@ interface UseDocSyncResult {
   reportSelection: (from: number, to: number) => void;
   /** Is an agent listening, and what Send would hand it (#31); null until first read. */
   agentStatus: AgentStatus | null;
+  /** The guided review an agent made of this document (#96). */
+  guide: Guide | null;
   /** The buffer holds edits the server has not confirmed (read at call time). */
   hasUnsavedContent: () => boolean;
 }
@@ -370,6 +373,7 @@ export function useDocSync(opts: UseDocSyncOptions): UseDocSyncResult {
   // Is an agent listening, and what is waiting on it (#31): pushed over the socket,
   // read once on each connect (the server pushes changes only).
   const [agentStatus, setAgentStatus] = useState<AgentStatus | null>(null);
+  const [guide, setGuide] = useState<Guide | null>(null);
   const [saveState, setSaveState] = useState<SaveState>("saved");
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
   // Read-only mirror of `connected` for callbacks that must not re-subscribe.
@@ -553,6 +557,7 @@ export function useDocSync(opts: UseDocSyncOptions): UseDocSyncResult {
       let closed = false;
       let queuedMessage: Extract<ServerMessage, { type: "update" }> | null = null;
       let agentPushed = false; // a pushed status is newer than the read on connect
+      let guidePushed = false;
 
       const retryConnection = (state: SaveState) => {
         if (!mounted.current || closed) return;
@@ -574,6 +579,12 @@ export function useDocSync(opts: UseDocSyncOptions): UseDocSyncResult {
             if (status && mounted.current && !closed && !agentPushed) {
               setAgentStatus({ listening: status.listening, toSend: status.toSend, names: status.names });
             }
+          })
+          .catch(() => undefined);
+        void fetch("/api/guide")
+          .then((res) => (res.ok ? (res.json() as Promise<{ guide: Guide | null }>) : null))
+          .then((read) => {
+            if (read && mounted.current && !closed && !guidePushed) setGuide(read.guide);
           })
           .catch(() => undefined);
         void fetchSnapshot()
@@ -667,6 +678,11 @@ export function useDocSync(opts: UseDocSyncOptions): UseDocSyncResult {
         if (msg.type === "agent") {
           agentPushed = true;
           setAgentStatus({ listening: msg.listening, toSend: msg.toSend, names: msg.names });
+          return;
+        }
+        if (msg.type === "guide") {
+          guidePushed = true;
+          setGuide(msg.guide);
           return;
         }
         if (msg.type !== "update") return;
@@ -1208,6 +1224,7 @@ export function useDocSync(opts: UseDocSyncOptions): UseDocSyncResult {
     flushNow,
     reportSelection,
     agentStatus,
+    guide,
     hasUnsavedContent,
   };
 }

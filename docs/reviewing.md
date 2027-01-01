@@ -44,6 +44,20 @@ Suggestions that only make sense together (a moved clause, a spelling pass) carr
 
 Comments can share a group too (an agent writes them with `acm comment --group <id>`). The group's card then offers **Resolve all N notes** in one step.
 
+## Go through a review one item at a time
+
+An agent can put what needs you in the order to take it, which is often not the order it has in the text. ACM then offers a **Guided review** at the bottom of the page. It never starts by itself: press **Start**.
+
+![A guided review: one item under its paragraph, with what is wanted, and the rest of the text faded](assets/guided-review.webp)
+
+Each item opens in the page, right under its paragraph, with a line on what is wanted. The rest of the text fades and the margin cards step aside. Write in the page as usual, then:
+
+- **Done** resolves the comment, **Apply** or **Reject** decides the edit (or the whole group), and **Reply** answers it. Each goes on to the next item.
+- **Skip** leaves it open and goes on. `←` and `→` go back and forth.
+- **×** or `Esc` leaves. **Go on** picks it up at the first item still open, also after a reload.
+
+What you or an agent settled meanwhile is passed over. The items are ordinary comments and suggestions: you can also decide them from their cards. Put the offer away with its ×; the command palette (`Cmd+K`) still has it.
+
 ## Comment, reply and resolve
 
 - **Select text** to reveal **Add comment** and **Make suggestion** beside the selection, or press `Cmd+Option+M` / `Cmd+Option+S` (`Ctrl+Alt+M` / `Ctrl+Alt+S` on Windows and Linux). The comment box takes the cursor, so you can type straight away.

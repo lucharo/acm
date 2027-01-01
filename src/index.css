@@ -432,3 +432,12 @@ body {
   .acm-print-blocked p { margin: 0.4em 0; }
   .acm-print-blocked-detail { color: var(--print-muted); font-size: 9.5pt; }
 }
+
+/* A guided review (#96): everything but the item, its box and the line being written in
+   steps back. A table or an image that stands for the item's lines comes right before the
+   box. */
+.acm-guided .cm-content > :not(.acm-guided-here, .acm-guided-box, :has(+ .acm-guided-box)) { opacity: 0.38; }
+.acm-guided.cm-focused .cm-content > .acm-guided-writing { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .acm-guided .cm-content > * { transition: opacity 150ms; }
+}
