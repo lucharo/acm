@@ -7,6 +7,7 @@ import { documentId } from "./frontDoor";
 import { liveInstances, registerInstance } from "./instances";
 import { startLauncherServer, type AcmLauncherServer } from "./launcher";
 import { createProject } from "./projects";
+import { recordRecentDocument } from "./recent";
 
 let root: string;
 let home: AcmLauncherServer;
@@ -134,6 +135,19 @@ describe("every document at the home page's address", () => {
     end(agents);
     expect(await image()).toBe(200);
     expect(started).toHaveLength(2);
+  });
+
+  test("and the folder of a later editor, which this page never saw, comes before it", async () => {
+    mkdirSync(join(root, "draft"));
+    const path = write("draft/one.md", "![](../plot.png)");
+    write("plot.png", "pixels");
+    const agents = start(path, false, root);
+    await listed(agents);
+    const image = async () => (await fetch(`${origin}/d/${documentId(path)}/api/asset?path=../plot.png`)).status;
+    expect(await image()).toBe(200);
+    end(agents);
+    await recordRecentDocument(path, new Date(Date.now() + 1000).toISOString()); // one with no folder of its own
+    expect(await image()).toBe(403);
   });
 
   test("a long document is saved, and one reached by a link keeps the path its editor used", async () => {

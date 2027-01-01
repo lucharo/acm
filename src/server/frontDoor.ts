@@ -44,7 +44,7 @@ export const sameDocument = (one: string, other: string) => one.slice(-8) === ot
 
 export function createFrontDoor(openDocument: OpenDocument) {
   const known = new Map<string, string>(); // id → path
-  const assetRoots = new Map<string, string>(); // id → the image folder its editor was given
+  const assetRoots = new Map<string, { root?: string; seen: string }>(); // id → the image folder its editor was given, when last seen
   const opening = new Map<string, Promise<number>>();
 
   /** One request opens a document; others for it meanwhile wait for the same answer. */
@@ -77,15 +77,17 @@ export function createFrontDoor(openDocument: OpenDocument) {
     return path;
   }
 
-  /** The image folder a document had in the last editor seen with it, or in an earlier ACM. */
+  /** The image folder of the last editor a document had: one seen here, or one that only
+   *  left its record, whichever was later. */
   async function assetRootOf(id: string): Promise<string | undefined> {
-    return assetRoots.get(id) ?? (await listRecentDocuments(Number.POSITIVE_INFINITY)).find((document) => sameDocument(documentId(document.path), id))?.assetRoot;
+    const here = assetRoots.get(id);
+    const kept = (await listRecentDocuments(Number.POSITIVE_INFINITY)).find((document) => sameDocument(documentId(document.path), id));
+    return here && !(kept && kept.openedAt > here.seen) ? here.root : kept?.assetRoot;
   }
 
   function remember(id: string, editor: { doc: string; assetRoot?: string }) {
     known.set(id, editor.doc);
-    if (editor.assetRoot) assetRoots.set(id, editor.assetRoot);
-    else assetRoots.delete(id);
+    assetRoots.set(id, { root: editor.assetRoot, seen: new Date().toISOString() });
   }
 
   async function editorOf(path: string) {
