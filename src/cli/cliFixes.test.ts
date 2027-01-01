@@ -596,7 +596,7 @@ describe("#117 acm <verb> --help", () => {
     expect(r.code).toBe(0);
     expect(r.out.split("\n").slice(0, 2)).toEqual([
       "Usage:",
-      "  acm threads [--json]              List threads: anchor, authors, count, [SUGGEST]",
+      "  acm threads [--your-turn] [--json]",
     ]);
   });
 });

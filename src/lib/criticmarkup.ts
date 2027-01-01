@@ -146,21 +146,22 @@ function scanConstructs(text: string): UnnamedToken[] {
 }
 
 /** CONTENT-DERIVED ids (#19): hash of the raw markup, plus an occurrence index
- *  for byte-identical duplicates. Positional ids made every card below an
+ *  when the document already has that hash (a duplicate, or two texts that collide).
+ *  Positional ids made every card below an
  *  added/removed construct remount (id reindex); content ids survive unrelated
  *  edits, so card identity — and the active selection — stays put. */
 function withIds(tokens: UnnamedToken[]): CritToken[] {
   const occurrences = new Map<string, number>();
   return tokens.map((token) => {
-    const n = occurrences.get(token.raw) ?? 0;
-    occurrences.set(token.raw, n + 1);
-    return { id: n === 0 ? hashId(token.raw) : `${hashId(token.raw)}.${n}`, ...token } as CritToken;
+    const hash = hashId(token.raw);
+    const n = occurrences.get(hash) ?? 0;
+    occurrences.set(hash, n + 1);
+    return { id: n === 0 ? hash : `${hash}.${n}`, ...token } as CritToken;
   });
 }
 
 /** djb2 over the raw construct text, base36 — short, stable, non-cryptographic
- *  (collisions are disambiguated by the occurrence index only for IDENTICAL raws;
- *  cross-raw hash collisions are vanishingly unlikely at document scale). */
+ *  (the occurrence index tells collisions apart, so an id names one construct). */
 function hashId(s: string): string {
   let h = 5381;
   for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;

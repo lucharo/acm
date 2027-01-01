@@ -15,7 +15,7 @@ import { listHistory, showVersion, recordHistory } from "../server/history";
 import { readConfig, updateConfig } from "../server/config";
 import {
   AmbiguityError,
-  appendToThread,
+  appendEach,
   addComment,
   addAnchoredComment,
   addSuggestion,
@@ -79,6 +79,7 @@ interface Flags {
   batch?: string;
   json: boolean;
   reply: boolean;
+  yourTurn: boolean;
   positional: string[];
 }
 const VALUE_FLAGS = ["doc", "author", "group", "batch"] as const;
@@ -87,7 +88,7 @@ const VALUE_FLAGS = ["doc", "author", "group", "batch"] as const;
  *  write to ACM_DOC instead. After a bare `--`, every word is positional, so
  *  text that looks like an option (`acm suggest -- "--verbose" …`) still works. */
 function parseFlags(argv: string[]): Flags {
-  const f: Flags = { json: false, reply: false, positional: [] };
+  const f: Flags = { json: false, reply: false, yourTurn: false, positional: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--") {
@@ -106,8 +107,9 @@ function parseFlags(argv: string[]): Flags {
       f[name as (typeof VALUE_FLAGS)[number]] = value;
     } else if (a === "--json") f.json = true;
     else if (a === "--reply" || a === "-r") f.reply = true;
+    else if (a === "--your-turn") f.yourTurn = true;
     else if (/^--[a-z]/i.test(a)) {
-      console.error(`acm: unknown option "${a.split("=")[0]}" (options: --doc --author --group --batch --json --reply; put \`--\` before text that starts with --)`);
+      console.error(`acm: unknown option "${a.split("=")[0]}" (options: --doc --author --group --batch --json --reply --your-turn; put \`--\` before text that starts with --)`);
       process.exit(1);
     } else f.positional.push(a);
   }
@@ -555,12 +557,13 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
       threadsSummary(content, seenKeys, wakeSettings(cfg).humanAuthor),
       await sentThreadKeys(docPath),
     );
+    const listed = f.yourTurn ? summary.filter((t) => t.awaitingAgent) : summary;
     if (f.json) {
       // contentKey repeats every comment in full: internal bookkeeping, left out.
-      console.log(JSON.stringify(summary.map(({ contentKey: _, ...t }) => t), null, 2));
+      console.log(JSON.stringify(listed.map(({ contentKey: _, ...t }) => t), null, 2));
       return;
     }
-    for (const t of summary) {
+    for (const t of listed) {
       const anchor = t.anchor ? `⟦${t.anchor.slice(0, 40)}⟧ ` : "";
       // A thread on an inline suggestion says so, and can be [seen] as well once the
       // person has commented there.
@@ -602,22 +605,20 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
           match: string;
           insert: string;
         }[];
-        let content = before;
         const applied: string[] = [];
         const skipped: string[] = [];
         const errors: string[] = [];
+        const replies: { id: string; match: string; marker: string }[] = [];
         for (const [index, e] of edits.entries()) {
           const id = typeof e?.id === "string" && e.id ? e.id : `#${index + 1}`;
-          try {
-            if (typeof e?.match !== "string" || typeof e?.insert !== "string")
-              throw new Error('needs string "match" and "insert"');
-            const marker = canonicalizeCommentMarker(e.insert);
-            const r = appendToThread(content, e.match, marker); // re-scans each time → offsets fresh
-            content = r.content;
-            (r.skipped ? skipped : applied).push(id);
-          } catch (err) {
-            errors.push(`${id}: ${(err as Error).message}`);
-          }
+          if (typeof e?.match !== "string" || typeof e?.insert !== "string") errors.push(`${id}: needs string "match" and "insert"`);
+          else replies.push({ id, match: e.match, marker: canonicalizeCommentMarker(e.insert) });
+        }
+        const { content, results } = appendEach(before, replies);
+        for (const [index, r] of results.entries()) {
+          const { id } = replies[index];
+          if (r instanceof Error) errors.push(`${id}: ${r.message}`);
+          else (r === "skipped" ? skipped : applied).push(id);
         }
         after = content;
         batchFailed = errors.length > 0;

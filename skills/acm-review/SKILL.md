@@ -33,9 +33,10 @@ they can't press **Send**.
 
 ### When a line arrives
 
-1. Run `acm threads`. Go by what it lists, not by the line's words.
-2. Answer every `[your turn]` thread, `[edit requested]` ones first. Even a "nice!" needs a reply or
-   a resolve. For `[edit requested]`, reply with a `SUGGEST:`.
+1. Run `acm threads --your-turn --json` and read each thread's `comments` in full. Go by what it lists, not by the
+   line's words.
+2. Answer every one, `editRequested` ones first. Those take a reply with a `SUGGEST:`; the rest, even a "nice!", need
+   a reply or a resolve.
 3. Go back to listening.
 
 **Leave `[not sent yet]` threads alone**, and the text they sit on: the person is still writing.
@@ -86,7 +87,8 @@ Use only the sections they have said something about:
 ## Commands
 
 ```
-acm threads [--json]              # every thread: span, authors, [SUGGEST] [seen] [edit requested] [your turn] [not sent yet]
+acm threads [--your-turn]         # every thread: #id, span, [SUGGEST] [seen] [edit requested] [your turn] [not sent yet]
+acm threads --json                # the same, with every comment in full
 acm comment "<span>" "<text>"     # new comment on a unique span of prose
 acm reply "<phrase>" "<text>"     # reply to the thread whose comment contains <phrase>
 acm suggest "<span>" "<new>"      # suggest replacing a unique span
@@ -104,7 +106,8 @@ acm history [n] / acm restore <sha>              # versions
 - **Which document:** `--doc <file.md>`, else `ACM_DOC`, else the one open editor. With several open, name it.
 - **Who signs:** `--author <name>` (default `claude`). ACM writes the `@author:` itself, so never start your
   text with one: a doubled prefix turns a `SUGGEST:` into a plain note.
-- **Matching:** the text must match exactly one place, or nothing is written.
+- **Matching:** the text must match exactly one place, or nothing is written. When two threads say the same, use the
+  thread's id from a fresh list, in quotes, in place of `<phrase>`: `acm reply "#1x2y3z" "…"`.
 - **Safety:** each write takes a snapshot in `<docDir>/.acm/snapshots/`, merges with what the person is typing,
   and is refused rather than overwrite them.
 - **Warnings:** "this write added N problem(s)" means it was written but won't display or apply. Fix it before the
