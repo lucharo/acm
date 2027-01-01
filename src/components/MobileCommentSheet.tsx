@@ -128,6 +128,9 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
     setEditDraft("");
   }, [active?.id]);
 
+  // Not while something is being written: it would be gone with the sheet.
+  const canSwitch = resolvedCount > 0 && !draft.trim() && editingId === null;
+
   function submit(markSeen: boolean) {
     const text = draft;
     if (text.trim() && active) {
@@ -172,7 +175,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
               {unseenCount} open
             </span>
           ) : null}
-          {resolvedCount > 0 ? (
+          {canSwitch ? (
             <button
               type="button"
               onClick={onShowResolved}
@@ -185,7 +188,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
             type="button"
             onClick={onClose}
             aria-label="Close comment"
-            className={`${resolvedCount > 0 ? "" : "ml-auto"} mt-1 flex h-11 w-11 items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--line)]`}
+            className={`${canSwitch ? "" : "ml-auto"} mt-1 flex h-11 w-11 items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--line)]`}
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
           </button>

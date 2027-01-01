@@ -628,7 +628,8 @@ interface OpenThread {
 export function threadPlaces(content: string): OpenThread[] {
   const tokens = scanTokens(content);
   const threads = groupThreads(tokens.filter(isCommentToken), content);
-  return threads.map((thread) => {
+  // An example in code is no thread.
+  return threads.filter((thread) => !inLiteral(content, thread.from)).map((thread) => {
     const highlight = threadAnchorHighlightFor(content, thread.comments[0], tokens, threads);
     const anchor = highlight?.type === "highlight" ? highlight.inner : "";
     return { thread, anchor, place: anchor || paragraphAround(content, thread.from, thread.to) };
@@ -714,8 +715,9 @@ export function undecidedRemovals(
   actor: string,
   source: DecisionSource,
 ): DecisionEvent[] {
-  const was = scanTokens(before).filter(isCommentToken);
-  const is = scanTokens(after).filter(isCommentToken);
+  const live = (content: string) => scanTokens(content).filter(isCommentToken).filter((c) => !inLiteral(content, c.from));
+  const was = live(before);
+  const is = live(after);
   if (was.length === 0) return [];
   const threads = threadPlaces(before);
   const threadsAfter = threadPlaces(after);

@@ -50,6 +50,13 @@ describe("past threads (#108)", () => {
     expect(now.slice(0, edit.from) + edit.insert + now.slice(edit.to)).toBe(text);
   });
 
+  test("an example in code that reads the same is not the thread come back", () => {
+    const text = "The {==mill==}{>>@Luis: Cut?<<} closed.";
+    const gone = [resolve(text, "2026-12-29T09:15:00.000Z")];
+    expect(pastThreads(gone, "The mill closed.\n\n```\n\n{>>@Luis: Cut?<<}\n\n```\n")).toHaveLength(1);
+    expect(pastThreads(gone, "The mill closed.\n\n{>>@Luis: Cut?<<}\n")).toEqual([]);
+  });
+
   test("a thread that is back in the document is not past", () => {
     expect(pastThreads(events, MILL).map((t) => t.about)).toEqual(["I walk daily."]);
   });
