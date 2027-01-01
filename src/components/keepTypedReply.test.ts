@@ -2,14 +2,14 @@
 // there when the document changes under it, when another card is opened and when the
 // page is loaded again.
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
-import { act, createElement } from "react";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { act, createElement, useLayoutEffect, useRef, useState } from "react";
 import type { Root } from "react-dom/client";
 import { followCard, followToken } from "../lib/activeCard";
 import type { FollowIds } from "../lib/activeCard";
 import { groupCards, scanTokens } from "../lib/criticmarkup";
 import type { SidebarCard } from "../lib/types";
-import { followUnposted, rewordingKey, unpostedFor } from "../lib/unposted";
+import { followUnposted, keepUnposted, readUnposted, rewordingKey, strandedUnposted, unpostedFor } from "../lib/unposted";
 
 const PATH = "/docs/allotment.md";
 const DOC = "We go {==no-dig==}{>>@Sam: is it?<<} in March. {==Plot 9==}{>>@Priya: which?<<} did it.";
@@ -44,9 +44,7 @@ beforeEach(() => {
 afterEach(() => act(() => root.unmount()));
 
 const nothing = () => undefined;
-const show = (active: SidebarCard | null) =>
-  act(() =>
-    root.render(
+const sheet = (active: SidebarCard | null, more: Partial<Parameters<typeof Sheet>[0]> = {}) =>
       createElement(Sheet, {
         documentPath: PATH,
         active,
@@ -73,9 +71,9 @@ const show = (active: SidebarCard | null) =>
         applicableSuggestionIds: new Set<string>(),
         onAcceptSuggestion: nothing,
         onRejectSuggestion: nothing,
-      }),
-    ),
-  );
+        ...more,
+      });
+const show = (active: SidebarCard | null) => act(() => root.render(sheet(active)));
 const sidebarProps = {
   view: null,
   richPreview: false,
@@ -113,16 +111,6 @@ test("a reply being typed stays while the document changes and while another car
   show(priya);
   expect(box().value).toBe("");
   show(sam);
-  expect(box().value).toBe("half a reply");
-});
-
-test("a reply being typed stays when a comment is written above its thread's first one", () => {
-  const [sam] = cardsOf(DOC);
-  show(sam);
-  type("half a reply");
-  const after = DOC.replace("{>>@Sam", "{>>@Ann: first<<}{>>@Sam");
-  expect(cardsOf(after)[0].id).not.toBe(sam.id);
-  show(cardsOf(after)[0]); // (the sheet draws before the kept words have followed)
   expect(box().value).toBe("half a reply");
 });
 
@@ -170,41 +158,88 @@ test("a reply turned into a suggested edit comes back as one", () => {
   expect(host.textContent).toContain("Cancel suggestion");
 });
 
-test("the margin's open reply stays with its comment when a copy of it is written above", () => {
-  const one = "{==Plot 9==}{>>@Sam: which?<<}";
-  const before = `We asked ${one} twice.`;
-  const after = `Then ${one} came.\n\n${before}`;
-  const followOpenBoxes: { current: ((follow: FollowIds) => void) | null } = { current: null };
-  const draw = (doc: string) =>
-    root.render(
-      createElement(Sidebar, {
-        ...sidebarProps,
-        documentPath: PATH,
-        cards: cardsOf(doc),
-        followOpenBoxes,
-      } as unknown as Parameters<typeof Sidebar>[0]),
-    );
-  act(() => draw(before));
-  press("Reply");
-  const write = (text: string) =>
-    act(() => {
-      const area = host.querySelector("textarea")!;
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, text);
-      area.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-  write("half a reply");
+// The document changing under an open box, in App's order: the cards are drawn, what is
+// kept moves, and then the boxes do.
+function UnderApp({ surface, doc }: { surface: "sheet" | "margin"; doc: string }) {
+  const boxes = useRef<((follow: FollowIds) => void) | null>(null);
+  const before = useRef(doc);
+  const [openId, setOpenId] = useState(() => cardsOf(doc).at(-1)!.id);
+  useLayoutEffect(() => {
+    const was = before.current;
+    before.current = doc;
+    if (was === doc) return;
+    followUnposted(PATH, was, doc);
+    boxes.current?.({ card: (id) => id && followCard(was, doc, id), comment: (id) => id && followToken(was, doc, id) });
+    setOpenId((id) => followCard(was, doc, id)!);
+  }, [doc]);
+  const open = cardsOf(doc).find((c) => c.id === openId || c.comments.some((t) => t.id === openId)) ?? null;
+  return surface === "sheet"
+    ? sheet(open, { followOpenBoxes: boxes })
+    : createElement(Sidebar, { ...sidebarProps, documentPath: PATH, cards: cardsOf(doc), followOpenBoxes: boxes } as unknown as Parameters<typeof Sidebar>[0]);
+}
+const write = (text: string) =>
   act(() => {
-    followUnposted(PATH, before, after);
-    followOpenBoxes.current!({
-      card: (id) => id && followCard(before, after, id),
-      comment: (id) => id && followToken(before, after, id),
-    });
-    draw(after);
+    const area = host.querySelector("textarea")!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, text);
+    area.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  write("half a reply, and more");
-  const [copy, original] = cardsOf(after);
-  expect(unpostedFor(PATH, original.id)?.text).toBe("half a reply, and more");
-  expect(unpostedFor(PATH, copy.id)).toBeNull();
+const SAM = "{==Plot 9==}{>>@Sam: which?<<}";
+const ANN = "{==plot 14==}{>>@Ann: why?<<}";
+
+describe.each(["sheet", "margin"] as const)("the %s's open reply, when the document changes under it", (surface) => {
+  const draw = (doc: string) => act(() => root.render(createElement(UnderApp, { surface, doc })));
+  const openLast = () => surface === "margin" && act(() => [...host.querySelectorAll("button")].filter((b) => b.textContent === "Reply").at(-1)!.click());
+
+  test("stays with its comment when a copy of it is written above", () => {
+    const before = `We asked ${SAM} twice.`;
+    const after = `Then ${SAM} came.\n\n${before}`;
+    draw(before);
+    openLast();
+    write("half a reply");
+    draw(after);
+    write("half a reply, and more");
+    const [copy, original] = cardsOf(after);
+    expect(unpostedFor(PATH, original.id)?.text).toBe("half a reply, and more");
+    expect(unpostedFor(PATH, copy.id)).toBeNull();
+  });
+
+  test("stays when a comment is written above its thread's first one", () => {
+    const before = `We asked ${SAM} twice.`;
+    const after = before.replace("{>>@Sam", "{>>@Ann: first<<}{>>@Sam");
+    draw(before);
+    openLast();
+    write("half a reply");
+    draw(after);
+    expect(host.querySelector("textarea")!.value).toBe("half a reply");
+    expect(unpostedFor(PATH, cardsOf(after)[0].id)?.text).toBe("half a reply");
+  });
+
+  test("is not mixed with that of a copied comment now above it", () => {
+    const before = `${ANN}\n\n${SAM} twice.`;
+    const after = `${ANN}\n\n{==Plot 9==}{>>@Ann: why?<<}{>>@Sam: which?<<} twice.`;
+    keepUnposted(PATH, { key: cardsOf(before)[0].id, text: "to Ann", mode: "reply", quote: "", spot: null });
+    draw(before);
+    openLast();
+    write("to Sam");
+    draw(after);
+    const [ann, sam] = cardsOf(after);
+    expect([unpostedFor(PATH, ann.id)?.text, unpostedFor(PATH, sam.id)?.text]).toEqual(["to Ann", "to Sam"]);
+    expect(host.querySelector("textarea")!.value).toBe("to Sam");
+  });
+
+  test("leaves the other reply alone when two threads become one", () => {
+    const before = `${SAM} and ${ANN}`;
+    const after = "{==Plot 9==}{>>@Sam: which?<<}{>>@Ann: why?<<}";
+    const [sam, ann] = cardsOf(before);
+    keepUnposted(PATH, { key: sam.id, text: "to Sam", mode: "reply", quote: "", spot: null });
+    draw(before);
+    openLast();
+    write("to Ann");
+    draw(after);
+    expect(unpostedFor(PATH, sam.id)?.text).toBe("to Sam");
+    expect(host.querySelector("textarea")!.value).toBe("to Sam");
+    expect(strandedUnposted(readUnposted(PATH), new Set([sam.id, ann.id])).map((u) => u.text)).toEqual(["to Ann"]);
+  });
 });
 
 test("a comment being reworded in the sheet keeps its words when its editor is opened again", () => {

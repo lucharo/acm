@@ -208,15 +208,14 @@ export function lastTypedInto(kept: readonly Unposted[], tokenIds: ReadonlySet<s
   return null;
 }
 
-/** Keep what an open box holds as it changes. Only a change after the box first
- *  drew is written, so an empty box drawn by a reload drops nothing. */
+/** Keep what an open box holds as it changes. Only a change in the same box is typing:
+ *  one that opens, or comes to belong to another card, shows what is kept and writes nothing. */
 export function useKeepUnposted(documentPath: string, words: BoxWords | null): void {
   const last = useRef(words);
   useEffect(() => {
     const before = last.current;
     last.current = words;
-    if (!words || (before?.key === words.key && before.text === words.text && before.mode === words.mode)) return;
-    if (before?.key !== words.key && !words.text) return;
-    keepUnposted(documentPath, words);
+    if (!words || before?.key !== words.key) return;
+    if (before.text !== words.text || before.mode !== words.mode) keepUnposted(documentPath, words);
   });
 }
