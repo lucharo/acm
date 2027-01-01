@@ -87,7 +87,7 @@ A local editor where people and agents review one Markdown document together.
 The Markdown file stays the source of truth.
 
 Start editing:
-  acm edit                 Open New / Open / Recent Documents
+  acm edit                 Open your projects and recent files
   acm edit essay.md        Open or create an explicitly named document
 
 Review from the shell:
@@ -99,7 +99,7 @@ export const HELP_TEXT = `acm — Agent CriticMarkup editor
 
 Usage:
   acm                         Explain ACM and list the main commands
-  acm edit                    Open the New / Open / Recent Documents launcher
+  acm edit                    Open the home page: your projects and recent files
   acm edit <file.md>          Open the file, creating it if missing
   acm skill                   Open your acm-user-preferences skill
   acm project                 List your projects
