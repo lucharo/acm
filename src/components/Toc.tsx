@@ -2,14 +2,10 @@
 // markdown headings, indented by level; click one to jump to it. Purely
 // presentational: App extracts the headings (with doc offsets) and owns the jump.
 
-interface TocHeading {
-  level: number;
-  text: string;
-  from: number; // document offset of the heading line
-}
+import type { Heading } from "../lib/headings";
 
 interface TocProps {
-  headings: TocHeading[];
+  headings: Heading[];
   activeFrom: number | null; // heading nearest the viewport top (highlighted)
   onJump: (from: number) => void;
   onClose: () => void;
@@ -43,7 +39,7 @@ export default function Toc({ headings, activeFrom, onJump, onClose }: TocProps)
                   <button
                     type="button"
                     onClick={() => onJump(h.from)}
-                    title={h.text}
+                    title={h.added ? `${h.text} (new)` : h.text}
                     style={{ paddingLeft: `${(h.level - minLevel) * 12 + 12}px` }}
                     className={[
                       "block w-full truncate py-1 pr-2 text-left text-[12px] leading-snug transition-colors",
@@ -54,6 +50,7 @@ export default function Toc({ headings, activeFrom, onJump, onClose }: TocProps)
                     ].join(" ")}
                   >
                     {h.text || "(untitled)"}
+                    {h.added ? <span className="ml-1.5 text-[11px] italic text-[var(--faint)]">new</span> : null}
                   </button>
                 </li>
               );
@@ -64,5 +61,3 @@ export default function Toc({ headings, activeFrom, onJump, onClose }: TocProps)
     </div>
   );
 }
-
-export type { TocHeading };

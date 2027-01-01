@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { MOD } from "../lib/platform";
 import { handleCommentKey } from "./commentKeys";
+import MentionTextarea from "./Mentions";
 
 interface CommentComposerProps {
   kind?: "comment" | "suggestion";
@@ -60,12 +61,14 @@ export default function CommentComposer({
           </svg>
         </button>
       </div>
-      <textarea
+      <MentionTextarea
+        mentions={!suggestion}
+        mobile={mobile}
         ref={textareaRef}
         autoFocus={autoFocus}
         rows={3}
         value={draft}
-        onChange={(event) => onDraftChange(event.target.value)}
+        onText={onDraftChange}
         onKeyDown={(event) => handleCommentKey(event, onPost, onPostDone, onCancel)}
         aria-label={suggestion ? "Suggested replacement" : "Comment on selection"}
         placeholder={suggestion ? "Write the replacement text…" : "Write a comment…  Shift-Enter for a new line"}
