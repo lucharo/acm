@@ -94,7 +94,7 @@ The review keys work only when the focus is outside the text (click the card, or
 
 - `Cmd+Z` undoes in the editor, including a group applied in one step.
 - While ACM edits a document it records a history of versions. Every agent write through `acm` also takes a snapshot first. See `acm history` and `acm restore` in the [CLI reference](cli.md#acm-history).
-- Every accept, reject and resolve, and every deleted comment, is logged with what was said, so resolving a thread doesn't lose it. `acm decisions --json` shows the comments.
+- Every accept, reject and resolve, and every deleted comment, is logged with what was said, so resolving a thread doesn't lose it. Comments that go without a decision are kept too, as when an agent rewrites a passage. `acm threads --resolved` lists them all in full, for you and your agent.
 
 ## Narrow screens
 

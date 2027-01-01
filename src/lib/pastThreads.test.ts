@@ -1,0 +1,160 @@
+import { describe, expect, test } from "bun:test";
+import { rebaseDecisionEventsForCommit, structuredSuggestionDecision, structuredSuggestionGroupDecisions, threadResolveDecision, undecidedRemovals, type DecisionEvent } from "./decision";
+import { groupThreads, scanTokens } from "./criticmarkup";
+import { formatPastThread, pastThreads } from "./pastThreads";
+import type { CommentToken } from "./types";
+
+const at = (event: DecisionEvent, timestamp: string) => ({ ...event, timestamp });
+function resolve(content: string, timestamp: string) {
+  const comments = scanTokens(content).filter((t): t is CommentToken => t.type === "comment");
+  return at(threadResolveDecision(content, groupThreads(comments, content)[0], "Luis", "gui"), timestamp);
+}
+/** As the log holds them once the write that took `base` to `mine` landed on `theirs`. */
+const committed = (events: DecisionEvent[], base: string, mine: string, theirs = base, committed = mine) =>
+  rebaseDecisionEventsForCommit(events, { base, mine, theirs, committed });
+const MILL = "The {==old mill==}{>>@Luis: Which one?<<}{>>@Claude: By the river.\nIt has two wheels.<<} closed.";
+const events = [
+  resolve(MILL, "2026-12-29T09:15:00.000Z"),
+  at(undecidedRemovals("I walk{>>@Sam: How often?<<} daily.", "I walk daily.", [], "External edit", "cli")[0], "2026-12-30T18:00:00.000Z"),
+];
+
+describe("past threads (#108)", () => {
+  test("are listed newest first, with every comment in full", () => {
+    expect(pastThreads(events, "The old mill closed.").map(formatPastThread)).toEqual([
+      "2026-12-30 18:00 UTC  removed by External edit\n  ⟦I walk daily.⟧\n  @Sam: How often?",
+      "2026-12-29 09:15 UTC  resolved by Luis\n  ⟦old mill⟧\n  @Luis: Which one?\n  @Claude: By the river.\n    It has two wheels.",
+    ]);
+  });
+
+  test("one recorded late is still listed by when it happened", () => {
+    expect(pastThreads([...events].reverse(), "").map((t) => t.about)).toEqual(["I walk daily.", "old mill"]);
+  });
+
+  test("a thread that is back in the document is not past", () => {
+    expect(pastThreads(events, MILL).map((t) => t.about)).toEqual(["I walk daily."]);
+  });
+
+  test("one that holds a comment twice is back only when both are", () => {
+    const twice = resolve("The {==old mill==}{>>@Luis: Cut?<<}{>>@Luis: Cut?<<} closed.", "2026-12-29T09:15:00.000Z");
+    expect(pastThreads([twice], "The {==old mill==}{>>@Luis: Cut?<<} closed.")).toHaveLength(1);
+    expect(pastThreads([twice], "The {==old mill==}{>>@Luis: Cut?<<}{>>@Luis: Cut?<<} closed.")).toEqual([]);
+  });
+
+  test("an open thread that says the same on other text does not hide a past one", () => {
+    const ask = resolve("The {==old mill==}{>>@Luis: Cut?<<} closed.", "2026-12-29T09:15:00.000Z");
+    expect(pastThreads([ask], "The old mill {==closed==}{>>@Luis: Cut?<<}.").map((t) => t.about)).toEqual(["old mill"]);
+  });
+
+  test("nor does one on the same words elsewhere, until both are open", () => {
+    const both = "The {==mill==}{>>@Luis: Cut?<<} closed.\n\nA {==mill==}{>>@Luis: Cut?<<} turns.";
+    const left = "The mill closed.\n\nA {==mill==}{>>@Luis: Cut?<<} turns.";
+    const none = "The mill closed.\n\nA mill turns.";
+    const [first] = committed([resolve(both, "2026-12-29T09:15:00.000Z")], both, left);
+    expect(pastThreads([first], left)).toHaveLength(1);
+    expect(pastThreads([first], both)).toEqual([]);
+    // The other one goes too, a moment later and from outside.
+    const second = at(undecidedRemovals(left, none, [], "External edit", "cli")[0], "2026-12-29T09:15:20.000Z");
+    expect(pastThreads([first, second], none)).toHaveLength(2);
+    // Or someone resolves it who had not seen the first go.
+    const other = "The {==mill==}{>>@Luis: Cut?<<} closed.\n\nA mill turns.";
+    const [third] = committed([resolve(both, "2026-12-29T09:16:00.000Z")], both, other, left, none);
+    expect(pastThreads([first, third], left)).toHaveLength(1);
+  });
+
+  test("of two that say the same and went in one write, putting one back leaves the other", () => {
+    const [one, other] = ["The {==mill==}{>>@Luis: Cut?<<} closed.", "A {==mill==}{>>@Luis: Cut?<<} turns."];
+    const gone = undecidedRemovals(`${one}\n\n${other}`, "The mill closed.\n\nA mill turns.", [], "claude", "cli");
+    expect(pastThreads(gone, "The mill closed.\n\nA mill turns.")).toHaveLength(2);
+    expect(pastThreads(gone, `The mill closed.\n\n${other}`)).toHaveLength(1);
+    expect(pastThreads(gone, `${one}\n\n${other}`)).toEqual([]);
+
+    const suggest = "{==mill==}{>>@claude: SUGGEST[g:x]: works<<}";
+    const two = `The ${suggest}. A ${suggest}.`;
+    const rejected = committed(structuredSuggestionGroupDecisions(two, "x", "reject", "reject", "Luis", "gui"), two, "The mill. A mill.");
+    expect(pastThreads(rejected, `The mill. A ${suggest}.`)).toHaveLength(1);
+  });
+
+  test("nor when one was resolved and the other went with its text in the same save", () => {
+    const [one, other] = ["The {==mill==}{>>@Luis: Cut?<<} closed.", "A {==mill==}{>>@Luis: Cut?<<} turns."];
+    const both = `${one}\n\n${other}`;
+    const resolved = committed([resolve(both, "2026-12-29T09:15:00.000Z")], both, "The mill closed.");
+    const log = [...resolved, ...undecidedRemovals(both, "The mill closed.", resolved, "Luis", "gui")];
+    expect(pastThreads(log, "The mill closed.")).toHaveLength(2);
+    expect(pastThreads(log, one)).toHaveLength(1);
+  });
+
+  test("one of two same comments in a thread is past until it is back", () => {
+    const twice = "The {==mill==}{>>@Luis: Cut?<<}{>>@Luis: Cut?<<} closed.";
+    const once = "The {==mill==}{>>@Luis: Cut?<<} closed.";
+    const gone = undecidedRemovals(twice, once, [], "Luis", "gui");
+    expect(pastThreads(gone, once)).toHaveLength(1);
+    expect(pastThreads(gone, twice)).toEqual([]);
+  });
+
+  test("one resolved, asked again and resolved again is back once it is open", () => {
+    const twice = [resolve(MILL, "2026-12-29T09:15:00.000Z"), resolve(MILL, "2026-12-30T09:15:00.000Z")];
+    expect(pastThreads(twice, "The old mill closed.")).toHaveLength(2);
+    expect(pastThreads(twice, MILL)).toEqual([]);
+  });
+
+  test("nor does a like suggestion, or one that held more", () => {
+    const suggest = "{>>@claude: SUGGEST: works<<}";
+    const two = `The {==mill==}${suggest} closed.\n\nA {==mill==}${suggest}{>>@Luis: No.<<} turns.`;
+    const [first] = scanTokens(two).filter((t): t is CommentToken => t.type === "comment");
+    const rejected = structuredSuggestionDecision(two, first, "reject", "reject", "Luis", "gui")!;
+    const after = two.replace(`{==mill==}${suggest} closed`, "mill closed");
+    expect(pastThreads(committed([rejected], two, after), after)).toHaveLength(1);
+
+    const talk = "{>>@Luis: Cut?<<}";
+    const open = `{==mill==}${talk}{>>@claude: Yes.<<} and {==mill==}${talk}`;
+    const partly = `{==mill==}{>>@claude: Yes.<<} and {==mill==}${talk}`;
+    expect(pastThreads(undecidedRemovals(open, partly, [], "claude", "cli"), partly)).toHaveLength(1);
+  });
+
+  test("nor does one on no text, in another paragraph", () => {
+    const before = "The mill closed.{>>@Luis: Cut?<<}\n\nIt reopened.{>>@Luis: Cut?<<}";
+    const [ask] = undecidedRemovals(before, "The mill closed.\n\nIt reopened.{>>@Luis: Cut?<<}", [], "Luis", "gui");
+    expect(pastThreads([ask], "The mill closed.\n\nIt reopened.{>>@Luis: Cut?<<}").map((t) => t.about)).toEqual(["The mill closed."]);
+    expect(pastThreads([ask], before)).toEqual([]);
+  });
+
+  test("a thread is listed once when its write was also seen from outside, and again when it was asked again later", () => {
+    const outside = undecidedRemovals(MILL, "The old mill closed.", [], "External edit", "cli")[0];
+    const byAgent = undecidedRemovals(MILL, "The old mill closed.", [], "claude", "cli")[0];
+    const listed = (...log: DecisionEvent[]) => pastThreads(log, "The old mill closed.").map((t) => [t.action, t.by]);
+    const soon = at(outside, "2026-12-29T09:15:03.000Z");
+    expect(listed(events[0], soon)).toEqual([["resolve", "Luis"]]);
+    expect(listed(at(byAgent, "2026-12-29T09:15:00.000Z"), soon)).toEqual([["delete", "claude"]]);
+    expect(listed(events[0], at(outside, "2026-12-30T09:15:00.000Z"))).toEqual([["delete", "External edit"], ["resolve", "Luis"]]);
+  });
+
+  test("a thread that says part of what another said there is one of its own", () => {
+    const LONG = "{==mill==}{>>@Luis: Cut?<<}{>>@Claude: Yes.<<}";
+    const both = `The ${LONG} closed.\n\nA {==mill==}{>>@Luis: Cut?<<} turns.`;
+    const left = "The mill closed.\n\nA {==mill==}{>>@Luis: Cut?<<} turns.";
+    const none = "The mill closed.\n\nA mill turns.";
+    const first = committed([resolve(both, "2026-12-29T09:15:00.000Z")], both, left)[0];
+    const second = at(undecidedRemovals(left, none, [], "External edit", "cli")[0], "2026-12-29T09:15:20.000Z");
+    expect(pastThreads([first, second], none)).toHaveLength(2);
+
+    const together = undecidedRemovals(both, none, [], "External edit", "cli");
+    expect(pastThreads(together, `The ${LONG} closed.\n\nA mill turns.`).map((t) => t.comments.length)).toEqual([1]);
+  });
+
+  test("a search needs every word, in the text, a comment, a name or the date, in any case", () => {
+    const found = (...words: string[]) => pastThreads(events, "", words).map((t) => t.about);
+    expect(found("MILL")).toEqual(["old mill"]);
+    expect(found("wheels", "luis")).toEqual(["old mill"]);
+    expect(found("sam 2026-12-30")).toEqual(["I walk daily."]);
+    expect(found("sam", "mill")).toEqual([]);
+  });
+
+  test("a log from before comments were recorded still gives those of a resolved thread", () => {
+    const { comments: _, ...old } = events[0];
+    expect(pastThreads([old], "")[0].comments.map((c) => c.author)).toEqual(["Luis", "Claude"]);
+  });
+
+  test("a decision that took out no comment is no thread", () => {
+    expect(pastThreads([{ ...events[0], comments: undefined, originalText: "old mill" }], "")).toEqual([]);
+  });
+});

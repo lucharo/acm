@@ -7,7 +7,7 @@
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { startServer, type AcmServer } from "../../server";
 
 setDefaultTimeout(30_000); // each test boots a server and spawns the CLI
@@ -71,11 +71,12 @@ async function boot() {
 }
 
 /** Run the CLI out of process (the editors live in this one, so never spawnSync). */
-async function threads(docPath: string, args: string[] = []) {
+const threads = (docPath: string, args: string[] = []) => acm("threads", docPath, args);
+async function acm(verb: string, docPath: string, args: string[] = []) {
   const env: Record<string, string | undefined> = { ...process.env, XDG_CONFIG_HOME: xdg };
   delete env.ACM_AUTHOR;
   delete env.ACM_DOC;
-  const p = Bun.spawn(["bun", CLI, "threads", "--doc", docPath, ...args], {
+  const p = Bun.spawn(["bun", CLI, verb, "--doc", docPath, ...args], {
     cwd: resolve(import.meta.dir, "../.."),
     env,
     stdout: "pipe",
@@ -194,4 +195,66 @@ test("with no editor open the file is the whole truth: everything waiting is [yo
   expect(listed.out).toContain("[your turn]");
   expect(listed.out).not.toContain("[not sent yet]");
   expect(listed.out.trim().split("\n").at(-1)).toBe("1 threads, 1 unseen, 1 your turn");
+});
+
+test("acm threads --resolved reads back what left the document: decided, deleted in the editor, or rewritten outside (#108)", async () => {
+  const { base, docPath, comment } = await boot();
+  await comment("Too wordy?", "conference hall");
+  await comment("How loud?", "It was loud");
+  await comment("Is this the title?", "Title");
+  const past = async (...words: string[]) => {
+    const listed = await threads(docPath, ["--resolved", "--json", ...words]);
+    return (JSON.parse(listed.out) as { action: string; by: string; about: string; comments: { body: string }[] }[]).map(
+      (t) => [t.action, t.by, t.about, t.comments.map((c) => c.body).join()],
+    );
+  };
+  expect(await past()).toEqual([]);
+
+  expect((await acm("resolve", docPath, ["Too wordy?"])).code).toBe(0);
+  const { content, version, serverEpoch } = await (await fetch(`${base}/api/doc`)).json();
+  const saved = await fetch(`${base}/api/doc`, {
+    method: "PUT",
+    headers: J,
+    body: JSON.stringify({ documentPath: docPath, author: "Luis", content: content.replace(/ \{==It was loud==\}\{>>.*?<<\}\./, ""), baseVersion: version, serverEpoch }),
+  });
+  expect(saved.status).toBe(200);
+  expect(await Bun.file(docPath).text()).not.toContain("How loud?");
+  // With a page open the editor also looks at the file itself: macOS can report an edit late.
+  const page = new WebSocket(`${base.replace("http", "ws")}/ws`);
+  await new Promise((done) => (page.onopen = done));
+  writeFileSync(docPath, "# Hall\n\nThe conference hall was full.\n");
+  const deadline = Date.now() + 10_000;
+  while ((await past()).length < 3 && Date.now() < deadline) await Bun.sleep(200);
+  page.close();
+
+  expect(await past()).toEqual([
+    ["delete", "External edit", "Title", "Is this the title?"],
+    ["delete", "Luis", "It was loud", "How loud?"],
+    ["resolve", "claude", "conference hall", "Too wordy?"],
+  ]);
+  expect((await past("loud")).length).toBe(1);
+  // A log line that cannot be read is said, not silently missing from the list.
+  const log = join(dirname(docPath), ".acm", "decisions", `${basename(docPath)}.jsonl`);
+  writeFileSync(log, `${await Bun.file(log).text()}not a record\n`);
+  const damaged = await threads(docPath, ["--resolved", "--json"]);
+  expect([JSON.parse(damaged.out).length, /acm threads: warning: /.test(damaged.err)]).toEqual([3, true]);
+  const text = await threads(docPath, ["--resolved", "wordy"]);
+  expect(text.out).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d UTC  resolved by claude\n  ⟦conference hall⟧\n  @Luis: Too wordy\?\n\n1 past thread matching "wordy"\n$/);
+});
+
+test("a save that lands before an outside rewrite is noticed still keeps the comments the rewrite dropped (#108)", async () => {
+  const { base, docPath, comment } = await boot();
+  await comment("Too wordy?", "conference hall");
+  const { content, version, serverEpoch } = await (await fetch(`${base}/api/doc`)).json();
+  writeFileSync(docPath, content.replace(/\{==conference hall==\}\{>>.*?<<\}/, "hall"));
+  const saved = await fetch(`${base}/api/doc`, {
+    method: "PUT",
+    headers: J,
+    body: JSON.stringify({ documentPath: docPath, author: "Luis", content: content.replace("Title", "Hall"), baseVersion: version, serverEpoch }),
+  });
+  expect(saved.status).toBe(200);
+  const disk = await Bun.file(docPath).text();
+  expect([disk.includes("# Hall"), disk.includes("Too wordy?")]).toEqual([true, false]);
+  const past = JSON.parse((await threads(docPath, ["--resolved", "--json"])).out);
+  expect(past.map((t: { by: string; about: string }) => [t.by, t.about])).toEqual([["External edit", "conference hall"]]);
 });
