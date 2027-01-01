@@ -25,7 +25,7 @@ import {
   validateMarkup,
   inLiteral,
 } from "./criticmarkup";
-import { textChangeHunks } from "./merge";
+import { changedSpans, textChangeHunks } from "./merge";
 import { canMarkSeen, isCardSeen } from "./seenState";
 import type { CommentToken, CommentThread, MarkupDiagnosticKind } from "./criticmarkup";
 import { threadEditRequested } from "./commentGroups";
@@ -278,6 +278,25 @@ export function resolveSuggestion(content: string, phrase: string, mode: "accept
 export function resolveThread(content: string, phrase: string): string {
   const th = findThread(content, phrase);
   return applyEdit(content, resolveAnchorEdit(content, th.from, th.to));
+}
+
+/** The ranges of `base` a write to `content` is guarded for while the person types. Each
+ *  changed place is its own, but the two ends of one card wrapped around several lines, or
+ *  taken off them, are one: the lines between are the text that card is about. */
+export function guardedSpans(base: string, content: string): { from: number; to: number }[] {
+  const places = changedSpans(base, content);
+  if (places.length < 2) return places;
+  const DELIMITER = 3; // `{==`, `==}` and every other pair
+  const joins = [
+    ...scanTokens(base).map((token) => ({ token, ranges: places as { from: number; to: number }[] })),
+    ...scanTokens(content).map((token) => ({ token, ranges: places.map((p) => p.now) })),
+  ].flatMap(({ token, ranges }) => {
+    const touching = (from: number, to: number) => ranges.findIndex((x) => x.from <= to && from <= x.to);
+    const first = touching(token.from, token.from + DELIMITER);
+    const last = touching(token.to - DELIMITER, token.to);
+    return first >= 0 && last > first ? [{ from: places[first].from, to: places[last].to }] : [];
+  });
+  return [...places, ...joins];
 }
 
 export interface ThreadSummary {
