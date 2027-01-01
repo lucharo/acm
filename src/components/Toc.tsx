@@ -69,7 +69,7 @@ export default function Toc({ view, headings, pinned, onClose, onJump }: TocProp
   const [pressed, setPressed] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const rail = useRef<HTMLButtonElement>(null);
-  const giveBack = useRef(false); // the list had the focus when Escape closed it
+  const giveBack = useRef(false); // the list had the focus when it closed
   const open = pinned || hovered || pressed;
 
   const rows = () => [...(list.current?.querySelectorAll<HTMLButtonElement>("button[data-heading]") ?? [])];
@@ -167,7 +167,9 @@ export default function Toc({ view, headings, pinned, onClose, onJump }: TocProp
                         onClick={() => {
                           onJump(h.from);
                           // Where the list covers the text, or no pointer can leave it, it goes away.
-                          if (!room || !window.matchMedia("(hover: hover)").matches) close();
+                          if (room && window.matchMedia("(hover: hover)").matches) return;
+                          giveBack.current = nav.current?.contains(document.activeElement) ?? false;
+                          close();
                         }}
                         className={`flex w-full gap-3 py-[7px] pr-5 text-left leading-snug text-[var(--ink)] hover:bg-[var(--bg)] ${on ? "font-semibold" : ""}`}
                         style={{ paddingLeft: 12 + depth(h) * 20, fontSize: [17, 16, 15, 15][depth(h)] }}

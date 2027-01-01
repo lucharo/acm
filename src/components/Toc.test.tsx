@@ -154,8 +154,10 @@ describe("the table of contents", () => {
   test("where it covers the text, it closes after a jump", () => {
     show(20);
     click(host.querySelector("#header")!);
+    act(() => rows()[1]!.focus());
     click(rows()[1]!);
     expect(jumps).toEqual([source.indexOf("## Food")]);
     expect(rows()).toEqual([]);
+    expect(document.activeElement).toBe(host.querySelector("#header"));
   });
 });
