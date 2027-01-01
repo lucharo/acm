@@ -104,7 +104,11 @@ export function keepGroupTalk<P extends { edits: RangedEdit[]; events: DecisionE
         const outside = t.comments.some((c) => isMember(c) && (c.to <= e.old.from || c.from >= e.old.to));
         return e !== taken && (outside || holdsMember(e.edit.insert)) ? [e] : [];
       })[0];
-      if (!heir && !partly) continue;
+      // Else an edit the same write adds to the group.
+      const added = (e: (typeof edits)[number]) =>
+        e !== taken && e.old.insert.endsWith("<<}") && scanTokens(e.old.insert).some((c) => isComment(c) && suggestionGroupId(c.body) === group);
+      const last = partly ?? (heir ? undefined : edits.find(added));
+      if (!heir && !last) continue;
       for (const { raw } of talk) taken.edit.insert = taken.edit.insert.replace(raw, () => "");
       // Nothing else was said there: the words need no highlight any more.
       const bare = /^\{==([\s\S]*)==\}$/.exec(taken.edit.insert);
@@ -114,7 +118,7 @@ export function keepGroupTalk<P extends { edits: RangedEdit[]; events: DecisionE
       }
       taken.talk.push(...talk);
       const said = talk.map((c) => c.raw).join("");
-      if (partly) partly.edit.insert += said;
+      if (last) last.edit.insert += said;
       moved.push({ index: taken.index, edit: heir ? { from: heir.to, to: heir.to, insert: said } : null });
     }
   }

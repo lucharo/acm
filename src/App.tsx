@@ -96,6 +96,7 @@ import {
   countWords,
   resolveAnchorEdit,
   healDocument,
+  inLiteral,
   healOneNestedComment,
   nestedCommentIssues,
   validateMarkup,
@@ -1593,13 +1594,13 @@ function Workspace({
   // One reply about a whole review group (#97), in the thread that holds its talk.
   const replyToGroup = useCallback(
     (groupId: string, text: string, markSeen: boolean) => {
-      const card = groupThread(cards, groupId);
+      const card = groupThread(cards.filter((c) => !inLiteral(doc, c.from)), groupId); // not an example in code
       if (!card) return;
       const note = withNoteGroup(groupId, text);
       if (markSeen) replyAndSeen(card, note, cards.filter((c) => c.comments.some((cc) => groupOf.get(cc.id)?.id === groupId)));
       else replyToThread(card, note);
     },
-    [cards, groupOf, replyAndSeen, replyToThread],
+    [cards, doc, groupOf, replyAndSeen, replyToThread],
   );
 
   // Keep widget handlers fresh (they capture tokens for comment-click lookup).

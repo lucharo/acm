@@ -146,6 +146,17 @@ describe("keepGroupTalk (#97)", () => {
     expect(decide(`One ${EDIT("a")}${WHY}.${example}`, "new a", "resolve-thread")).toBe(`One new a.${example}`);
   });
 
+  test("an edit the same write adds to the group takes it when the old ones all go", () => {
+    const content = `One ${EDIT("a")}${WHY} and b.`;
+    const [first] = groupThreads(scanTokens(content).filter(isComment), content);
+    const at = content.lastIndexOf("b.");
+    const plan = (edit: { from: number; to: number; insert: string }) => ({ edits: [edit], events: [] });
+    const added = `${EDIT("b")}`;
+    const kept = keepGroupTalk(content, [plan({ from: first.from - "{==a==}".length, to: first.to, insert: "a" }), plan({ from: at, to: at + 1, insert: added })]);
+    const all = kept.flatMap(({ edits }) => edits).sort((a, b) => a.from - b.from);
+    expect(applyRangedEdits(content, all)).toBe(`One a and ${added}${WHY}.`);
+  });
+
   test("resolving a group's first note leaves the answers with the next one", () => {
     const content = "First {==a==}{>>@claude: NOTE[g:x]: one<<}{>>@Luis: NOTE[g:x]: to all<<} {==b==}{>>@claude: NOTE[g:x]: two<<}";
     const second = scanTokens(content).filter(isComment)[2].id;
