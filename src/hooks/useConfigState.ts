@@ -15,10 +15,11 @@ import {
   seenPatchForDocument,
   seenStateForDocument,
 } from "../lib/seenState";
+import { at } from "../client/address";
 
 export async function fetchConfig(): Promise<Record<string, unknown> | null> {
   try {
-    const res = await fetch("/api/settings");
+    const res = await fetch(at("/api/settings"));
     return res.ok ? ((await res.json()) as Record<string, unknown>) : null;
   } catch {
     return null;
@@ -26,7 +27,7 @@ export async function fetchConfig(): Promise<Record<string, unknown> | null> {
 }
 export async function putConfig(patch: Record<string, unknown>): Promise<boolean> {
   try {
-    const response = await fetch("/api/settings", {
+    const response = await fetch(at("/api/settings"), {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(patch),

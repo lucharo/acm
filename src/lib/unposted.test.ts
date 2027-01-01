@@ -198,6 +198,15 @@ describe("words not posted yet", () => {
     expect(words(reloaded())).toEqual(["later", "because it rained"]);
   });
 
+  test("words do not come back on another text with the same short id", () => {
+    const before = "x {--Aa--} y";
+    const after = "x {--B@--} y";
+    const [was] = scanTokens(before);
+    keep(was.id, "no, keep it", 1, spotOf(before, [was], was.id));
+    openUnposted(PATH, after, store);
+    expect(readUnposted(PATH, store).map((u) => [u.text, u.key === was.id])).toEqual([["no, keep it", false]]);
+  });
+
   test("a second tab that hears of a change later leaves words alone that are in their new place already", () => {
     const before = "x {==a==}{>>@Sam: why?<<} y";
     const after = before.replace("{>>@Sam", "{>>@Priya: first<<}{>>@Sam");

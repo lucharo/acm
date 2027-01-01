@@ -232,12 +232,12 @@ describe("a trusted remote host (#73)", () => {
     expect(await Bun.file(docPath).text()).toBe("{>>@luis: remote note<<}Original.\n");
   });
 
-  test("the launcher stays loopback-only: its document switch changes port, which a tunnel can't follow", async () => {
+  test("the home page stays loopback-only: it opens any Markdown file on the computer", async () => {
     const launcher = startLauncherServer({
       port: 0,
       cwd: mkdtempSync(join(tmpdir(), "acm-security-launcher-")),
       staticDir: "./dist",
-      activateDocument: async () => ({ url: "" }),
+      openDocument: async () => 0,
     });
     try {
       const local = await fetch(`http://127.0.0.1:${launcher.port}/api/session`, { headers: { Host: "localhost" } });

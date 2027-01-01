@@ -5,6 +5,11 @@
 // Allowed hosts come from `acm edit --allow-host`, ACM_ALLOWED_HOSTS, or by
 // default the machine's Tailscale MagicDNS name when Tailscale is up.
 
+/** The largest request taken: the asset route's 32 MB plus header room. A chunked upload
+ *  with no Content-Length stops here instead of at Bun's 128 MB. The home page takes as
+ *  much, since documents are saved through it. */
+export const MAX_REQUEST_BYTES = 33 * 1024 * 1024;
+
 export function isLoopbackHost(host: string | null): boolean {
   return isAllowedHost(host, new Set());
 }

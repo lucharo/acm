@@ -8,6 +8,7 @@ import type { Ref } from "react";
 import { postOpenDrafts } from "../lib/openDrafts";
 import { SEND_KEYS, isSendShortcut } from "../lib/shortcuts";
 import type { AgentStatus } from "../lib/types";
+import { at } from "../client/address";
 
 type Feedback = (message: string, kind?: "info" | "error") => void;
 
@@ -203,7 +204,7 @@ export default function AgentPill({
 
   const send = useCallback(async () => {
     try {
-      const res = await fetch("/api/agent/wake", {
+      const res = await fetch(at("/api/agent/wake"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ documentPath }),

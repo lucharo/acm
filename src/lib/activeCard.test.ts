@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { followCard, followToken, mayMove } from "./activeCard";
+import { followIds, mayMove } from "./activeCard";
 import { groupCards, scanTokens } from "./criticmarkup";
 
 const NOTE = "{==no-dig==}{>>@Sam: is it?<<}";
@@ -8,7 +8,7 @@ const cards = (doc: string) => groupCards(scanTokens(doc), doc);
 const idAt = (doc: string, n: number) => scanTokens(doc)[n].id;
 const thread = (doc: string) => scanTokens(doc).find((t) => t.type === "comment")!.id;
 
-describe("followToken", () => {
+describe("followIds", () => {
   const doc = `One line.\n\nWe go ${NOTE} in March.\n\nLast line.`;
 
   test.each([
@@ -18,11 +18,11 @@ describe("followToken", () => {
     ["the thread gets a reply", doc.replace(NOTE, `${NOTE}{>>@claude: yes<<}`)],
     ["a suggestion arrives above", `{++New.++}\n\n${doc}`],
   ])("the open thread stays open when %s", (_name, after) => {
-    expect(followToken(doc, after, thread(doc))).toBe(thread(after));
+    expect(followIds(doc, after).comment(thread(doc))).toBe(thread(after));
   });
 
   test("a thread that was resolved is not open any more", () => {
-    expect(followToken(doc, doc.replace(NOTE, "no-dig"), thread(doc))).toBeNull();
+    expect(followIds(doc, doc.replace(NOTE, "no-dig")).comment(thread(doc))).toBeNull();
   });
 
   test.each([
@@ -33,7 +33,7 @@ describe("followToken", () => {
   ])("one of two copies stays open when the text changes %s", (_name, from, to) => {
     const before = `One. a ${TWIN} b\n\nThen.\n\nc ${TWIN} d. End.`;
     const after = before.replace(from, to);
-    for (const t of scanTokens(before)) expect(followToken(before, after, t.id)).toBe(t.id);
+    for (const t of scanTokens(before)) expect(followIds(before, after).comment(t.id)).toBe(t.id);
   });
 
   const two = (a: string, b: string) => `# ${a}\n\nIntro.\n\n${TWIN} x\n\n# ${b}\n\nIntro.\n\n${TWIN} x`;
@@ -48,7 +48,7 @@ describe("followToken", () => {
     ["one of two side by side goes", `a${TWIN}${TWIN}b`, `a${TWIN}b`],
   ])("no copy is followed when %s: either could be the one", (_name, before, after) => {
     expect(mayMove(cards(before), cards(after))).toBe(true);
-    for (const t of scanTokens(before)) expect(followToken(before, after, t.id)).toBeNull();
+    for (const t of scanTokens(before)) expect(followIds(before, after).comment(t.id)).toBeNull();
   });
 
   test("text that changes around single words moves no card", () => {
@@ -62,7 +62,15 @@ describe("followToken", () => {
 
   test("a comment written above a thread's first one renames the thread, and it is followed", () => {
     const after = doc.replace("{>>@Sam", "{>>@Priya: first<<}{>>@Sam");
-    expect(followCard(doc, after, thread(doc))).toBe(thread(after));
-    expect(followToken(doc, after, thread(doc))).not.toBe(thread(after));
+    expect(followIds(doc, after).card(thread(doc))).toBe(thread(after));
+    expect(followIds(doc, after).comment(thread(doc))).not.toBe(thread(after));
+  });
+
+  test("another text with the same short id is another suggestion", () => {
+    const before = "x {--Aa--} y";
+    const after = "x {--B@--} y";
+    expect(scanTokens(after)[0].id).toBe(scanTokens(before)[0].id);
+    expect(mayMove(cards(before), cards(after))).toBe(true);
+    expect(followIds(before, after).comment(scanTokens(before)[0].id)).toBeNull();
   });
 });

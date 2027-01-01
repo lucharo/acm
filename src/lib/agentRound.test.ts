@@ -1,6 +1,6 @@
 // Many changes as one edit (lib/agentRound): what `acm reply --batch` applies.
 import { describe, expect, test } from "bun:test";
-import { decisionEdit, findPending, replyEdit, resolveEdit, suggestionEdit, threadsSummary } from "./agentEdits";
+import { anchoredCommentEdit, decisionEdit, findPending, replyEdit, resolveEdit, suggestionEdit, threadsSummary } from "./agentEdits";
 import type { RangedEdit } from "./agentEdits";
 import { combinePlans } from "./agentRound";
 import type { Plan } from "./agentRound";
@@ -46,6 +46,19 @@ describe("combinePlans", () => {
   ])("refuses %s, naming both", (_, plans) => {
     const doc = "A {==bed==}{>>@luis: where?<<} by the wall drains well.";
     expect(combinePlans(doc, plans(doc))).toMatchObject({ content: doc, events: [], conflicts: [[0, 1]] });
+  });
+
+  test("replies to a thread that a new comment on the words before it moves go along (#129)", () => {
+    const doc = "Bring a warm coat!{>>@luis: First.<<} Thanks.";
+    const { content, conflicts, repeated } = combinePlans(doc, [
+      plan(anchoredCommentEdit(doc, "warm coat!", "claude", "New.")),
+      reply(doc, "First.", "One."),
+      reply(doc, "First.", "Two."),
+    ]);
+    expect([conflicts, repeated]).toEqual([[], []]);
+    expect(content).toBe(
+      "Bring a {>>@luis: First.<<}{>>@claude: One.<<}{>>@claude: Two.<<}{==warm coat!==}{>>@claude: New.<<} Thanks.",
+    );
   });
 
   test("the same reply twice in one thread is written once", () => {
