@@ -14,19 +14,24 @@
 import { useEffect, useState } from "react";
 import type { SidebarCard, CommentToken, SuggestionToken } from "../lib/types";
 import { suggestionReplacement } from "../lib/criticmarkup";
+import { canMarkSeen } from "../lib/seenState";
 import { authorColor } from "./authorColor";
 import { SuggestionDiff } from "./SuggestionDiff";
+import { useOpenDraft } from "../lib/openDrafts";
 import { handleCommentKey } from "./commentKeys";
+import MentionTextarea, { CommentText } from "./Mentions";
 import { standaloneAdditionTitle } from "./CommentSidebar";
 import ReviewTextEditor, { closeReviewEditorAfterSuccessfulSave } from "./ReviewTextEditor";
 
 interface MobileCommentSheetProps {
   /** The active card (thread or suggestion), or null when nothing is focused. */
   active: SidebarCard | null;
-  /** Whether the active comment thread is currently in the seen set. */
+  /** Whether the active card is marked seen. */
   activeSeen: boolean;
   /** Open (unseen) comment count — shown in the header, mirrors the desktop pill. */
   unseenCount: number;
+  /** The person's name: a suggestion they have commented on can be marked seen. */
+  author: string;
   richPreview: boolean;
   /** The next still-open card to advance to (null when none) — drives "Next". */
   nextOpen: SidebarCard | null;
@@ -70,6 +75,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
     active,
     activeSeen,
     unseenCount,
+    author,
     richPreview,
     nextOpen,
     onClose,
@@ -126,6 +132,10 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
     setDraft("");
     setComposeMode("reply");
   }
+  useOpenDraft(() => {
+    if (draft.trim()) submit(false);
+    return true;
+  });
 
   return (
     <div
@@ -134,6 +144,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
       }`}
       role="dialog"
       aria-label="Comment"
+      data-review-card={active?.id}
       aria-hidden={!open}
       inert={!open}
     >
@@ -225,6 +236,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
                 <ReviewTextEditor
                   value={editDraft}
                   label={suggestionReplacement(c.body) === null ? "Edit comment" : "Edit suggestion"}
+                  mentions={suggestionReplacement(c.body) === null}
                   onChange={setEditDraft}
                   onSave={() => closeReviewEditorAfterSuccessfulSave(
                     () => suggestionReplacement(c.body) === null
@@ -250,10 +262,12 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
 
           {/* Reply box — full-width, mobile keyboard friendly */}
           <div className="mt-3">
-            <textarea
+            <MentionTextarea
+              mobile
+              mentions={composeMode === "reply"}
               rows={2}
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onText={setDraft}
               onKeyDown={(e) => handleCommentKey(e, () => submit(false), () => submit(true), onClose)}
               aria-label={composeMode === "suggestion" ? "Suggested replacement" : "Reply"}
               placeholder={composeMode === "suggestion" ? "Write the replacement text…" : "Reply…"}
@@ -268,25 +282,25 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
             {composeMode === "suggestion" ? "Create suggestion" : "Reply"}
           </button>
           {active?.kind === "comment" ? (
-            <>
-              {composeMode === "suggestion" ? (
-                <button type="button" onClick={() => { setComposeMode("reply"); setDraft(""); }} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--muted)]`}>
-                  Cancel suggestion
-                </button>
-              ) : (
-                <button type="button" onClick={() => { setComposeMode("suggestion"); setDraft(""); }} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--crit-comment)]`}>
-                  Suggest edit
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => active && onToggleSeen(active)}
-                aria-pressed={activeSeen}
-                className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--ink)]`}
-              >
-                {seenToggleLabel(activeSeen)}
+            composeMode === "suggestion" ? (
+              <button type="button" onClick={() => { setComposeMode("reply"); setDraft(""); }} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--muted)]`}>
+                Cancel suggestion
               </button>
-            </>
+            ) : (
+              <button type="button" onClick={() => { setComposeMode("suggestion"); setDraft(""); }} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--crit-comment)]`}>
+                Suggest edit
+              </button>
+            )
+          ) : null}
+          {active && canMarkSeen(active, author) ? (
+            <button
+              type="button"
+              onClick={() => onToggleSeen(active)}
+              aria-pressed={activeSeen}
+              className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--ink)]`}
+            >
+              {seenToggleLabel(activeSeen)}
+            </button>
           ) : null}
           {active?.kind === "comment" ? (
             <button type="button" onClick={() => onResolveThread(active)} className={`${sheetBtn} ml-auto text-[var(--crit-del)]`}>
@@ -386,7 +400,7 @@ function CommentBody({
 }) {
   const repl = suggestionReplacement(comment.body);
   if (repl === null) {
-    return <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-[var(--ink)]">{comment.body}</p>;
+    return <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-[var(--ink)]"><CommentText body={comment.body} /></p>;
   }
   return (
     <div>

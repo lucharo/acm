@@ -145,6 +145,19 @@ describe("print document preparation", () => {
     ]);
   });
 
+  test("a backtick in one note and one in the next leave both notes", () => {
+    const { footnoteLabels, endnotes } = preparePrintDocument("A[^1] B[^2]\n\n[^1]: `one\n[^2]: two`", "simple", true);
+    expect(footnoteLabels).toEqual({ "1": "1", "2": "2" });
+    expect(endnotes.map((note) => note.markdown)).toEqual(["`one", "two`"]);
+  });
+
+  test("a note-shaped line inside code that runs over several lines stays in the text", () => {
+    const code = "Example `open\n[^literal]: keep this code\nclose`.";
+    const { rows, endnotes } = preparePrintDocument(code, "simple", true);
+    expect(rows.map((row) => row.markdown)).toEqual([code]);
+    expect(endnotes).toEqual([]);
+  });
+
   test("preserves UTF-16 offsets when an emoji appears before a footnote definition", () => {
     const source = "Emoji 😀 body[^one].\n\n[^one]: Note.";
 

@@ -16,50 +16,27 @@ import {
   nestedCommentIssues,
   validateMarkup,
   healDocument,
-  commentKey,
   anchorHighlightFor,
 } from "../lib/criticmarkup";
 import type { SuggestionGroupMember } from "../lib/criticmarkup";
+import { documentHeadings } from "../lib/headings";
 import { isComment } from "../lib/types";
 import { noteGroupMembers } from "../lib/commentGroups";
 import type { ReviewGroupInfo } from "../lib/commentGroups";
 import { cardAnchorRanges } from "../lib/commentRail";
+import { canMarkSeen, isCardSeen } from "../lib/seenState";
 import type { SidebarCard } from "../lib/types";
 
 export function useDocDerived(doc: string) {
   const tokens = useMemo(() => scanTokens(doc), [doc]);
   const wordCount = useMemo(() => countWords(doc), [doc]);
-  // Markdown headings → the floating outline (TOC). Strip any inline CriticMarkup
-  // from the displayed text; `from` is the heading line's doc offset (jump target).
-  const headings = useMemo(() => {
-    const out: { level: number; text: string; from: number }[] = [];
-    // A `# heading` line living INSIDE a multi-line CriticMarkup add/del/sub block is
-    // tracked-change content, not a document heading — keep it out of the outline.
-    const markupSpans = tokens.filter(
-      (t) => t.type === "insert" || t.type === "delete" || t.type === "substitute",
-    );
-    const insideMarkup = (i: number) => markupSpans.some((t) => i >= t.from && i < t.to);
-    const re = /^(#{1,6})[ \t]+(.+)$/gm;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(doc)) !== null) {
-      if (insideMarkup(m.index)) continue;
-      const text = m[2]
-        .replace(/\{>>[\s\S]*?<<\}/g, "")
-        .replace(/\{(\+\+|--|~~|==)|(\+\+|--|~~|==)\}|~>/g, "")
-        .trim();
-      out.push({ level: m[1].length, text, from: m.index });
-    }
-    return out;
-  }, [doc, tokens]);
+  const headings = useMemo(() => documentHeadings(doc, tokens), [doc, tokens]);
   const comments = useMemo(() => tokens.filter(isComment), [tokens]);
   // Adjacent comments grouped into threaded cards (root + replies).
   const threads = useMemo(() => groupThreads(comments, doc), [comments, doc]);
   // The full margin set: comment threads + suggestion cards (with adjacent replies),
   // ordered by offset. Drives the sidebar.
   const cards = useMemo(() => groupCards(tokens, doc), [tokens, doc]);
-  // Comment-kind cards only — for seen/unseen accounting (suggestions are accept/
-  // reject, not "seen", and shouldn't inflate the inbox).
-  const commentCards = useMemo(() => cards.filter((c) => c.kind === "comment"), [cards]);
   // The anchored SUGGEST: pairs — ONE pass over the already-memoized tokens, feeding
   // both the editor's inline accept/reject layer and the sidebar's Apply gate. The
   // gate is just their ids, so "what's applyable" can't drift between the two.
@@ -159,7 +136,6 @@ export function useDocDerived(doc: string) {
     comments,
     threads,
     cards,
-    commentCards,
     suggestCardList,
     applicableSuggestionIds,
     suggestionAnchorTextById,
@@ -174,19 +150,14 @@ export function useDocDerived(doc: string) {
   };
 }
 
-/** Seen/unseen accounting over the comment cards (zero-inbox counters). */
-export function useSeenDerived(commentCards: SidebarCard[], seen: Set<string>) {
-  const seenThreadIds = useMemo(
-    () =>
-      new Set(
-        commentCards.filter((t) => t.comments.every((c) => seen.has(commentKey(c)))).map((t) => t.id),
-      ),
-    [commentCards, seen],
-  );
-  // Unseen comment threads remaining (drives the zero-inbox counter).
-  const unseenCount = useMemo(
-    () => commentCards.filter((t) => !t.comments.every((c) => seen.has(commentKey(c)))).length,
-    [commentCards, seen],
-  );
-  return { seenThreadIds, unseenCount };
+/** Seen/unseen accounting (zero-inbox counters). Only cards the person can mark seen
+ *  count: comment threads, and suggestions they have commented on. */
+export function useSeenDerived(cards: SidebarCard[], seen: Set<string>, author: string) {
+  return useMemo(() => {
+    const markable = cards.filter((card) => canMarkSeen(card, author));
+    const seenThreadIds = new Set(
+      markable.filter((card) => isCardSeen(card, seen, author)).map((card) => card.id),
+    );
+    return { seenThreadIds, unseenCount: markable.length - seenThreadIds.size };
+  }, [cards, seen, author]);
 }
