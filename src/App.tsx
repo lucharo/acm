@@ -823,7 +823,8 @@ function Workspace({
   // A new composer belongs to the comment rail just like an existing thread. Keep
   // the surface mounted for its final fade, but collapse the column immediately
   // once neither a visible card nor a composer needs it.
-  const railNeeded = commentRailExpanded(settings.commentRail, hasVisibleCards, composing);
+  const [answering, setAnswering] = useState(false); // in the margin, with text already written
+  const railNeeded = commentRailExpanded(settings.commentRail, hasVisibleCards || answering, composing);
   const [railMounted, setRailMounted] = useState(railNeeded);
   useEffect(() => {
     if (railNeeded && commentRailWideEnough) {
@@ -2085,6 +2086,7 @@ function Workspace({
                     seenIds={seenThreadIds}
                     showSeen={settings.showSeen}
                     openedSeenIds={openedSeenIds}
+                    onAnswering={setAnswering}
                     onReplyClosed={hideInactiveSeen}
                     unseenCount={unseenCount}
                     author={settings.author}

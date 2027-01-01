@@ -66,6 +66,8 @@ interface CommentSidebarProps {
   showSeen: boolean;
   /** Seen cards opened from their text while the others stay hidden. */
   openedSeenIds?: ReadonlySet<string>;
+  /** Told whether a reply with text in it is open, whose card stays though it is seen. */
+  onAnswering?: (answering: boolean) => void;
   /** A reply box closed, its text posted or dropped. */
   onReplyClosed?: () => void;
   /** Unseen cards remaining — drives the zero-inbox counter. */
@@ -272,6 +274,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     seenIds,
     showSeen,
     openedSeenIds = NO_IDS,
+    onAnswering,
     onReplyClosed,
     unseenCount,
     author,
@@ -357,6 +360,13 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     ? cards.find((card) => card.id === replyingId || groupIdsOfCard(card).some((id) => groupCardId(id) === replyingId))
     : undefined;
   const visibleCards = visibleReviewCards(cards, seenIds, showSeen, new Set([...exiting, ...openedSeenIds, ...(answering ? [answering.id] : [])]));
+
+  const isAnswering = answering !== undefined;
+  useEffect(() => {
+    if (!isAnswering) return;
+    onAnswering?.(true);
+    return () => onAnswering?.(false);
+  }, [isAnswering, onAnswering]);
 
   // A group's card goes right above the first of its cards on show (#97). A thread can
   // hold edits or notes of several groups: it has the colour of the first.
