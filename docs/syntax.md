@@ -11,6 +11,7 @@ ACM reads standard [CriticMarkup](https://github.com/CriticMarkup/CriticMarkup-t
 | `{++added text++}` | Inline suggestion: insert | Green underlined text with ✓ ✗, an **Add** card |
 | `{--removed text--}` | Inline suggestion: delete | Red struck text with ✓ ✗, a **Delete** card |
 | `{~~old~>new~~}` | Inline suggestion: replace | Struck old → green new, a **Replace** card |
+| `{--old--}{++new++}` | A removal touching an addition, in either order | The same **Replace** card; a space, comment or line break between them keeps them apart |
 | `{==span==}` | Highlight | Yellow; a marking only, not a suggestion |
 | `{>>note<<}` | Comment | A card in the margin |
 

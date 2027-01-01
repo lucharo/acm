@@ -1,5 +1,6 @@
 import type { EditorView } from "@codemirror/view";
 
+import { keepGroupTalk } from "../lib/commentGroups";
 import { suggestionThreadEdit } from "../lib/criticmarkup";
 import type { SuggestionDiscussion } from "../lib/criticmarkup";
 import { structuredSuggestionDecision } from "../lib/decision";
@@ -30,6 +31,6 @@ export function runSuggestionDecision(
     mode === "reject" ? "reject" : effectiveDiscussion === "resolve-thread" ? "apply-resolve" : "apply";
   const event = structuredSuggestionDecision(content, comment, mode, action, actor, "gui");
   if (!event) return false;
-  view.dispatch({ changes: edit, annotations: decisionAnnotations([event]) });
+  view.dispatch({ changes: keepGroupTalk(content, [edit]), annotations: decisionAnnotations([event]) });
   return true;
 }

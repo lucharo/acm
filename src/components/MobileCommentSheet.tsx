@@ -208,16 +208,16 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
                 {group.info.edits > 0 ? (
                   <>
                     <button type="button" onClick={() => onGroupEdit(group.info.id, "accept")} className={`${sheetBtn} bg-[var(--accent)] text-[var(--panel)]`}>
-                      Apply all {group.info.edits}
+                      {group.info.edits === 1 ? "Apply" : `Apply all ${group.info.edits}`}
                     </button>
                     <button type="button" onClick={() => onGroupEdit(group.info.id, "reject")} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--ink)]`}>
-                      Reject all
+                      {group.info.edits === 1 ? "Reject" : "Reject all"}
                     </button>
                   </>
                 ) : null}
                 {group.info.notes > 0 ? (
                   <button type="button" onClick={() => onGroupResolveNotes(group.info.id)} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--ink)]`}>
-                    Resolve all {group.info.notes} notes
+                    {group.info.notes === 1 ? "Resolve 1 note" : `Resolve all ${group.info.notes} notes`}
                   </button>
                 ) : null}
                 <button

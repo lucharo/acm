@@ -14,7 +14,7 @@ import {
   suggestionGroupId,
   suggestionReplacement,
 } from "./criticmarkup";
-import type { CommentThread, CommentToken, CritToken } from "./types";
+import { isComment, type CommentThread, type CommentToken, type CritToken } from "./types";
 
 // Same id grammar as SUGGEST[g:id]; exactly one optional space after the colon,
 // everything after it is the note.
@@ -58,6 +58,37 @@ export function groupThread<T extends Pick<CommentThread, "comments">>(threads: 
     threads.find(({ comments }) => comments.some((c) => suggestionGroupId(c.body) === groupId || noteGroupId(c.body) === groupId)) ??
     null
   );
+}
+
+type RangedEdit = { from: number; to: number; insert: string };
+
+/** `edits` that decide some of a group, with what was said about the whole of it kept (#97):
+ *  it stands in the thread of one member, and would go with that one, or stay behind alone
+ *  and read as a note of the group. It moves to a member that stays open; when none does,
+ *  the discussion goes as the edits say. */
+export function keepGroupTalk(content: string, edits: readonly RangedEdit[]): RangedEdit[] {
+  const threads = groupThreads(scanTokens(content).filter(isComment), content);
+  const touched = (thread: CommentThread) => edits.findIndex((e) => e.from <= thread.from && thread.to <= e.to);
+  const out = edits.map((e) => ({ ...e }));
+  const moved: RangedEdit[] = [];
+  for (const thread of threads) {
+    const edit = out[touched(thread)];
+    if (!edit) continue;
+    const groups = new Set(thread.comments.flatMap((c) => suggestionGroupId(c.body) ?? noteGroupId(c.body) ?? []));
+    for (const group of groups) {
+      const talk = groupTalk([thread], group);
+      const member = thread.comments.filter((c) => !talk.includes(c) && (suggestionGroupId(c.body) ?? noteGroupId(c.body)) === group);
+      if (talk.length === 0 || member.some((c) => edit.insert.includes(c.raw))) continue;
+      const heir = threads.find((t) => touched(t) < 0 && t.comments.some((c) => (suggestionGroupId(c.body) ?? noteGroupId(c.body)) === group));
+      if (!heir) continue;
+      for (const { raw } of talk) edit.insert = edit.insert.replace(raw, () => "");
+      // Nothing else was said there: the words need no highlight any more.
+      const bare = /^\{==([\s\S]*)==\}$/.exec(edit.insert);
+      if (bare && !bare[1].includes("==}")) edit.insert = bare[1];
+      moved.push({ from: heir.to, to: heir.to, insert: talk.map((c) => c.raw).join("") });
+    }
+  }
+  return [...out, ...moved].sort((a, b) => a.from - b.from);
 }
 
 /** A group's id as a heading: `one-name` reads "One name". */
@@ -157,7 +188,7 @@ export function noteGroupResolveEdits(
     if (prev && p.edit.from < prev.edit.to) skipped += 1;
     else kept.push(p);
   }
-  return { edits: kept.map((p) => p.edit), threads: kept.map((p) => p.thread), skipped };
+  return { edits: keepGroupTalk(content, kept.map((p) => p.edit)), threads: kept.map((p) => p.thread), skipped };
 }
 
 // ── Edit requests (#76) ───────────────────────────────────────────────────────
