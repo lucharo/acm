@@ -114,7 +114,7 @@ export function keepGroupTalk<P extends { edits: RangedEdit[]; events: DecisionE
         e !== taken && e.old.insert.endsWith("<<}") && scanTokens(e.old.insert).some(
           (c) =>
             isComment(c) &&
-            (suggestionGroupId(c.body) === group || (noteGroupId(c.body) === group && !content.slice(0, e.old.from).endsWith("<<}"))),
+            (suggestionGroupId(c.body) === group || (noteGroupId(c.body) === group && !about.has(c.raw) && !content.slice(0, e.old.from).endsWith("<<}"))),
         );
       const last = partly ?? (heir ? undefined : edits.find(added));
       if (!heir && !last) continue;

@@ -2212,6 +2212,7 @@ function Workspace({
             onGroupResolveNotes={resolveNoteGroup}
             onReplyToGroup={replyToGroup}
             groupMember={(id) => cards.find((c) => groupIdsOf(c.comments).includes(id) && !inLiteral(doc, c.from)) ?? null}
+            isThere={(id) => cards.some((c) => c.id === id)}
             activeSeen={activeCard !== null && seenThreadIds.has(activeCard.id)}
             unseenCount={unseenCount}
             author={settings.author}

@@ -45,6 +45,7 @@ beforeEach(async () => {
         onGroupResolveNotes={noop}
         onReplyToGroup={say("reply to group")}
         groupMember={(id) => cards.find((c) => groupIdsOf(c.comments).includes(id)) ?? null}
+        isThere={(id) => cards.some((c) => c.id === id)}
         activeSeen={false}
         unseenCount={1}
         author="Sam"
@@ -109,6 +110,18 @@ test("a reply to a group outlives the edit it was begun from", () => {
   show(left, 0, ["dates"]);
   press(host, "Reply");
   expect(done.slice(1)).toEqual([["reply to group", "dates", "Yes to both", false]]);
+});
+
+test("also when resolving that edit opens a card of something else", () => {
+  const more = `${text} Then {==d==}{>>@claude: SUGGEST[g:dates]: e<<} and {==f==}{>>@claude: SUGGEST[g:dates]: g<<}.`;
+  show(more, 0, ["names", "dates"]);
+  writeToDates();
+  const left = `One {==a==}{>>@claude: plain<<}. ${more.slice(more.indexOf("Then"))}`;
+  show(left, 0, []);
+  const member = groupCards(scanTokens(left), left)[1].id;
+  expect(done).toEqual([["go to", member]]);
+  show(left, 1, ["dates"]);
+  expect(host.querySelector("textarea")!.value).toBe("Yes to both");
 });
 
 test("down to one edit, it is a reply to that one; and another card does not get it", () => {

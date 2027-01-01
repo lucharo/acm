@@ -191,6 +191,16 @@ describe("keepGroupTalk (#97)", () => {
     expect(combinePlans(content, kept)).toMatchObject({ conflicts: [], content: `One {==new a==}${own} and ${EDIT("b")}${why}${reply}.` });
   });
 
+  test("two decided that each hold some of it hand it all to one the same write adds", () => {
+    const content = `One ${EDIT("a")}${WHY} and ${EDIT("b")}{>>@Sam: NOTE[g:x]: too<<} and c.`;
+    const decided = groupThreads(scanTokens(content).filter(isComment), content).map(({ comments }) => ({
+      edits: [suggestionThreadEdit(content, comments[0], "accept", "keep-discussion")!], events: [],
+    }));
+    const at = content.lastIndexOf("c.");
+    const kept = keepGroupTalk(content, [...decided, { edits: [{ from: at, to: at + 1, insert: EDIT("c") }], events: [] }]);
+    expect(combinePlans(content, kept).content).toBe(`One new a and new b and ${EDIT("c")}${WHY}{>>@Sam: NOTE[g:x]: too<<}.`);
+  });
+
   test("the same reply twice is written once, and the later one is left with nothing to do", () => {
     const content = `One ${EDIT("a")}${WHY} and ${EDIT("b")}.`;
     const [thread] = groupThreads(scanTokens(content).filter(isComment), content);
