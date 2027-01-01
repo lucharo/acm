@@ -137,6 +137,7 @@ export default function Header(props: HeaderProps) {
       <div className="flex items-center gap-1">
         <button
           type="button"
+          data-toc-toggle
           onClick={onToggleToc}
           className={`${headerIconButtonClass} ${tocOpen ? "bg-[var(--line)] text-[var(--ink)]" : ""}`}
           title={tocOpen ? "Hide table of contents" : "Table of contents"}

@@ -76,7 +76,7 @@ export default function Toc({ view, headings, pinned, onClose, onJump }: TocProp
   // It opens at the section being read; opened by a press, with that one in focus.
   useLayoutEffect(() => {
     if (!open) {
-      if (giveBack.current) rail.current?.focus();
+      if (giveBack.current) (rail.current ?? document.querySelector<HTMLElement>("[data-toc-toggle]"))?.focus();
       giveBack.current = false;
       return;
     }
@@ -110,6 +110,7 @@ export default function Toc({ view, headings, pinned, onClose, onJump }: TocProp
     const onEscape = (event: globalThis.KeyboardEvent) => {
       const at = event.target as HTMLElement | null;
       if (event.key !== "Escape" || event.defaultPrevented || at?.closest("input, textarea, select, [role=dialog]")) return;
+      if (document.querySelector("[role=menu], [aria-modal=true]")) return; // that is on top, and closes first
       event.preventDefault(); // this press closes the list, and nothing behind it
       giveBack.current = nav.current?.contains(at) ?? false;
       close();

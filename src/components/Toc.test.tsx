@@ -58,7 +58,7 @@ function Page({ text }: { text: string }) {
   const [pinned, setPinned] = useState(false);
   return (
     <>
-      <button type="button" id="header" onClick={() => setPinned(!pinned)} />
+      <button type="button" id="header" data-toc-toggle onClick={() => setPinned(!pinned)} />
       <textarea />
       <Toc
         view={null}
@@ -114,6 +114,28 @@ describe("the table of contents", () => {
     expect(rows()).toHaveLength(2);
     press(header, "Escape");
     expect(rows()).toEqual([]);
+  });
+
+  test("Escape leaves it open under what stands over the page", () => {
+    show(200);
+    const header = host.querySelector<HTMLElement>("#header")!;
+    click(header);
+    const sheet = host.appendChild(document.createElement("div"));
+    sheet.setAttribute("aria-modal", "true");
+    press(header, "Escape");
+    expect(rows()).toHaveLength(2);
+    sheet.remove();
+    press(header, "Escape");
+    expect(rows()).toEqual([]);
+  });
+
+  test("with no bars to give the focus back to, Escape gives it to the header's button", () => {
+    show(20);
+    const header = host.querySelector<HTMLElement>("#header")!;
+    click(header);
+    act(() => rows()[1]!.focus());
+    press(rows()[1]!, "Escape");
+    expect(document.activeElement).toBe(header);
   });
 
   test("where it covers the text, it closes after a jump", () => {
