@@ -17,6 +17,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { acceptedProse, countWords } from "../lib/criticmarkup";
 import { configHome } from "./config";
 import { isMarkdownPath } from "./documentTarget";
+import { listRecentDocuments, type RecentDocument } from "./recent";
 
 export const PROJECTS_FILE = "acm.db";
 const SCHEMA_VERSION = 1;
@@ -39,6 +40,21 @@ export interface ProjectDocument {
   modifiedAt: string | null;
   /** Lives outside the project's folder. */
   added: boolean;
+}
+
+/** The home page: a shelf for each project, then recent documents that are on none. */
+export interface Home {
+  shelves: Shelf[];
+  loose: RecentDocument[];
+}
+
+/** A project as the home page draws it: each document with the start of its text. */
+export interface Shelf extends Project {
+  documents: (ProjectDocument & { opening: string; agent: boolean })[];
+  sources: number;
+  notes: number;
+  /** Why this project could not be read; the others still are. */
+  problem?: string;
 }
 
 export interface ProjectSource {
@@ -231,7 +247,7 @@ async function ifThere<T>(read: Promise<T>): Promise<T | null> {
     return await read;
   } catch (error) {
     if (ABSENT.has((error as NodeJS.ErrnoException).code ?? "")) return null;
-    throw new ProjectError(`could not read the project: ${(error as Error).message}`);
+    throw new ProjectError(`This project could not be read: ${(error as Error).message}`);
   }
 }
 
@@ -256,11 +272,23 @@ function titleOf(text: string, path: string): string {
   return heading ?? basename(path).replace(/\.(md|markdown)$/i, "");
 }
 
-async function readDocument(path: string, added: boolean): Promise<ProjectDocument> {
+type OpeningDocument = ProjectDocument & { opening: string };
+
+/** Enough text to fill the small page a document is drawn as. */
+const OPENING_LENGTH = 1_500;
+
+async function readDocument(path: string, added: boolean): Promise<OpeningDocument> {
   const file = await ifThere(Promise.all([readFile(path, "utf8"), stat(path)]));
-  if (!file) return { path, title: titleOf("", path), words: 0, modifiedAt: null, added };
+  if (!file) return { path, title: titleOf("", path), words: 0, modifiedAt: null, added, opening: "" };
   const [text, info] = file;
-  return { path, title: titleOf(text, path), words: countWords(text), modifiedAt: info.mtime.toISOString(), added };
+  return {
+    path,
+    title: titleOf(text, path),
+    words: countWords(text),
+    modifiedAt: info.mtime.toISOString(),
+    added,
+    opening: acceptedProse(text).slice(0, OPENING_LENGTH),
+  };
 }
 
 /** The links in `sources/links.md`: `- [Title](https://…): why it matters`, or a bare
@@ -271,7 +299,7 @@ export function parseLinks(text: string): ProjectSource[] {
     const bare = link ? null : line.match(/<?(https?:\/\/[^\s>]+?)>?(?=[:,.]?(?:\s|$))(.*)$/);
     if (!link && !bare) return [];
     const [title, url, rest] = link ? [link[1], link[2], link[3]] : [bare![1], bare![1], bare![2]];
-    return [{ title, url, why: rest.replace(/^[\s:,.–—-]+/, "").trim() }];
+    return [{ title, url, why: rest.replace(/^[\s:|,.–—-]+/, "").trim() }];
   });
 }
 
@@ -296,7 +324,7 @@ async function readNotes(folder: string): Promise<ProjectNote[]> {
 }
 
 /** The documents in the folder and those added from elsewhere, newest first, each file once. */
-async function readDocuments(folder: string, added: string[]): Promise<ProjectDocument[]> {
+async function readDocuments(folder: string, added: string[]): Promise<OpeningDocument[]> {
   const own = (await names(folder, isMarkdownPath)).map((file) => join(folder, file));
   const seen = new Set(own.map(realPath));
   const others = added.filter((path) => !seen.has(realPath(path)) && seen.add(realPath(path)));
@@ -318,5 +346,46 @@ export async function readProject(name: string): Promise<ProjectContents> {
     readSources(join(project.folder, "sources")),
     readNotes(join(project.folder, "notes")),
   ]);
-  return { ...project, documents, sources, notes };
+  return { ...project, documents: documents.map(({ opening: _, ...document }) => document), sources, notes };
+}
+
+/** Every project, the last written first. `listened` names the documents an agent is on. */
+async function readShelves(listened: string[]): Promise<Shelf[]> {
+  const agents = new Set(listened.map(realPath));
+  const projects = withStore((db) =>
+    (db.query(`SELECT ${COLUMNS} FROM projects ORDER BY name`).all() as Project[]).map((project) => ({
+      project,
+      added: addedDocuments(db, project),
+    })),
+  );
+  const shelves = await Promise.all(
+    projects.map(async ({ project, added }): Promise<Shelf> => {
+      try {
+        const [documents, sources, notes] = await Promise.all([
+          readDocuments(project.folder, added),
+          readSources(join(project.folder, "sources")),
+          names(join(project.folder, "notes"), isMarkdownPath),
+        ]);
+        return {
+          ...project,
+          documents: documents.map((document) => ({ ...document, agent: agents.has(realPath(document.path)) })),
+          sources: sources.length,
+          notes: notes.length,
+        };
+      } catch (error) {
+        if (!(error instanceof ProjectError)) throw error;
+        return { ...project, documents: [], sources: 0, notes: 0, problem: error.message };
+      }
+    }),
+  );
+  const written = (shelf: Shelf) => shelf.documents[0]?.modifiedAt ?? "";
+  return shelves.sort((a, b) => written(b).localeCompare(written(a)));
+}
+
+const LOOSE_SHOWN = 8;
+
+export async function readHome(listened: string[]): Promise<Home> {
+  const [shelves, recent] = await Promise.all([readShelves(listened), listRecentDocuments(Number.POSITIVE_INFINITY)]);
+  const shelved = new Set(shelves.flatMap((shelf) => shelf.documents.map((document) => realPath(document.path))));
+  return { shelves, loose: recent.filter((document) => !shelved.has(realPath(document.path))).slice(0, LOOSE_SHOWN) };
 }

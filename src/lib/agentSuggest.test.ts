@@ -124,6 +124,11 @@ describe("adding text", () => {
 });
 
 describe("rewording a pending suggestion", () => {
+  test("an added block with a reply on it may become several paragraphs, and keeps the reply", () => {
+    const doc = "One.\n\n{++Two.++}{>>@luis: more detail<<}\n";
+    expect(reword(doc, "Two", "## Two\n\nMore.")).toBe("One.\n\n{++## Two\n\nMore.++}{>>@luis: more detail<<}\n");
+  });
+
   test("changes the card in place, keeping its group and the thread", () => {
     const doc = "A {==wet==}{>>@claude: SUGGEST[g:x]: sodden<<}{>>@luis: too strong<<} bed.";
     expect(reword(doc, "sodden", "damp")).toBe("A {==wet==}{>>@claude: SUGGEST[g:x]: damp<<}{>>@luis: too strong<<} bed.");

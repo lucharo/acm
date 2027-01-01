@@ -325,7 +325,7 @@ export function refuseFaults(content: string, edits: readonly RangedEdit[]): Ran
   const ordered = [...edits].sort((a, b) => a.from - b.from);
   const { own, old, formed } = markupFaults(content, ordered);
   if (own.length > 0 || old) {
-    throw new AmbiguityError("that would leave a comment or suggestion inside a code block, or break it");
+    throw new AmbiguityError("that would put a comment or suggestion inside a code block, break it, or join it to the one beside it");
   }
   if (formed) throw new AmbiguityError("that would turn plain text into markup, or break the markup around it");
   return ordered;
