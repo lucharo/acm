@@ -4,6 +4,7 @@
 // under its own key: a reply under its card's id, a reworded comment under
 // rewordingKey(its id), a new comment under NEW_COMMENT.
 import { useEffect, useRef } from "react";
+import { PROXY_USER_KEY, UNPOSTED_PREFIX } from "../client/session";
 import { cardHolding, followToken } from "./activeCard";
 import { scanTokens } from "./criticmarkup";
 import type { CritToken } from "./criticmarkup";
@@ -36,8 +37,16 @@ function browserStore(): Store | null {
   }
 }
 
-export function unpostedStorageKey(documentPath: string): string {
-  return `acm-unposted:${encodeURIComponent(documentPath)}`;
+/** Two people can share one browser behind a sign-in (`acm serve`): each one's words are
+ *  under their own address, and never move when the other signs in. */
+export function unpostedStorageKey(store: Store | null, documentPath: string): string {
+  let owner = "";
+  try {
+    owner = store?.getItem(PROXY_USER_KEY) ?? "";
+  } catch {
+    // (a store that can't be read keeps nothing either)
+  }
+  return `${UNPOSTED_PREFIX}${encodeURIComponent(owner)}:${encodeURIComponent(documentPath)}`;
 }
 
 function isUnposted(value: unknown): value is Unposted {
@@ -62,7 +71,7 @@ export function readUnposted(documentPath: string, store = browserStore()): Unpo
   const held = unsaved.get(store ?? NO_STORE)?.get(documentPath);
   if (held) return held;
   try {
-    const stored: unknown = JSON.parse(store?.getItem(unpostedStorageKey(documentPath)) ?? "[]");
+    const stored: unknown = JSON.parse(store?.getItem(unpostedStorageKey(store, documentPath)) ?? "[]");
     return Array.isArray(stored) ? stored.filter(isUnposted).sort((a, b) => b.at - a.at) : [];
   } catch {
     return [];
@@ -81,8 +90,8 @@ function write(documentPath: string, all: Unposted[], store: Store | null): void
   const held = unsaved.get(store ?? NO_STORE) ?? new Map<string, Unposted[]>();
   unsaved.set(store ?? NO_STORE, held.set(documentPath, all));
   try {
-    if (all.length === 0) store?.removeItem(unpostedStorageKey(documentPath));
-    else store?.setItem(unpostedStorageKey(documentPath), JSON.stringify(all));
+    if (all.length === 0) store?.removeItem(unpostedStorageKey(store, documentPath));
+    else store?.setItem(unpostedStorageKey(store, documentPath), JSON.stringify(all));
     if (store) held.delete(documentPath);
   } catch {
     // (kept in `unsaved`)

@@ -44,7 +44,7 @@ describe("words not posted yet", () => {
   });
 
   test("unreadable storage reads as nothing kept", () => {
-    store.setItem(`acm-unposted:${encodeURIComponent(PATH)}`, "{not json");
+    store.setItem(unpostedStorageKey(store, PATH), "{not json");
     expect(readUnposted(PATH, store)).toEqual([]);
   });
 
@@ -67,7 +67,7 @@ describe("words not posted yet", () => {
     expect(unpostedFor(PATH, "a", store)?.text).toBe("half a reply");
     full = false;
     keep("a", "half a reply, and more", 3);
-    expect(store.getItem(unpostedStorageKey(PATH))).toContain("half a reply, and more");
+    expect(store.getItem(unpostedStorageKey(store, PATH))).toContain("half a reply, and more");
   });
 
   test("with storage switched off, each change is still told to who listens", () => {
@@ -153,7 +153,7 @@ describe("words not posted yet", () => {
       go();
       expect(unpostedFor(PATH, priya.id, store)?.text).toBe("because");
       expect(unpostedFor(PATH, rewordingKey(samNow.id), store)?.text).toBe("why not?");
-      store.removeItem(unpostedStorageKey(PATH));
+      store.removeItem(unpostedStorageKey(store, PATH));
     }
   });
 
