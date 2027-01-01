@@ -108,7 +108,7 @@ import {
   type SuggestionDiscussion,
 } from "./lib/criticmarkup";
 import { isComment, isSuggestion } from "./lib/types";
-import { EDIT_REQUEST_TEXT, groupTalk, groupThread, noteGroupResolveEdits, withNoteGroup } from "./lib/commentGroups";
+import { EDIT_REQUEST_TEXT, groupTalk, groupThread, keepGroupTalk, noteGroupResolveEdits, withNoteGroup } from "./lib/commentGroups";
 import {
   activeVisibleReviewCard,
   mobileReviewScrollOptions,
@@ -1071,7 +1071,7 @@ function Workspace({
           pushToast("Could not record every group decision. No changes were made.", "error");
           return;
         }
-        v.dispatch({ changes: edits, annotations: decisionAnnotations(events) });
+        v.dispatch({ changes: keepGroupTalk(content, edits), annotations: decisionAnnotations(events) });
         setActiveId(null);
         if (skipped > 0) {
           pushToast(
@@ -1425,7 +1425,7 @@ function Workspace({
       const content = v.state.doc.toString();
       const edit = resolveAnchorEdit(content, thread.from, thread.to);
       const event = threadResolveDecision(content, thread, settings.author, "gui");
-      v.dispatch({ changes: edit, annotations: decisionAnnotations([event]) });
+      v.dispatch({ changes: keepGroupTalk(content, [edit]), annotations: decisionAnnotations([event]) });
       // Move on to the next card still in the rail (#43), read from the edited
       // buffer because every offset after the resolved span has shifted.
       const after = v.state.doc.toString();

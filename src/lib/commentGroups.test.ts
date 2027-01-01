@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { applyRangedEdits, groupThreads, scanTokens, suggestionThreadEdit } from "./criticmarkup";
 import {
+  keepGroupTalk,
   groupTalk,
   groupThread,
   groupTitle,
@@ -67,6 +68,42 @@ describe("what is said about a whole group (#97)", () => {
 
   test("its heading is the group's id in words", () => {
     expect(["one-name", "typos", "--"].map(groupTitle)).toEqual(["One name", "Typos", "--"]);
+  });
+});
+
+describe("keepGroupTalk (#97)", () => {
+  const EDIT = (word: string) => `{==${word}==}{>>@claude: SUGGEST[g:x]: new ${word}<<}`;
+  const WHY = "{>>@claude: NOTE[g:x]: why<<}{>>@Luis: NOTE[g:x]: fine<<}";
+  const decide = (content: string, phrase: string, discussion: "keep-discussion" | "resolve-thread") => {
+    const comment = scanTokens(content).filter(isComment).find((c) => c.body.includes(phrase))!;
+    return applyRangedEdits(content, keepGroupTalk(content, [suggestionThreadEdit(content, comment, "accept", discussion)!]));
+  };
+
+  test.each(["keep-discussion", "resolve-thread"] as const)("deciding the edit that holds it alone moves it on (%s)", (discussion) => {
+    expect(decide(`One ${EDIT("a")}${WHY} and ${EDIT("b")}.`, "new a", discussion)).toBe(`One new a and ${EDIT("b")}${WHY}.`);
+  });
+
+  test("what was said on that edit alone stays there", () => {
+    const own = "{>>@Luis: only this one<<}";
+    expect(decide(`One ${EDIT("a")}${WHY}${own} and ${EDIT("b")}.`, "new a", "keep-discussion")).toBe(
+      `One {==new a==}${own} and ${EDIT("b")}${WHY}.`,
+    );
+  });
+
+  test("with no other edit of the group open it goes as the decision says", () => {
+    expect(decide(`One ${EDIT("a")}${WHY}.`, "new a", "resolve-thread")).toBe("One new a.");
+  });
+
+  test("another edit of the group in the same thread keeps it", () => {
+    const content = `One {==a==}{>>@claude: SUGGEST[g:x]: b<<}{>>@claude: SUGGEST[g:x]: c<<}${WHY} and ${EDIT("d")}.`;
+    expect(decide(content, "SUGGEST[g:x]: b", "keep-discussion")).toBe(`One {==b==}{>>@claude: SUGGEST[g:x]: c<<}${WHY} and ${EDIT("d")}.`);
+  });
+
+  test("resolving a group's first note leaves the answers with the next one", () => {
+    const content = "{==a==}{>>@claude: NOTE[g:x]: one<<}{>>@Luis: NOTE[g:x]: to all<<} {==b==}{>>@claude: NOTE[g:x]: two<<}";
+    const second = scanTokens(content).filter(isComment)[2].id;
+    const { edits } = noteGroupResolveEdits(content, "x", new Set([second]));
+    expect(applyRangedEdits(content, edits)).toBe("a {==b==}{>>@claude: NOTE[g:x]: two<<}{>>@Luis: NOTE[g:x]: to all<<}");
   });
 });
 

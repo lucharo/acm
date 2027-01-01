@@ -35,7 +35,7 @@ describe("running a SUGGEST decision from the GUI (#9)", () => {
   test("Apply & resolve on that card applies with no message", () => {
     expect(run(keepUnsafe, "accept", "resolve-thread")).toEqual({
       changed: true,
-      changes: [{ from: 2, to: 45, insert: "`" }],
+      changes: [[{ from: 2, to: 45, insert: "`" }]],
       toasts: [],
     });
   });
@@ -43,7 +43,7 @@ describe("running a SUGGEST decision from the GUI (#9)", () => {
   test("plain Apply on a safe card applies with no message", () => {
     expect(run("A {==old==}{>>@a: SUGGEST: new<<}{>>@b: note<<} end.", "accept", "keep-discussion")).toEqual({
       changed: true,
-      changes: [{ from: 2, to: 47, insert: "{==new==}{>>@b: note<<}" }],
+      changes: [[{ from: 2, to: 47, insert: "{==new==}{>>@b: note<<}" }]],
       toasts: [],
     });
   });
@@ -51,7 +51,7 @@ describe("running a SUGGEST decision from the GUI (#9)", () => {
   test("Reject on that card restores the span with no message", () => {
     expect(run(keepUnsafe, "reject", "keep-discussion")).toEqual({
       changed: true,
-      changes: [{ from: 2, to: 45, insert: "{==old==}{>>@b: note<<}" }],
+      changes: [[{ from: 2, to: 45, insert: "{==old==}{>>@b: note<<}" }]],
       toasts: [],
     });
   });
