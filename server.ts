@@ -248,7 +248,8 @@ export function startServer(opts: StartServerOptions): AcmServer {
   const progress = new ProgressTracker();
   const lookAtProgress = (wake: AgentWake, summary: ThreadSummary[]) => {
     const pending = wake.pending(summary);
-    progress.look(pending, summary.filter((thread) => thread.awaitingAgent && !pending.some((p) => p.id === thread.id)));
+    const unsent = summary.filter((thread) => thread.awaitingAgent && !pending.some((p) => p.id === thread.id));
+    progress.look(pending, unsent, summary.filter((thread) => !thread.awaitingAgent));
   };
   const listeningCount = () => wakeListeners.size + (opts.onWakeLine ? 1 : 0);
   const listeningNames = () =>

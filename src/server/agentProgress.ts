@@ -61,12 +61,21 @@ export class ProgressTracker {
 
   /** The document changed: `pending` threads wait on the agent, and `unsent` ones wait for
    *  a Send. A thread the person writes in again, or rewords, goes from the first to the
-   *  second: it is no longer part of the round, not answered. */
-  look(pending: readonly RoundThread[], unsent: readonly RoundThread[]): void {
+   *  second: it is no longer part of the round, not answered. `theirs` are the threads with
+   *  an agent's word last: one that goes on from a sent thread is its answer. */
+  look(pending: readonly RoundThread[], unsent: readonly RoundThread[], theirs: readonly RoundThread[] = []): void {
+    const replies = [...theirs];
     const gone = without(this.pending, pending);
     const written = without(unsent, this.unsent);
     let takenBack = 0;
     for (const thread of gone) {
+      const reply = replies.findIndex(
+        (t) => t.anchor === thread.anchor && t.contentKey.startsWith(`${thread.contentKey.slice(0, -1)},`), // a longer list
+      );
+      if (reply >= 0) {
+        replies.splice(reply, 1);
+        continue;
+      }
       const at = written.findIndex(
         (t) => t.anchor === thread.anchor && (t.anchor !== null || t.id === thread.id || t.from === thread.from),
       );

@@ -107,6 +107,15 @@ describe("how far the agent is (#119)", () => {
     expect(shown()).toBeNull();
   });
 
+  test("an answer counts although another comment is written on the same words elsewhere", () => {
+    const all = (text: string) => threadsSummary(text, new Set(), "Luis");
+    const { progress, shown } = tracker();
+    progress.handedOver(all("The {==mill==}{>>@Luis: Which?<<} and the mill."));
+    const [answered, other] = all("The {==mill==}{>>@Luis: Which?<<}{>>@claude: The old one.<<} and the {==mill==}{>>@Luis: Cut?<<}.");
+    progress.look([], [other], [answered]);
+    expect(shown()).toEqual(["ready", "1 of 1", null]);
+  });
+
   test("an answer counts beside an older comment on the same words that was never sent", () => {
     const { progress, shown } = tracker();
     const older = { id: "older", anchor: "words a", from: 0, contentKey: "says older" };
