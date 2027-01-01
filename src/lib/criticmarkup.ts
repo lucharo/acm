@@ -48,17 +48,21 @@ const SUBSTITUTE_ARROW = "~>";
 const BLANK_LINE = /\r?\n[ \t]*\r?\n/;
 const NESTED_OPEN = /\{(\+\+|--|~~|==|>>)/;
 
-function standaloneInsertionRange(content: string, from: number, to: number): boolean {
+/** Whether [from,to) has its line(s) to itself. The comments that reply to it follow it
+ *  directly and belong to it, so they do not count as text on its line. */
+export function standaloneInsertionRange(content: string, from: number, to: number): boolean {
   if (from < 0 || to < from || to > content.length) return false;
 
   const lineStart = content.lastIndexOf("\n", from - 1) + 1;
-  const lineEnd = content.indexOf("\n", to);
-  const after = lineEnd === -1 ? content.length : lineEnd;
+  if (!/^[ \t\r]*$/.test(content.slice(lineStart, from))) return false;
 
-  return (
-    /^[ \t\r]*$/.test(content.slice(lineStart, from)) &&
-    /^[ \t\r]*$/.test(content.slice(to, after))
-  );
+  for (let at = to; ; ) {
+    while (at < content.length && " \t\r".includes(content[at])) at += 1;
+    if (at === content.length || content[at] === "\n") return true;
+    const reply = content.startsWith("{>>", at) ? matchConstructAt(content, at) : null;
+    if (!reply) return false;
+    at = reply.to;
+  }
 }
 
 // One line of plain added prose or one plain list item reads as an inline green
@@ -107,7 +111,7 @@ export function isStandaloneInsertion(
 export function scanTokens(text: string): CritToken[] {
   const tokens: CritToken[] = [];
   // CONTENT-DERIVED ids (#19): hash of the raw markup, plus an occurrence index
-  // for byte-identical duplicates. Positional ids made every card below an
+  // when the document already has that hash (a duplicate, or two texts that collide). Positional ids made every card below an
   // added/removed construct remount (id reindex); content ids survive unrelated
   // edits, so card identity — and the active selection — stays put.
   const occurrences = new Map<string, number>();
@@ -126,9 +130,10 @@ export function scanTokens(text: string): CritToken[] {
       continue;
     }
 
-    const n = occurrences.get(match.raw) ?? 0;
-    occurrences.set(match.raw, n + 1);
-    tokens.push(buildToken(n === 0 ? hashId(match.raw) : `${hashId(match.raw)}.${n}`, match));
+    const hash = hashId(match.raw);
+    const n = occurrences.get(hash) ?? 0;
+    occurrences.set(hash, n + 1);
+    tokens.push(buildToken(n === 0 ? hash : `${hash}.${n}`, match));
     // A highlight wrapping tracked changes: re-enter its inner so the nested
     // {++/--/~~} constructs get their own (contained) tokens too. Everything
     // else continues strictly after the match — no overlap.
@@ -139,8 +144,7 @@ export function scanTokens(text: string): CritToken[] {
 }
 
 /** djb2 over the raw construct text, base36 — short, stable, non-cryptographic
- *  (collisions are disambiguated by the occurrence index only for IDENTICAL raws;
- *  cross-raw hash collisions are vanishingly unlikely at document scale). */
+ *  (the occurrence index tells collisions apart, so an id names one construct). */
 function hashId(s: string): string {
   let h = 5381;
   for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
@@ -1576,7 +1580,7 @@ export function pointCommentInsert(
  *  comment yet. The root attaches by the anchor rule (ANCHOR_GAP); each reply
  *  after it by the thread rule (THREAD_GAP), the same one groupThreads uses, so a
  *  whitespace-separated comment that is its own card is not crossed. */
-function anchorThreadEnd(content: string, closeEnd: number, tokens: CritToken[]): number {
+export function anchorThreadEnd(content: string, closeEnd: number, tokens: readonly CritToken[]): number {
   const comments = tokens.filter((t) => t.type === "comment" && t.from >= closeEnd);
   let end = closeEnd;
   for (const c of comments) {
@@ -1608,7 +1612,10 @@ let literalCache: { content: string; ranges: SourceRange[] } | null = null;
 /** Markdown literal ranges with every comment blanked out first (same offsets,
  *  newlines kept), so a backtick inside one comment can't pair with a backtick
  *  in another and turn the markup between them into a code span (#116). */
-function criticAwareLiteralRanges(text: string, options: { wholeLinks?: boolean } = {}): SourceRange[] {
+export function criticAwareLiteralRanges(
+  text: string,
+  options: { wholeLinks?: boolean; linkTargets?: boolean } = {},
+): SourceRange[] {
   const comments = scanTokens(text).filter((t): t is CommentToken => t.type === "comment");
   const genuine = new Set<CommentToken>();
   let source = text;
@@ -1722,6 +1729,17 @@ export function applySuggestionToken(
 // comments means different anchors → different threads.
 const THREAD_GAP = /^(?:\s*(?:\{==|==\})\s*)*$/;
 
+/** The text as it reads with every inline suggestion accepted and every comment and
+ *  highlight mark dropped. Markdown stays. */
+export function acceptedProse(text: string): string {
+  return text
+    .replace(/\{>>[\s\S]*?<<\}/g, " ") // comments: not prose
+    .replace(/\{--[\s\S]*?--\}/g, " ") // deletions: removed
+    .replace(/\{~~([\s\S]*?)~>([\s\S]*?)~~\}/g, "$2") // substitution → new side
+    .replace(/\{\+\+([\s\S]*?)\+\+\}/g, "$1") // insertion → kept
+    .replace(/\{==|==\}/g, ""); // highlight delimiters (handles nesting)
+}
+
 /**
  * Group comments into threads by shared anchor span. Comments separated only by
  * THREAD_GAP noise (nothing but whitespace + highlight delimiters) are stacked on
@@ -1737,13 +1755,7 @@ const THREAD_GAP = /^(?:\s*(?:\{==|==\})\s*)*$/;
  * etc. don't count as words. A rough count by design — not a billing figure.
  */
 export function countWords(text: string): number {
-  let s = text;
-  // ── CriticMarkup → accepted prose ──
-  s = s.replace(/\{>>[\s\S]*?<<\}/g, " "); // comments: not prose
-  s = s.replace(/\{--[\s\S]*?--\}/g, " "); // deletions: removed
-  s = s.replace(/\{~~([\s\S]*?)~>([\s\S]*?)~~\}/g, "$2"); // substitution → new side
-  s = s.replace(/\{\+\+([\s\S]*?)\+\+\}/g, "$1"); // insertion → kept
-  s = s.replace(/\{==|==\}/g, ""); // highlight delimiters (handles nesting)
+  let s = acceptedProse(text);
   // ── Markdown markers (so they aren't counted as words) ──
   s = s.replace(/`([^`]*)`/g, "$1"); // inline code → content
   s = s.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1"); // [text](url) → text
@@ -2569,7 +2581,7 @@ export function suggestionGroupEdits(
  *  offsets stay valid). The string-side mirror of a single CM transaction. */
 export function applyRangedEdits(
   content: string,
-  edits: { from: number; to: number; insert: string }[],
+  edits: readonly { from: number; to: number; insert: string }[],
 ): string {
   let out = content;
   for (const e of [...edits].sort((a, b) => b.from - a.from)) {

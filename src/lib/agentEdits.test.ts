@@ -13,11 +13,13 @@ import {
   resolveSuggestionGroup,
 } from "./agentEdits";
 import {
+  groupCards,
   scanTokens,
   suggestionReplacement,
   suggestionGroupId,
   suggestCards,
 } from "./criticmarkup";
+import { withCardSeen } from "./seenState";
 
 const DOC =
   "Intro. The {==quick brown fox==}{>>@luis: too vivid?<<} jumps. " +
@@ -259,7 +261,59 @@ describe("resolveThread", () => {
   });
 });
 
+describe("a thread named by its #id", () => {
+  // Two threads that say the same thing: no phrase can tell them apart.
+  const TWINS =
+    "Sown in {==February==}{>>@luis: which year?<<}, picked in {==April==}{>>@luis: which year?<<}.";
+  const april = () => `#${threadsSummary(TWINS)[1].id}`;
+
+  test("reply and resolve act on that thread alone", () => {
+    expect(addComment(TWINS, april(), "claude", "2024")).toBe(
+      "Sown in {==February==}{>>@luis: which year?<<}, picked in {==April==}{>>@luis: which year?<<}{>>@claude: 2024<<}.",
+    );
+    expect(resolveThread(TWINS, april())).toBe("Sown in {==February==}{>>@luis: which year?<<}, picked in April.");
+  });
+
+  test("a phrase that matches both is refused, naming their ids", () => {
+    const [a, b] = threadsSummary(TWINS).map((t) => `#${t.id}`);
+    expect(() => addComment(TWINS, "which year?", "claude", "2024")).toThrow(
+      `matched 2 threads (need exactly 1): ${a}, ${b}. Use the #id in place of the text`,
+    );
+  });
+
+  test("accept takes the card's own id, or the id of the thread it answers", () => {
+    const doc = "A {==wet==}{>>@luis: dull<<}{>>@claude: SUGGEST: sodden<<} bed, a {==wet==}{>>@claude: SUGGEST: sodden<<} path.";
+    const [bed, path] = threadsSummary(doc).map((t) => `#${t.id}`);
+    expect(resolveSuggestion(doc, path, "accept")).toBe(
+      "A {==wet==}{>>@luis: dull<<}{>>@claude: SUGGEST: sodden<<} bed, a sodden path.",
+    );
+    expect(resolveSuggestion(doc, bed, "accept")).toBe(
+      "A {==sodden==}{>>@luis: dull<<} bed, a {==wet==}{>>@claude: SUGGEST: sodden<<} path.",
+    );
+  });
+
+  test("two different comments never share an id, even when their hashes collide", () => {
+    const doc = "A {==x==}{>>@luis: Ab<<} b {==y==}{>>@luis: BA<<}.";
+    const [, second] = threadsSummary(doc).map((t) => `#${t.id}`);
+    expect(resolveThread(doc, second)).toBe("A {==x==}{>>@luis: Ab<<} b y.");
+  });
+
+  test("text that looks like an id but names no thread is still matched as text", () => {
+    const doc = "A {==claim==}{>>@luis: see #120<<}.";
+    expect(addComment(doc, "#120", "claude", "done")).toBe("A {==claim==}{>>@luis: see #120<<}{>>@claude: done<<}.");
+  });
+});
+
 describe("threadsSummary", () => {
+  test("carries every comment in full, however long", () => {
+    const long = "word ".repeat(60).trim();
+    const doc = `A {==claim==}{>>@luis: ${long}<<}{>>@claude: on it<<}.`;
+    expect(threadsSummary(doc)[0].comments).toEqual([
+      { author: "luis", body: long },
+      { author: "claude", body: "on it" },
+    ]);
+  });
+
   test("summarises anchor, authors, count, applicability", () => {
     const s = threadsSummary(DOC);
     const dog = s.find((t) => t.anchor === "lazy dog")!;
@@ -317,11 +371,24 @@ describe("threadsSummary", () => {
     expect(threadsSummary("A {==x==}{>>@You: hm<<}.").map((t) => t.awaitingAgent)).toEqual([true]);
   });
 
-  test("a comment riding a raw suggestion token has no seen state (null) — GUI parity", () => {
-    // The GUI folds this comment into a suggestion card (accept/reject, no Mark-seen),
-    // so it must not count as unseen forever in the CLI.
-    const doc = "It was {++genuinely++}{>>@luis: is this right?<<} hard.";
-    const [t] = threadsSummary(doc);
-    expect(t.seen).toBeNull();
+  test("a thread on an inline suggestion has a seen state only once the person commented there (GUI parity)", () => {
+    const doc = (comments: string) => `It was {++genuinely++}${comments} hard.`;
+    const state = (text: string, seen = new Set<string>()) =>
+      threadsSummary(text, seen, "Luis").map((t) => [t.onSuggestion, t.seen, t.awaitingAgent]);
+    const replied = doc("{>>@claude: warmer<<}{>>@Luis: is this right?<<}");
+    const seen = withCardSeen(new Set(), groupCards(scanTokens(replied), replied)[0], true);
+
+    expect(state(doc("{>>@claude: warmer<<}"))).toEqual([[true, null, false]]);
+    expect(state(replied)).toEqual([[true, false, true]]);
+    // Seen by the person, and still the agent's turn.
+    expect(state(replied, seen)).toEqual([[true, true, true]]);
+  });
+
+  test("feedback the GUI keeps on a card of its own keeps the thread unseen (GUI parity)", () => {
+    const doc = "{++a++}{>>@Luis: ok<<}{====}{>>@claude: new feedback<<}";
+    const [suggestion, feedback] = groupCards(scanTokens(doc), doc);
+    const seen = withCardSeen(new Set(), suggestion, true);
+    expect(threadsSummary(doc, seen, "Luis").map((t) => t.seen)).toEqual([false]);
+    expect(threadsSummary(doc, withCardSeen(seen, feedback, true), "Luis").map((t) => t.seen)).toEqual([true]);
   });
 });

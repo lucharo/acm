@@ -58,11 +58,11 @@ Prints a short overview.
 
 ## acm edit { data-toc-label="edit" }
 
-Opens one document in the editor, creating the file if it is missing. With no file, opens the launcher (**New**, **Open**, **Recent Documents**).
+Opens one document in the editor, creating the file if it is missing. With no file, opens the home page: a row of pages for each [project](#acm-project), then recent files that belong to none. It stays open while you write, so the browser's Back button returns to it.
 
 | Option | Meaning | Default |
 | --- | --- | --- |
-| `<file.md>` | The document to open | none: open the launcher |
+| `<file.md>` | The document to open | none: open the home page |
 | `--port <n>` | Port to serve on | `12000`, or the next free port |
 | `--allow-host <name>` | Also accept requests for this host name, such as the Mac's Tailscale name; repeat for several | `ACM_ALLOWED_HOSTS`, else this Mac's Tailscale name when Tailscale is up |
 | `--asset-root <dir>` | The folder images may load from | `ACM_ASSET_ROOT`, else the document's git repository, else its folder |
@@ -81,13 +81,37 @@ The old spelling `acm notes.md` is refused with a hint to use `acm edit notes.md
 
 Opens your `acm-user-preferences` skill in the editor. The skill is yours and ACM doesn't maintain it: your agent creates it when you tell it a lasting preference or ask it to interview you, or use **Create your preferences** in Settings. Until it exists, `acm skill` says so and exits. Takes the same `--port`, `--allow-host`, `--asset-root` and `--no-open` options as `acm edit`.
 
+## acm project { data-toc-label="project" }
+
+A project keeps the documents, sources and notes of one piece of writing together. Everything in it is an ordinary file; ACM keeps only the grouping.
+
+| Command | What it does |
+| --- | --- |
+| `acm project` | Lists your projects. `--json` for JSON |
+| `acm project new <name>` | Makes the project and its folder, `~/Documents/writing/<name>`. `--folder <dir>` uses another folder, new or one you already have; `--about "<text>"` says what it is |
+| `acm project show <name>` | Lists its documents (newest first), sources and notes. `--json` for JSON |
+| `acm project add <name> <file.md>...` | Puts documents that live elsewhere in the project. They do not move |
+| `acm project remove <name> <file.md>...` | Takes those documents out |
+| `acm project remove <name>` | Forgets the project. Its folder and every file stay |
+
+The project's folder is laid out like this:
+
+```text
+reading-on-screens/
+  draft.md            each .md here is a document
+  sources/links.md    a line per link; PDFs and other files sit beside it
+  notes/              one small .md per note
+```
+
+Each line of `sources/links.md` is a link and why it matters, for example `- [Calm technology](https://calmtech.com): where the idea comes from`.
+
 ## acm serve { data-toc-label="serve" }
 
 Serves one document to the people and agents a sign-in proxy lets in: Cloudflare Access in front of a tunnel from your laptop (`--auth cloudflare`), Google Cloud IAP (`--auth iap`), or any proxy that passes the user in a header (`--auth header`). Each person's comments are signed with the user the proxy vouches for. See [Serving behind a proxy](serving.md) for every option, a laptop setup and a Cloud Run example.
 
 ## acm threads { data-toc-label="threads" }
 
-Lists every comment thread, SUGGEST cards included: id, message count, authors, flags and the start of the anchor. Inline suggestions without a comment are not listed. The `#id` is for reference; commands match by text.
+Lists every comment thread, SUGGEST cards included: id, message count, authors, flags and the start of the anchor. Inline suggestions without a comment are not listed. `acm reply`, `accept`, `reject` and `resolve` take the `#id` in place of a phrase, which is how to name one of two threads that say the same thing. Put it in quotes (`acm reply "#1x2y3z" "Done."`): a shell reads a bare `#` as a comment. An id comes from the comment's text, so list again after a change: two identical comments are told apart by a number (`#1x2y3z.1`) that moves up when the first one goes.
 
 ```text
 --8<-- "threads.txt"
@@ -95,12 +119,13 @@ Lists every comment thread, SUGGEST cards included: id, message count, authors, 
 
 - `[SUGGEST]` marks a SUGGEST card that can still be applied.
 - `[seen]` marks a thread you marked seen in the editor; an unmarked line is unseen.
-- `[suggestion]` marks a thread on an inline suggestion, which has no seen state.
+- `[suggestion]` marks a thread on an inline suggestion. It has a seen state only once you have commented there: from then it counts as unseen until you mark it seen. In `--json`, `seen` is `null` until then.
 - `[edit requested]` marks a thread where someone asked for an edit (**Ask agent to edit**, or a reply reading `please suggest an edit`) and no SUGGEST card has answered yet.
 - `[your turn]` marks a thread whose latest comment is yours (the editor's **Author** setting) and that you have sent: the agent owes it an answer. The last line counts them.
 - `[not sent yet]` marks a thread whose latest comment is yours but that you have not sent to the agent: you are still writing, so an agent leaves it alone. It is counted on its own in the last line, never as `[your turn]`. The sent state lives in the open editor's memory, so with no editor open on the document every waiting thread reads as `[your turn]`, and after the editor restarts you press **Send** again. An editor that is open but does not answer makes every waiting thread read as `[not sent yet]`, with the reason on stderr: unknown never means the agent's turn.
 - `--resolved` lists the threads that are no longer in the document instead, newest first, with every comment in full: resolved ones, suggestions that were applied or rejected, and comments that were deleted or went with their text. Words after it search the text, the comments, the names and the dates: `acm threads --resolved towpath sam 2026-12-30`. A thread that is back in the document isn't listed.
-- `--json` prints the same list as JSON; a thread not sent yet has `awaitingSend: true` and `awaitingAgent: false`.
+- `--your-turn` lists only the `[your turn]` threads. The last line still counts the whole document.
+- `--json` prints the same list as JSON, with every comment of a thread in full under `comments` (`author`, `body`). A thread not sent yet has `awaitingSend: true` and `awaitingAgent: false`.
 
 ## acm comment { data-toc-label="comment" }
 
@@ -123,22 +148,26 @@ Replies to the thread whose comment text matches `<phrase>`: `acm reply "<phrase
 --8<-- "reply.txt"
 ```
 
-For many replies in one write, pass a JSON file:
+To answer a whole review in one write, pass a JSON file:
 
 ```bash
-acm reply --batch edits.json
+acm reply --batch round.json
 ```
 
 ```json
 [
-  { "id": "bridge", "match": "Which bridge", "insert": "{>>@claude: The one by the lock.<<}" }
+  ["reply", "Which bridge", "The one by the lock."],
+  ["suggest", "--after", "past the lock", " and over the bridge", "--group", "route"],
+  ["suggest", "--direct", "map-old.png", "map.png"],
+  ["resolve", "#1x2y3z"]
 ]
 ```
 
-- `match` finds the thread, as in `acm reply`.
-- `insert` is the exact markup to add after it, author included.
-- Re-running the same file skips replies already there.
-- If any item fails, the others are still written and the command exits 1.
+- Each item is a command as a list of its words: `reply`, `comment`, `suggest`, `accept`, `reject` or `resolve`, with their own options.
+- Either every item is written or none is. Items that can't be made are all named, and the command exits 1. That includes two items that change the same text, a `--direct` change that touches another item's change, and an item that would leave markup the editor can't show or apply.
+- Every item is matched and checked against the document as it was before the file ran, so an item can't match what another one adds. What someone else changes in that moment is merged, and a problem it causes is a warning, as for every command.
+- An item can also be `{ "id": "bridge", "match": "Which bridge", "insert": "{>>@claude: The one by the lock.<<}" }`: a reply given as markup, author included.
+- A reply that is already there is skipped.
 
 ## acm suggest { data-toc-label="suggest" }
 
@@ -147,18 +176,35 @@ Proposes new wording for a span of prose as a SUGGEST card: `acm suggest "<span>
 | Option | Meaning |
 | --- | --- |
 | `--group <id>` | Add the card to suggestion group `<id>`, so the reviewer can accept the set in one step |
+| `--after` | Suggest adding text after the span: `acm suggest --after "<span>" "<text>"` |
+| `--edit` | Reword your own pending suggestion: `acm suggest --edit "<phrase>" "<new wording>"` |
+| `--direct` | Change the span at once, with no suggestion: `acm suggest --direct "<span>" "<new text>"` |
 
 ```text
 --8<-- "suggest.txt"
 ```
 
+The line breaks the text of `--after` starts with say where it goes:
+
+| Starts with | Goes | Written as |
+| --- | --- | --- |
+| no line break | in the sentence, right after the span: include the space before it | `{++…++}` |
+| one | on a line of its own after the span's line, such as a list item | a SUGGEST card on that line |
+| two | in a block of its own after the span's paragraph or list | `{++…++}` |
+
+With `--group` it is always a SUGGEST card, because `{++…++}` can't carry a group.
+
+`--edit` finds the suggestion as `acm accept` does and keeps its thread and group. If you have asked for an edit on it since, the reworded card moves below your request. A SUGGEST card by another author is refused.
+
+`--direct` is for text the reviewer has already agreed to, such as the path of a new picture. A comment on the span stays.
+
 ## acm accept and acm reject { data-toc-label="accept, reject" }
 
-Accept puts a SUGGEST card's wording in place; reject keeps the original text. Either way the card's markup leaves the file and any replies stay on the span. Inline suggestions (`{++…++}`, `{--…--}`, `{~~…~~}`) are decided in the editor.
+Accept puts a SUGGEST card's wording in place; reject keeps the original text. Either way the card's markup leaves the file and any replies stay on the span. Inline suggestions (`{++…++}`, `{--…--}`, `{~~…~~}`) are named by their new wording, or for a deletion by the text it removes. An agent withdraws its own pending suggestion with `acm reject`.
 
 | Form | Acts on |
 | --- | --- |
-| `acm accept "<phrase>"` | The one SUGGEST card whose proposed wording matches `<phrase>` (a deletion card also matches its anchor text) |
+| `acm accept "<phrase>"` | The one suggestion whose proposed wording matches `<phrase>` (a deletion also matches the text it removes) |
 | `acm accept --group <id>` | Every card in the group, in one write |
 | `acm reject "<phrase>"`, `acm reject --group <id>` | The same, rejecting |
 
@@ -202,6 +248,8 @@ Checks spelling with the variant (British or American) and personal dictionary s
 
 Heals markup that renders as raw braces or a SUGGEST card that cannot apply (a comment nested in another or trapped inside an inline suggestion, a comment inside an anchor's span, an anchor spanning paragraphs) and reports how many issues remain. Snapshots first.
 
+`acm heal --check` lists every problem with its line, thread and reason, and writes nothing. It exits 1 when there are any. `--json` prints them as JSON.
+
 ## acm wrap { data-toc-label="wrap" }
 
 Hard-wraps prose at `[width]` columns (default 88, minimum 20). Markup is never split across lines, so threads and seen state survive.
@@ -227,10 +275,10 @@ Converts a Google Doc or Word file into a CriticMarkup document: `acm import <Go
 | Variable | Used by | Meaning |
 | --- | --- | --- |
 | `ACM_DOC` | review commands, `bun run start` | The document, when `--doc` is not given (`bun run start` refuses to start without it) |
-| `ACM_AUTHOR` | review commands | The default `--author` |
+| `ACM_AUTHOR` | review commands, `acm edit --notify` and `--wait` | The default `--author`, and the name a listening agent has in the page's `@` list (else `claude`) |
 | `ACM_PORT` | `bun run start` | Port for the source-mode server |
 | `ACM_INSTALL_DIR` | `install.sh`, `bun run setup` | Where to install the `acm` binary |
 | `ACM_NO_OPEN` | `acm edit`, `bun run dev` | `1` skips opening a browser tab |
 | `ACM_ALLOWED_HOSTS` | `acm edit`, `bun run start` | Extra host names to accept, comma or space separated; set it empty to turn off the Tailscale default |
 | `ACM_ASSET_ROOT` | `acm edit`, `bun run start` | The folder images may load from |
-| `XDG_CONFIG_HOME` | everything | Settings, personal dictionary and the list of running editors live in `$XDG_CONFIG_HOME/acm/` (default `~/.config/acm/`) |
+| `XDG_CONFIG_HOME` | everything | Settings, projects (`acm.db`), personal dictionary and the list of running editors live in `$XDG_CONFIG_HOME/acm/` (default `~/.config/acm/`) |
