@@ -6,9 +6,9 @@ import {
   followUnposted,
   keepUnposted,
   lastTypedInto,
+  openUnposted,
   readUnposted,
   rewordingKey,
-  setAsideNewComment,
   strandedUnposted,
   unpostedFor,
 } from "./unposted";
@@ -23,8 +23,8 @@ beforeEach(() => {
     removeItem: (k) => void kept.delete(k),
   };
 });
-const keep = (key: string, text: string, at = 1) =>
-  keepUnposted(PATH, { key, text, mode: "reply", quote: "Plot 9" }, at, store);
+const keep = (key: string, text: string | null, at = 1, sole = true) =>
+  keepUnposted(PATH, { key, text, mode: "reply", quote: "Plot 9", sole }, at, store);
 
 describe("words not posted yet", () => {
   test("each box keeps its own, per document, and an emptied box keeps none", () => {
@@ -64,7 +64,7 @@ describe("words not posted yet", () => {
     keep(NEW_COMMENT, "first thought", 5);
     expect(strandedUnposted(readUnposted(PATH, store), new Set())).toEqual([]);
 
-    setAsideNewComment(PATH, store);
+    openUnposted(PATH, [], store);
     keep(NEW_COMMENT, "second thought", 6);
     expect(strandedUnposted(readUnposted(PATH, store), new Set()).map((u) => u.text)).toEqual(["first thought"]);
   });
@@ -96,5 +96,22 @@ describe("words not posted yet", () => {
     expect(unpostedFor(PATH, id, store)).toBeNull();
     const ids = new Set(scanTokens(after).map((t) => t.id));
     expect(strandedUnposted(readUnposted(PATH, store), ids).map((u) => u.text)).toEqual(["because"]);
+  });
+
+  test("opened again, words go back only to a comment that is certainly theirs", () => {
+    keep("only", "a");
+    keep("copied", "b", 2);
+    keep("was-copied", "c", 3, false);
+    openUnposted(PATH, ["only", "copied", "copied.1", "was-copied"], store);
+    expect(unpostedFor(PATH, "only", store)?.text).toBe("a");
+    const ids = new Set(["only", "copied", "copied.1", "was-copied"]);
+    expect(strandedUnposted(readUnposted(PATH, store), ids).map((u) => u.text)).toEqual(["c", "b"]);
+  });
+
+  test("a suggestion reworded to nothing is kept; one that reads as posted is not", () => {
+    keep(rewordingKey("s"), "");
+    expect(unpostedFor(PATH, rewordingKey("s"), store)?.text).toBe("");
+    keep(rewordingKey("s"), null);
+    expect(unpostedFor(PATH, rewordingKey("s"), store)).toBeNull();
   });
 });

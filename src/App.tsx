@@ -75,9 +75,10 @@ import {
   NEW_COMMENT,
   dropUnposted,
   followUnposted,
+  isSole,
+  openUnposted,
   lastTypedInto,
   readUnposted,
-  setAsideNewComment,
   shortWords,
   strandedUnposted,
   useKeepUnposted,
@@ -641,8 +642,12 @@ function Workspace({
     text: draft,
     mode: composerKind === "suggestion" ? "suggestion" : "reply",
     quote: selected ? shortWords(editor.viewRef.current!.state.sliceDoc(selected.from, selected.to)) : "",
+    sole: false,
   });
   useHostReport(view, documentPath, saveState, connected);
+  // (as the first render draws the boxes, before one shows what was kept)
+  useState(() => openUnposted(documentPath, tokens.map((t) => t.id)));
+  const isSoleToken = (tokenId: string) => isSole(tokens.map((t) => t.id), tokenId);
   const followOpenBoxes = useRef<((follow: (id: string | null) => string | null) => void) | null>(null);
   // Words whose comment has gone: read again whenever the document's comments change.
   const [discards, setDiscards] = useState(0);
@@ -889,8 +894,6 @@ function Workspace({
 
   // A reload comes back to the card a reply was being typed on, over the landing above.
   useEffect(() => {
-    setAsideNewComment(documentPath);
-    setDiscards((n) => n + 1);
     const typedInto = lastTypedInto(readUnposted(documentPath), new Set(tokens.map((t) => t.id)));
     const card = typedInto && cards.find((c) => c.id === typedInto || c.comments.some((t) => t.id === typedInto));
     if (!card) return;
@@ -2002,6 +2005,7 @@ function Workspace({
                   <CommentSidebar
                     documentPath={documentPath}
                     followOpenBoxes={followOpenBoxes}
+                    isSoleToken={isSoleToken}
                     view={view}
                     cards={cards}
                     richPreview={settings.richPreview}
@@ -2121,6 +2125,8 @@ function Workspace({
       {!commentRailWideEnough && !composing && hasVisibleCards && settings.commentRail !== "hide" ? (
         <>
           <MobileCommentSheet
+            followOpenBoxes={followOpenBoxes}
+            isSoleToken={isSoleToken}
             documentPath={documentPath}
             active={activeCard}
             activeSeen={activeCard?.kind === "comment" && seenThreadIds.has(activeCard.id)}
