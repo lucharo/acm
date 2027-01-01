@@ -11,6 +11,7 @@ html[data-host] .acm-workspace > header > div:last-child {
   min-width: 0;
 }
 html[data-host] .acm-workspace > header button { white-space: nowrap; }
+html[data-host] .acm-workspace > header .absolute button { white-space: normal; }
 
 /* Over the page's own font setting, which the settings write on the same element. */
 html[data-host] { --editor-font: var(--host-font, ui-sans-serif, system-ui, sans-serif) !important; }

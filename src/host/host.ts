@@ -124,8 +124,8 @@ export function useHostReport(
     const offUnposted = onUnpostedChange(() => tell.current());
     const line = lineOfFragment(location.hash);
     // After the editor's own landing on the last open comment, which waits a frame too.
-    const frame = requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
         if (line !== null && line <= view.state.doc.lines) {
           const at = view.state.doc.line(line).from;
           // (it may be inside a block the reader had opened)
@@ -134,8 +134,8 @@ export function useHostReport(
         view.scrollDOM.addEventListener("scroll", onScroll);
         settled.current = onScroll;
         onScroll();
-      }),
-    );
+      });
+    });
     return () => {
       cancelAnimationFrame(frame);
       clearTimeout(settle);
