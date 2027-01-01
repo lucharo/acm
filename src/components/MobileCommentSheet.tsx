@@ -14,6 +14,7 @@
 import { useEffect, useState } from "react";
 import type { SidebarCard, CommentToken, SuggestionToken } from "../lib/types";
 import { suggestionReplacement } from "../lib/criticmarkup";
+import { canMarkSeen } from "../lib/seenState";
 import { authorColor } from "./authorColor";
 import { SuggestionDiff } from "./SuggestionDiff";
 import { handleCommentKey } from "./commentKeys";
@@ -23,10 +24,12 @@ import ReviewTextEditor, { closeReviewEditorAfterSuccessfulSave } from "./Review
 interface MobileCommentSheetProps {
   /** The active card (thread or suggestion), or null when nothing is focused. */
   active: SidebarCard | null;
-  /** Whether the active comment thread is currently in the seen set. */
+  /** Whether the active card is marked seen. */
   activeSeen: boolean;
   /** Open (unseen) comment count — shown in the header, mirrors the desktop pill. */
   unseenCount: number;
+  /** The person's name: a suggestion they have commented on can be marked seen. */
+  author: string;
   richPreview: boolean;
   /** The next still-open card to advance to (null when none) — drives "Next". */
   nextOpen: SidebarCard | null;
@@ -70,6 +73,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
     active,
     activeSeen,
     unseenCount,
+    author,
     richPreview,
     nextOpen,
     onClose,
@@ -268,25 +272,25 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
             {composeMode === "suggestion" ? "Create suggestion" : "Reply"}
           </button>
           {active?.kind === "comment" ? (
-            <>
-              {composeMode === "suggestion" ? (
-                <button type="button" onClick={() => { setComposeMode("reply"); setDraft(""); }} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--muted)]`}>
-                  Cancel suggestion
-                </button>
-              ) : (
-                <button type="button" onClick={() => { setComposeMode("suggestion"); setDraft(""); }} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--crit-comment)]`}>
-                  Suggest edit
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => active && onToggleSeen(active)}
-                aria-pressed={activeSeen}
-                className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--ink)]`}
-              >
-                {seenToggleLabel(activeSeen)}
+            composeMode === "suggestion" ? (
+              <button type="button" onClick={() => { setComposeMode("reply"); setDraft(""); }} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--muted)]`}>
+                Cancel suggestion
               </button>
-            </>
+            ) : (
+              <button type="button" onClick={() => { setComposeMode("suggestion"); setDraft(""); }} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--crit-comment)]`}>
+                Suggest edit
+              </button>
+            )
+          ) : null}
+          {active && canMarkSeen(active, author) ? (
+            <button
+              type="button"
+              onClick={() => onToggleSeen(active)}
+              aria-pressed={activeSeen}
+              className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--ink)]`}
+            >
+              {seenToggleLabel(activeSeen)}
+            </button>
           ) : null}
           {active?.kind === "comment" ? (
             <button type="button" onClick={() => onResolveThread(active)} className={`${sheetBtn} ml-auto text-[var(--crit-del)]`}>

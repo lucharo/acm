@@ -42,6 +42,7 @@ import { foldedDetailsBlockAt } from "../editor/detailsFold";
 import { EDIT_REQUEST_TEXT, noteGroupId, noteText, threadEditRequested, withNoteGroup } from "../lib/commentGroups";
 import type { GroupNoteMember, ReviewGroupInfo } from "../lib/commentGroups";
 import { commentSegments } from "../lib/commentLinks";
+import { canMarkSeen } from "../lib/seenState";
 import { visibleReviewCards } from "../lib/visibleReviewCards";
 import { authorColor, groupColor } from "./authorColor";
 import { SuggestionDiff } from "./SuggestionDiff";
@@ -56,12 +57,14 @@ interface CommentSidebarProps {
   /** Whether standalone additions are already rendered as rich document blocks. */
   richPreview: boolean;
   activeId: string | null;
-  /** Comment-card ids whose every comment is marked "seen" (suggestions never here). */
+  /** Ids of the cards marked "seen". */
   seenIds: Set<string>;
   /** Reveal seen threads (dimmed). When false, seen threads are hidden entirely. */
   showSeen: boolean;
-  /** Unseen comment threads remaining — drives the zero-inbox counter. */
+  /** Unseen cards remaining — drives the zero-inbox counter. */
   unseenCount: number;
+  /** The person's name: a suggestion they have commented on can be marked seen. */
+  author: string;
   onToggleSeen: (card: SidebarCard) => void;
   repositionKey: number;
   /** Nonce-tagged request (from a right-click "Reply") to open a card's reply box. */
@@ -241,6 +244,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     seenIds,
     showSeen,
     unseenCount,
+    author,
     onToggleSeen,
     repositionKey,
     replyTarget,
@@ -749,7 +753,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
             <button
               type="button"
               onClick={() => {
-                const first = ordered.find((t) => t.kind === "comment" && !seenIds.has(t.id));
+                const first = ordered.find((t) => canMarkSeen(t, author) && !seenIds.has(t.id));
                 if (first) onFocusThread(first);
               }}
               className={`flex h-6 items-center tabular-nums transition-transform hover:scale-105 ${ordered.length > 0 ? "px-1" : "px-2.5"}`}
@@ -917,6 +921,22 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                         return (
                           <>
                             <div className="absolute right-2 top-2.5 flex gap-1">
+                              {canMarkSeen(card, author) ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); onToggleSeen(card); }}
+                                  title={isSeen ? "Mark unseen" : "Mark seen"}
+                                  aria-label={isSeen ? "Mark unseen" : "Mark seen"}
+                                  aria-pressed={isSeen}
+                                  className={`flex h-6 w-6 items-center justify-center rounded-full border hover:bg-[var(--line)] ${
+                                    isSeen
+                                      ? "border-[var(--accent)] text-[var(--accent)]"
+                                      : "border-[var(--line-strong)] text-[var(--muted)] hover:text-[var(--ink)]"
+                                  }`}
+                                >
+                                  <SeenIcon />
+                                </button>
+                              ) : null}
                               {s.type !== "delete" ? (
                                 <button
                                   type="button"
@@ -1014,10 +1034,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                           }`}
                           aria-label={isSeen ? "Mark unseen" : "Mark seen"}
                         >
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" />
-                            <circle cx="12" cy="12" r="3" />
-                          </svg>
+                          <SeenIcon />
                         </button>
                         <button
                           type="button"
@@ -1208,7 +1225,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                           rows={1}
                           value={replyDraft}
                           onChange={(e) => setReplyDraft(e.target.value)}
-                          onKeyDown={(e) => handleCommentKey(e, () => submitReply(card, false), () => submitReply(card, card.kind === "comment"), cancelReply)}
+                          onKeyDown={(e) => handleCommentKey(e, () => submitReply(card, false), () => submitReply(card, true), cancelReply)}
                           aria-label={replyMode === "suggestion" ? "Suggested replacement" : "Reply"}
                           placeholder={replyMode === "suggestion" ? "Write the replacement text…" : "Reply…  (⇧↵ for a new line)"}
                           className="block max-h-40 w-full resize-none overflow-y-auto rounded-md border border-[var(--line-strong)] bg-[var(--bg)] px-2 py-1.5 text-[13px] leading-relaxed text-[var(--ink)] outline-none [field-sizing:content] focus:border-[var(--accent)]"
@@ -1221,11 +1238,11 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                           >
                             {replyMode === "suggestion" ? "Create suggestion" : "Reply"} <span className="text-[10px] font-normal opacity-70">{MOD}↵</span>
                           </button>
-                          {card.kind === "comment" && replyMode === "reply" ? (
+                          {replyMode === "reply" ? (
                             <button
                               type="button"
                               onClick={() => submitReply(card, true)}
-                              title="Reply and mark this thread seen"
+                              title={`Reply and mark this ${card.kind === "comment" ? "thread" : "suggestion"} seen`}
                               className="flex items-center gap-1.5 rounded-md border border-[var(--line-strong)] px-2.5 py-1 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--line)]"
                             >
                               Reply &amp; seen <span className="text-[10px] font-normal text-[var(--faint)]">{MOD}⇧↵</span>
@@ -1312,6 +1329,16 @@ export default function CommentSidebar(props: CommentSidebarProps) {
         </>
       )}
     </div>
+  );
+}
+
+/** The eye of the Mark seen buttons. */
+function SeenIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
   );
 }
 

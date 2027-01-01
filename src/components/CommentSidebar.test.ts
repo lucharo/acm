@@ -5,6 +5,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 
 import CommentSidebar, { GroupPanel, GroupSurface, groupCountLabel, groupPanelPlacement } from "./CommentSidebar";
 import type { GroupNoteMember } from "../lib/commentGroups";
+import { groupCards, scanTokens } from "../lib/criticmarkup";
 import type { SuggestionGroupMember } from "../lib/criticmarkup";
 import type { SidebarCard } from "../lib/types";
 
@@ -15,48 +16,51 @@ function renderSidebar(
   showSeen = false,
   extra: Record<string, unknown> = {},
 ): string {
+  return renderToStaticMarkup(sidebarElement(cards, { richPreview, seenIds, showSeen, ...extra }));
+}
+
+function sidebarElement(cards: SidebarCard[], extra: Record<string, unknown>) {
   const noop = () => {};
-  return renderToStaticMarkup(
-    createElement(CommentSidebar as never, {
-      view: null,
-      cards,
-      richPreview,
-      activeId: null,
-      seenIds,
-      showSeen,
-      unseenCount: 0,
-      onToggleSeen: noop,
-      repositionKey: 0,
-      replyTarget: null,
-      onResolveThread: noop,
-      onDeleteComment: noop,
-      onReply: noop,
-      onReplyAndSeen: noop,
-      onSuggestEdit: noop,
-      onAskAgent: noop,
-      onApplySuggestion: noop,
-      onApplyAndResolveSuggestion: noop,
-      onRejectSuggestionEdit: noop,
-      applicableSuggestionIds: new Set<string>(),
-      groupOf: new Map(),
-      groupNotesOf: new Map(),
-      groupMembersOf: new Map(),
-      onGroupEdit: noop,
-      onGroupApplyAndResolve: noop,
-      onLocate: noop,
-      onAcceptSuggestion: noop,
-      onRejectSuggestion: noop,
-      onFocusThread: noop,
-      composerOpen: false,
-      composerDraft: "",
-      composerAnchored: false,
-      onComposerDraftChange: noop,
-      onPostComment: noop,
-      onPostCommentSeen: noop,
-      onCancelComposer: noop,
-      ...extra,
-    } as never),
-  );
+  return createElement(CommentSidebar as never, {
+    view: null,
+    cards,
+    richPreview: true,
+    activeId: null,
+    seenIds: new Set<string>(),
+    showSeen: false,
+    unseenCount: 0,
+    author: "Sam",
+    onToggleSeen: noop,
+    repositionKey: 0,
+    replyTarget: null,
+    onResolveThread: noop,
+    onDeleteComment: noop,
+    onReply: noop,
+    onReplyAndSeen: noop,
+    onSuggestEdit: noop,
+    onAskAgent: noop,
+    onApplySuggestion: noop,
+    onApplyAndResolveSuggestion: noop,
+    onRejectSuggestionEdit: noop,
+    applicableSuggestionIds: new Set<string>(),
+    groupOf: new Map(),
+    groupNotesOf: new Map(),
+    groupMembersOf: new Map(),
+    onGroupEdit: noop,
+    onGroupApplyAndResolve: noop,
+    onLocate: noop,
+    onAcceptSuggestion: noop,
+    onRejectSuggestion: noop,
+    onFocusThread: noop,
+    composerOpen: false,
+    composerDraft: "",
+    composerAnchored: false,
+    onComposerDraftChange: noop,
+    onPostComment: noop,
+    onPostCommentSeen: noop,
+    onCancelComposer: noop,
+    ...extra,
+  } as never);
 }
 
 describe("comment composer rail", () => {
@@ -336,6 +340,68 @@ describe("seen comment presentation", () => {
     expect(html).not.toContain("opacity:0.45");
     expect(html).toContain("background-color:var(--bg)");
     expect(html).toContain("outline:1px solid var(--line)");
+  });
+});
+
+function suggestionCard(authors: string[], type: "insert" | "delete" | "substitute" = "insert"): SidebarCard {
+  const markup = { insert: "{++at dawn++}", delete: "{--at dawn--}", substitute: "{~~at dawn~>early~~}" }[type];
+  const text = markup + authors.map((author) => `{>>@${author}: too vague?<<}`).join("");
+  return groupCards(scanTokens(text), text)[0];
+}
+
+describe("a suggestion's seen control", () => {
+  test("appears once the person has commented on it, whatever kind of change it is", () => {
+    for (const type of ["insert", "delete", "substitute"] as const) {
+      expect(renderSidebar([suggestionCard([], type)])).not.toContain('aria-label="Mark seen"');
+      expect(renderSidebar([suggestionCard(["claude"], type)])).not.toContain('aria-label="Mark seen"');
+      expect(renderSidebar([suggestionCard(["claude", "Sam"], type)])).toContain('aria-label="Mark seen"');
+    }
+  });
+
+  test("a seen suggestion is hidden, or shown with Mark unseen and its Accept and Reject", () => {
+    const card = suggestionCard(["Sam"]);
+
+    expect(renderSidebar([card], true, new Set([card.id]))).toContain("No unseen comments.");
+    const shown = renderSidebar([card], true, new Set([card.id]), true);
+    expect(shown).toContain('aria-label="Mark unseen" aria-pressed="true"');
+    expect(shown).toContain('aria-label="Accept suggestion"');
+    expect(shown).toContain('aria-label="Reject suggestion"');
+  });
+
+  describe("its reply box", () => {
+    const globals = globalThis as unknown as Record<string, unknown>;
+    const saved = globals.IS_REACT_ACT_ENVIRONMENT;
+    let renderer: ReactTestRenderer | undefined;
+    beforeAll(() => { globals.IS_REACT_ACT_ENVIRONMENT = true; });
+    afterAll(() => { globals.IS_REACT_ACT_ENVIRONMENT = saved; });
+    afterEach(() => { act(() => renderer?.unmount()); });
+
+    test("replies and marks it seen by button and by Mod-Shift-Enter; plain Enter only replies", () => {
+      const calls: [string, string][] = [];
+      const card = suggestionCard([]);
+      act(() => {
+        renderer = create(sidebarElement([card], {
+          onReply: (_: SidebarCard, text: string) => calls.push(["reply", text]),
+          onReplyAndSeen: (_: SidebarCard, text: string) => calls.push(["reply and seen", text]),
+        }));
+      });
+      const root = renderer!.root;
+      const event = { stopPropagation() {}, preventDefault() {} };
+      const key = (mod: boolean) => ({ ...event, key: "Enter", ctrlKey: mod, shiftKey: mod, metaKey: false });
+      const write = (text: string) => {
+        act(() => root.findAllByType("button").find((b) => b.props.children === "Reply")!.props.onClick(event));
+        act(() => root.findByType("textarea").props.onChange({ target: { value: text } }));
+      };
+
+      write("one");
+      act(() => root.findByProps({ title: "Reply and mark this suggestion seen" }).props.onClick(event));
+      write("two");
+      act(() => root.findByType("textarea").props.onKeyDown(key(true)));
+      write("three");
+      act(() => root.findByType("textarea").props.onKeyDown(key(false)));
+
+      expect(calls).toEqual([["reply and seen", "one"], ["reply and seen", "two"], ["reply", "three"]]);
+    });
   });
 });
 
