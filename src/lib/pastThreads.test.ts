@@ -57,6 +57,15 @@ describe("past threads (#108)", () => {
     expect(pastThreads(gone, "The mill closed.\n\n{>>@Luis: Cut?<<}\n")).toEqual([]);
   });
 
+  test("a rejected suggestion goes back before what was asked after it", () => {
+    const [suggest, ask] = ["{>>@claude: SUGGEST: windmill<<}", "{>>@Luis: please suggest an edit<<}"];
+    const text = `The {==mill==}${suggest}${ask} closed.`;
+    const comment = scanTokens(text).find((t): t is CommentToken => t.type === "comment")!;
+    const now = text.replace(suggest, "");
+    const edit = putBackEdit(now, structuredSuggestionDecision(text, comment, "reject", "reject", "Luis", "gui")!)!;
+    expect(now.slice(0, edit.from) + edit.insert + now.slice(edit.to)).toBe(text);
+  });
+
   test("a thread that is back in the document is not past", () => {
     expect(pastThreads(events, MILL).map((t) => t.about)).toEqual(["I walk daily."]);
   });

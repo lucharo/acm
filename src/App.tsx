@@ -126,6 +126,7 @@ import { isCardSeen, seenAfterDecisions, withCardSeen } from "./lib/seenState";
 import {
   commentDeletion,
   eventPlace,
+  likeKey,
   threadPlaces,
   threadsLike,
   commentResolveDecision,
@@ -1466,7 +1467,18 @@ function Workspace({
         label: "Undo",
         run: () => {
           if (v.state.doc.eq(after) && undoDepth(v.state) === step) undo(v);
-          else putBack(events.filter((event) => open(v.state.doc.toString(), event) <= open(after.toString(), event)));
+          else {
+            // Of several that say the same in one place, as many as are not back already.
+            const back = new Map<string, number>();
+            putBack(
+              events.filter((event) => {
+                const key = likeKey(event, event.comments ?? []);
+                const left = back.get(key) ?? open(v.state.doc.toString(), event) - open(after.toString(), event);
+                back.set(key, left - 1);
+                return left <= 0;
+              }),
+            );
+          }
         },
       });
     },

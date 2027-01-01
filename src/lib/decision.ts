@@ -444,6 +444,7 @@ export function structuredSuggestionDecision(
     resultingText,
     proposer: comment.author,
     ...taken,
+    ...(taken.comments?.length === 1 && thread.comments.length > 1 ? { turn: thread.comments.findIndex((item) => item.id === comment.id) } : {}),
   });
 }
 
