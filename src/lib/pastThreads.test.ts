@@ -260,11 +260,15 @@ describe("putting a past thread back (#108)", () => {
   });
 
   test("a reply goes back to its thread, however long that is, and not to the same word further on", () => {
-    const talk = `The {==mill==}{>>@Ana: ${"A long comment. ".repeat(9)}<<}{>>@Luis: Reply<<}.\n\nOther mill.`;
+    const talk = `The {==mill==}{>>@Ana: ${"A long comment. ".repeat(9)}End.<<}{>>@Luis: Reply<<}.\n\nOther mill.`;
     const reply = scanTokens(talk).filter((t): t is CommentToken => t.type === "comment")[1];
     const { edit, event } = commentDeletion(talk, reply, "Luis", "gui");
     const without = talk.slice(0, edit.from) + edit.insert + talk.slice(edit.to);
     expect(putBack(without, event)).toEqual({ text: talk, atEnd: false });
+    // The first one goes back before the others.
+    const first = scanTokens(talk).filter((t): t is CommentToken => t.type === "comment")[0];
+    const gone = commentDeletion(talk, first, "Luis", "gui");
+    expect(putBack(talk.slice(0, gone.edit.from) + gone.edit.insert + talk.slice(gone.edit.to), gone.event).text).toBe(talk);
   });
 
   test("one whose words are inside a longer highlight now goes to the end, and is back there", () => {

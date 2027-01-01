@@ -111,7 +111,10 @@ export function putBackEdit(
       if (inLiteral(content, at)) continue; // an example in code
       if (!content.startsWith("{==", at - 3) || !content.startsWith("==}", end)) continue;
       const there = open.find(({ thread }) => thread.from >= end + 3); // on that very text
-      if (there && !content.slice(end + 3, there.thread.from).trim()) return add(there.thread.to);
+      if (!there || content.slice(end + 3, there.thread.from).trim()) continue;
+      // One comment of it goes back in its turn: a request that was answered stays before its answer.
+      const before = event.turn === undefined ? there.thread.comments.at(-1) : there.thread.comments.slice(0, event.turn).at(-1);
+      return add(before ? before.to : there.thread.from);
     }
   }
   if (!event.anchor && event.paragraph) {

@@ -70,6 +70,8 @@ export interface DecisionEvent {
   comments?: DecisionComment[];
   /** For a comment on no highlighted text (`anchor` is ""): the paragraph it stood in. */
   paragraph?: string;
+  /** For one comment of a thread that stays: how many stood before it there. */
+  turn?: number;
   /** How many other threads like it were open after it: with these comments on the same
    *  words, or with what is left of them where it would be put back. Set when the write is committed, from the text that is on disk then. */
   alike?: number;
@@ -158,6 +160,7 @@ export function isDecisionEvent(value: unknown): value is DecisionEvent {
       (typeof event.proposer === "string" && event.proposer.trim().length > 0)) &&
     (event.comments === undefined || (Array.isArray(event.comments) && event.comments.every(isDecisionComment))) &&
     optionalString(event.paragraph) &&
+    (event.turn === undefined || typeof event.turn === "number") &&
     (event.alike === undefined || typeof event.alike === "number")
   );
 }
@@ -597,6 +600,7 @@ function singleCommentDecision(
       beforeTo: edit.to,
     },
     ...removalRecord(content, highlight?.type === "highlight" ? highlight.inner : "", edit),
+    ...(thread && thread.comments.length > 1 ? { turn: thread.comments.findIndex((item) => item.id === comment.id) } : {}),
   });
 }
 

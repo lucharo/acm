@@ -371,6 +371,7 @@ describe("what is kept of a comment that leaves the document (#108)", () => {
       originalText: "{>>By the river.<<}",
       proposedText: null,
       resultingText: "",
+      turn: 1,
       comments: [{ author: null, body: "By the river." }],
     });
     expect(isDecisionEvent(event)).toBe(true);

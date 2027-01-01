@@ -531,7 +531,7 @@ function Workspace({
 
   // The comment column's two lists: the open comments, and those no longer in the text (#108).
   const [reviewTab, setReviewTab] = useState<"open" | "resolved">("open");
-  const past = usePastThreads(doc, saveState === "saved");
+  const past = usePastThreads(doc, saveState === "saved", connected);
 
   // Bottom-right toasts — feedback for actions with an off-screen side effect
   // (an image drop writes a file: "Saved assets/…"). Auto-dismiss after 4s.
@@ -1521,7 +1521,7 @@ function Workspace({
         pushToast(`${skipped} overlapping note thread${skipped === 1 ? " was" : "s were"} left open.`);
       }
     },
-    [editor.viewRef, settings.author, pushToast],
+    [editor.viewRef, settings.author, pushToast, sayKept],
   );
 
   // Delete a SINGLE comment (distinct from Resolve, which clears the whole anchor).
