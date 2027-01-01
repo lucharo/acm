@@ -171,18 +171,35 @@ Proposes new wording for a span of prose as a SUGGEST card: `acm suggest "<span>
 | Option | Meaning |
 | --- | --- |
 | `--group <id>` | Add the card to suggestion group `<id>`, so the reviewer can accept the set in one step |
+| `--after` | Suggest adding text after the span: `acm suggest --after "<span>" "<text>"` |
+| `--edit` | Reword your own pending suggestion: `acm suggest --edit "<phrase>" "<new wording>"` |
+| `--direct` | Change the span at once, with no suggestion: `acm suggest --direct "<span>" "<new text>"` |
 
 ```text
 --8<-- "suggest.txt"
 ```
 
+The line breaks the text of `--after` starts with say where it goes:
+
+| Starts with | Goes | Written as |
+| --- | --- | --- |
+| no line break | in the sentence, right after the span: include the space before it | `{++…++}` |
+| one | on a line of its own after the span's line, such as a list item | a SUGGEST card on that line |
+| two | in a block of its own after the span's paragraph or list | `{++…++}` |
+
+With `--group` it is always a SUGGEST card, because `{++…++}` can't carry a group.
+
+`--edit` finds the suggestion as `acm accept` does and keeps its thread and group. If you have asked for an edit on it since, the reworded card moves below your request. A SUGGEST card by another author is refused.
+
+`--direct` is for text the reviewer has already agreed to, such as the path of a new picture. A comment on the span stays.
+
 ## acm accept and acm reject { data-toc-label="accept, reject" }
 
-Accept puts a SUGGEST card's wording in place; reject keeps the original text. Either way the card's markup leaves the file and any replies stay on the span. Inline suggestions (`{++…++}`, `{--…--}`, `{~~…~~}`) are decided in the editor.
+Accept puts a SUGGEST card's wording in place; reject keeps the original text. Either way the card's markup leaves the file and any replies stay on the span. Inline suggestions (`{++…++}`, `{--…--}`, `{~~…~~}`) are named by their new wording, or for a deletion by the text it removes. An agent withdraws its own pending suggestion with `acm reject`.
 
 | Form | Acts on |
 | --- | --- |
-| `acm accept "<phrase>"` | The one SUGGEST card whose proposed wording matches `<phrase>` (a deletion card also matches its anchor text) |
+| `acm accept "<phrase>"` | The one suggestion whose proposed wording matches `<phrase>` (a deletion also matches the text it removes) |
 | `acm accept --group <id>` | Every card in the group, in one write |
 | `acm reject "<phrase>"`, `acm reject --group <id>` | The same, rejecting |
 

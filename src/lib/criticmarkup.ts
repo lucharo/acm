@@ -50,7 +50,7 @@ const NESTED_OPEN = /\{(\+\+|--|~~|==|>>)/;
 
 /** Whether [from,to) has its line(s) to itself. The comments that reply to it follow it
  *  directly and belong to it, so they do not count as text on its line. */
-function standaloneInsertionRange(content: string, from: number, to: number): boolean {
+export function standaloneInsertionRange(content: string, from: number, to: number): boolean {
   if (from < 0 || to < from || to > content.length) return false;
 
   const lineStart = content.lastIndexOf("\n", from - 1) + 1;
@@ -1580,7 +1580,7 @@ export function pointCommentInsert(
  *  comment yet. The root attaches by the anchor rule (ANCHOR_GAP); each reply
  *  after it by the thread rule (THREAD_GAP), the same one groupThreads uses, so a
  *  whitespace-separated comment that is its own card is not crossed. */
-function anchorThreadEnd(content: string, closeEnd: number, tokens: CritToken[]): number {
+export function anchorThreadEnd(content: string, closeEnd: number, tokens: readonly CritToken[]): number {
   const comments = tokens.filter((t) => t.type === "comment" && t.from >= closeEnd);
   let end = closeEnd;
   for (const c of comments) {
@@ -2581,7 +2581,7 @@ export function suggestionGroupEdits(
  *  offsets stay valid). The string-side mirror of a single CM transaction. */
 export function applyRangedEdits(
   content: string,
-  edits: { from: number; to: number; insert: string }[],
+  edits: readonly { from: number; to: number; insert: string }[],
 ): string {
   let out = content;
   for (const e of [...edits].sort((a, b) => b.from - a.from)) {

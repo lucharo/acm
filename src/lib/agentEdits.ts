@@ -17,6 +17,7 @@ import {
   suggestionGroupId,
   applicableSuggestionIds,
   anchorHighlightFor,
+  applySuggestion,
   threadAnchorHighlightFor,
   wrappableSpan,
   suggestionGroupEdits,
@@ -27,14 +28,21 @@ import {
 } from "./criticmarkup";
 import { changedSpans, textChangeHunks } from "./merge";
 import { canMarkSeen, isCardSeen } from "./seenState";
-import type { CommentToken, CommentThread, MarkupDiagnosticKind } from "./criticmarkup";
+import type { CommentToken, CommentThread, MarkupDiagnosticKind, SuggestionToken } from "./criticmarkup";
+import { isComment, isSuggestion } from "./types";
 import { threadEditRequested } from "./commentGroups";
 
 /** Raised when a phrase/span matches zero or more than one target — the caller
  *  must resolve the ambiguity rather than guess. */
 export class AmbiguityError extends Error {}
 
-function applyEdit(content: string, e: { from: number; to: number; insert: string }): string {
+export interface RangedEdit {
+  from: number;
+  to: number;
+  insert: string;
+}
+
+function applyEdit(content: string, e: RangedEdit): string {
   return content.slice(0, e.from) + e.insert + content.slice(e.to);
 }
 
@@ -60,38 +68,60 @@ export function findThread(content: string, phrase: string): CommentThread {
 }
 
 /** The end of an ambiguity message: the matches by id, so the caller can name one. */
-function whichIds(ids: readonly string[]): string {
+export function whichIds(ids: readonly string[]): string {
   if (ids.length < 2) return "";
   const shown = ids.slice(0, 6).map((id) => `#${id}`).join(", ");
   return `: ${shown}${ids.length > 6 ? ", …" : ""}. Use the #id in place of the text`;
 }
 
-/** The single SUGGEST card matched by `phrase`. A `#id` names the card itself or the
- *  thread it is in. Otherwise prefer the comment body (the proposed wording); when that
- *  yields no match, fall back to the anchor prose. The fallback is what makes an
- *  empty-replacement deletion addressable. */
-export function findSuggestionComment(content: string, phrase: string): CommentToken {
+/** A suggestion still waiting for the person: a SUGGEST card, or inline markup. */
+export type Pending = CommentToken | SuggestionToken;
+
+const proposed = (p: Pending): string => {
+  if (p.type === "comment") return p.body;
+  return p.type === "substitute" ? p.newText : p.type === "insert" ? p.inner : "";
+};
+
+/** The one pending suggestion `phrase` names: by the `#id` of the suggestion or of the
+ *  thread on it, else by its proposed wording, else by the text it changes (which is how
+ *  a deletion, with no wording, is named). */
+export function findPending(content: string, phrase: string): Pending {
   const tokens = scanTokens(content);
-  const suggestions = tokens.filter(
-    (t): t is CommentToken => t.type === "comment" && suggestionReplacement(t.body) !== null,
+  const threads = groupThreads(tokens.filter(isComment), content);
+  const pending = tokens.filter(
+    (t): t is Pending =>
+      (t.type === "comment" ? suggestionReplacement(t.body) !== null : isSuggestion(t)) &&
+      !inLiteral(content, t.from), // an example in code is text, never a suggestion
   );
-  const thread = threadById(
-    groupThreads(tokens.filter((t): t is CommentToken => t.type === "comment"), content),
-    phrase,
-  );
-  const named = suggestions.find((comment) => `#${comment.id}` === phrase);
-  if (named) return named;
-  const bodyHits = suggestions.filter((comment) => comment.body.includes(phrase));
-  const hits = thread
-    ? suggestions.filter((comment) => thread.comments.includes(comment))
-    : bodyHits.length > 0
-    ? bodyHits
-    : suggestions.filter((comment) => {
-        const anchor = threadAnchorHighlightFor(content, comment, tokens);
-        return anchor?.type === "highlight" && anchor.inner.includes(phrase);
+  const own = pending.find((p) => `#${p.id}` === phrase);
+  if (own) return own;
+
+  let hits: Pending[];
+  const thread = threads.find((th) => th.comments.some((c) => `#${c.id}` === phrase));
+  if (thread) {
+    hits = pending.filter((p) => p.type === "comment" && thread.comments.includes(p));
+    if (hits.length === 0) {
+      const card = groupCards(tokens, content).find(
+        (c) => c.kind === "suggestion" && c.comments.some((cm) => cm.id === thread.id),
+      );
+      if (card?.kind === "suggestion") hits = pending.filter((p) => p.id === card.suggestion.id);
+    }
+  } else {
+    hits = pending.filter((p) => proposed(p).includes(phrase));
+    if (hits.length === 0) {
+      hits = pending.filter((p) => {
+        if (p.type === "delete") return p.inner.includes(phrase);
+        if (p.type === "substitute") return p.oldText.includes(phrase);
+        if (p.type === "insert") return false;
+        const hl = threadAnchorHighlightFor(content, p, tokens, threads);
+        return hl?.type === "highlight" && hl.inner.includes(phrase);
       });
+    }
+  }
   if (hits.length !== 1) {
-    throw new AmbiguityError(`"${phrase.slice(0, 48)}" matched ${hits.length} suggestions (need exactly 1)${whichIds(hits.map((c) => c.id))}`);
+    throw new AmbiguityError(
+      `"${phrase.slice(0, 48)}" matched ${hits.length} suggestions (need exactly 1)${whichIds(hits.map((p) => p.id))}`,
+    );
   }
   return hits[0];
 }
@@ -162,7 +192,7 @@ export function addComment(content: string, phrase: string, author: string, text
 
 /** Refuse a group id the SUGGEST grammar can't read back (#105): the id must
  *  round-trip through the parser, or the card isn't a suggestion at all. */
-function assertSuggestionGroupId(group: string): void {
+export function assertSuggestionGroupId(group: string): void {
   if (suggestionGroupId(`SUGGEST[g:${group}]: x`) !== group) {
     throw new Error(`invalid group id "${group}" (no spaces or "]")`);
   }
@@ -237,6 +267,78 @@ export function addSuggestionsAt(
   return { content: out, skipped };
 }
 
+/** `content` with `edits` made (in document order, none overlapping), and where each one's
+ *  text starts in the result. */
+export function splice(content: string, edits: readonly RangedEdit[]): { text: string; starts: number[] } {
+  let text = "";
+  let at = 0;
+  const starts: number[] = [];
+  for (const edit of edits) {
+    text += content.slice(at, edit.from);
+    starts.push(text.length);
+    text += edit.insert;
+    at = edit.to;
+  }
+  return { text: text + content.slice(at), starts };
+}
+
+export interface MarkupFaults {
+  /** Edits whose own comment or suggestion would end up inside code. */
+  own: number[];
+  /** A comment or suggestion already in the document would. */
+  old: boolean;
+  /** Plain text would become markup, or a span would close early or late. */
+  formed: boolean;
+}
+
+/** What `edits` (as for {@link splice}) would do to markup beside what they say. Tracked by
+ *  position, since the same words can stand in a comment and in a quoted copy of it: every
+ *  piece of markup in the result must be one the document had, in its place, or lie whole
+ *  inside one edit's text. An example in code is only text, before and after. */
+export function markupFaults(content: string, edits: readonly RangedEdit[]): MarkupFaults {
+  const { text, starts } = splice(content, edits);
+  const real = (source: string) => scanTokens(source).filter((t) => !inLiteral(source, t.from));
+  const before = new Map(real(content).map((t) => [t.from, t]));
+  const after = new Map(real(text).map((t) => [t.from, t]));
+  const growth = (upTo: (e: RangedEdit) => boolean) =>
+    edits.reduce((sum, e) => (upTo(e) ? sum + e.insert.length - (e.to - e.from) : sum), 0);
+  const writer = (at: number) => edits.findIndex((e, i) => starts[i] <= at && at < starts[i] + e.insert.length);
+
+  const own = edits.flatMap(({ insert }, i) => (real(insert).some((t) => !after.has(starts[i] + t.from)) ? [i] : []));
+
+  let old = false;
+  const kept = new Map<number, number>(); // where each piece the document had starts and ends now
+  for (const t of before.values()) {
+    const i = edits.findIndex((e) => e.from <= t.from && t.from < e.to);
+    if (i < 0) {
+      const from = t.from + growth((e) => e.to <= t.from);
+      kept.set(from, t.to + growth((e) => e.from < t.to));
+      if (after.get(from)?.type !== t.type) old = true;
+      continue;
+    }
+    // A decision keeps the replies on a card: they follow its text, with only replies after.
+    const at = t.type === "comment" ? edits[i].insert.lastIndexOf(t.raw) : -1;
+    const isKept = at >= 0 && /^(?:\{>>(?:(?!<<\})[\s\S])*<<\})*$/.test(edits[i].insert.slice(at + t.raw.length));
+    if (isKept && !after.has(starts[i] + at)) old = true;
+  }
+  const formed = [...after.values()].some((t) => {
+    const i = writer(t.from);
+    return i >= 0 ? t.to > starts[i] + edits[i].insert.length : kept.get(t.from) !== t.to;
+  });
+  return { own, old, formed };
+}
+
+/** `edits` in document order, refused when they would hide, break or form any markup. */
+export function refuseFaults(content: string, edits: readonly RangedEdit[]): RangedEdit[] {
+  const ordered = [...edits].sort((a, b) => a.from - b.from);
+  const { own, old, formed } = markupFaults(content, ordered);
+  if (own.length > 0 || old) {
+    throw new AmbiguityError("that would put a comment or suggestion inside a code block, break it, or join it to the one beside it");
+  }
+  if (formed) throw new AmbiguityError("that would turn plain text into markup, or break the markup around it");
+  return ordered;
+}
+
 /** Accept or reject EVERY member of suggestion group `groupId` in one write.
  *  Throws when the group has no applyable members. Members that can't resolve
  *  (or would contradict an earlier member on the same thread) are skipped. */
@@ -254,12 +356,18 @@ export function resolveSuggestionGroup(
   if (edits.length === 0) {
     throw new AmbiguityError(`group "${groupId}" has no applyable suggestions`);
   }
+  refuseFaults(content, edits);
   return { content: applyRangedEdits(content, edits), applied: edits.length, skipped };
 }
 
-/** Accept (keep replacement) or reject (keep span) the SUGGEST matched by `phrase`. */
+/** Accept (keep replacement) or reject (keep span) the suggestion matched by `phrase`:
+ *  a SUGGEST card, or inline markup as its card's ✓ and ✗ decide it. */
 export function resolveSuggestion(content: string, phrase: string, mode: "accept" | "reject"): string {
-  const c = findSuggestionComment(content, phrase);
+  const c = findPending(content, phrase);
+  if (c.type !== "comment") {
+    const inline = { from: c.from, to: c.to, insert: applySuggestion(c.raw, mode) };
+    return applyEdit(content, refuseFaults(content, [inline])[0]);
+  }
   const edit = suggestionThreadEdit(content, c, mode);
   if (!edit) {
     const repl = suggestionReplacement(c.body);
@@ -270,6 +378,7 @@ export function resolveSuggestion(content: string, phrase: string, mode: "accept
     }
     throw new AmbiguityError(`"${phrase.slice(0, 48)}" is not an anchored suggestion`);
   }
+  refuseFaults(content, [edit]);
   return applyEdit(content, edit);
 }
 

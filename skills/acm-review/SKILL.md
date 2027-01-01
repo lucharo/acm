@@ -92,6 +92,9 @@ acm threads --json                # the same, with every comment in full
 acm comment "<span>" "<text>"     # new comment on a unique span of prose
 acm reply "<phrase>" "<text>"     # reply to the thread whose comment contains <phrase>
 acm suggest "<span>" "<new>"      # suggest replacing a unique span
+acm suggest --after "<span>" "<text>"    # suggest adding text after it
+acm suggest --edit "<phrase>" "<new>"    # reword your own pending suggestion; acm reject withdraws it
+acm suggest --direct "<span>" "<new>"    # change text they told you to, with no suggestion
 acm accept|reject "<phrase>"      # by the proposed wording; for a deletion, by the text it removes
 acm resolve "<phrase>"            # remove the matching thread
 acm accept|reject --group <id>    # a whole group at once
@@ -117,7 +120,7 @@ acm history [n] / acm restore <sha>              # versions
 
 **The person's prose changes only when they accept it.** In a document they wrote, or when they asked
 for comments or suggestions, never add or change prose directly, headings, lists and tables included.
-Direct edits are for repairing markup, or for text they told you to apply. Check afterwards that what
+Direct edits (`acm suggest --direct`) are for repairing markup, or for text they told you to apply. Check afterwards that what
 you proposed shows as a suggestion, not as plain text.
 
 - **Replace or delete existing text:** `acm suggest "<span>" "<new>"`; an empty `<new>` deletes. On a span that already
@@ -127,7 +130,9 @@ you proposed shows as a suggestion, not as plain text.
   not `{--old--}` beside `{++new++}`: that pair shows as a Delete card and an Add card, and the person can accept one
   without the other. Before you hand back, run
   `rg -U -e '[-]-\}[ \t]*\n?[ \t]*\{\+\+' -e '\+\+\}[ \t]*\n?[ \t]*\{--' <file>`: it must find nothing.
-- **Add text:** `{++new text++}` in the file, one insertion per line or list item.
+- **Add text:** `acm suggest --after "<span>" "<text>"`. Text that starts with no line break joins the sentence (put
+  the space in), with one it is a new line or list item, with two a new paragraph or section.
+- **Change your own pending suggestion:** `acm suggest --edit`, then reply to say what changed. Don't add a second one.
 - **A `SUGGEST:` comment holds only the new wording.** Put the reason in a separate comment first. A
   comment touching the card is deleted with it when it is applied, so a note that should stay needs prose in between.
 - **Make the point, then offer the fix:** a comment about the text comes with a suggestion beside it, so the
@@ -142,14 +147,14 @@ you proposed shows as a suggestion, not as plain text.
 
 - A comment is a sentence or two. A replacement is about as long as what it replaces, unless they asked for a rewrite.
 - One change per suggestion, on the smallest span that carries it, in document order.
-- For a big restructure, add the new text as insertions and suggest only on the spans that change.
+- For a big restructure, add the new text with `--after` and suggest only on the spans that change.
 - Keep an idea the person values: when a span says two things and one repeats, keep the fresh half.
 - Use a source's own term exactly; don't invent a smoother one. If it is unclear, ask in the thread.
 - One space after a list marker: four or more make a code block.
 
 ### Group edits that belong together
 
-Add `--group <id>` (any short id without spaces) to each `acm suggest`, and the person can apply or reject the set at once.
+Add `--group <id>` (any short id without spaces) to each `acm suggest`, `--after` ones too, and the person can apply or reject the set at once.
 
 - **A pass over the whole document** (typos, grammar): one suggestion per changed sentence, all in one group.
 - **A term renamed throughout, or a clause moved.**
