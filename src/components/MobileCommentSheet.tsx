@@ -11,7 +11,7 @@
 // full comment text (no clamp), one thread at a time with prev/next-open nav so
 // review still flows like the desktop inbox.
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import type { SidebarCard, CommentToken, SuggestionToken } from "../lib/types";
 import { suggestionReplacement } from "../lib/criticmarkup";
 import { canMarkSeen } from "../lib/seenState";
@@ -35,6 +35,8 @@ interface MobileCommentSheetProps {
   onReplyToGroup: (groupId: string, text: string, seen: boolean) => void;
   /** A card that still holds an edit or note of the group, or null. */
   groupMember: (groupId: string) => SidebarCard | null;
+  /** Whether the card with this id is still in the document. */
+  isThere: (cardId: string) => boolean;
   /** Whether the active card is marked seen. */
   activeSeen: boolean;
   /** Open (unseen) comment count — shown in the header, mirrors the desktop pill. */
@@ -87,6 +89,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
     onGroupResolveNotes,
     onReplyToGroup,
     groupMember,
+    isThere,
     activeSeen,
     unseenCount,
     author,
@@ -135,12 +138,16 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
   // on those would wipe a reply mid-type.
   // A reply to a whole group is kept while the group is there, also when the edit it was
   // begun from is decided, which closes the card: the sheet goes to another of its edits.
+  const wasOn = useRef<string | null>(null);
   useEffect(() => {
+    const left = wasOn.current;
+    wasOn.current = active?.id ?? null;
     setEditingId(null);
     setEditDraft("");
     if (replying && draft.trim()) {
       const member = groupMember(replying);
-      if (!active && member) return onGoTo(member);
+      const decided = left !== null && !isThere(left); // not left by the person
+      if (member && (!active || (decided && !groupIdsOf(active.comments).includes(replying)))) return onGoTo(member);
       if (active && member && groupIdsOf(active.comments).includes(replying)) {
         // Down to one edit it is no group any more, and the reply is to that one.
         if (!replyGroup) setComposeMode("reply");
