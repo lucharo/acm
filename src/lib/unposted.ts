@@ -4,7 +4,7 @@
 // under its own key: a reply under its card's id, a reworded comment under
 // rewordingKey(its id), a new comment under NEW_COMMENT.
 import { useEffect, useRef } from "react";
-import { cardHolding, followToken } from "./activeCard";
+import { cardHolding, followToken, wordsAbove } from "./activeCard";
 import { scanTokens } from "./criticmarkup";
 import type { CritToken } from "./criticmarkup";
 import type { SidebarCard } from "./types";
@@ -134,7 +134,7 @@ export function spotOf(text: string, tokens: readonly CritToken[], id: string): 
   if (copies.length !== 1) return null;
   // (a comment written above it in its own thread changes nothing)
   const above = text.slice(0, copies[0].from).replace(/\{>>[\s\S]*?<<\}/g, "");
-  return above.slice(above.lastIndexOf("\n") + 1) || `${above.trimEnd().split("\n").at(-1)}\n`;
+  return wordsAbove(above, above.length);
 }
 
 /** On opening a document, before a box shows what was kept: words go back to their
@@ -152,24 +152,29 @@ export function openUnposted(documentPath: string, text: string, store = browser
 
 /** The kept words, each under the key its token has in `text`, as `follow` says it. A
  *  reply goes with the card that holds its comment; where two would share one box, the
- *  one typed last has it. Words that have no sure place are set aside. */
+ *  one that was the card's already has it. Words that have no sure place are set aside. */
 function moved(
   all: readonly Unposted[],
   text: string,
   tokens: readonly CritToken[],
   follow: (words: Unposted, id: string) => string | null,
 ): Unposted[] {
-  const taken = new Set<string>();
-  return all.map((u) => {
+  const places = all.map((u) => {
     const id = tokenOf(u.key);
-    if (id === null) return u;
-    const reworded = u.key.startsWith(REWORDING);
-    const token = follow(u, id);
-    const now = token && !reworded ? cardHolding(text, token) : token;
-    const key = now && reworded ? rewordingKey(now) : now;
-    if (!now || !key || taken.has(key)) return setAside(u);
-    taken.add(key);
-    return { ...u, key, spot: spotOf(text, tokens, now) };
+    const token = id === null ? null : follow(u, id);
+    if (!token) return null;
+    const now = u.key.startsWith(REWORDING) ? token : cardHolding(text, token);
+    return now ? { key: u.key.startsWith(REWORDING) ? rewordingKey(now) : now, now } : null;
+  });
+  const taken = new Map<string, Unposted>();
+  all.forEach((u, i) => {
+    const key = places[i]?.key;
+    if (key && (!taken.has(key) || key === u.key)) taken.set(key, u);
+  });
+  return all.map((u, i) => {
+    const place = places[i];
+    if (tokenOf(u.key) === null) return u;
+    return place && taken.get(place.key) === u ? { ...u, key: place.key, spot: spotOf(text, tokens, place.now) } : setAside(u);
   });
 }
 

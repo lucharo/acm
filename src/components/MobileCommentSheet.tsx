@@ -124,8 +124,8 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
   // before, and never a reply meant for a different thread. Keyed on the card's id,
   // not the card object, which is rebuilt on every edit of the document.
   const [boxFor, setBoxFor] = useState<string | null>(null);
-  if (active && active.id !== boxFor && active.comments.some((c) => c.id === boxFor)) {
-    // (the same thread, with a comment written above its first one)
+  if (active && active.id !== boxFor && active.comments.some((c) => c.id === boxFor) && !unpostedFor(documentPath, active.id)) {
+    // (the same thread, with a comment written above its first one; not two that became one)
     setBoxFor(active.id);
   } else if (boxFor !== (active?.id ?? null)) {
     const reply = active && unpostedFor(documentPath, active.id);

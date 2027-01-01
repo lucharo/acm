@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { followCard, followToken, mayMove } from "./activeCard";
-import { scanTokens } from "./criticmarkup";
+import { groupCards, scanTokens } from "./criticmarkup";
 
 const NOTE = "{==no-dig==}{>>@Sam: is it?<<}";
 const TWIN = "{--very--}";
+const cards = (doc: string) => groupCards(scanTokens(doc), doc);
 const idAt = (doc: string, n: number) => scanTokens(doc)[n].id;
 const thread = (doc: string) => scanTokens(doc).find((t) => t.type === "comment")!.id;
 
@@ -46,9 +47,21 @@ describe("followToken", () => {
   test("two copies that change places keep their ids, and each is followed", () => {
     const before = `a ${TWIN} b\n\nc ${TWIN} d`;
     const after = `c ${TWIN} d\n\na ${TWIN} b`;
-    expect(mayMove(scanTokens(before), scanTokens(after))).toBe(true);
+    expect(mayMove(cards(before), cards(after))).toBe(true);
     expect(followToken(before, after, idAt(before, 0))).toBe(idAt(after, 1));
-    expect(mayMove(scanTokens(doc), scanTokens(doc.replace("One", "The first")))).toBe(false);
+    expect(mayMove(cards(doc), cards(doc.replace("One", "The first")))).toBe(false);
+  });
+
+  test("the same new paragraph suggested under two headings goes with its heading", () => {
+    const [one, two] = [`# One\n\n${TWIN}`, `# Two\n\n${TWIN}`];
+    const before = `${one}\n\n${two}`;
+    const after = `${two}\n\n${one}`;
+    expect(followToken(before, after, idAt(before, 0))).toBe(idAt(after, 1));
+  });
+
+  test("two threads that became one are looked at again", () => {
+    const before = `${NOTE} and {==b==}{>>@Ann: hm<<}`;
+    expect(mayMove(cards(before), cards(before.replace(" and {==b==}", "")))).toBe(true);
   });
 
   test("a copied sentence leaves nothing open: either could be the one", () => {

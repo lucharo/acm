@@ -4,16 +4,24 @@
 // removed above it. The open card is followed only where it is certainly the
 // same one, so a shortcut never decides a different suggestion.
 import { groupCards, scanTokens } from "./criticmarkup";
-import type { CritToken } from "./criticmarkup";
+import type { SidebarCard } from "./types";
 
-/** The line around each exact copy of the token text `raw`, in document order. */
-function copiesOf(text: string, raw: string): { id: string; line: string }[] {
+/** The text above `from` on its own line or, where that is empty, the line of text above. */
+export function wordsAbove(text: string, from: number): string {
+  const above = text.slice(0, from);
+  return above.slice(above.lastIndexOf("\n") + 1) || `${above.trimEnd().split("\n").at(-1)}\n`;
+}
+
+/** Each exact copy of the token text `raw`, in document order: what is beside it on its
+ *  line, and the words above it. */
+function copiesOf(text: string, raw: string): { id: string; line: string; above: string }[] {
   return scanTokens(text)
     .filter((t) => text.slice(t.from, t.to) === raw)
     .map((t) => {
       const end = text.indexOf("\n", t.to);
       const before = text.slice(text.lastIndexOf("\n", t.from - 1) + 1, t.from);
-      return { id: t.id, line: JSON.stringify([before, text.slice(t.to, end < 0 ? undefined : end)]) };
+      const line = JSON.stringify([before, text.slice(t.to, end < 0 ? undefined : end)]);
+      return { id: t.id, line, above: wordsAbove(text, t.from) };
     });
 }
 
@@ -28,11 +36,17 @@ export function followToken(before: string, after: string, id: string): string |
   const fresh = copiesOf(after, raw);
   const on = (copies: typeof old, line: string) => copies.filter((c) => c.line === line);
 
-  // On a line that is still there, and there as often as before: the same one of them.
-  const { line } = old.find((c) => c.id === id)!;
-  const was = on(old, line);
-  const now = on(fresh, line);
-  if (now.length > 0) return now.length === was.length ? now[was.findIndex((c) => c.id === id)].id : null;
+  // On a line that is still there. Where several lines read the same, the words above tell
+  // them apart, but only while there are as many of them: one that went may be this one.
+  const mine = old.find((c) => c.id === id)!;
+  const was = on(old, mine.line);
+  const now = on(fresh, mine.line);
+  if (now.length > 0) {
+    if (now.length !== was.length) return null;
+    if (now.length === 1) return now[0].id;
+    const under = now.filter((c) => c.above === mine.above);
+    return under.length === 1 && was.filter((c) => c.above === mine.above).length === 1 ? under[0].id : null;
+  }
 
   // Its line changed: the same one only when every other copy is accounted for.
   const oldLeft = old.filter((c) => on(fresh, c.line).length !== on(old, c.line).length);
@@ -59,12 +73,10 @@ export interface FollowIds {
   comment: (id: string | null) => string | null;
 }
 
-/** Whether any id may name another token now: they are not the same ones in the same
- *  order, or some are exact copies, which can change places without changing an id. */
-export function mayMove(before: readonly CritToken[], after: readonly CritToken[]): boolean {
-  return (
-    before.length !== after.length ||
-    before.some((t, i) => t.id !== after[i].id) ||
-    after.some((t) => t.id.includes("."))
-  );
+/** Whether any id may name another token or card now: the cards are not the same ones in
+ *  the same order, or hold exact copies, which can change places and keep their ids. */
+export function mayMove(before: readonly SidebarCard[], after: readonly SidebarCard[]): boolean {
+  const ids = (cards: readonly SidebarCard[]) => cards.map((c) => [c.id, ...c.comments.map((t) => t.id)].join()).join(";");
+  const now = ids(after);
+  return now.includes(".") || now !== ids(before);
 }
