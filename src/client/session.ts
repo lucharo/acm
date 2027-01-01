@@ -1,3 +1,5 @@
+import { at } from "./address";
+
 export interface LauncherRecentDocument {
   path: string;
   name: string;
@@ -59,7 +61,7 @@ export function parseAcmSession(value: unknown): AcmSession {
 }
 
 export async function fetchAcmSession(): Promise<AcmSession> {
-  const response = await fetch("/api/session");
+  const response = await fetch(at("/api/session"));
   if (!response.ok) throw new Error(`ACM session unavailable (${response.status})`);
   return parseAcmSession(await response.json());
 }

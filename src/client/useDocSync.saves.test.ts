@@ -84,7 +84,7 @@ async function openEditor(seed: string) {
   await Bun.write(docPath, seed);
   srv = startServer({ docPath, port: 0, staticDir: "./dist" });
   const origin = `127.0.0.1:${srv.server.port}`;
-  globals.location = { protocol: "http:", host: origin };
+  globals.location = { protocol: "http:", host: origin, pathname: "/" };
 
   const puts: Put[] = [];
   const states: string[] = [];
