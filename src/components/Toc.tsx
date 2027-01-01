@@ -175,7 +175,8 @@ export default function Toc({ view, headings, pinned, onClose, onJump }: TocProp
                         onClick={() => {
                           onJump(h.from);
                           // Where the list covers the text, or no pointer can leave it, it goes away.
-                          if (room && window.matchMedia("(hover: hover)").matches) return;
+                          const beside = list.current!.offsetLeft + list.current!.offsetWidth <= column.current!.clientWidth;
+                          if (beside && window.matchMedia("(hover: hover)").matches) return;
                           giveBack.current = nav.current?.contains(document.activeElement) ?? false;
                           close();
                         }}
