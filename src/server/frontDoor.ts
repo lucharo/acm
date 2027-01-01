@@ -41,6 +41,7 @@ export function documentId(path: string): string {
 
 export function createFrontDoor(openDocument: OpenDocument) {
   const known = new Map<string, string>(); // id → path
+  const named = new Map<string, string>(); // id → the path its pages were given
   const assetRoots = new Map<string, string | undefined>(); // id → the image folder its editor was given
   const opening = new Map<string, Promise<number>>();
 
@@ -67,18 +68,17 @@ export function createFrontDoor(openDocument: OpenDocument) {
   }
 
   /** The port that has the document now. The list of running editors is read each time: a
-   *  port can pass to another document when its editor ends. The path that editor uses is
-   *  kept, since a page refuses a document that comes back under another one. */
-  async function portOf(id: string, path: string): Promise<number> {
+   *  port can pass to another document when its editor ends. */
+  async function editorOf(id: string, path: string): Promise<{ port: number; doc: string }> {
     const file = realPath(path);
     const editors = (await liveInstances()).filter(
       (entry) => !entry.auxiliary && !entry.proxied && realPath(entry.doc) === file,
     );
     const editor = editors.find((entry) => entry.pid === process.pid) ?? editors[0];
-    if (!editor) return openOnce(path, assetRoots.get(id));
+    if (!editor) return { port: await openOnce(path, assetRoots.get(id)), doc: path };
     known.set(id, editor.doc);
     assetRoots.set(id, editor.assetRoot);
-    return editor.port;
+    return editor;
   }
 
   async function forward(req: Request, port: number, rest: string, body: ArrayBuffer | undefined): Promise<Response> {
@@ -92,6 +92,24 @@ export function createFrontDoor(openDocument: OpenDocument) {
       signal: req.signal,
     });
     return new Response(answer.body, { status: answer.status, headers: answer.headers });
+  }
+
+  /** A page refuses a document that comes back under another path, as the same file does when
+   *  an editor that opened it by a link takes over. So a page keeps the path it was given. */
+  async function keepingPath(answer: Response, rest: string, doc: string, name: string): Promise<Response> {
+    if (doc === name || rest !== "/api/doc" || !answer.headers.get("content-type")?.includes("json")) return answer;
+    const body = (await answer.json()) as { path?: string };
+    return Response.json(body.path === doc ? { ...body, path: name } : body, { status: answer.status });
+  }
+  function toEditorPath(body: ArrayBuffer | undefined, doc: string, name: string): ArrayBuffer | undefined {
+    if (!body || doc === name) return body;
+    try {
+      const sent = JSON.parse(new TextDecoder().decode(body));
+      if (sent?.documentPath !== name) return body;
+      return new TextEncoder().encode(JSON.stringify({ ...sent, documentPath: doc })).buffer as ArrayBuffer;
+    } catch {
+      return body; // an image
+    }
   }
 
   return {
@@ -111,7 +129,9 @@ export function createFrontDoor(openDocument: OpenDocument) {
         return new Response("ACM has no document at this address. It may have been moved or renamed.", { status: 404 });
       }
       if (!rest) return Response.redirect(`/d/${id}/${url.search}`, 302);
-      let port = await portOf(id, path);
+      let { port, doc } = await editorOf(id, path);
+      const name = named.get(id) ?? doc;
+      named.set(id, name);
 
       const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
       const send = async () => {
@@ -123,13 +143,14 @@ export function createFrontDoor(openDocument: OpenDocument) {
           return new Response("WebSocket upgrade failed", { status: 400 });
         }
         if (rest === "/" && !(await answersHere(port))) return Response.redirect(`http://localhost:${port}/`, 302);
-        return forward(req, port, `${rest}${url.search}`, body);
+        return keepingPath(await forward(req, port, `${rest}${url.search}`, toEditorPath(body, doc, name)), rest, doc, name);
       };
       try {
         return await send();
       } catch (error) {
         if (!isConnectionRefused(error)) return new Response("The editor did not answer.", { status: 502 });
-        port = await openOnce(known.get(id) ?? path, assetRoots.get(id)); // listed as running, but gone: nothing was sent
+        doc = known.get(id) ?? path;
+        port = await openOnce(doc, assetRoots.get(id)); // listed as running, but gone: nothing was sent
         return send();
       }
     },
