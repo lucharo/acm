@@ -91,6 +91,30 @@ describe("passages put away from a document (#98)", () => {
     expect([refused.status, await refused.text()]).toEqual([500, expect.stringContaining("EISDIR")]);
   });
 
+  test("two editors on one document both keep what they put away", async () => {
+    const dir = folder();
+    const [one, other] = [await open(join(dir, "draft.md")), await open(join(dir, "draft.md"))];
+    const ids = Array.from({ length: 12 }, (_, i) => `a${i}`);
+    await Promise.all(ids.map((id, i) => (i % 2 ? one : other).send("POST", "/api/away", { passage: cut("One.", id).passage })));
+    expect((await one.ids(fetch(`${one.url}/api/away`))).sort()).toEqual([...ids].sort());
+  });
+
+  test("a thread that says the same as one put away before is logged", async () => {
+    const dir = folder();
+    const docPath = join(dir, "draft.md");
+    const same = DOC.replace("Cut?", "Which one?");
+    writeFileSync(docPath, same);
+    const { send, serverEpoch, version } = await open(docPath);
+    const { passage, left } = cut("The {==mill==}{>>@Ana: Which one?<<} closed.");
+    await send("POST", "/api/away", { passage });
+    const first = left.replace("Cut?", "Which one?");
+    const saved = (await (await send("PUT", "/api/doc", { serverEpoch, baseVersion: version, content: first })).json()) as { version: number };
+    expect((await readDecisionHistory(docPath)).decisionEvents).toEqual([]);
+    const second = first.replace("{==words==}{>>@Ana: Which one?<<}", "words");
+    expect((await send("PUT", "/api/doc", { serverEpoch, baseVersion: saved.version, content: second })).status).toBe(200);
+    expect((await readDecisionHistory(docPath)).decisionEvents.map(({ anchor }) => anchor)).toEqual(["words"]);
+  });
+
   test("its comments are not logged as removed, and others that go at the same time are", async () => {
     const dir = folder();
     const docPath = join(dir, "draft.md");

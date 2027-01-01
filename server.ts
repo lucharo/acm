@@ -22,14 +22,14 @@ import { readFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { dirname, basename, resolve } from "node:path";
 import type { ServerMessage } from "./src/lib/types";
-import { formatComment, insertComment } from "./src/lib/criticmarkup";
+import { commentKey, insertComment, scanTokens } from "./src/lib/criticmarkup";
 import { addAnchoredComment, guardedSpans, threadsSummary } from "./src/lib/agentEdits";
 import { AgentWake, formatWakeLine, listenerName, readLatest, wakeSettings } from "./src/server/agentWake";
 import { KEEP_VERSIONS, merge3, mergeKeepingBoth, changedFragments } from "./src/lib/merge";
 import { readConfig, SETTINGS_FILE, updateConfig } from "./src/server/config";
 import { registerInstance } from "./src/server/instances";
 import { recordHistory } from "./src/server/history";
-import { parsePassage } from "./src/lib/putAway";
+import { parsePassage, type Passage } from "./src/lib/putAway";
 import { addAway, readAway, removeAway } from "./src/server/putAway";
 import { ReviewRounds } from "./src/server/reviewRounds";
 import { readDocText, startsWithBomChar, strictUtf8, writeDocText } from "./src/server/docText";
@@ -340,6 +340,33 @@ export function startServer(opts: StartServerOptions): AcmServer {
     return guardedSpans(theirs, next).some((span) => span.from <= hi && lo <= span.to);
   }
 
+  /** Passages put away whose text has not left the document yet: the page sends the passage
+   *  first, and the text goes with its next save. */
+  const leaving: Passage[] = [];
+
+  /** `removed` without the comments that went along with a passage, which keeps them (#98).
+   *  Each passage accounts for its own, once: another thread may say the same. */
+  function withoutPutAway(removed: readonly DecisionEvent[]): DecisionEvent[] {
+    let rest = [...removed];
+    for (const passage of [...leaving]) {
+      const said = scanTokens(passage.text).flatMap((token) => (token.type === "comment" ? [commentKey(token)] : []));
+      const its = (event: DecisionEvent) => !!event.anchor && passage.text.includes(event.anchor);
+      for (const event of [...rest].sort((a, b) => Number(its(b)) - Number(its(a)))) {
+        const left = [...said];
+        const all = event.comments?.every((comment) => {
+          const at = left.indexOf(commentKey(comment));
+          if (at >= 0) left.splice(at, 1);
+          return at >= 0;
+        });
+        if (!all) continue;
+        said.splice(0, said.length, ...left);
+        rest = rest.filter((one) => one !== event);
+        if (leaving.includes(passage)) leaving.splice(leaving.indexOf(passage), 1);
+      }
+    }
+    return rest;
+  }
+
   /** Keep the comments a write takes out without a decision (#108). The write has landed
    *  by now, so a log that fails costs a warning, not the save. */
   async function logUndecidedRemovals(
@@ -352,14 +379,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
     try {
       const removed = undecidedRemovals(before, after, decided, actor, source);
       if (removed.length === 0) return;
-      // Comments that went along with a passage put away just now are kept with it (#98).
-      const away = await readAway(docPath).catch(() => []);
-      const kept = away
-        .map(({ text }) => text.slice(text.indexOf("{>>") < 0 ? text.length : text.indexOf("{>>")))
-        .filter((said) => said && before.includes(said) && !after.includes(said))
-        .join("\n");
-      const isKept = (event: DecisionEvent) => !!event.comments?.every((c) => kept.includes(formatComment(c.author ?? "", c.body)));
-      await appendDecisionEvents(docPath, removed.filter((event) => !isKept(event)));
+      await appendDecisionEvents(docPath, withoutPutAway(removed));
     } catch (error) {
       console.error(`ACM warning: removed comments could not be recorded: ${(error as Error).message}`);
     }
@@ -779,6 +799,9 @@ export function startServer(opts: StartServerOptions): AcmServer {
           try {
             if (passage) await addAway(docPath, passage);
             else if (change) await removeAway(docPath, change.id as string);
+            const at = leaving.findIndex((one) => one.id === (passage?.id ?? change?.id));
+            if (at >= 0) leaving.splice(at, 1);
+            if (passage?.text.includes("{>>")) leaving.push(passage);
             return Response.json({ passages: await readAway(docPath) });
           } catch (error) {
             return new Response((error as Error).message, { status: 500 });

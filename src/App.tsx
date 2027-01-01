@@ -765,7 +765,7 @@ function Workspace({
       return true;
     });
   }, [editor.viewRef, putAway, pushToast]);
-  const putBack = useCallback(
+  const putPassageBack = useCallback(
     (passage: Passage, here: boolean) => {
       const v = editor.viewRef.current;
       if (!v) return;
@@ -2152,8 +2152,8 @@ function Workspace({
       ) : null}
 
       <div className="flex min-h-0 flex-1">
-        {awayShown ? <PutAwayDrawer passages={away.passages} onBack={putBack} onDelete={deletePassage} onClose={toggleAway} /> : null}
-        {placeInList ? <PutAwayInList place={placeInList} passages={away.passages} onBack={putBack} onDelete={deletePassage} /> : null}
+        {awayShown ? <PutAwayDrawer passages={away.passages} onBack={putPassageBack} onDelete={deletePassage} onClose={toggleAway} /> : null}
+        {placeInList ? <PutAwayInList place={placeInList} passages={away.passages} onBack={putPassageBack} onDelete={deletePassage} /> : null}
         {/* Reading area: full-width 3-column symmetric grid so the page stays
             dead centre on wide viewports when the comment rail opens or closes,
             and shifts only the minimum needed at intermediate widths. */}
