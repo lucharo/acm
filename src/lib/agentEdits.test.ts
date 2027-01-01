@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
+  guardedSpans,
   AmbiguityError,
   findThread,
-  appendEach,
   appendToThread,
   addComment,
   addSuggestion,
@@ -299,28 +299,6 @@ describe("a thread named by its #id", () => {
     expect(resolveThread(doc, second)).toBe("A {==x==}{>>@luis: Ab<<} b y.");
   });
 
-  test("a batch's ids mean the document as it was listed, whatever its earlier items add", () => {
-    // The first reply repeats the text of the two later threads, so their ids shift.
-    const doc = "{==a==}{>>@luis: hm<<} {==b==}{>>@claude: ack<<} {==c==}{>>@claude: ack<<}.";
-    const third = `#${threadsSummary(doc)[2].id}`;
-    const ack = "{>>@claude: ack<<}";
-    const { content, results } = appendEach(doc, [
-      { match: "hm", marker: ack },
-      { match: third, marker: "{>>@claude: one<<}" },
-      { match: third, marker: "{>>@claude: two<<}" },
-      { match: "gone", marker: ack },
-    ]);
-    expect(content).toBe(
-      "{==a==}{>>@luis: hm<<}{>>@claude: ack<<} {==b==}{>>@claude: ack<<} {==c==}{>>@claude: ack<<}{>>@claude: one<<}{>>@claude: two<<}.",
-    );
-    expect(results.map((r) => (r instanceof Error ? r.message : r))).toEqual([
-      "applied",
-      "applied",
-      "applied",
-      '"gone" matched 0 threads (need exactly 1)',
-    ]);
-  });
-
   test("text that looks like an id but names no thread is still matched as text", () => {
     const doc = "A {==claim==}{>>@luis: see #120<<}.";
     expect(addComment(doc, "#120", "claude", "done")).toBe("A {==claim==}{>>@luis: see #120<<}{>>@claude: done<<}.");
@@ -413,5 +391,16 @@ describe("threadsSummary", () => {
     const seen = withCardSeen(new Set(), suggestion, true);
     expect(threadsSummary(doc, seen, "Luis").map((t) => t.seen)).toEqual([false]);
     expect(threadsSummary(doc, withCardSeen(seen, feedback, true), "Luis").map((t) => t.seen)).toEqual([true]);
+  });
+});
+
+describe("guardedSpans", () => {
+  test.each([
+    ["first\nmiddle\nlast{++new++}", "{--first\nmiddle\nlast--}{++new++}"],
+    ["{++new++}first\nmiddle\nlast", "{++new++}{--first\nmiddle\nlast--}"],
+  ])("text wrapped as half of a replacement is guarded whole: %j", (base, content) => {
+    const middle = base.indexOf("middle");
+
+    expect(guardedSpans(base, content).some((span) => span.from < middle && middle < span.to)).toBe(true);
   });
 });

@@ -487,7 +487,7 @@ describe("#102 the --flag=value spelling", () => {
 });
 
 describe("#103 acm reply --batch exits non-zero when an item fails", () => {
-  test("one good item, one unmatched: the good reply lands, exit 1", async () => {
+  test("one good item, one unmatched: nothing is written, exit 1", async () => {
     const dir = mkdtempSync(join(tmpdir(), "acm-clifix-batch-"));
     const doc = join(dir, "b.md");
     writeFileSync(doc, THREAD);
@@ -496,10 +496,8 @@ describe("#103 acm reply --batch exits non-zero when an item fails", () => {
       { id: "b", match: "NOPE", insert: "{>>@claude: ok2<<}" },
     ]));
     const r = await cli(["reply", "--batch", join(dir, "e.json"), "--doc", doc]);
-    expect({ code: r.code, disk: readFileSync(doc, "utf8") }).toEqual({
-      code: 1,
-      disk: "Intro {==one==}{>>@luis: hmm<<}{>>@claude: ok<<} tail.\n",
-    });
+    expect({ code: r.code, disk: readFileSync(doc, "utf8") }).toEqual({ code: 1, disk: THREAD });
+    expect(r.out).toContain('b: "NOPE" matched 0 threads');
   });
 
   test("an item without `insert` is reported as such, exit 1", async () => {
@@ -512,16 +510,13 @@ describe("#103 acm reply --batch exits non-zero when an item fails", () => {
     expect(r.out).toContain('a: needs string "match" and "insert"');
   });
 
-  test("a null item is an item error; the good items still land", async () => {
+  test("a null item is an item error, and nothing is written", async () => {
     const dir = mkdtempSync(join(tmpdir(), "acm-clifix-batch-"));
     const doc = join(dir, "b.md");
     writeFileSync(doc, THREAD);
     writeFileSync(join(dir, "e.json"), JSON.stringify([null, { id: "a", match: "hmm", insert: "{>>@claude: ok<<}" }]));
     const r = await cli(["reply", "--batch", join(dir, "e.json"), "--doc", doc]);
-    expect({ code: r.code, disk: readFileSync(doc, "utf8") }).toEqual({
-      code: 1,
-      disk: "Intro {==one==}{>>@luis: hmm<<}{>>@claude: ok<<} tail.\n",
-    });
+    expect({ code: r.code, disk: readFileSync(doc, "utf8") }).toEqual({ code: 1, disk: THREAD });
     expect(r.out).toContain('#1: needs string "match" and "insert"');
   });
 
