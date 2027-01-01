@@ -151,6 +151,18 @@ describe("the table of contents", () => {
     expect(document.activeElement).toBe(header);
   });
 
+  test("open under the pointer, it gives the focus back when the pointer goes", () => {
+    show(200);
+    const nav = host.querySelector("nav")!;
+    const pointer = (type: string) =>
+      act(() => void nav.dispatchEvent(new PointerEvent(type, { pointerType: "mouse", bubbles: true })));
+    pointer("pointerover");
+    act(() => rows()[1]!.focus());
+    pointer("pointerout");
+    expect(rows()).toEqual([]);
+    expect(document.activeElement).toBe(bars());
+  });
+
   test("where it covers the text, it closes after a jump", () => {
     show(20);
     click(host.querySelector("#header")!);

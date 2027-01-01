@@ -146,7 +146,10 @@ export default function Toc({ view, headings, pinned, onClose, onJump }: TocProp
           onClick={(event) => event.stopPropagation()} // not a click on the page, which lets go of the open card
           className="pointer-events-auto absolute left-0 top-4"
           onPointerEnter={(event) => event.pointerType === "mouse" && setHovered(true)}
-          onPointerLeave={() => setHovered(false)}
+          onPointerLeave={() => {
+            if (!pinned && !pressed) giveBack.current = nav.current?.contains(document.activeElement) ?? false;
+            setHovered(false);
+          }}
           onKeyDown={onKeyDown}
           onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPressed(false);
