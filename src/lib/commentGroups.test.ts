@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { applyRangedEdits, groupThreads, scanTokens, suggestionGroupEdits, suggestionThreadEdit } from "./criticmarkup";
+import { applyRangedEdits, groupThreads, scanTokens, spanCommentEdit, suggestionGroupEdits, suggestionThreadEdit } from "./criticmarkup";
 import {
   keepGroupTalk,
   groupTalk,
@@ -155,6 +155,18 @@ describe("keepGroupTalk (#97)", () => {
     const kept = keepGroupTalk(content, [plan({ from: first.from - "{==a==}".length, to: first.to, insert: "a" }), plan({ from: at, to: at + 1, insert: added })]);
     const all = kept.flatMap(({ edits }) => edits).sort((a, b) => a.from - b.from);
     expect(applyRangedEdits(content, all)).toBe(`One a and ${added}${WHY}.`);
+  });
+
+  test("one a new comment moves along takes it, and the new comment stays apart", () => {
+    const note = "{>>@claude: NOTE[g:x]: too<<}";
+    const content = `One ${EDIT("a")}${WHY} and b${note}.`;
+    const [first] = groupThreads(scanTokens(content).filter(isComment), content);
+    const at = content.indexOf(`b${note}`);
+    const plan = (edit: { from: number; to: number; insert: string; threadEnd?: number }) => ({ edits: [edit], events: [] });
+    const comment = spanCommentEdit(content, at, at + 1, "{>>@claude: new<<}");
+    const kept = keepGroupTalk(content, [plan({ from: first.from - "{==a==}".length, to: first.to, insert: "a" }), plan(comment)]);
+    const all = kept.flatMap(({ edits }) => edits).sort((a, b) => a.from - b.from);
+    expect(applyRangedEdits(content, all)).toBe(`One a and ${note}${WHY}{==b==}{>>@claude: new<<}.`);
   });
 
   test("a note in an example in code is no member", () => {

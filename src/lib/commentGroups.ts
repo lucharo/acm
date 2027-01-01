@@ -67,7 +67,8 @@ export function groupThread<T extends Pick<CommentThread, "comments">>(threads: 
 export const liveComments = (content: string): CommentToken[] =>
   scanTokens(content).filter((token): token is CommentToken => isComment(token) && !inLiteral(content, token.from));
 
-type RangedEdit = { from: number; to: number; insert: string };
+/** `threadEnd`: where a thread that the edit moves ends in `insert` (`spanCommentEdit`). */
+type RangedEdit = { from: number; to: number; insert: string; threadEnd?: number };
 
 /** The groups a comment's thread stands for, by the edits and notes in it. */
 export function groupIdsOf(comments: readonly Pick<CommentToken, "body">[]): string[] {
@@ -118,7 +119,12 @@ export function keepGroupTalk<P extends { edits: RangedEdit[]; events: DecisionE
       }
       taken.talk.push(...talk);
       const said = talk.map((c) => c.raw).join("");
-      if (last) last.edit.insert += said;
+      if (last) {
+        const { edit } = last;
+        const end = (partly && edit.threadEnd) ?? edit.insert.length;
+        edit.insert = edit.insert.slice(0, end) + said + edit.insert.slice(end);
+        if (edit.threadEnd !== undefined && end <= edit.threadEnd) edit.threadEnd += said.length;
+      }
       moved.push({ index: taken.index, edit: heir ? { from: heir.to, to: heir.to, insert: said } : null });
     }
   }

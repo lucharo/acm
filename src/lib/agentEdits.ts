@@ -164,11 +164,11 @@ export function appendToThread(content: string, phrase: string, marker: string):
 
 /** A reply to what was said about a whole group (#97) is about the group too: it takes
  *  the same `NOTE[g:id]` tag, so the editor shows it on the group's card and not on the
- *  one edit whose thread holds it. A suggestion or a tagged reply stays as written. */
+ *  one edit whose thread holds it. A suggestion, a tagged reply or anything that is not just one comment stays as written. */
 function forWholeGroup(thread: CommentThread, marker: string): string {
   const group = repliesToGroup(thread);
   const said = commentsOf(marker)[0];
-  if (!group || !said || noteGroupId(said.body) || suggestionReplacement(said.body) !== null) return marker;
+  if (!group || said?.raw !== marker || noteGroupId(said.body) || suggestionReplacement(said.body) !== null) return marker;
   return formatComment(said.author ?? "", withNoteGroup(group, said.body));
 }
 
