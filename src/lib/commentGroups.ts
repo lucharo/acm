@@ -79,7 +79,7 @@ export function groupIdsOf(comments: readonly Pick<CommentToken, "body">[]): str
  *  it stands in the thread of one member, and would go with that one, or stay behind alone
  *  and read as a note of the group. It moves to a member that none of the plans decides;
  *  when there is none, the discussion goes as the edits say. Each plan's decisions are told
- *  where their result now is, and no longer say that the moved comments went. */
+ *  where their result now is, and say of the moved comments that they moved, not that they went. */
 export function keepGroupTalk<P extends { edits: RangedEdit[]; events: DecisionEvent[] }>(content: string, plans: readonly P[]): P[] {
   const threads = groupThreads(liveComments(content), content);
   const edits = plans.flatMap((plan, index) => plan.edits.map((old) => ({ index, old, edit: { ...old }, unwrapped: false, talk: [] as CommentToken[] })));
@@ -160,6 +160,7 @@ export function keepGroupTalk<P extends { edits: RangedEdit[]; events: DecisionE
             ...(afterTo === undefined ? {} : { afterTo: afterTo + shift }),
           },
           ...(comments?.length ? { comments } : {}),
+          ...(own?.talk.length ? { moved: own.talk.map(({ author, body }) => ({ author, body })) } : {}),
         };
       }),
     };
