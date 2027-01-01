@@ -111,7 +111,7 @@ Serves one document to the people and agents a sign-in proxy lets in: Cloudflare
 
 ## acm threads { data-toc-label="threads" }
 
-Lists every comment thread, SUGGEST cards included: id, message count, authors, flags and the start of the anchor. Inline suggestions without a comment are not listed. The `#id` is for reference; commands match by text.
+Lists every comment thread, SUGGEST cards included: id, message count, authors, flags and the start of the anchor. Inline suggestions without a comment are not listed. `acm reply`, `accept`, `reject` and `resolve` take the `#id` in place of a phrase, which is how to name one of two threads that say the same thing. Put it in quotes (`acm reply "#1x2y3z" "Done."`): a shell reads a bare `#` as a comment. An id comes from the comment's text, so list again after a change: two identical comments are told apart by a number (`#1x2y3z.1`) that moves up when the first one goes.
 
 ```text
 --8<-- "threads.txt"
@@ -123,7 +123,8 @@ Lists every comment thread, SUGGEST cards included: id, message count, authors, 
 - `[edit requested]` marks a thread where someone asked for an edit (**Ask agent to edit**, or a reply reading `please suggest an edit`) and no SUGGEST card has answered yet.
 - `[your turn]` marks a thread whose latest comment is yours (the editor's **Author** setting) and that you have sent: the agent owes it an answer. The last line counts them.
 - `[not sent yet]` marks a thread whose latest comment is yours but that you have not sent to the agent: you are still writing, so an agent leaves it alone. It is counted on its own in the last line, never as `[your turn]`. The sent state lives in the open editor's memory, so with no editor open on the document every waiting thread reads as `[your turn]`, and after the editor restarts you press **Send** again. An editor that is open but does not answer makes every waiting thread read as `[not sent yet]`, with the reason on stderr: unknown never means the agent's turn.
-- `--json` prints the same list as JSON; a thread not sent yet has `awaitingSend: true` and `awaitingAgent: false`.
+- `--your-turn` lists only the `[your turn]` threads. The last line still counts the whole document.
+- `--json` prints the same list as JSON, with every comment of a thread in full under `comments` (`author`, `body`). A thread not sent yet has `awaitingSend: true` and `awaitingAgent: false`.
 
 ## acm comment { data-toc-label="comment" }
 

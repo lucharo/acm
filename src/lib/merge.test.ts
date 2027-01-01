@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { merge3, mergeKeepingBoth, changedSpan, changedFragments, textChangeHunks } from "./merge";
+import { merge3, mergeKeepingBoth, changedSpan, changedSpans, changedFragments, textChangeHunks } from "./merge";
 
 // Byte-preservation is the whole point. This helper asserts a clean merge AND that
 // the round-trip is lossless: both sides' changes are present in the result.
@@ -190,6 +190,18 @@ describe("changedFragments — per-hunk guards survive a human edit between agen
     for (const frag of changedFragments(base, agent)) expect(m.result.includes(frag)).toBe(true);
     // The old contiguous span would have been absent → the regression this guards.
     expect(m.result.includes(changedSpan(base, agent).inserted)).toBe(false);
+  });
+});
+
+describe("changedSpans — one range in the base per separate change", () => {
+  test.each([
+    ["two lines apart", "one\ntwo\nthree\n", "one!\ntwo\nthree!\n", [[3, 3], [13, 13]]],
+    ["the final newline removed", "a\n", "a", [[1, 2]]],
+    ["the last line removed, no newline after it", "a\nbc", "a", [[1, 4]]],
+    ["a last line added", "a", "a\nbc", [[1, 1]]],
+    ["nothing", "a\n", "a\n", []],
+  ])("%s", (_, base, content, spans) => {
+    expect(changedSpans(base, content).map((s) => [s.from, s.to])).toEqual(spans);
   });
 });
 
