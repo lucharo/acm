@@ -21,16 +21,20 @@ export interface RoundThread {
   contentKey: string;
 }
 
-/** `threads` without one of each in `others`: the one on the same words first, else one that
- *  says the same (the words it is on were edited). */
-function without(threads: readonly RoundThread[], others: readonly RoundThread[]): RoundThread[] {
+/** `threads` without one of each in `others`: the one in the same place first, then one on
+ *  the same words, else one that says the same (the words it is on were edited). */
+function without(
+  threads: readonly RoundThread[],
+  others: readonly RoundThread[],
+  samePlace: (thread: RoundThread, other: RoundThread) => boolean = (a, b) => a.from === b.from,
+): RoundThread[] {
   const left = [...others];
   const unless = (same: (a: RoundThread, b: RoundThread) => boolean) => (thread: RoundThread) => {
-    const at = left.findIndex((other) => other.contentKey === thread.contentKey && same(other, thread));
+    const at = left.findIndex((other) => other.contentKey === thread.contentKey && same(thread, other));
     if (at >= 0) left.splice(at, 1);
     return at < 0;
   };
-  return threads.filter(unless((a, b) => a.anchor === b.anchor)).filter(unless(() => true));
+  return threads.filter(unless(samePlace)).filter(unless((a, b) => a.anchor === b.anchor)).filter(unless(() => true));
 }
 
 interface Place {
@@ -91,20 +95,22 @@ export class ProgressTracker {
     theirs: readonly RoundThread[] = [],
     placeNow: (from: number) => Place = (from) => ({ from, to: from }),
   ): void {
-    const replies = without(theirs, this.theirs);
-    const gone = without(this.pending, pending);
-    const written = without(unsent, this.unsent);
+    /** Whether `now` is where `before` was at the last look. */
+    const inPlace = (before: RoundThread, now: RoundThread) => {
+      const place = placeNow(before.from);
+      return place.from <= now.from && now.from <= place.to;
+    };
+    const gone = without(this.pending, pending, inPlace);
+    const replies = without(theirs, this.theirs, (now, before) => inPlace(before, now));
+    const written = without(unsent, this.unsent, (now, before) => inPlace(before, now));
     let takenBack = 0;
     for (const thread of gone) {
-      const reply = replies.findIndex(
-        (t) => t.anchor === thread.anchor && t.contentKey.startsWith(`${thread.contentKey.slice(0, -1)},`), // a longer list
-      );
+      const reply = replies.findIndex((t) => inPlace(thread, t) && t.contentKey.startsWith(`${thread.contentKey.slice(0, -1)},`)); // a longer list
       if (reply >= 0) {
         replies.splice(reply, 1);
         continue;
       }
-      const place = placeNow(thread.from);
-      const at = written.findIndex((t) => place.from <= t.from && t.from <= place.to);
+      const at = written.findIndex((t) => inPlace(thread, t));
       if (at < 0) continue;
       written.splice(at, 1);
       takenBack += 1;

@@ -149,6 +149,21 @@ describe("how far the agent is (#119)", () => {
     expect(shown()).toEqual(expected);
   });
 
+  test.each([
+    ["answered", "{>>@Luis: Which?<<}{>>@Claude: The old one.<<}", ["ready", "1 of 1", null]],
+    ["still waiting", "{>>@Luis: Which?<<}", ["working", "0 of 1", null]],
+  ])("of two that say the same on the same words, one reworded and the other %s", (_, second, expected) => {
+    const all = (text: string) => threadsSummary(text, new Set(), "Luis");
+    const before = "The {==mill==}{>>@Luis: Which?<<} closed.\n\nA {==mill==}{>>@Luis: Which?<<} turns.";
+    const after = `The {==mill==}{>>@Luis: What year?<<} closed.\n\nA {==mill==}${second} turns.`;
+    const { progress, shown } = tracker();
+    progress.handedOver(all(before));
+    const [reworded, other] = all(after);
+    const waits = other.awaitingAgent;
+    progress.look(waits ? [other] : [], [reworded], waits ? [] : [other], placeAfter(before, after));
+    expect(shown()).toEqual(expected);
+  });
+
   test("a new comment on the same words elsewhere leaves a resolved one answered", () => {
     const all = (text: string) => threadsSummary(text, new Set(), "Luis");
     const { progress, shown } = tracker();
