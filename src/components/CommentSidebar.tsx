@@ -372,16 +372,25 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
   const [editOriginal, setEditOriginal] = useState<string | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!followOpenBoxes) return;
     followOpenBoxes.current = (follow) => {
-      setReplyingId(follow.card);
-      setEditingId(follow.comment);
+      // What is kept has moved already, and is what a moved box shows: its card may have
+      // become one with another that has a reply of its own.
+      const card = follow.card(replyingId);
+      const reply = card ? unpostedFor(documentPath, card) : null;
+      setReplyingId(card);
+      setReplyDraft(reply?.text ?? "");
+      if (reply) setReplyMode(reply.mode);
+      const comment = follow.comment(editingId);
+      const reworded = comment ? unpostedFor(documentPath, rewordingKey(comment)) : null;
+      setEditingId(comment);
+      if (reworded) setEditDraft(reworded.text);
     };
     return () => {
       followOpenBoxes.current = null;
     };
-  }, [followOpenBoxes]);
+  }, [followOpenBoxes, documentPath, replyingId, editingId]);
   const wordsOf = (tokenId: string) => {
     const card = cards.find((c) => c.id === tokenId || rewordable(c).some((t) => t.id === tokenId));
     return card ? cardWords(card) : null;

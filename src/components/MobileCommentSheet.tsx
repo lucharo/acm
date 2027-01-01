@@ -11,7 +11,7 @@
 // full comment text (no clamp), one thread at a time with prev/next-open nav so
 // review still flows like the desktop inbox.
 
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import type { MutableRefObject } from "react";
 import type { SidebarCard, CommentToken, SuggestionToken } from "../lib/types";
 import { suggestionReplacement } from "../lib/criticmarkup";
@@ -22,6 +22,9 @@ import { standaloneAdditionTitle } from "./CommentSidebar";
 import type { FollowIds } from "../lib/activeCard";
 import { cardWords, dropUnposted, rewordable, rewordingKey, unpostedFor, useKeepUnposted } from "../lib/unposted";
 import ReviewTextEditor, { closeReviewEditorAfterSuccessfulSave } from "./ReviewTextEditor";
+
+/** The box was for a card that may go by another id now. */
+const MOVED = "moved";
 
 interface MobileCommentSheetProps {
   /** The open document: words typed here are kept for it until they are posted. */
@@ -124,18 +127,17 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
   // before, and never a reply meant for a different thread. Keyed on the card's id,
   // not the card object, which is rebuilt on every edit of the document.
   const [boxFor, setBoxFor] = useState<string | null>(null);
-  if (active && active.id !== boxFor && active.comments.some((c) => c.id === boxFor) && !unpostedFor(documentPath, active.id)) {
-    // (the same thread, with a comment written above its first one; not two that became one)
-    setBoxFor(active.id);
-  } else if (boxFor !== (active?.id ?? null)) {
+  if (boxFor !== (active?.id ?? null)) {
     const reply = active && unpostedFor(documentPath, active.id);
     const reworded = active ? rewordable(active).find((t) => unpostedFor(documentPath, rewordingKey(t.id))) : undefined;
     setBoxFor(active?.id ?? null);
     setDraft(reply?.text ?? "");
     setComposeMode(reply?.mode ?? "reply");
-    setEditingId(reworded?.id ?? null);
-    setEditDraft(reworded ? unpostedFor(documentPath, rewordingKey(reworded.id))!.text : "");
-    setEditOriginal(null);
+    if (reworded || boxFor !== MOVED) {
+      setEditingId(reworded?.id ?? null);
+      setEditDraft(reworded ? unpostedFor(documentPath, rewordingKey(reworded.id))!.text : "");
+      setEditOriginal(null);
+    }
   }
   const sameBox = active !== null && boxFor === active.id;
   const quote = active ? cardWords(active) : "";
@@ -147,9 +149,13 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
       : null,
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!followOpenBoxes) return;
-    followOpenBoxes.current = (follow) => setEditingId(follow.comment);
+    // What is kept has moved already: the box reads it again for the card it is on now.
+    followOpenBoxes.current = (follow) => {
+      setEditingId(follow.comment);
+      setBoxFor(MOVED);
+    };
     return () => {
       followOpenBoxes.current = null;
     };
