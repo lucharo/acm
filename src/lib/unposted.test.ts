@@ -17,13 +17,17 @@ import {
 } from "./unposted";
 
 const PATH = "/docs/allotment.md";
-let store: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+let store: Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
 beforeEach(() => {
   const kept = new Map<string, string>();
   store = {
     getItem: (k) => kept.get(k) ?? null,
     setItem: (k, v) => void kept.set(k, v),
     removeItem: (k) => void kept.delete(k),
+    key: (i) => [...kept.keys()][i] ?? null,
+    get length() {
+      return kept.size;
+    },
   };
 });
 const keep = (key: string, text: string | null, at = 1, spot: string | null = null) =>
@@ -43,7 +47,7 @@ describe("words not posted yet", () => {
   });
 
   test("unreadable storage reads as nothing kept", () => {
-    store.setItem(unpostedStorageKey(store, PATH), "{not json");
+    store.setItem(unpostedStorageKey(store, PATH, "a"), "{not json");
     expect(readUnposted(PATH, store)).toEqual([]);
   });
 
@@ -66,7 +70,7 @@ describe("words not posted yet", () => {
     expect(unpostedFor(PATH, "a", store)?.text).toBe("half a reply");
     full = false;
     keep("a", "half a reply, and more", 3);
-    expect(store.getItem(unpostedStorageKey(store, PATH))).toContain("half a reply, and more");
+    expect(store.getItem(unpostedStorageKey(store, PATH, "a"))).toContain("half a reply, and more");
   });
 
   test("words go back to their comment after the text before it changed while it was open", () => {
@@ -143,7 +147,7 @@ describe("words not posted yet", () => {
       go();
       expect(unpostedFor(PATH, priya.id, store)?.text).toBe("because");
       expect(unpostedFor(PATH, rewordingKey(samNow.id), store)?.text).toBe("why not?");
-      store.removeItem(unpostedStorageKey(store, PATH));
+      for (const u of readUnposted(PATH, store)) dropUnposted(PATH, u.key, store);
     }
   });
 
@@ -156,10 +160,30 @@ describe("words not posted yet", () => {
     dropUnposted(PATH, "gone", store);
     keep("mine", "here", 2);
     store.setItem = put;
-    const other = { getItem: (k: string) => store.getItem(k), setItem: (k: string, v: string) => store.setItem(k, v), removeItem: (k: string) => store.removeItem(k) };
+    const other = { getItem: (k: string) => store.getItem(k), setItem: (k: string, v: string) => store.setItem(k, v), removeItem: (k: string) => store.removeItem(k), key: (i: number) => store.key(i), get length() { return store.length; } };
     keepUnposted(PATH, { key: "theirs", text: "there", mode: "reply", quote: "", spot: null }, 3, other);
     keep("mine", "here too", 4);
     expect(readUnposted(PATH, other).map((u) => u.text)).toEqual(["here too", "there"]);
+  });
+
+  test("a second tab that hears of a change later leaves words alone that are in their new place already", () => {
+    const before = "x {==a==}{>>@Sam: why?<<} y";
+    const after = before.replace("{>>@Sam", "{>>@Priya: first<<}{>>@Sam");
+    const [priya] = scanTokens(after).filter((t) => t.type === "comment");
+    keep(priya.id, "typed in the other tab", 1, spotOf(after, scanTokens(after), priya.id));
+    followUnposted(PATH, before, after, store);
+    expect(unpostedFor(PATH, priya.id, store)?.text).toBe("typed in the other tab");
+  });
+
+  test("keeping one box's words touches no other box's entry", () => {
+    keep("theirs", "another tab's", 1);
+    const touched: string[] = [];
+    const { setItem, removeItem } = store;
+    store.setItem = (k, v) => (touched.push(k), setItem(k, v));
+    store.removeItem = (k) => (touched.push(k), removeItem(k));
+    keep("mine", "here", 2);
+    dropUnposted(PATH, "mine", store);
+    expect(new Set(touched)).toEqual(new Set([unpostedStorageKey(store, PATH, "mine")]));
   });
 
   test("a suggestion reworded to nothing is kept; one that reads as posted is not", () => {
