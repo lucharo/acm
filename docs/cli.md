@@ -95,7 +95,7 @@ Lists every comment thread, SUGGEST cards included: id, message count, authors, 
 
 - `[SUGGEST]` marks a SUGGEST card that can still be applied.
 - `[seen]` marks a thread you marked seen in the editor; an unmarked line is unseen.
-- `[suggestion]` marks a thread on an inline suggestion, which has no seen state.
+- `[suggestion]` marks a thread on an inline suggestion. It has a seen state only once you have commented there: from then it counts as unseen until you mark it seen. In `--json`, `seen` is `null` until then.
 - `[edit requested]` marks a thread where someone asked for an edit (**Ask agent to edit**, or a reply reading `please suggest an edit`) and no SUGGEST card has answered yet.
 - `[your turn]` marks a thread whose latest comment is yours (the editor's **Author** setting) and that you have sent: the agent owes it an answer. The last line counts them.
 - `[not sent yet]` marks a thread whose latest comment is yours but that you have not sent to the agent: you are still writing, so an agent leaves it alone. It is counted on its own in the last line, never as `[your turn]`. The sent state lives in the open editor's memory, so with no editor open on the document every waiting thread reads as `[your turn]`, and after the editor restarts you press **Send** again. An editor that is open but does not answer makes every waiting thread read as `[not sent yet]`, with the reason on stderr: unknown never means the agent's turn.
