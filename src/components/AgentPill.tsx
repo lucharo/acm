@@ -8,6 +8,7 @@ import type { Ref } from "react";
 import { postOpenDrafts } from "../lib/openDrafts";
 import { SEND_KEYS, isSendShortcut } from "../lib/shortcuts";
 import type { AgentProgress, AgentStatus } from "../lib/types";
+import { at } from "../client/address";
 
 type Feedback = (message: string, kind?: "info" | "error") => void;
 
@@ -265,13 +266,13 @@ export default function AgentPill({
   const unsent = status ? status.toSend.comments + status.toSend.editRequests : 0;
   const withSend = !shown || unsent > 0 || queued;
   const takeUp = () => {
-    void fetch("/api/agent/status", { method: "DELETE" }).catch(() => {});
+    void fetch(at("/api/agent/status"), { method: "DELETE" }).catch(() => {});
     onReady();
   };
 
   const send = useCallback(async () => {
     try {
-      const res = await fetch("/api/agent/wake", {
+      const res = await fetch(at("/api/agent/wake"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ documentPath }),

@@ -83,7 +83,7 @@ async function openEditor(seed: string, opts: { failDecisionReads?: boolean } = 
   srv = startServer({ docPath, port: 0, staticDir: "./dist" });
   const port = srv.server.port as number;
   const origin = `127.0.0.1:${port}`;
-  globals.location = { protocol: "http:", host: origin };
+  globals.location = { protocol: "http:", host: origin, pathname: "/" };
 
   const puts: Array<{ baseVersion: number; content: string; decisionEventIds: string[] }> = [];
   const remote: string[] = [];
