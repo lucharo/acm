@@ -10,9 +10,10 @@
 // the other pieces are written against — keep them stable.
 
 import type { CritToken, CommentToken, CommentThread, SidebarCard } from "./types";
-import type { SuggestionToken } from "./types";
+import type { InsertToken, SubstituteToken, SuggestionToken } from "./types";
 import { markdownLiteralRanges, positionInRanges } from "./markdownLiteralRanges";
 import type { SourceRange } from "./markdownLiteralRanges";
+import { shownChanges } from "./shownChanges";
 
 // Re-export the public token types so agents/scripts can get everything from this
 // one module (the documented entry point in skills/acm-review/SKILL.md), not types.
@@ -50,7 +51,7 @@ const NESTED_OPEN = /\{(\+\+|--|~~|==|>>)/;
 
 /** Whether [from,to) has its line(s) to itself. The comments that reply to it follow it
  *  directly and belong to it, so they do not count as text on its line. */
-function standaloneInsertionRange(content: string, from: number, to: number): boolean {
+export function standaloneInsertionRange(content: string, from: number, to: number): boolean {
   if (from < 0 || to < from || to > content.length) return false;
 
   const lineStart = content.lastIndexOf("\n", from - 1) + 1;
@@ -97,6 +98,7 @@ export function isStandaloneInsertion(
  *   • all five constructs: {++ ++}, {-- --}, {~~ ~> ~~}, {== ==}, {>> <<}
  *   • adjacent / stacked comments at the same or overlapping anchor (e.g.
  *     `{==x==}{>>@a: ..<<}{>>@b: ..<<}`) — each is its own token; ids stay unique
+ *   • a deletion touching an insertion, in either order → ONE substitute token
  *   • `@author:` prefixes inside comments (author + body split out)
  *   • whole-line insertion blocks containing headings, lists, and blank lines
  *   • dangling / half-typed markup (`{++` with no close) → simply not matched
@@ -109,12 +111,15 @@ export function isStandaloneInsertion(
  * containing highlight is additive (it's what anchors a SUGGEST to the span).
  */
 export function scanTokens(text: string): CritToken[] {
-  const tokens: CritToken[] = [];
-  // CONTENT-DERIVED ids (#19): hash of the raw markup, plus an occurrence index
-  // for byte-identical duplicates. Positional ids made every card below an
-  // added/removed construct remount (id reindex); content ids survive unrelated
-  // edits, so card identity — and the active selection — stays put.
-  const occurrences = new Map<string, number>();
+  return withIds(joinReplacePairs(text, scanConstructs(text)));
+}
+
+type UnnamedToken = CritToken extends infer T ? (T extends CritToken ? Omit<T, "id"> : never) : never;
+
+/** Every construct as written, in document order: a touching deletion and insertion are
+ *  still two. */
+function scanConstructs(text: string): UnnamedToken[] {
+  const tokens: UnnamedToken[] = [];
   let i = 0;
 
   while (i < text.length) {
@@ -130,9 +135,7 @@ export function scanTokens(text: string): CritToken[] {
       continue;
     }
 
-    const n = occurrences.get(match.raw) ?? 0;
-    occurrences.set(match.raw, n + 1);
-    tokens.push(buildToken(n === 0 ? hashId(match.raw) : `${hashId(match.raw)}.${n}`, match));
+    tokens.push(buildToken(match));
     // A highlight wrapping tracked changes: re-enter its inner so the nested
     // {++/--/~~} constructs get their own (contained) tokens too. Everything
     // else continues strictly after the match — no overlap.
@@ -142,9 +145,23 @@ export function scanTokens(text: string): CritToken[] {
   return tokens;
 }
 
+/** CONTENT-DERIVED ids (#19): hash of the raw markup, plus an occurrence index
+ *  when the document already has that hash (a duplicate, or two texts that collide).
+ *  Positional ids made every card below an
+ *  added/removed construct remount (id reindex); content ids survive unrelated
+ *  edits, so card identity — and the active selection — stays put. */
+function withIds(tokens: UnnamedToken[]): CritToken[] {
+  const occurrences = new Map<string, number>();
+  return tokens.map((token) => {
+    const hash = hashId(token.raw);
+    const n = occurrences.get(hash) ?? 0;
+    occurrences.set(hash, n + 1);
+    return { id: n === 0 ? hash : `${hash}.${n}`, ...token } as CritToken;
+  });
+}
+
 /** djb2 over the raw construct text, base36 — short, stable, non-cryptographic
- *  (collisions are disambiguated by the occurrence index only for IDENTICAL raws;
- *  cross-raw hash collisions are vanishingly unlikely at document scale). */
+ *  (the occurrence index tells collisions apart, so an id names one construct). */
 function hashId(s: string): string {
   let h = 5381;
   for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
@@ -165,6 +182,7 @@ type ConstructMatch = {
  * the start of a complete construct.
  */
 function matchConstructAt(text: string, from: number): ConstructMatch | null {
+  if (text[from] !== "{") return null;
   for (const type of Object.keys(DELIMS) as (keyof typeof DELIMS)[]) {
     const { open, close } = DELIMS[type];
     const openAt = from + 1; // just past `{`
@@ -202,6 +220,73 @@ function matchConstructAt(text: string, from: number): ConstructMatch | null {
     return { type, from, to: candidateTo, raw: text.slice(from, candidateTo), inner };
   }
   return null;
+}
+
+/** Read a deletion touching an insertion, in either order, as the one replacement it is
+ *  (#120). Anything between them, a space included, keeps them apart, and both must be
+ *  changes in the editor too: its grammar is the one judge of that, so the text, the cards
+ *  and a decision never disagree. The file keeps its form; only the reading is one. */
+function joinReplacePairs(text: string, tokens: UnnamedToken[]): UnnamedToken[] {
+  const out: UnnamedToken[] = [];
+  for (const token of tokens) {
+    const previous = out.at(-1);
+    const pair = previous && replacePair(previous, token);
+    if (pair && [previous, token].every((half) => shownChanges(text).get(half.from) === half.to)) out[out.length - 1] = pair;
+    else out.push(token);
+  }
+  return out;
+}
+
+function replacePair(first: UnnamedToken, second: UnnamedToken): Omit<SubstituteToken, "id"> | null {
+  if (first.to !== second.from) return null;
+  const range = { type: "substitute" as const, from: first.from, to: second.to, raw: first.raw + second.raw };
+  if (first.type === "delete" && second.type === "insert") return { ...range, oldText: first.inner, newText: second.inner };
+  if (first.type === "insert" && second.type === "delete") return { ...range, oldText: second.inner, newText: first.inner };
+  return null;
+}
+
+/** How a replacement is written: `{~~old~>new~~}`, or as a touching pair with its
+ *  deletion or its insertion first. */
+export function replacementForm(token: SubstituteToken): "substitution" | "deletion-first" | "insertion-first" {
+  if (token.raw.startsWith("{~~")) return "substitution";
+  return token.raw.startsWith("{--") ? "deletion-first" : "insertion-first";
+}
+
+function writeReplacement(token: SubstituteToken, newText: string): string {
+  switch (replacementForm(token)) {
+    case "substitution":
+      return `{~~${token.oldText}~>${newText}~~}`;
+    case "deletion-first":
+      return `{--${token.oldText}--}{++${newText}++}`;
+    case "insertion-first":
+      return `{++${newText}++}{--${token.oldText}--}`;
+  }
+}
+
+/** The constructs a token is written as: itself, or the two halves of a touching pair. */
+export function writtenParts(token: CritToken): { from: number; to: number }[] {
+  const { from, to } = token;
+  if (token.type !== "substitute" || replacementForm(token) === "substitution") return [{ from, to }];
+  const middle = from + Math.max(replacedTextOffset(token), proposedTextOffset(token)) - 3;
+  return [{ from, to: middle }, { from: middle, to }];
+}
+
+/** Offset of the wording to be replaced inside a replacement's own markup. */
+export function replacedTextOffset(token: SubstituteToken): number {
+  return replacementForm(token) === "insertion-first" ? 3 + token.newText.length + 6 : 3;
+}
+
+/** Offset of the proposed wording inside a suggestion's own markup. */
+export function proposedTextOffset(token: InsertToken | SubstituteToken): number {
+  if (token.type === "insert") return 3;
+  switch (replacementForm(token)) {
+    case "substitution":
+      return 3 + token.oldText.length + 2;
+    case "deletion-first":
+      return 3 + token.oldText.length + 6;
+    case "insertion-first":
+      return 3;
+  }
 }
 
 /**
@@ -254,8 +339,8 @@ function matchHighlightAt(text: string, from: number): ConstructMatch | null {
   return null; // dangling open
 }
 
-function buildToken(id: string, m: ConstructMatch): CritToken {
-  const base = { id, from: m.from, to: m.to, raw: m.raw };
+function buildToken(m: ConstructMatch): UnnamedToken {
+  const base = { from: m.from, to: m.to, raw: m.raw };
   switch (m.type) {
     case "insert":
       return { ...base, type: "insert", inner: m.inner };
@@ -431,6 +516,7 @@ function validInlineSuggestionText(text: string, close: "++}" | "~~}"): boolean 
  * proposed wording to edit and therefore remain unsupported.
  */
 export function suggestionProposalEdit(
+  content: string,
   suggestion: CommentToken | SuggestionToken,
   proposal: string,
 ): ReviewItemEdit {
@@ -453,21 +539,22 @@ export function suggestionProposalEdit(
   if (suggestion.type === "delete") {
     return { ok: false, reason: "unsupported" };
   }
-  const close = suggestion.type === "insert" ? "++}" : "~~}";
+  const close =
+    suggestion.type === "substitute" && replacementForm(suggestion) === "substitution" ? "~~}" : "++}";
   if (!validInlineSuggestionText(proposal, close)) {
     return { ok: false, reason: "invalid-markup" };
   }
-  return {
-    ok: true,
-    change: {
-      from: suggestion.from,
-      to: suggestion.to,
-      insert:
-        suggestion.type === "insert"
-          ? `{++${proposal}++}`
-          : `{~~${suggestion.oldText}~>${proposal}~~}`,
-    },
-  };
+  const insert = suggestion.type === "insert" ? `{++${proposal}++}` : writeReplacement(suggestion, proposal);
+  const { from, to } = suggestion;
+  // New wording that starts a block of its own (a heading, a list) would split a pair.
+  // Only the whole document tells: a list's indent decides what starts a block in it.
+  if (suggestion.type === "substitute") {
+    const edited = scanTokens(content.slice(0, from) + insert + content.slice(to));
+    if (!edited.some((token) => token.from === from && token.raw === insert)) {
+      return { ok: false, reason: "invalid-markup" };
+    }
+  }
+  return { ok: true, change: { from, to, insert } };
 }
 
 export type SelectionAnnotationKind = "comment" | "suggestion";
@@ -1580,7 +1667,7 @@ export function pointCommentInsert(
  *  comment yet. The root attaches by the anchor rule (ANCHOR_GAP); each reply
  *  after it by the thread rule (THREAD_GAP), the same one groupThreads uses, so a
  *  whitespace-separated comment that is its own card is not crossed. */
-function anchorThreadEnd(content: string, closeEnd: number, tokens: CritToken[]): number {
+export function anchorThreadEnd(content: string, closeEnd: number, tokens: readonly CritToken[]): number {
   const comments = tokens.filter((t) => t.type === "comment" && t.from >= closeEnd);
   let end = closeEnd;
   for (const c of comments) {
@@ -1686,9 +1773,13 @@ export function widenToLiterals(content: string, from: number, to: number): { fr
  *   applySuggestion("{--x--}",     "reject") -> "x"     // keep text
  *   applySuggestion("{~~a~>b~~}",  "accept") -> "b"     // take new
  *   applySuggestion("{~~a~>b~~}",  "reject") -> "a"     // keep old
+ *   applySuggestion("{--a--}{++b++}", …)                 // as {~~a~>b~~}, in either order
  */
 export function applySuggestion(raw: string, mode: "accept" | "reject"): string {
   const match = matchConstructAt(raw, 0);
+  const second = match && matchConstructAt(raw, match.to);
+  const pair = second && replacePair(buildToken(match), buildToken(second));
+  if (pair?.to === raw.length) return mode === "accept" ? pair.newText : pair.oldText;
   if (!match || match.to !== raw.length) {
     throw new Error(`applySuggestion: not a single complete construct: ${JSON.stringify(raw)}`);
   }
@@ -2581,7 +2672,7 @@ export function suggestionGroupEdits(
  *  offsets stay valid). The string-side mirror of a single CM transaction. */
 export function applyRangedEdits(
   content: string,
-  edits: { from: number; to: number; insert: string }[],
+  edits: readonly { from: number; to: number; insert: string }[],
 ): string {
   let out = content;
   for (const e of [...edits].sort((a, b) => b.from - a.from)) {

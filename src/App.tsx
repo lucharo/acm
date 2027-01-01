@@ -456,6 +456,7 @@ function Workspace({
     onAccept: () => {},
     onReject: () => {},
     onCommentClick: () => {},
+    onSuggestionClick: () => {},
     onAcceptSuggestion: () => {},
     onRejectSuggestion: () => {},
   });
@@ -464,6 +465,7 @@ function Workspace({
       onAccept: (from, to) => handlersRef.current.onAccept(from, to),
       onReject: (from, to) => handlersRef.current.onReject(from, to),
       onCommentClick: (from, to) => handlersRef.current.onCommentClick(from, to),
+      onSuggestionClick: (from, to) => handlersRef.current.onSuggestionClick(from, to),
       onAcceptSuggestion: (from, to) => handlersRef.current.onAcceptSuggestion(from, to),
       onRejectSuggestion: (from, to) => handlersRef.current.onRejectSuggestion(from, to),
     }),
@@ -1506,11 +1508,11 @@ function Workspace({
           token.id === suggestion.id && (isComment(token) || isSuggestion(token)),
       );
       if (!current) return false;
-      const result = suggestionProposalEdit(current, proposal);
+      const result = suggestionProposalEdit(v.state.doc.toString(), current, proposal);
       if (!result.ok) {
         const message =
           result.reason === "invalid-markup"
-            ? "That wording contains CriticMarkup delimiters that cannot be embedded safely."
+            ? "That wording can't go in this suggestion. Leave out blank lines, headings, lists and CriticMarkup marks."
             : "This kind of suggestion has no editable proposed wording.";
         pushToast(message, "error");
         return false;
@@ -1584,6 +1586,12 @@ function Workspace({
     handlersRef.current = {
       onAccept: (from, to) => applyMutation(from, to, "accept"),
       onReject: (from, to) => applyMutation(from, to, "reject"),
+      onSuggestionClick: (from) => {
+        const card = cards.find(
+          (c) => (c.kind === "suggestion" && c.suggestion.from === from) || c.comments.some((cc) => cc.from === from),
+        );
+        if (card) openFromText(card);
+      },
       onCommentClick: (from) => {
         const hit = tokens.find((t) => isComment(t) && t.from === from);
         if (!hit) return;
@@ -1901,6 +1909,12 @@ function Workspace({
   // (Inline SUGGEST rendering needs no push: the editor derives the anchored
   // pairs from the document itself — see suggestCardsField.)
 
+  const mobileReview = !commentRailWideEnough && !composing && hasVisibleCards && settings.commentRail !== "hide";
+  // Room below the document: for the margin cards past its end, or for its last lines to
+  // scroll clear of the open sheet (the sheet's `max-h` in MobileCommentSheet).
+  const mobileReach = mobileReview && activeCard ? "62vh" : null;
+  const editorScrollReach = railExpanded && scrollReach ? `${scrollReach}px` : mobileReach;
+
   // ── Mobile comment surface ────────────────────────────────────────────────────
   // On a phone the right-margin column is hidden (commentsVisible=false), so the
   // active thread/suggestion is shown in a bottom sheet instead. Navigation follows
@@ -2006,8 +2020,8 @@ function Workspace({
                 className="h-full w-full"
                 onContextMenu={openEditorMenu}
                 style={
-                  railExpanded && scrollReach
-                    ? ({ ["--acm-scroll-reach" as string]: `${scrollReach}px` })
+                  editorScrollReach
+                    ? ({ ["--acm-scroll-reach" as string]: editorScrollReach })
                     : undefined
                   }
               />
@@ -2159,7 +2173,7 @@ function Workspace({
           onCancel={cancelComposer}
         />
       ) : null}
-      {!commentRailWideEnough && !composing && hasVisibleCards && settings.commentRail !== "hide" ? (
+      {mobileReview ? (
         <>
           <MobileCommentSheet
             active={activeCard}

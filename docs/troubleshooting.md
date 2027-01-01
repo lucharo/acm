@@ -120,7 +120,7 @@ Quote a longer span that occurs exactly once. "0 times" means the text is not in
 ### Unknown option
 
 ```text
-acm: unknown option "--verbose" (options: --doc --author --group --batch --json --reply; put `--` before text that starts with --)
+acm: unknown option "--verbose" (options: --doc --author --group --batch --json --reply --your-turn --after --edit --direct --check; put `--` before text that starts with --)
 ```
 
 A mistyped option is refused rather than taken as text. If your text really starts with `--`, put `--` before it: `acm suggest -- "--verbose" "--quiet"`.
@@ -132,7 +132,7 @@ acm suggest: NOT applied — the human's cursor is in that span in the open edit
 acm suggest: NOT applied — the document changed under this edit in the open editor. Retry in a moment.
 ```
 
-The write overlapped your cursor, or text that changed on disk while the command ran. Nothing was written. Move the cursor or finish typing, then let the agent retry.
+The write overlapped your cursor for the 6 seconds `acm` waited, or text that changed on disk while the command ran. Nothing was written. Move the cursor or finish typing, then let the agent retry.
 
 ## Editor
 

@@ -36,7 +36,7 @@ The skill's source is [`skills/acm-review/SKILL.md`](https://github.com/lucharo/
 | Writing the file directly (`printf >>`, an editor) | ❌ skips the cursor guard; overlapping typing can be lost | ✅ safe |
 
 - Every review command that writes snapshots the document first, into `.acm/snapshots/` beside it. `acm import` is not a review command: it writes its output file directly.
-- While the document is live, a write is refused rather than merged when it overlaps the cursor or selection you moved in the last few seconds, or text that changed on disk while the command ran. The agent retries after you move on.
+- While the document is live, a write is refused rather than merged when it overlaps the cursor or selection you moved in the last few seconds, or text that changed on disk while the command ran. A write with several places in it is refused only for a cursor in one of them. `acm` waits up to 6 seconds for your cursor to rest or move on before it gives up.
 - Matching is by text: `acm suggest "<span>" …` changes nothing unless exactly one place in the prose matches.
 
 A first review from the shell looks like this:

@@ -1,5 +1,5 @@
 import type { DecisionEvent } from "./decision";
-import { scanTokens } from "./criticmarkup";
+import { proposedTextOffset, scanTokens } from "./criticmarkup";
 import { textChangeHunks, type TextChangeHunk } from "./merge";
 
 export const PROVENANCE_SOURCES = [
@@ -155,11 +155,8 @@ function nativeProposalSourceRange(
     (candidate.type === "insert" || candidate.type === "substitute")
   );
   if (!token || (token.type !== "insert" && token.type !== "substitute")) return null;
-  if (token.type === "insert") {
-    return { from: token.from + 3, to: token.from + 3 + token.inner.length };
-  }
-  const from = token.from + 3 + token.oldText.length + 2;
-  return { from, to: from + token.newText.length };
+  const from = token.from + proposedTextOffset(token);
+  return { from, to: from + (token.type === "insert" ? token.inner : token.newText).length };
 }
 
 function suggestionRanges(
