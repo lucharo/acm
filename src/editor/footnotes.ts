@@ -21,7 +21,7 @@ import type { Extension, Range } from "@codemirror/state";
 /** `[^id]` — id is any run of non-bracket, non-whitespace chars. */
 const FOOTNOTE_RE = /\[\^([^\]\s]+)\]/g;
 
-interface FnToken {
+export interface FnToken {
   from: number;
   to: number;
   id: string;
@@ -32,7 +32,7 @@ interface FnToken {
 /** Footnote tokens on one line, tagged ref vs definition-label. A token is a
  *  definition label only when it starts the line (modulo indentation) AND is
  *  immediately followed by `:` — every other `[^id]` is a reference. */
-function tokensInLine(lineText: string, lineFrom: number): FnToken[] {
+export function tokensInLine(lineText: string, lineFrom: number): FnToken[] {
   const out: FnToken[] = [];
   FOOTNOTE_RE.lastIndex = 0;
   let m: RegExpExecArray | null;

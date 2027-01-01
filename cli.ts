@@ -20,6 +20,7 @@ import { recordRecentDocument } from "./src/server/recent";
 import { findUserReviewSkill, NO_REVIEW_PREFERENCES } from "./src/server/reviewSkill";
 import {
   findEditorFor,
+  agentAuthor,
   listenToEditor,
   servedDocumentMessage,
   servedOwnerOf,
@@ -199,7 +200,7 @@ try {
         allowedHosts,
         ...assets,
         ...(invocation.listen === "notify"
-          ? { onWakeLine: (line: string) => process.stdout.write(`${line}\n`), log: console.error }
+          ? { onWakeLine: (line: string) => process.stdout.write(`${line}\n`), wakeName: agentAuthor(), log: console.error }
           : {}),
       }),
     );
