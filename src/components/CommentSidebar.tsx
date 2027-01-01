@@ -39,7 +39,7 @@ import {
 import type { CardLayout, VisualLineRect, WheelBox } from "../lib/commentRail";
 import { composerAnchorField } from "../editor/composerAnchor";
 import { foldedDetailsBlockAt } from "../editor/detailsFold";
-import { EDIT_REQUEST_TEXT, groupTalk, groupTitle, noteGroupId, noteText, threadEditRequested, withNoteGroup } from "../lib/commentGroups";
+import { EDIT_REQUEST_TEXT, groupIdsOf, groupTalk, groupTitle, noteGroupId, noteText, threadEditRequested, withNoteGroup } from "../lib/commentGroups";
 import type { GroupNoteMember, ReviewGroupInfo } from "../lib/commentGroups";
 import { canMarkSeen } from "../lib/seenState";
 import { visibleReviewCards } from "../lib/visibleReviewCards";
@@ -373,6 +373,15 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     }
     ordered.push(card);
   }
+
+  // Decided down to one edit, a group is no group any more: a reply being written to it goes
+  // on as one to the edit that is left.
+  const lastOfGroup = replyingId?.startsWith(groupCardId("")) && !ordered.some((card) => card.id === replyingId)
+    ? cards.find((card) => groupIdsOf(card.comments).some((id) => groupCardId(id) === replyingId))?.id
+    : undefined;
+  useEffect(() => {
+    if (lastOfGroup) setReplyingId(lastOfGroup);
+  }, [lastOfGroup]);
 
   const composerRange = composerOpen ? readComposerRange(view) : { from: 0, to: 0 };
   const layoutItems = [
