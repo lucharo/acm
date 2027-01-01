@@ -127,6 +127,15 @@ describe("how far the agent is (#119)", () => {
     expect(shown()).toBeNull();
   });
 
+  test("a sent comment that now says what an unsent one said, itself reworded, is not answered", () => {
+    const { progress, shown } = tracker();
+    const [a, b, c] = threads("a", "b", "c");
+    progress.look([], [b]);
+    progress.handedOver([a, c]);
+    progress.look([c], [{ ...a, id: "a2", contentKey: b.contentKey }, { ...b, id: "b2", contentKey: "says more" }]);
+    expect(shown()).toEqual(["working", "0 of 1", null]);
+  });
+
   test("a sent comment whose words are edited is not answered", () => {
     const all = (text: string) => threadsSummary(text, new Set(), "Luis");
     const { progress, shown } = tracker();

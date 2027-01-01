@@ -22,7 +22,8 @@ export interface RoundThread {
 }
 
 /** `threads` without one of each in `others`: the one in the same place first, then one on
- *  the same words, else one that says the same (the words it is on were edited). */
+ *  the same words, else one that says the same (the words it is on were edited). One whose
+ *  own place another of them has taken was reworded there, and is no match further away. */
 function without(
   threads: readonly RoundThread[],
   others: readonly RoundThread[],
@@ -34,7 +35,11 @@ function without(
     if (at >= 0) left.splice(at, 1);
     return at < 0;
   };
-  return threads.filter(unless(samePlace)).filter(unless((a, b) => a.anchor === b.anchor)).filter(unless(() => true));
+  const taken = (other: RoundThread) => threads.some((thread) => thread.anchor === other.anchor && samePlace(thread, other));
+  return threads
+    .filter(unless(samePlace))
+    .filter(unless((a, b) => a.anchor === b.anchor && !taken(b)))
+    .filter(unless((_, b) => !taken(b)));
 }
 
 interface Place {
