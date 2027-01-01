@@ -14,12 +14,14 @@ import {
   resolveSuggestionGroup,
 } from "./agentEdits";
 import {
+  groupThreads,
   groupCards,
   scanTokens,
   suggestionReplacement,
   suggestionGroupId,
   suggestCards,
 } from "./criticmarkup";
+import type { CommentToken } from "./types";
 import { withCardSeen } from "./seenState";
 
 const DOC =
@@ -112,6 +114,27 @@ describe("addAnchoredComment — a new comment on bare prose (#42)", () => {
   test("refuses a span that occurs twice or sits inside an existing anchor", () => {
     expect(() => addAnchoredComment(DOC, "The ", "claude", "x")).toThrow(AmbiguityError);
     expect(() => addAnchoredComment(DOC, "quick brown fox", "claude", "x")).toThrow(AmbiguityError);
+  });
+});
+
+describe("agent comments right before another thread (#129)", () => {
+  const doc = "Bring a warm coat!{>>@Sam: First.<<} Thanks.";
+  const threads = (text: string) =>
+    groupThreads(scanTokens(text).filter((t): t is CommentToken => t.type === "comment"), text).map((t) => t.comments.map((c) => c.body));
+
+  test("comment, suggest and a batch of suggestions each leave that thread its own", () => {
+    expect(threads(addAnchoredComment(doc, "warm coat!", "claude", "Which?"))).toEqual([["First."], ["Which?"]]);
+    expect(threads(addSuggestion(doc, "warm coat!", "claude", "scarf"))).toEqual([["First."], ["SUGGEST: scarf"]]);
+    const { content } = addSuggestionsAt(
+      doc,
+      [
+        { from: 8, to: 13, replacement: "thick" },
+        { from: 13, to: 18, replacement: "scarf" },
+      ],
+      "claude",
+      "g",
+    );
+    expect(threads(content)).toEqual([["First."], ["SUGGEST[g:g]: thick"], ["SUGGEST[g:g]: scarf"]]);
   });
 });
 

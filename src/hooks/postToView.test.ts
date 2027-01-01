@@ -79,6 +79,21 @@ describe("postToView in a drawn editor", () => {
     view.destroy();
   });
 
+  test("a comment on words right before another thread is found at its own place, and both are drawn (#129)", () => {
+    const doc = "Bring a warm coat!{>>@Sam: First.<<} Thanks.\n";
+    const from = doc.indexOf("warm");
+    const view = composing(doc, from, from + "warm coat!".length);
+
+    const result = post(view, "Mine, with {>> in it");
+
+    const text = view.state.doc.toString();
+    expect(text).toStartWith("Bring a {>>@Sam: First.<<}{==warm coat!==}{>>@You: ");
+    expect(result).toEqual({ ok: true, commentStart: text.indexOf("{>>@You") });
+    expect(view.contentDOM.textContent).toContain("Bring a");
+    expect(view.contentDOM.querySelectorAll(".cm-crit-comment-anchor--point")).toHaveLength(1);
+    view.destroy();
+  });
+
   test("a selection across a code block posts one point comment at its end and draws it", () => {
     const from = DOC.indexOf("Homebrew");
     const to = DOC.indexOf("anything") + 4; // inside a word, after the code block
