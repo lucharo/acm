@@ -422,3 +422,15 @@ describe("readLatest", () => {
     expect(result).toBe("read asked, then answered");
   });
 });
+
+test("a copy of a sent comment that came and went leaves neither as sent, once it was looked at", () => {
+  const wake = new AgentWake([]);
+  const one = "The mill.{>>@Luis: Cut?<<}\n\nThe yard.\n";
+  const two = one.replace("yard.", "yard.{>>@Luis: Cut?<<}");
+  wake.review(summary(one));
+  expect(wake.pending(summary(one))).toHaveLength(1);
+  wake.look(summary(two));
+  expect(wake.pending(summary(two))).toEqual([]);
+  wake.look(summary(one));
+  expect(wake.pending(summary(one))).toEqual([]);
+});

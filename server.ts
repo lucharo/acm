@@ -255,6 +255,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
   const progress = new ProgressTracker();
   let progressText = initialContent; // at the last look
   const lookAtProgress = (wake: AgentWake, summary: ThreadSummary[], content: string) => {
+    wake.look(summary); // what was sent and has gone is no longer pending
     const pending = wake.pending(summary);
     const unsent = summary.filter((thread) => thread.awaitingAgent && !pending.some((p) => p.id === thread.id));
     progress.look(pending, unsent, summary.filter((thread) => !thread.awaitingAgent), placeAfter(progressText, content));
@@ -303,8 +304,8 @@ export function startServer(opts: StartServerOptions): AcmServer {
       void (async () => {
         const [wake, rounds] = await Promise.all([agentWake, reviewRounds]);
         const { content, summary, settings } = await summarizeLatest();
-        void rounds.look(summary, wake.pending(summary), content);
         lookAtProgress(wake, summary, content);
+        void rounds.look(summary, wake.pending(summary), content);
         const events = wake.detect(summary, settings.notifyEachComment);
         for (const event of events) emitWake(formatWakeLine(event));
         if (events.length > 0) {
