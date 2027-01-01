@@ -395,6 +395,7 @@ class SuggestionInlineWidget extends WidgetType {
   toDOM() {
     const wrap = document.createElement("span");
     wrap.className = "cm-crit-suggest";
+    wrap.dataset.commentFrom = String(this.from); // a click on the wording opens its card
     wrap.setAttribute("contenteditable", "false");
 
     if (this.alternativeIndex > 0) {
