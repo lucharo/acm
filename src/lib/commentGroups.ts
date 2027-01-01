@@ -143,7 +143,10 @@ export function keepGroupTalk<P extends { edits: RangedEdit[]; events: DecisionE
         edit.insert = edit.insert.slice(0, end) + said + edit.insert.slice(end);
         if (edit.threadEnd !== undefined && end <= edit.threadEnd) edit.threadEnd += said.length;
       }
-      moved.push({ index: taken.index, edit: heir ? { from: heir.to, to: heir.to, insert: said } : null });
+      // What two threads leave to the same one goes there in one piece, in their order.
+      const there = heir && moved.find(({ edit }) => edit?.from === heir.to)?.edit;
+      if (there) there.insert += said;
+      moved.push({ index: taken.index, edit: heir && !there ? { from: heir.to, to: heir.to, insert: said } : null });
     }
   }
   if (moved.length === 0) return [...plans];
@@ -183,6 +186,17 @@ export function keepGroupTalk<P extends { edits: RangedEdit[]; events: DecisionE
       }),
     };
   });
+}
+
+/** `plan`, which deletes one comment: when that was its thread's last edit or note of a group,
+ *  what the thread still says about the whole group moves on, as when the edit is decided. */
+export function deleteFromGroup(content: string, plan: { edit: RangedEdit; event: DecisionEvent }): { edits: RangedEdit[]; event: DecisionEvent } {
+  const { edit, event } = plan;
+  const thread = groupThreads(liveComments(content), content).find((t) => t.from <= edit.from && edit.to <= t.to);
+  if (!thread) return { edits: [edit], event };
+  const insert = content.slice(thread.from, edit.from) + edit.insert + content.slice(edit.to, thread.to);
+  const [kept] = keepGroupTalk(content, [{ edits: [{ from: thread.from, to: thread.to, insert }], events: [event] }]);
+  return kept.events[0].moved ? { edits: kept.edits, event: kept.events[0] } : { edits: [edit], event };
 }
 
 /** A group's id as a heading: `one-name` reads "One name". */
