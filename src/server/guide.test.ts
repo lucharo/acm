@@ -11,7 +11,7 @@ test("a file and a link to it have one guide (#96)", async () => {
   writeFileSync(doc, "The mill.\n");
   mkdirSync(join(dir, "other"));
   symlinkSync(doc, link);
-  const guide = { author: "claude", time: "2027-01-01T10:00:00.000Z", steps: [{ targets: [], group: null, ask: "Say which" }] };
+  const guide = { author: "claude", id: "g1", steps: [{ targets: [], group: null, ask: "Say which" }] };
 
   await writeGuide(doc, guide);
   expect(await readGuide(link)).toEqual(guide);

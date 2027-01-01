@@ -634,7 +634,7 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
           }
           steps.push(step);
         }
-        if (steps.length) guide = { author, time: new Date().toISOString(), steps };
+        if (steps.length) guide = { author, id: crypto.randomUUID(), steps };
       } catch (error) {
         console.error(`acm guide: ${(error as Error).message}`);
         process.exit(1);

@@ -837,8 +837,8 @@ function Workspace({
   const [guideStarted, setGuideStarted] = useState(false);
   const guidePutAwayKey = `acm-guide-put-away:${encodeURIComponent(documentPath)}`;
   const [guidePutAway, setGuidePutAway] = useState(() => localStorage.getItem(guidePutAwayKey));
-  const guideTime = guide?.time ?? null;
-  if ((latestGuide?.time ?? null) !== guideTime && !guideWriting) {
+  const guideId = guide?.id ?? null;
+  if ((latestGuide?.id ?? null) !== guideId && !guideWriting) {
     // Another guide, or none any more: never go on with it by itself, and only once the
     // reply being written in this one is sent or dropped.
     setGuide(latestGuide);
@@ -1647,8 +1647,8 @@ function Workspace({
     goToStop(first);
   }, [guiding, stops, guidePutAwayKey, goToStop]);
   const putGuideAway = () => {
-    setGuidePutAway(guideTime);
-    if (guideTime) localStorage.setItem(guidePutAwayKey, guideTime);
+    setGuidePutAway(guideId);
+    if (guideId) localStorage.setItem(guidePutAwayKey, guideId);
   };
   /** Go on to the next item, read from the text as it now is. One that is still open stays
    *  on show unless it is skipped: its edit was refused, or only some of a group went. */
@@ -2270,7 +2270,7 @@ function Workspace({
           {...guideActions(guideAt)}
         />
       ) : null}
-      {guide && !guiding && openStops > 0 && guidePutAway !== guideTime && !composing && !(mobileReview && activeCard) ? (
+      {guide && !guiding && openStops > 0 && guidePutAway !== guideId && !composing && !(mobileReview && activeCard) ? (
         <GuidedOffer
           author={guide.author}
           total={stops.length}

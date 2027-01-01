@@ -49,7 +49,7 @@ function show(at: number, settled = false, loose = false) {
   const cards = groupCards(scanTokens(DOC), DOC);
   const first = scanTokens(DOC).find((t) => t.type === "comment" && t.body.startsWith("SUGGEST[g:x]"))!;
   const steps = ["Which one", "in June", `#${first.id}`].map((phrase) => guideStep(DOC, phrase, `About ${phrase}`, "Sam"));
-  const stops = guideStops({ author: "claude", time: "", steps }, DOC, cards, "Sam").map((stop) => (settled ? { ...stop, ids: [], cards: [], state: "settled" as const } : stop));
+  const stops = guideStops({ author: "claude", id: "", steps }, DOC, cards, "Sam").map((stop) => (settled ? { ...stop, ids: [], cards: [], state: "settled" as const } : stop));
   act(() =>
     root.render(
       <ItemCard

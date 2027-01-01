@@ -8,7 +8,7 @@ const DOC =
   "He left{++ early++}{>>@claude: Is this right?<<}.\n";
 const make = (content: string, ...phrases: string[]): Guide => ({
   author: "claude",
-  time: "2027-01-01T10:00:00.000Z",
+  id: "g1",
   steps: phrases.map((phrase) => guideStep(content, phrase, `about ${phrase}`, "Sam")),
 });
 const states = (guide: Guide, content: string) =>

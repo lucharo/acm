@@ -41,8 +41,8 @@ export interface GuideStep {
 export interface Guide {
   /** Who it is from. */
   author: string;
-  /** When it was made, which also tells one guide from the next. */
-  time: string;
+  /** Tells one guide from the next. */
+  id: string;
   steps: GuideStep[];
 }
 
@@ -198,7 +198,7 @@ export function guideStep(content: string, phrase: string, ask: string, person: 
   const ids = tagged ? groupIds(cardsOf(groupCards(tokens, content), content, tagged), tagged) : [ownId()];
   const all = [...allTargets(content).values()].flat();
   const step = { targets: ids.flatMap((id) => all.find((target) => target.id === id) ?? []), group: tagged, ask };
-  const [stop] = guideStops({ author: "", time: "", steps: [step] }, content, groupCards(tokens, content), person);
+  const [stop] = guideStops({ author: "", id: "", steps: [step] }, content, groupCards(tokens, content), person);
   if (stop.state === "answered") throw new Error(`"${phrase.slice(0, 48)}" waits on you, not on them: answer it first`);
   return step;
 
@@ -223,7 +223,7 @@ export function parseGuide(value: unknown): Guide | null {
   const text = (v: unknown): v is string => typeof v === "string";
   const target = (t: GuideTarget) => text(t?.id) && text(t.on) && text(t.before) && text(t.kind) && Array.isArray(t.beside) && t.beside.every(text) && Number.isInteger(t.alike) && Number.isInteger(t.alikeOn);
   const good =
-    text(guide?.author) && text(guide.time) && Array.isArray(guide.steps) && guide.steps.length > 0 &&
+    text(guide?.author) && text(guide.id) && Array.isArray(guide.steps) && guide.steps.length > 0 &&
     guide.steps.every((s) => text(s?.ask) && (s.group === null || text(s.group)) && Array.isArray(s.targets) && s.targets.every(target));
   return good ? guide : null;
 }
