@@ -382,7 +382,7 @@ function Workspace({
 
   // Who `@` offers in a comment box, and the names drawn as such in comment text (#99).
   const authorNames = JSON.stringify([...new Set(tokens.filter(isComment).map((c) => c.author?.trim() ?? ""))]);
-  const rounds = useRounds(doc, saveState === "saved", agentStatus?.toSend);
+  const rounds = useRounds(doc, saveState === "saved", agentStatus?.rounds);
   const listeningNames = JSON.stringify(agentStatus?.names ?? []);
   const mentions = useMemo(() => {
     const people = mentionPeople(JSON.parse(authorNames), JSON.parse(listeningNames), settings.author);

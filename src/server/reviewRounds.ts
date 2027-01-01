@@ -101,6 +101,8 @@ function threadId(thread: ThreadSummary): string {
 }
 
 export class ReviewRounds {
+  /** How many times work was handed over since this editor started. */
+  sends = 0;
   /** Lines are written in the order things happened. */
   private writes: Promise<void> = Promise.resolve();
 
@@ -127,6 +129,7 @@ export class ReviewRounds {
   /** Work was handed over; `pending` is everything that waits on the agent now. */
   sent(summary: ThreadSummary[], pending: ThreadSummary[], content: string): Promise<void> {
     this.round = "ours";
+    this.sends += 1;
     return this.record("sent", summary, pending.length, content);
   }
 

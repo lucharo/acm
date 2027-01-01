@@ -134,6 +134,8 @@ export interface AgentStatus {
   toSend: { comments: number; editRequests: number };
   /** The names the listening agents comment under. */
   names: string[];
+  /** How many times work was handed over since the editor started: one more means another round (#109). */
+  rounds: number;
 }
 
 /** Where the review stood at a Send, or stands now (#109). */
