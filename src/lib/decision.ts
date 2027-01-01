@@ -7,6 +7,7 @@ import {
   acceptedMarkdown,
   commentKey,
   groupThreads,
+  inLiteral,
   resolveAnchorEdit,
   scanTokens,
   suggestionGroupId,
@@ -314,8 +315,7 @@ function withLikeThreads(events: readonly DecisionEvent[], after: string, last: 
     if (!event.comments?.length) return event;
     const { alike: _, ...rest } = event;
     const key = likeKey(event, event.comments);
-    const elsewhere = open.filter(isElsewhere(event, talkOf(event, event.comments), after)).length;
-    const alike = threadsLike(open, eventPlace(event), event.comments) + elsewhere + (later.get(key) ?? 0);
+    const alike = openLike(open, event, event.comments, after) + (later.get(key) ?? 0);
     later.set(key, (later.get(key) ?? 0) + 1);
     return alike ? { ...rest, alike } : rest;
   }).reverse();
@@ -613,9 +613,15 @@ export function without<T>(items: readonly T[], key: (item: T) => string, taken:
   });
 }
 
+interface OpenThread {
+  thread: CommentThread;
+  anchor: string;
+  place: string;
+}
+
 /** Each thread in `content` with the place it is about, as its event records it: the text it
  * is on, or its paragraph when it is on none. Tells apart threads that say the same. */
-export function threadPlaces(content: string): { thread: CommentThread; anchor: string; place: string }[] {
+export function threadPlaces(content: string): OpenThread[] {
   const tokens = scanTokens(content);
   const threads = groupThreads(tokens.filter(isCommentToken), content);
   return threads.map((thread) => {
@@ -625,15 +631,17 @@ export function threadPlaces(content: string): { thread: CommentThread; anchor: 
   });
 }
 
+/** How many times a thread holds all of `comments`. */
+function timesIn(thread: CommentThread, comments: readonly DecisionComment[]): number {
+  const keys = thread.comments.map(commentKey);
+  const wanted = comments.map(commentKey);
+  const count = (all: string[], key: string) => all.filter((one) => one === key).length;
+  return Math.min(...wanted.map((key) => Math.floor(count(keys, key) / count(wanted, key))));
+}
+
 /** How many times the `open` threads at `place` hold all of `comments`. */
-export function threadsLike(open: ReturnType<typeof threadPlaces>, place: string, comments: readonly DecisionComment[]): number {
-  const times = (keys: string[]) => Math.min(
-    ...comments.map((comment) => {
-      const count = (all: string[]) => all.filter((key) => key === commentKey(comment)).length;
-      return Math.floor(count(keys) / count(comments.map(commentKey)));
-    }),
-  );
-  return open.reduce((sum, one) => sum + (one.place === place ? times(one.thread.comments.map(commentKey)) : 0), 0);
+export function threadsLike(open: readonly OpenThread[], place: string, comments: readonly DecisionComment[]): number {
+  return open.reduce((sum, one) => sum + (one.place === place ? timesIn(one.thread, comments) : 0), 0);
 }
 
 export const isApplied = ({ action }: DecisionEvent) => action === "accept" || action === "apply" || action === "apply-resolve";
@@ -657,16 +665,33 @@ export const withoutComments = (content: string) => content.replace(/\{>>[\s\S]*
 const isAlone = (content: string, { from, to }: { from: number; to: number }) =>
   /(^|\n[^\S\n]*\n)\s*$/.test(content.slice(0, from)) && /^[^\S\n]*($|\n\s*($|\n))/.test(content.slice(to));
 
+/** Whether `text` stands in the document, and not only in an example in code. */
+export function standsIn(content: string, text: string): boolean {
+  const read = withoutComments(content);
+  for (let at = read.indexOf(text); at >= 0; at = read.indexOf(text, at + 1)) {
+    if (!text || !inLiteral(read, at) || !inLiteral(read, at + text.length - 1)) return true;
+  }
+  return false;
+}
+
 /** Which open threads are a past one put back where its own words no longer are: on what
  *  they became, or by itself. One in another paragraph was always there. */
 export function isElsewhere(event: DecisionEvent, talk: readonly DecisionComment[], content: string) {
   const about = eventPlace(event);
-  const gone = !withoutComments(content).includes(about);
-  return ({ thread, anchor, place }: ReturnType<typeof threadPlaces>[number]) =>
+  const gone = !standsIn(content, about);
+  return ({ thread, anchor, place }: OpenThread) =>
     talk.length > 0 &&
     place !== about &&
     (anchor ? anchor === event.resultingText : gone && isAlone(content, thread)) &&
-    without(talk, commentKey, thread.comments.map(commentKey)).length === 0;
+    timesIn(thread, talk) > 0;
+}
+
+/** How many threads like the one `event` took are in the document: with all of its comments
+ *  on its words, or with what is left of them where it would be put back. */
+export function openLike(open: readonly OpenThread[], event: DecisionEvent, comments: readonly DecisionComment[], content: string): number {
+  const talk = talkOf(event, comments);
+  const back = open.filter(isElsewhere(event, talk, content));
+  return threadsLike(open, eventPlace(event), comments) + back.reduce((sum, { thread }) => sum + timesIn(thread, talk), 0);
 }
 
 /** The place of a recorded event, to compare with `threadPlaces`. */

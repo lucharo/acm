@@ -4,7 +4,7 @@
 // Resolved list, which can put one back.
 
 import { acceptedMarkdown, commentKey, formatComment, inLiteral, scanTokens, spanCommentEdit, wrappableSpan } from "./criticmarkup";
-import { eventPlace, isApplied, isElsewhere, likeKey, OUTSIDE_EDIT, talkOf, threadPlaces, threadsLike, without, withoutComments, type DecisionAction, type DecisionComment, type DecisionEvent } from "./decision";
+import { eventPlace, isApplied, isElsewhere, likeKey, OUTSIDE_EDIT, talkOf, openLike, standsIn, threadPlaces, threadsLike, without, type DecisionAction, type DecisionComment, type DecisionEvent } from "./decision";
 
 export interface PastThread {
   id: string;
@@ -49,7 +49,7 @@ function stillGone<T extends Left>(threads: readonly T[], content: string): T[] 
     const talk = talkOf(event, comments);
     const inPlace = (one: (typeof open)[number]) => threadsLike([one], eventPlace(event), comments) > 0;
     const elsewhere = isElsewhere(event, talk, content);
-    const openNow = threadsLike(open, eventPlace(event), comments) + open.filter(elsewhere).length;
+    const openNow = openLike(open, event, comments, content);
     const back = Math.max(0, openNow - Math.min(...left));
     for (let n = 0; n < back; n += 1) {
       let at = open.findIndex(inPlace);
@@ -71,8 +71,7 @@ export const canPutBack = (event: DecisionEvent): boolean => talkOf(event, comme
 
 /** Whether the text it was about has gone, with what that text became. */
 export function textIsGone(content: string, event: DecisionEvent): boolean {
-  const text = withoutComments(content);
-  return !text.includes(eventPlace(event)) && !(event.anchor && event.resultingText?.trim() && text.includes(event.resultingText));
+  return !standsIn(content, eventPlace(event)) && !(event.anchor && event.resultingText?.trim() && standsIn(content, event.resultingText));
 }
 
 /** The edit that puts a past thread back on its text, or null when nothing of it is left to

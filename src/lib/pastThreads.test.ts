@@ -239,9 +239,23 @@ describe("putting a past thread back (#108)", () => {
     expect(pastThreads(log, putBack(after, log[0]).text)).toEqual([]);
   });
 
+  test("two that go back on the same words are both back", () => {
+    const one = `{==mill==}{>>@Claude: SUGGEST: works<<}${CUT}`;
+    const before = `The ${one} closed.\n\nA ${one} turns.`;
+    const suggestions = scanTokens(before).filter((t): t is CommentToken => t.type === "comment" && t.body.startsWith("SUGGEST"));
+    const after = "The works closed.\n\nA works turns.";
+    const log = committed(suggestions.map((c) => structuredSuggestionDecision(before, c, "accept", "apply-resolve", "Luis", "gui")!), before, after);
+    const left = "The works closed.";
+    const first = putBack(left, log[0]).text;
+    expect([pastThreads(log, left).length, pastThreads(log, first).length, pastThreads(log, putBack(first, log[1]).text).length]).toEqual([2, 1, 0]);
+  });
+
   test("an example in code is left as it is", () => {
     const example = "Write `{==old mill==}{>>@Sam: Example<<}` for it.";
-    expect(putBack(example, ask())).toEqual({ text: `${example}\n\n${CUT}`, atEnd: true });
+    const back = putBack(example, ask());
+    expect(back).toEqual({ text: `${example}\n\n${CUT}`, atEnd: true });
+    expect(pastThreads([ask()], example)).toHaveLength(1);
+    expect(pastThreads([ask()], back.text)).toEqual([]);
   });
 
   test("of two paragraphs that read the same it goes back to its own, before it if it stood there", () => {

@@ -2,22 +2,15 @@
 // said, and a way to put it back. Beside the open ones in the comment column, or in the
 // sheet on a phone. Purely presentational: App does the putting back.
 
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { suggestionReplacement } from "../lib/criticmarkup";
 import { noteText } from "../lib/commentGroups";
-import { canPutBack, DONE, searchPastThreads, textIsGone, type PastThread, type PastThreadEvent } from "../lib/pastThreads";
+import { canPutBack, DONE, searchPastThreads, textIsGone, type PastThreadEvent } from "../lib/pastThreads";
 import { when } from "../lib/when";
 import { authorColor } from "./authorColor";
 import { CommentText } from "./Mentions";
 
 const AT_ONCE = 50;
-/** A comment of more than this can run past the lines shown at first. */
-const LINES = 5;
-/** Fewer than fit on a line, so that a comment that is cut always has a Show all. */
-const PER_LINE = 30;
-const isLong = ({ author, body }: PastThread["comments"][number]) =>
-  `${author ?? "anonymous"} ${body}`.split("\n").reduce((lines, line) => lines + Math.max(1, Math.ceil(line.length / PER_LINE)), 0) > LINES;
-
 interface ResolvedListProps {
   past: readonly PastThreadEvent[];
   content: string;
@@ -69,7 +62,19 @@ function Entry({ item, content, author, onPutBack, mobile }: { item: PastThreadE
   const [going, setGoing] = useState(false); // put back: the list drops it a moment later
   const gone = textIsGone(content, event);
   const more = thread.comments.length - 1;
-  const long = more > 0 || isLong(thread.comments[0]);
+  // Whether the first comment runs past the lines shown, as the page drew it.
+  const first = useRef<HTMLParagraphElement>(null);
+  const [cut, setCut] = useState(false);
+  useLayoutEffect(() => {
+    const text = first.current;
+    if (!text || all) return;
+    const look = () => setCut(text.scrollHeight > text.clientHeight + 1);
+    look();
+    const watch = new ResizeObserver(look);
+    watch.observe(text);
+    return () => watch.disconnect();
+  }, [all]);
+  const long = more > 0 || cut;
   const done = DONE[thread.action];
   const tap = mobile ? "min-h-11 px-4 text-[14px]" : "";
   const size = mobile ? "text-[15px]" : "text-[13px]";
@@ -83,7 +88,7 @@ function Entry({ item, content, author, onPutBack, mobile }: { item: PastThreadE
       {thread.comments.slice(0, all ? undefined : 1).map((comment, i) => {
         const proposed = suggestionReplacement(comment.body);
         return (
-          <p key={i} className={`mt-1.5 whitespace-pre-wrap ${size} leading-relaxed text-[var(--ink)] [overflow-wrap:anywhere] ${all ? "" : "line-clamp-5"}`}>
+          <p key={i} ref={i === 0 ? first : undefined} className={`mt-1.5 whitespace-pre-wrap ${size} leading-relaxed text-[var(--ink)] [overflow-wrap:anywhere] ${all ? "" : "line-clamp-5"}`}>
             <span className="font-semibold" style={{ color: authorColor(comment.author) }}>{comment.author ?? "anonymous"}</span>{" "}
             {proposed === null ? <CommentText body={noteText(comment.body)} /> : proposed.trim() ? `suggested “${proposed}”` : "suggested a cut"}
           </p>
