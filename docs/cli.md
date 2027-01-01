@@ -215,7 +215,7 @@ Replaces the document with a version from `acm history`: `acm restore <sha>`. Th
 
 ## acm decisions { data-toc-label="decisions" }
 
-Lists the last `[n]` accept, reject and resolve decisions (default 20), newest first, with who made them. `--json` for JSON.
+Lists the last `[n]` decisions (default 20), newest first: each accept, reject and resolve, and each deleted comment, with who made it and what it was about. `--json` adds the wording and every comment the decision took out of the document.
 
 ## acm import { data-toc-label="import" }
 
