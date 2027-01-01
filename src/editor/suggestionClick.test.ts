@@ -8,6 +8,7 @@ import { EditorState, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 
 import { addedCardBlock } from "../lib/commentRail";
+import { scanTokens } from "../lib/criticmarkup";
 import { CriticMarkup } from "./criticMarkupParser";
 import { critCallbacksFacet } from "./criticMarkupView";
 import type { CritCallbacks } from "./criticMarkupView";
@@ -231,5 +232,47 @@ describe("a suggestion's own text in a line (#115)", () => {
     part(view, ".cm-crit-ins").click();
 
     expect(calls).toEqual([]);
+  });
+});
+
+describe("a deletion touching an insertion in the text (#120)", () => {
+  test.each([
+    ["{--old--}{++new++}", "→"],
+    ["{++new++}{--old--}", "←"],
+  ])("%s is drawn as one replacement, with one pair of buttons for both halves", (pair, arrow) => {
+    const { view, calls } = draw(`Say ${pair} here.\n`);
+
+    expect(part(view, ".cm-crit-sub-old").textContent).toContain("old");
+    expect(part(view, ".cm-crit-sub-new").textContent).toContain("new");
+    expect(view.contentDOM.querySelectorAll(".cm-crit-ins, .cm-crit-del")).toHaveLength(0);
+    expect(part(view, ".cm-md-sub-arrow").textContent).toBe(arrow);
+    expect(view.contentDOM.querySelectorAll(".cm-crit-controls")).toHaveLength(1);
+
+    part(view, ".cm-crit-sub-old").click();
+    part(view, ".cm-crit-sub-new").click();
+    part(view, ".cm-crit-accept").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    expect(calls).toEqual([
+      ["onSuggestionClick", pair],
+      ["onSuggestionClick", pair],
+      ["onAccept", pair],
+    ]);
+  });
+
+  test.each([
+    ["an escaped one", "Say \\{--old--}{++new++} here.\n"],
+    ["one that starts in code", "Say `{--old`--}{++new++} here.\n"],
+    ["one that runs into a heading", "Say {--old\n# heading--}{++new++} here.\n"],
+  ])("a change after %s is decided alone", (_what, doc) => {
+    const { view, calls } = draw(doc);
+
+    expect(view.contentDOM.querySelectorAll(".cm-crit-sub-new, .cm-md-sub-arrow")).toHaveLength(0);
+    part(view, ".cm-crit-ins").click();
+    part(view, ".cm-crit-accept").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    expect(calls).toEqual([
+      ["onSuggestionClick", "{++new++}"],
+      ["onAccept", "{++new++}"],
+    ]);
+    // App decides a change by looking up exactly this range.
+    expect(scanTokens(doc).map((token) => token.raw)).toContain("{++new++}");
   });
 });

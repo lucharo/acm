@@ -15,32 +15,39 @@ import { listHistory, showVersion, recordHistory } from "../server/history";
 import { readConfig, updateConfig } from "../server/config";
 import {
   AmbiguityError,
-  appendEach,
-  addComment,
-  addAnchoredComment,
-  addGroupReply,
-  addSuggestion,
+  appendEdit,
+  replyEdit,
+  anchoredCommentEdit,
+  suggestionEdit,
+  groupReplyEdit,
+  groupReplyMarker,
   addSuggestionsAt,
   type SuggestionAt,
-  resolveSuggestion,
-  resolveSuggestionGroup,
-  resolveThread,
+  decisionEdit,
+  groupDecisionEdits,
+  resolveEdit,
   threadsSummary,
-  findSuggestionComment,
+  findPending,
   findThread,
   suggestionWhitespaceWarning,
   addedCommentRaws,
   writeProblems,
+  type RangedEdit,
   type WriteProblem,
 } from "../lib/agentEdits";
+import { combinePlans, type Plan } from "../lib/agentRound";
+import { additionEdit, assertMarkupKept, directEdit, gluedAdditionWarning, rewordEdits } from "../lib/agentSuggest";
 import {
   applicableSuggestionIds,
+  applyRangedEdits,
   canonicalizeCommentMarker,
   hardWrap,
+  suggestionGroupId,
   healDocument,
   scanTokens,
   validateMarkup,
 } from "../lib/criticmarkup";
+import { keepGroupTalk, noteGroupId } from "../lib/commentGroups";
 import { loadSpellEngine } from "./spellEngine";
 import type { SpellEngine } from "./spellEngine";
 import { matchCase } from "../lib/spellModel";
@@ -57,6 +64,7 @@ import { storeDecisionRecoveryEvents } from "../server/decisionRecovery";
 import { documentUpdateLockPath, withFileUpdateLock } from "../server/fileLock";
 import {
   decisionEventsAcknowledged,
+  inlineSuggestionDecision,
   rebaseDecisionEventsForCommit,
   structuredSuggestionDecision,
   structuredSuggestionGroupDecisions,
@@ -81,15 +89,23 @@ interface Flags {
   json: boolean;
   reply: boolean;
   yourTurn: boolean;
+  /** `acm suggest`: what to do instead of replacing a span. */
+  mode?: SuggestMode;
+  check: boolean;
   positional: string[];
 }
+const SUGGEST_MODES = ["after", "edit", "direct"] as const;
+type SuggestMode = (typeof SUGGEST_MODES)[number];
 const VALUE_FLAGS = ["doc", "author", "group", "batch"] as const;
+/** Options that can't be read. */
+class UsageError extends Error {}
+
 /** Flags take `--flag value` or `--flag=value` (#102). Any other `--word` is a
  *  usage error, never a stray positional: a mistyped `--doc` must not silently
  *  write to ACM_DOC instead. After a bare `--`, every word is positional, so
  *  text that looks like an option (`acm suggest -- "--verbose" …`) still works. */
 function parseFlags(argv: string[]): Flags {
-  const f: Flags = { json: false, reply: false, yourTurn: false, positional: [] };
+  const f: Flags = { json: false, reply: false, yourTurn: false, check: false, positional: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--") {
@@ -102,16 +118,20 @@ function parseFlags(argv: string[]): Flags {
       const value = eq ? eq[2] : argv[++i];
       // A missing value must not fall back to ACM_DOC / the default author.
       if (value === undefined || value === "" || (!eq && (value.startsWith("--") || value === "-r"))) {
-        console.error(`acm: --${name} needs a value (--${name} <value> or --${name}=<value>)`);
-        process.exit(1);
+        throw new UsageError(`acm: --${name} needs a value (--${name} <value> or --${name}=<value>)`);
       }
       f[name as (typeof VALUE_FLAGS)[number]] = value;
     } else if (a === "--json") f.json = true;
     else if (a === "--reply" || a === "-r") f.reply = true;
     else if (a === "--your-turn") f.yourTurn = true;
-    else if (/^--[a-z]/i.test(a)) {
-      console.error(`acm: unknown option "${a.split("=")[0]}" (options: --doc --author --group --batch --json --reply --your-turn; put \`--\` before text that starts with --)`);
-      process.exit(1);
+    else if (a === "--check") f.check = true;
+    else if ((SUGGEST_MODES as readonly (string | null)[]).includes(name) && !eq) {
+      if (f.mode && f.mode !== name) {
+        throw new UsageError(`acm: --${f.mode} and --${name} can't go together`);
+      }
+      f.mode = name as SuggestMode;
+    } else if (/^--[a-z]/i.test(a)) {
+      throw new UsageError(`acm: unknown option "${a.split("=")[0]}" (options: --doc --author --group --batch --json --reply --your-turn --after --edit --direct --check; put \`--\` before text that starts with --)`);
     } else f.positional.push(a);
   }
   return f;
@@ -460,8 +480,21 @@ export async function writeDirectWithAudit(
 }
 
 export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
-  const f = parseFlags(argv);
+  let f: Flags;
+  try {
+    f = parseFlags(argv);
+    checkMode(cmd, f);
+  } catch (err) {
+    if (!(err instanceof UsageError)) throw err;
+    console.error(err.message);
+    process.exit(1);
+  }
   const author = f.author ?? agentAuthor();
+
+  if (f.check && cmd !== "heal") {
+    console.error(`acm ${cmd}: --check goes with acm heal only`);
+    process.exit(1);
+  }
 
   // ── Import: docx → CriticMarkup .md — the ONE verb that needs no ACM_DOC ────
   if (cmd === "import") {
@@ -583,126 +616,45 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
     return;
   }
 
+  if (cmd === "heal" && f.check) {
+    // Every problem in the document, whoever wrote it: what a write reports, against nothing.
+    const content = await readDocText(docPath);
+    const problems = writeProblems("", content);
+    if (f.json) {
+      console.log(JSON.stringify(problems.map(({ key: _, ...p }) => p), null, 2));
+    } else if (problems.length === 0) {
+      console.log("acm heal: no markup problems");
+    } else {
+      for (const p of problems) console.log(problemLine(p));
+      const left = writeProblems("", healDocument(content)).length;
+      console.log(
+        `\n${problems.length} markup problem${problems.length === 1 ? "" : "s"}, ` +
+          `${left} after acm heal`,
+      );
+    }
+    if (problems.length > 0) process.exit(1);
+    return;
+  }
+
   // ── Mutating verbs: snapshot → transform → write → verify ─────────────────────
   const before = await readDocText(docPath);
   let after: string;
   let note: string;
   let decisionEvents: DecisionEvent[] = [];
-  // A batch writes its good items, then exits non-zero if any item failed (#103).
-  let batchFailed = false;
-  // Bare `reply` (no --batch) is a single-thread reply — the same operation as
-  // `comment --reply`; dispatch both spellings to one implementation (`cmd` keeps
-  // the invoked name for messages).
-  const op = cmd === "reply" && !f.batch ? "comment" : cmd;
   try {
-    switch (op) {
-      case "apply": // deprecated spelling of `reply --batch` — "apply" is the GUI's SUGGEST-card action (CONTEXT.md)
-      case "reply": {
-        if (cmd === "apply") console.error("acm apply is deprecated — use `acm reply --batch <edits.json>`");
-        const editsPath = f.batch ?? f.positional[0];
-        if (!editsPath) throw new Error("usage: acm reply --batch <edits.json> [--doc <file>]");
-        const edits = JSON.parse(await Bun.file(resolve(editsPath)).text()) as {
-          id: string;
-          match: string;
-          insert: string;
-        }[];
-        const applied: string[] = [];
-        const skipped: string[] = [];
-        const errors: string[] = [];
-        const replies: { id: string; match: string; marker: string }[] = [];
-        for (const [index, e] of edits.entries()) {
-          const id = typeof e?.id === "string" && e.id ? e.id : `#${index + 1}`;
-          if (typeof e?.match !== "string" || typeof e?.insert !== "string") errors.push(`${id}: needs string "match" and "insert"`);
-          else replies.push({ id, match: e.match, marker: canonicalizeCommentMarker(e.insert) });
-        }
-        const { content, results } = appendEach(before, replies);
-        for (const [index, r] of results.entries()) {
-          const { id } = replies[index];
-          if (r instanceof Error) errors.push(`${id}: ${r.message}`);
-          else (r === "skipped" ? skipped : applied).push(id);
-        }
-        after = content;
-        batchFailed = errors.length > 0;
-        note = `applied ${applied.length}/${edits.length}, skipped ${skipped.length} (idempotent), errors ${errors.length}`;
-        if (errors.length) note += "\n  ✗ " + errors.join("\n  ✗ ");
-        if (applied.length) note += `\n  applied: ${applied.join(", ")}`;
-        break;
-      }
-      case "comment": {
-        if (cmd === "reply" || f.reply) {
-          // Reply: thread onto the one existing comment whose body matches <phrase>.
-          const usage = cmd === "reply" ? "acm reply" : "acm comment --reply";
-          if (f.group) {
-            // About the whole group (#97): its reason, or an answer to what was asked about it.
-            const [text, extra] = f.positional;
-            if (!text || extra) throw new Error(`usage: ${usage} --group <id> "<text>" [--doc] [--author]  (one reply for the whole group)`);
-            after = addGroupReply(before, f.group, author, text);
-            note = `replied to group "${f.group}" as @${author}`;
-            break;
-          }
-          const [phrase, text] = f.positional;
-          if (!phrase || !text) throw new Error(`usage: ${usage} "<phrase>" "<text>" [--doc] [--author]`);
-          after = addComment(before, phrase, author, text);
-          note = `replied to "${phrase.slice(0, 40)}" as @${author}`;
-          break;
-        }
-        // New comment: anchor on the unique prose <span> (#42).
-        const [span, text] = f.positional;
-        if (!span || !text)
-          throw new Error('usage: acm comment "<span>" "<text>" [--group <id>] [--doc] [--author]  (reply: --reply/-r)');
-        after = addAnchoredComment(before, span, author, text, f.group);
-        note = `comment${f.group ? ` [g:${f.group}]` : ""} anchored on "${span.slice(0, 40)}" as @${author}`;
-        break;
-      }
-      case "suggest": {
-        const [span, replacement] = f.positional;
-        if (!span || replacement === undefined)
-          throw new Error('usage: acm suggest "<span>" "<new wording>" [--group <id>] [--doc] [--author]');
-        after = addSuggestion(before, span, author, replacement, f.group);
-        note = `SUGGEST${f.group ? `[g:${f.group}]` : ""} anchored on "${span.slice(0, 40)}" as @${author}`;
-        const whitespace = suggestionWhitespaceWarning(span, replacement);
-        if (whitespace) note += `\n  ⚠ ${whitespace}`;
-        break;
-      }
-      case "accept":
-      case "reject": {
-        if (f.group) {
-          // Whole-group resolution (#21): every member edit lands in ONE write.
-          const r = resolveSuggestionGroup(before, f.group, op);
-          after = r.content;
-          decisionEvents = structuredSuggestionGroupDecisions(
-            before,
-            f.group,
-            op,
-            op,
-            author,
-            "cli",
-          );
-          if (decisionEvents.length !== r.applied) {
-            throw new Error(`could not build audit events for every applied member of group "${f.group}"`);
-          }
-          note = `${cmd}ed suggestion group "${f.group}" — ${r.applied} edits${r.skipped ? `, ${r.skipped} skipped` : ""}`;
-          break;
-        }
-        const [phrase] = f.positional;
-        if (!phrase) throw new Error(`usage: acm ${cmd} "<phrase>" | acm ${cmd} --group <id>  [--doc]`);
-        const comment = findSuggestionComment(before, phrase);
-        after = resolveSuggestion(before, phrase, op);
-        const event = structuredSuggestionDecision(before, comment, op, op, author, "cli");
-        if (!event) throw new Error(`"${phrase.slice(0, 48)}" is not an anchored suggestion`);
-        decisionEvents = [event];
-        note = `${cmd}ed the suggestion matching "${phrase.slice(0, 40)}"`;
-        break;
-      }
-      case "resolve": {
-        const [phrase] = f.positional;
-        if (!phrase) throw new Error('usage: acm resolve "<phrase>" [--doc]');
-        const thread = findThread(before, phrase);
-        after = resolveThread(before, phrase);
-        decisionEvents = [threadResolveDecision(before, thread, author, "cli")];
-        note = `resolved the thread matching "${phrase.slice(0, 40)}"`;
-        break;
-      }
+    if (cmd === "apply" || (cmd === "reply" && f.batch)) {
+      // "apply" is a deprecated spelling: it is the GUI's SUGGEST-card action (CONTEXT.md).
+      if (cmd === "apply") console.error("acm apply is deprecated — use `acm reply --batch <edits.json>`");
+      const file = f.batch ?? f.positional[0];
+      if (!file) throw new Error("usage: acm reply --batch <edits.json> [--doc <file>]");
+      ({ after, note, decisionEvents } = await planRound(before, file, author));
+    } else if (isReviewVerb(cmd)) {
+      const plan = planVerb(before, cmd, f, author);
+      if (plan.newGroup) throw new Error(noSuchGroup(plan.newGroup.id));
+      after = applyRangedEdits(before, plan.edits);
+      note = plan.note;
+      decisionEvents = plan.events;
+    } else switch (cmd) {
       case "heal": {
         // Mechanical repair of markup that renders raw: nested comments, comments
         // trapped in tracked changes, multi-block anchors. Snapshot-first (below).
@@ -736,7 +688,242 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
   }
 
   await commitWrite(docPath, before, after, cmd, note, decisionEvents, author);
-  if (batchFailed) process.exit(1);
+}
+
+// ── The review verbs: what one command changes, planned against `before` ──────
+
+const REVIEW_VERBS = ["reply", "comment", "suggest", "accept", "reject", "resolve"] as const;
+type ReviewVerb = (typeof REVIEW_VERBS)[number];
+const isReviewVerb = (cmd: string): cmd is ReviewVerb => (REVIEW_VERBS as readonly string[]).includes(cmd);
+
+interface VerbPlan extends Plan {
+  note: string;
+  /** A reply to a group the document does not hold yet: another item of the batch makes it. */
+  newGroup?: { id: string; marker: string };
+}
+
+function checkMode(cmd: string, f: Flags): void {
+  if (f.mode && cmd !== "suggest") throw new UsageError(`acm ${cmd}: --${f.mode} goes with acm suggest only`);
+}
+
+function planVerb(before: string, cmd: ReviewVerb, f: Flags, author: string): VerbPlan {
+  const [phrase, text] = f.positional;
+  switch (cmd) {
+    case "reply":
+    case "comment": {
+      if (cmd === "reply" || f.reply) {
+        // Reply: thread onto the one existing comment whose body matches <phrase>.
+        const usage = cmd === "reply" ? "acm reply" : "acm comment --reply";
+        if (f.group) {
+          // About the whole group (#97): its reason, or an answer to what was asked about it.
+          if (!phrase || text) throw new Error(`usage: ${usage} --group <id> "<text>" [--doc] [--author]  (one reply for the whole group)`);
+          const marker = groupReplyMarker(f.group, author, phrase);
+          const edit = groupReplyEdit(before, f.group, marker);
+          return {
+            edits: edit ? [edit] : [],
+            events: [],
+            note: `replied to group "${f.group}" as @${author}`,
+            newGroup: edit === undefined ? { id: f.group, marker } : undefined,
+          };
+        }
+        if (!phrase || !text) throw new Error(`usage: ${usage} "<phrase>" "<text>" [--doc] [--author]`);
+        const edit = replyEdit(before, phrase, author, text);
+        return { edits: edit ? [edit] : [], events: [], note: `replied to "${phrase.slice(0, 40)}" as @${author}` };
+      }
+      // New comment: anchor on the unique prose <span> (#42).
+      if (!phrase || !text)
+        throw new Error('usage: acm comment "<span>" "<text>" [--group <id>] [--doc] [--author]  (reply: --reply/-r)');
+      return {
+        edits: [anchoredCommentEdit(before, phrase, author, text, f.group)],
+        events: [],
+        note: `comment${f.group ? ` [g:${f.group}]` : ""} anchored on "${phrase.slice(0, 40)}" as @${author}`,
+      };
+    }
+    case "suggest":
+      return { events: [], ...suggestVerb(before, f, author) };
+    case "accept":
+    case "reject": {
+      if (f.group) {
+        // Whole-group resolution (#21): every member edit lands in ONE write.
+        const { edits, skipped } = groupDecisionEdits(before, f.group, cmd);
+        const events = structuredSuggestionGroupDecisions(before, f.group, cmd, cmd, author, "cli");
+        if (events.length !== edits.length) {
+          throw new Error(`could not build audit events for every applied member of group "${f.group}"`);
+        }
+        const note = `${cmd}ed suggestion group "${f.group}" — ${edits.length} edits${skipped ? `, ${skipped} skipped` : ""}`;
+        return { edits, events, note };
+      }
+      if (!phrase) throw new Error(`usage: acm ${cmd} "<phrase>" | acm ${cmd} --group <id>  [--doc]`);
+      const pending = findPending(before, phrase);
+      const edit = decisionEdit(before, phrase, cmd);
+      const event =
+        pending.type === "comment"
+          ? structuredSuggestionDecision(before, pending, cmd, cmd, author, "cli")
+          : inlineSuggestionDecision(pending, cmd, author, "cli");
+      if (!event) throw new Error(`"${phrase.slice(0, 48)}" is not an anchored suggestion`);
+      return { edits: keepGroupTalk(before, [edit]), events: [event], note: `${cmd}ed the suggestion matching "${phrase.slice(0, 40)}"` };
+    }
+    case "resolve": {
+      if (!phrase) throw new Error('usage: acm resolve "<phrase>" [--doc]');
+      return {
+        edits: keepGroupTalk(before, [resolveEdit(before, phrase)]),
+        events: [threadResolveDecision(before, findThread(before, phrase), author, "cli")],
+        note: `resolved the thread matching "${phrase.slice(0, 40)}"`,
+      };
+    }
+  }
+}
+
+const noSuchGroup = (group: string) => `no edit or note is in group "${group}"`;
+
+/** Whether `edit` ends with a new edit or note of `group`, so that a reply can follow it. */
+function startsGroup(edit: Plan["edits"][number], group: string): boolean {
+  const last = scanTokens(edit.insert).at(-1);
+  return (
+    last?.type === "comment" && last.to === edit.insert.length && (suggestionGroupId(last.body) ?? noteGroupId(last.body)) === group
+  );
+}
+
+/** One item of a batch: a review command as a list of its words, or the older
+ *  `{ id, match, insert }`, a reply given as markup. */
+function planItem(before: string, item: unknown, author: string): VerbPlan {
+  if (Array.isArray(item)) {
+    if (!item.every((word): word is string => typeof word === "string")) throw new Error("every word must be a string");
+    const [cmd, ...words] = item;
+    if (!cmd || !isReviewVerb(cmd)) throw new Error(`a batch takes ${REVIEW_VERBS.join(", ")}`);
+    const f = parseFlags(words);
+    checkMode(cmd, f);
+    if (f.doc || f.batch || f.json || f.yourTurn || f.check)
+      throw new Error("an item takes the command's own words, --author and --group only");
+    return planVerb(before, cmd, f, f.author ?? author);
+  }
+  const { match, insert } = (item ?? {}) as { match?: unknown; insert?: unknown };
+  if (typeof match !== "string" || typeof insert !== "string")
+    throw new Error('needs string "match" and "insert", or a command as a list: ["reply", "<phrase>", "<text>"]');
+  const edit = appendEdit(before, match, canonicalizeCommentMarker(insert));
+  return { edits: edit ? [edit] : [], events: [], note: "" };
+}
+
+/** Every change in the batch file as one edit. Throws, naming each item at fault, when
+ *  any of them can't be made or would leave markup the editor flags: then none is.
+ *  Checked on the document as read; what someone else changes before the write lands is
+ *  merged and warned about after, as for every command. */
+async function planRound(
+  before: string,
+  file: string,
+  author: string,
+): Promise<{ after: string; note: string; decisionEvents: DecisionEvent[] }> {
+  const items: unknown = JSON.parse(await Bun.file(resolve(file)).text());
+  if (!Array.isArray(items) || items.length === 0) throw new Error(`${file} must hold a list of changes`);
+  const name = (index: number): string => {
+    const item = items[index] as unknown;
+    if (Array.isArray(item)) return `#${index + 1} ${item.slice(0, 2 + item.slice(1).findIndex((word) => !String(word).startsWith("--"))).join(" ").replace(/\s+/g, " ").slice(0, 60)}`;
+    const id = (item as { id?: unknown } | null)?.id;
+    return typeof id === "string" && id ? id : `#${index + 1}`;
+  };
+  const refuse = (errors: string[]): never => {
+    throw new Error(`nothing written, ${errors.length} to fix:\n  ✗ ${errors.join("\n  ✗ ")}`);
+  };
+
+  const plans: VerbPlan[] = [];
+  const errors: string[] = [];
+  for (const [index, item] of items.entries()) {
+    try {
+      plans.push(planItem(before, item, author));
+    } catch (err) {
+      errors.push(`${name(index)}: ${(err as Error).message}`);
+      plans.push({ edits: [], events: [], note: "" }); // so the others keep their places
+    }
+  }
+  // The reason for a group this batch makes goes with the group's first edit.
+  const joined = new Set<number>();
+  for (const [index, { newGroup }] of plans.entries()) {
+    if (!newGroup) continue;
+    const host = plans.flatMap((plan) => plan.edits).find((edit) => startsGroup(edit, newGroup.id));
+    if (!host) errors.push(`${name(index)}: ${noSuchGroup(newGroup.id)}`);
+    else {
+      host.insert += newGroup.marker;
+      joined.add(index);
+    }
+  }
+  const { content: after, events, conflicts, repeated, buried, buriesOld, formed } = combinePlans(before, plans);
+  errors.push(...conflicts.map(([a, b]) => `${name(a)} and ${name(b)} change the same text, or text that touches`));
+  errors.push(...buried.map((index) => `${name(index)}: another item opens a code block over it, so it would show as code`));
+  if (formed) errors.push("together these items would turn plain text into a comment or a suggestion, or break one");
+  if (buriesOld) errors.push("together these items put a comment or suggestion already in the document inside a code block");
+  // Each direct change was checked alone; together they can still join two comments.
+  if (!formed && !buriesOld) {
+    const clashing = new Set(conflicts.flat());
+    const direct = plans.flatMap((plan, index) => (plan.direct && !clashing.has(index) ? plan.edits : []));
+    try {
+      assertMarkupKept(before, direct.sort((a, b) => a.from - b.from));
+    } catch (err) {
+      errors.push(`the --direct items together: ${(err as Error).message}`);
+    }
+  }
+  for (const [index, { edits }] of plans.entries()) {
+    const own = writeProblems(before, applyRangedEdits(before, edits));
+    errors.push(...own.map((problem) => `${name(index)}: ${problemLine(problem)}`));
+  }
+  // Items can also only break the markup together: then no one item is to blame.
+  if (errors.length === 0) errors.push(...writeProblems(before, after).map(problemLine));
+  if (errors.length > 0) refuse(errors);
+
+  const skipped = plans.flatMap((plan, index) => ((plan.edits.length === 0 && !joined.has(index)) || repeated.includes(index) ? [name(index)] : []));
+  let note = `applied ${items.length - skipped.length}/${items.length} in one write`;
+  if (skipped.length > 0) note += `, skipped ${skipped.length} (idempotent): ${skipped.join(", ")}`;
+  // What a single command would have warned about, under the item it belongs to.
+  for (const [index, plan] of plans.entries()) {
+    const [, ...more] = plan.note.split("\n");
+    for (const line of more) note += `\n  ${name(index)}: ${line.trim()}`;
+  }
+  return { after, note, decisionEvents: events };
+}
+
+/** `acm suggest`: replace a span, or with a mode flag add text after one, reword a
+ *  pending suggestion, or change agreed text at once. */
+function suggestVerb(before: string, f: Flags, author: string): Omit<VerbPlan, "events"> {
+  const [target, text] = f.positional;
+  const usage = {
+    after: '--after "<span>" "<text to add>" [--group <id>]',
+    edit: '--edit "<phrase>" "<new wording>"',
+    direct: '--direct "<span>" "<new text>"',
+    replace: '"<span>" "<new wording>" [--group <id>]',
+  }[f.mode ?? "replace"];
+  if (!target || text === undefined || f.positional.length > 2)
+    throw new Error(`usage: acm suggest ${usage} [--doc] [--author]`);
+  if (f.group && (f.mode === "edit" || f.mode === "direct"))
+    throw new Error(`--group goes on a new suggestion, not with --${f.mode}`);
+  const about = `"${target.slice(0, 40)}"`;
+
+  if (f.mode === "after") {
+    const edit = additionEdit(before, target, author, text, f.group);
+    const glued = gluedAdditionWarning(before, target, text, edit);
+    return {
+      edits: [edit],
+      note: `suggested adding text after ${about}${f.group ? ` [g:${f.group}]` : ""}${glued ? `\n  ⚠ ${glued}` : ""}`,
+    };
+  }
+  if (f.mode === "edit") {
+    const { edits, lastWord } = rewordEdits(before, target, author, text);
+    return {
+      edits,
+      note:
+        `reworded the suggestion matching ${about}` +
+        (lastWord ? `\n  @${lastWord} has the last word there: reply to say what changed` : ""),
+    };
+  }
+  if (f.mode === "direct") {
+    const edits = [directEdit(before, target, text)];
+    return { edits, note: `changed ${about} in the text, with no suggestion`, direct: true };
+  }
+  const whitespace = suggestionWhitespaceWarning(target, text);
+  return {
+    edits: [suggestionEdit(before, target, author, text, f.group)],
+    note:
+      `SUGGEST${f.group ? `[g:${f.group}]` : ""} anchored on ${about} as @${author}` +
+      (whitespace ? `\n  ⚠ ${whitespace}` : ""),
+  };
 }
 
 /** `text` with every CriticMarkup construct removed: the prose between them. */
@@ -1053,14 +1240,17 @@ function reportWriteProblems(cmd: string, problems: WriteProblem[]): void {
     `acm ${cmd}: warning: this write added ${n} problem${n === 1 ? "" : "s"} the editor will flag. ` +
       `It is written; fix ${n === 1 ? "it" : "them"} before the person reviews ${n === 1 ? "it" : "them"}:`,
   );
-  for (const p of problems) {
-    let where = `line ${p.line}`;
-    if (p.threadId !== null) {
-      where += `, thread #${p.threadId}${p.anchor !== null ? ` on ⟦${p.anchor}⟧` : " (point comment, no span)"}`;
-      if (p.commentId !== p.threadId) where += `, comment #${p.commentId}`;
-    }
-    console.error(`  ${where} "${p.preview}": ${p.reason}`);
+  for (const p of problems) console.error(`  ${problemLine(p)}`);
+}
+
+/** One problem as a line: where it is, whose text it is in, and why. */
+function problemLine(p: WriteProblem): string {
+  let where = `line ${p.line}`;
+  if (p.threadId !== null) {
+    where += `, thread #${p.threadId}${p.anchor !== null ? ` on ⟦${p.anchor}⟧` : " (point comment, no span)"}`;
+    if (p.commentId !== p.threadId) where += `, comment #${p.commentId}`;
   }
+  return `${where} "${p.preview}": ${p.reason}`;
 }
 
 /** The summary line's count of what this write added that won't work. */

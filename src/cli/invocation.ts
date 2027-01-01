@@ -134,12 +134,21 @@ running ACM editor; snapshot before every write):
   acm comment "<span>" "<text>"     New comment anchored on the unique prose <span>
   acm reply "<phrase>" "<text>"     Reply to the thread matching <phrase> (= comment -r)
   acm suggest "<span>" "<new>"      Anchor a SUGGEST: on the unique prose <span>
+  acm suggest --after "<span>" "<text>"
+                                    Suggest adding text after <span>; start it with
+                                    one line break for a new line, two for a paragraph
+  acm suggest --edit "<phrase>" "<new>"
+                                    Reword your pending suggestion matching <phrase>
+  acm suggest --direct "<span>" "<new>"
+                                    Change the text at once (only what they agreed to)
   acm accept "<phrase>"             Accept the suggestion matching <phrase>
   acm reject "<phrase>"             Reject it (keep the original span)
   acm resolve "<phrase>"            Strip the thread matching <phrase>
-  acm reply --batch <edits.json>    Batch reply-append (idempotent); [{id,match,insert}]
+  acm reply --batch <round.json>    A whole round in one write, or none of it:
+                                    [["reply","<phrase>","<text>"],["resolve","…"],…]
   acm wrap [width]                  Hard-wrap prose (default 88); markup-safe
   acm heal                          Repair markup that renders raw; snapshot-first
+  acm heal --check [--json]         List the markup problems; writes nothing
   acm import <Google Docs URL|file.docx> [out.md]
                                      Google Docs/Word → CriticMarkup, including comments
   acm spell [list] [--json]         List flagged words: count, suggestions, line
@@ -183,7 +192,7 @@ const VERB_OPTIONS = `Options:
   --doc <file.md>    The document (else $ACM_DOC, else the doc open in the running ACM editor)
   --author <name>    Who the comment or decision is from (default: $ACM_AUTHOR, else claude)
   --group <id>       comment, suggest: tag a set; reply, accept, reject: the whole set
-  --json             threads, spell list, decisions: machine-readable output
+  --json             threads, spell list, decisions, heal --check: machine-readable output
   --                 End of options: text after it may start with --
   (--doc, --author and --group also take --flag=value; every write snapshots the doc first)`;
 
