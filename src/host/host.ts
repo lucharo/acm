@@ -13,6 +13,7 @@
 // here does anything.
 import { useEffect, useRef } from "react";
 import { EditorView } from "@codemirror/view";
+import { unfoldDetailsEffects } from "../editor/detailsFold";
 import { onUnpostedChange, readUnposted } from "../lib/unposted";
 import type { SaveState } from "../client/useDocSync";
 
@@ -124,7 +125,9 @@ export function useHostReport(
     const frame = requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         if (line !== null && line <= view.state.doc.lines) {
-          view.dispatch({ effects: EditorView.scrollIntoView(view.state.doc.line(line).from, { y: "start" }) });
+          const at = view.state.doc.line(line).from;
+          // (it may be inside a block the reader had opened)
+          view.dispatch({ effects: [...unfoldDetailsEffects(view.state, at), EditorView.scrollIntoView(at, { y: "start" })] });
         }
         view.scrollDOM.addEventListener("scroll", onScroll);
         onScroll();

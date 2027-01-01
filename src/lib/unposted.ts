@@ -81,10 +81,9 @@ function write(documentPath: string, all: Unposted[], store: Store | null): void
   const held = unsaved.get(store ?? NO_STORE) ?? new Map<string, Unposted[]>();
   unsaved.set(store ?? NO_STORE, held.set(documentPath, all));
   try {
-    if (!store) return;
-    if (all.length === 0) store.removeItem(unpostedStorageKey(documentPath));
-    else store.setItem(unpostedStorageKey(documentPath), JSON.stringify(all));
-    held.delete(documentPath);
+    if (all.length === 0) store?.removeItem(unpostedStorageKey(documentPath));
+    else store?.setItem(unpostedStorageKey(documentPath), JSON.stringify(all));
+    if (store) held.delete(documentPath);
   } catch {
     // (kept in `unsaved`)
   }

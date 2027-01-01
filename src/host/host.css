@@ -1,13 +1,12 @@
-/* The page inside another program's window (host.ts). One header row: the window
+/* The page inside another program's window (host.ts). One header row where it fits: the window
    around the page names the document and has its own menus. */
 html[data-host] .acm-workspace > header {
   min-height: 0;
-  flex-wrap: nowrap;
   padding: 4px 8px;
 }
 html[data-host] .acm-workspace > header > span { display: none; }
 html[data-host] .acm-workspace > header > div:last-child {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 4px;
   min-width: 0;
 }
