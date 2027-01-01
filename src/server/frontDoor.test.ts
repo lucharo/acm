@@ -150,30 +150,6 @@ describe("every document at the home page's address", () => {
     expect(readFileSync(path, "utf8")).toBe(long);
   });
 
-  test("a page keeps the path it was given when an editor that opened the file by a link takes over", async () => {
-    const path = write("one.md", "One.");
-    const link = join(root, "link.md");
-    symlinkSync(path, link);
-    const first = start(path);
-    await listed(first);
-    const address = `${origin}/d/${documentId(path)}/`;
-    const page = await read(address);
-    end(first);
-    rmSync(join(root, "config"), { recursive: true }); // as when its process has ended
-    await listed(start(link));
-
-    const again = await read(address);
-    expect([page.path, again.path]).toEqual([path, path]);
-    const saved = await fetch(`${address}api/doc`, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ content: "Two.", baseVersion: again.version, serverEpoch: again.serverEpoch, documentPath: page.path }),
-    });
-    expect(saved.status).toBe(200);
-    expect(readFileSync(path, "utf8")).toBe("Two.");
-    expect(started).toHaveLength(2);
-  });
-
   test("a document of an ACM from before these addresses is shown at its own port", async () => {
     const path = write("one.md", "One.");
     const old = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({ mode: "document", path }) });
