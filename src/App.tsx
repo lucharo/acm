@@ -85,7 +85,7 @@ import {
 import type { InlineEditEventDetail } from "./editor/markdownPreview";
 import { insertFootnote } from "./editor/footnoteInsert";
 import { flashRange } from "./editor/footnotes";
-import { undo } from "@codemirror/commands";
+import { undo, undoDepth } from "@codemirror/commands";
 import { usePastThreads } from "./client/usePastThreads";
 import ResolvedList, { ResolvedSheet, ReviewTabs } from "./components/ResolvedList";
 import { putBackEdit } from "./lib/pastThreads";
@@ -1456,11 +1456,12 @@ function Workspace({
       const v = editor.viewRef.current;
       if (!v) return;
       const after = v.state.doc;
+      const step = undoDepth(v.state);
       const open = (text: string, event: DecisionEvent) => threadsLike(threadPlaces(text), eventPlace(event), event.comments ?? []);
       pushToast("Resolved. Kept in the Resolved list.", "info", {
         label: "Undo",
         run: () => {
-          if (v.state.doc.eq(after)) undo(v);
+          if (v.state.doc.eq(after) && undoDepth(v.state) === step) undo(v);
           else putBack(events.filter((event) => open(v.state.doc.toString(), event) <= open(after.toString(), event)));
         },
       });

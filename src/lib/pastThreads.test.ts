@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { rebaseDecisionEventsForCommit, structuredSuggestionDecision, structuredSuggestionGroupDecisions, threadResolveDecision, undecidedRemovals, type DecisionEvent } from "./decision";
+import { commentDeletion, rebaseDecisionEventsForCommit, structuredSuggestionDecision, structuredSuggestionGroupDecisions, threadResolveDecision, undecidedRemovals, type DecisionEvent } from "./decision";
 import { groupThreads, scanTokens } from "./criticmarkup";
 import { canPutBack, formatPastThread, pastThreads, putBackEdit, textIsGone } from "./pastThreads";
 import type { CommentToken } from "./types";
@@ -208,6 +208,25 @@ describe("putting a past thread back (#108)", () => {
     const comments = [{ author: "Claude", body: "SUGGEST: new mill" }, { author: "Sam", body: "SUGGEST: mill" }];
     const applied: DecisionEvent = { ...ask(), action: "apply-resolve", proposedText: "new mill", resultingText: "new mill", comments };
     expect(putBack("An old mill turns. The new mill closed.", applied).text).toBe("An old mill turns. The {==new mill==}{>>@Sam: SUGGEST: mill<<} closed.");
+  });
+
+  test("of two who suggested the same, only the one that was applied is left out", () => {
+    const comments = [{ author: "Claude", body: "SUGGEST: new mill" }, { author: "Sam", body: "SUGGEST: new mill" }];
+    const applied: DecisionEvent = { ...ask(), action: "apply-resolve", proposedText: "new mill", resultingText: "new mill", proposer: "Sam", comments };
+    expect(putBack("The new mill closed.", applied).text).toBe("The {==new mill==}{>>@Claude: SUGGEST: new mill<<} closed.");
+  });
+
+  test("a comment deleted by itself goes back on the words it was on, not on the first like them", () => {
+    const text = `The old mill closed. An {==old mill==}${CUT} turns.`;
+    const comment = scanTokens(text).find((t): t is CommentToken => t.type === "comment")!;
+    expect(putBack("The old mill closed. An old mill turns.", commentDeletion(text, comment, "Luis", "gui").event).text).toBe(text);
+  });
+
+  test("one that went with its paragraph is past, whatever another paragraph says", () => {
+    const before = `The mill closed.${CUT}\n\nIt reopened.${CUT}`;
+    const [gone] = undecidedRemovals(before, `It reopened.${CUT}`, [], "Luis", "gui");
+    expect(pastThreads([gone], `It reopened.${CUT}`)).toHaveLength(1);
+    expect(pastThreads([gone], `It reopened.${CUT}\n\n${CUT}\n`)).toEqual([]);
   });
 
   test("one on no text is not put inside a comment that says the same", () => {

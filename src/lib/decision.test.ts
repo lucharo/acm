@@ -366,7 +366,7 @@ describe("what is kept of a comment that leaves the document (#108)", () => {
       action: "delete",
       actor: "Luis",
       source: "gui",
-      target: { kind: "comment", id: expect.any(String), commentId: expect.any(String), threadId: expect.any(String) },
+      target: { kind: "comment", id: expect.any(String), beforeFrom: 34, beforeTo: 53, commentId: expect.any(String), threadId: expect.any(String) },
       anchor: "old mill",
       originalText: "{>>By the river.<<}",
       proposedText: null,

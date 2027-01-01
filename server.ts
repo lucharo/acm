@@ -719,7 +719,8 @@ export function startServer(opts: StartServerOptions): AcmServer {
 
       if (pathname === "/api/decisions" && req.method === "GET") {
         try {
-          const history = await readDecisionHistory(docPath);
+          // A page hears of a write before its removed comments are in the log: let that finish.
+          const history = await withLock(() => readDecisionHistory(docPath));
           return Response.json({
             decisionEvents: history.decisionEvents,
             ...(history.issues.length > 0 ? { decisionHistoryIssues: history.issues } : {}),

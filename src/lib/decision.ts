@@ -592,6 +592,8 @@ function singleCommentDecision(
       id: comment.id,
       commentId: comment.id,
       ...(thread ? { threadId: thread.id } : {}),
+      beforeFrom: edit.from, // where to put it back
+      beforeTo: edit.to,
     },
     ...removalRecord(content, highlight?.type === "highlight" ? highlight.inner : "", edit),
   });

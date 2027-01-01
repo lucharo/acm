@@ -5,14 +5,18 @@
 import { useState } from "react";
 import { suggestionReplacement } from "../lib/criticmarkup";
 import { noteText } from "../lib/commentGroups";
-import { canPutBack, DONE, searchPastThreads, textIsGone, type PastThreadEvent } from "../lib/pastThreads";
+import { canPutBack, DONE, searchPastThreads, textIsGone, type PastThread, type PastThreadEvent } from "../lib/pastThreads";
 import { when } from "../lib/when";
 import { authorColor } from "./authorColor";
 import { CommentText } from "./Mentions";
 
 const AT_ONCE = 50;
 /** A comment of more than this can run past the lines shown at first. */
-const LONG = 160;
+const LINES = 5;
+/** Fewer than fit on a line, so that a comment that is cut always has a Show all. */
+const PER_LINE = 30;
+const isLong = ({ author, body }: PastThread["comments"][number]) =>
+  `${author ?? "anonymous"} ${body}`.split("\n").reduce((lines, line) => lines + Math.max(1, Math.ceil(line.length / PER_LINE)), 0) > LINES;
 
 interface ResolvedListProps {
   past: readonly PastThreadEvent[];
@@ -65,7 +69,7 @@ function Entry({ item, content, author, onPutBack, mobile }: { item: PastThreadE
   const [going, setGoing] = useState(false); // put back: the list drops it a moment later
   const gone = textIsGone(content, event);
   const more = thread.comments.length - 1;
-  const long = more > 0 || thread.comments[0].body.length > LONG;
+  const long = more > 0 || isLong(thread.comments[0]);
   const done = DONE[thread.action];
   const tap = mobile ? "min-h-11 px-4 text-[14px]" : "";
   const size = mobile ? "text-[15px]" : "text-[13px]";

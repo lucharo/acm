@@ -29,7 +29,11 @@ const isApplied = ({ action }: DecisionEvent) => action === "accept" || action =
 /** What would be put back: the conversation, without the one suggestion the decision applied. */
 function talkOf(event: DecisionEvent, comments: readonly DecisionComment[]): DecisionComment[] {
   const applied = isApplied(event)
-    ? comments.findIndex(({ body }) => suggestionReplacement(body) === (event.proposedText ?? event.resultingText))
+    ? comments.findIndex(
+        ({ author, body }) =>
+          suggestionReplacement(body) === (event.proposedText ?? event.resultingText) &&
+          (event.proposer === undefined || author === event.proposer), // two can suggest the same
+      )
     : -1;
   return comments.filter((_, i) => i !== applied);
 }
@@ -37,15 +41,19 @@ function talkOf(event: DecisionEvent, comments: readonly DecisionComment[]): Dec
 /** The text of a document as it is searched for a place: what comments say is not in it. */
 const withoutComments = (content: string) => content.replace(/\{>>[\s\S]*?<<\}/g, "");
 
+/** Whether a thread stands by itself, as one put at the end of the document does. */
+const isAlone = (content: string, { from, to }: { from: number; to: number }) =>
+  /(^|\n[^\S\n]*\n)\s*$/.test(content.slice(0, from)) && /^[^\S\n]*($|\n\s*($|\n))/.test(content.slice(to));
+
 /** Which open threads are a past one put back where its own words no longer are: on what
- *  they became, or on no text. */
-function isElsewhere({ event }: Left, talk: readonly DecisionComment[], text: string) {
+ *  they became, or by itself. One in another paragraph was always there. */
+function isElsewhere({ event }: Left, talk: readonly DecisionComment[], content: string) {
   const about = eventPlace(event);
-  const gone = !text.includes(about);
+  const gone = !withoutComments(content).includes(about);
   return ({ thread, anchor, place }: ReturnType<typeof threadPlaces>[number]) =>
     talk.length > 0 &&
     place !== about &&
-    (anchor ? anchor === event.resultingText : gone) &&
+    (anchor ? anchor === event.resultingText : gone && isAlone(content, thread)) &&
     without(talk, commentKey, thread.comments.map(commentKey)).length === 0;
 }
 
@@ -61,7 +69,6 @@ interface Left {
  *  looked for first, and what it holds is not also a shorter one that says part of it. */
 function stillGone<T extends Left>(threads: readonly T[], content: string): T[] {
   const open = threadPlaces(content);
-  const text = withoutComments(content);
   const alike = new Map<string, T[]>();
   for (const thread of threads) {
     const key = likeKey(thread.event, thread.comments);
@@ -74,7 +81,7 @@ function stillGone<T extends Left>(threads: readonly T[], content: string): T[] 
     const { event, comments } = like[0];
     const talk = talkOf(event, comments);
     const inPlace = (one: (typeof open)[number]) => threadsLike([one], eventPlace(event), comments) > 0;
-    const elsewhere = isElsewhere(like[0], talk, text);
+    const elsewhere = isElsewhere(like[0], talk, content);
     const openNow = threadsLike(open, eventPlace(event), comments) + open.filter(elsewhere).length;
     const back = Math.max(0, openNow - Math.min(...left));
     for (let n = 0; n < back; n += 1) {
