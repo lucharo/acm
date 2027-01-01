@@ -535,17 +535,12 @@ export function suggestionProposalEdit(
   if (!validInlineSuggestionText(proposal, close)) {
     return { ok: false, reason: "invalid-markup" };
   }
-  return {
-    ok: true,
-    change: {
-      from: suggestion.from,
-      to: suggestion.to,
-      insert:
-        suggestion.type === "insert"
-          ? `{++${proposal}++}`
-          : writeReplacement(suggestion, proposal),
-    },
-  };
+  const insert = suggestion.type === "insert" ? `{++${proposal}++}` : writeReplacement(suggestion, proposal);
+  // New wording that starts a block of its own (a heading, a list) would split a pair.
+  if (suggestion.type === "substitute" && scanTokens(insert)[0]?.raw !== insert) {
+    return { ok: false, reason: "invalid-markup" };
+  }
+  return { ok: true, change: { from: suggestion.from, to: suggestion.to, insert } };
 }
 
 export type SelectionAnnotationKind = "comment" | "suggestion";

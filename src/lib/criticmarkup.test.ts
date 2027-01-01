@@ -222,6 +222,15 @@ describe("a deletion touching an insertion", () => {
     expect(tokens.map((token) => token.type)).toEqual(["highlight", "substitute", "comment"]);
   });
 
+  test.each(["{--old--}{++new++}", "{++new++}{--old--}"])("an edit that would split %s is refused, a line break is not", (pair) => {
+    const [token] = scanTokens(pair) as [SubstituteToken];
+
+    for (const split of ["new\n# Heading", "new\n- item"]) {
+      expect(suggestionProposalEdit(token, split)).toEqual({ ok: false, reason: "invalid-markup" });
+    }
+    expect(suggestionProposalEdit(token, "new\nwords")).toMatchObject({ ok: true });
+  });
+
   test("an edit changes only the new wording and keeps the way the file is written", () => {
     for (const [pair, edited] of [
       ["{--old--}{++new++}", "{--old--}{++newer++}"],
