@@ -1,9 +1,17 @@
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { readConfig, SETTINGS_FILE, updateConfig } from "./config";
 import { prepareDocumentTarget } from "./documentTarget";
 import { refuseOutsideBoundary, serveAppAsset } from "./http";
+import { listenedDocuments } from "./instances";
+import { addDocuments, createProject, ProjectError, readHome } from "./projects";
 import { listRecentDocuments } from "./recent";
 import { mergeConfigPatch } from "../lib/seenState";
+
+/** `~/drafts` as a shell reads it: people paste paths written that way. */
+function expandHome(path: string): string {
+  return path === "~" || path.startsWith("~/") ? homedir() + path.slice(1) : path;
+}
 
 export interface StartLauncherOptions {
   port: number;
@@ -19,6 +27,18 @@ export interface AcmLauncherServer {
   cwd: string;
   stop: () => void;
 }
+
+/** A project change asked for from the page: a refusal is the person's to read. */
+async function answer(change: () => unknown): Promise<Response> {
+  try {
+    return Response.json(await change());
+  } catch (error) {
+    if (!(error instanceof ProjectError)) throw error;
+    return Response.json({ error: error.message }, { status: 400 });
+  }
+}
+
+const isText = (value: unknown): value is string => typeof value === "string";
 
 async function jsonBody(req: Request): Promise<Record<string, unknown> | null> {
   try {
@@ -71,24 +91,49 @@ export function startLauncherServer(opts: StartLauncherOptions): AcmLauncherServ
           return Response.json({ ok: true });
         });
       }
+      if (pathname === "/api/home" && req.method === "GET") {
+        return answer(async () => readHome(await listenedDocuments()));
+      }
+      if (pathname === "/api/projects" && req.method === "POST") {
+        const body = await jsonBody(req);
+        if (!body || !isText(body.name)) return Response.json({ error: "Name the project." }, { status: 400 });
+        const { name, about, folder } = body;
+        return answer(() =>
+          createProject({
+            name,
+            about: isText(about) ? about : undefined,
+            folder: isText(folder) && folder.trim() ? resolve(cwd, expandHome(folder.trim())) : undefined,
+          }),
+        );
+      }
+      if (pathname === "/api/projects/documents" && req.method === "POST") {
+        const body = await jsonBody(req);
+        if (!body || !isText(body.project) || !isText(body.path)) {
+          return Response.json({ error: "Expected a project and a document." }, { status: 400 });
+        }
+        const { project, path } = body;
+        return answer(() => addDocuments(project, [path]));
+      }
       if (pathname === "/api/launcher/open" && req.method === "POST") {
-        if (opening) return Response.json({ error: "A document is already opening." }, { status: 409 });
         const body = await jsonBody(req);
         if (!body || typeof body.path !== "string" || typeof body.create !== "boolean") {
           return Response.json({ error: "Expected a path and New/Open choice." }, { status: 400 });
         }
-        const target = prepareDocumentTarget(body.path, cwd, body.create ? "create" : "open");
+        // Checked and set with no wait between, so one document is opened at a time.
+        if (opening) return Response.json({ error: "A document is already opening." }, { status: 409 });
+        const target = prepareDocumentTarget(expandHome(body.path), cwd, body.create ? "create" : "open");
         if (!target.ok) return Response.json({ error: target.message }, { status: target.status });
         opening = true;
         try {
           const activated = await opts.activateDocument(target.path, target.created);
           return Response.json({ url: activated.url, path: target.path, created: target.created });
         } catch (error) {
-          opening = false;
           return Response.json(
             { error: `ACM could not open the document: ${(error as Error).message}` },
             { status: 500 },
           );
+        } finally {
+          opening = false; // the home stays: Back returns to it, and another document can open
         }
       }
       if (pathname.startsWith("/api/")) return new Response("Not found", { status: 404 });

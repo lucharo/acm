@@ -129,6 +129,21 @@ test("after Send, the same threads are the agent's turn", async () => {
   expect(listed.out.trim().split("\n").at(-1)).toBe("2 threads, 2 unseen, 2 your turn");
 });
 
+test("--your-turn lists only what was sent, in text and in --json", async () => {
+  const { docPath, comment, send } = await boot();
+  await comment("Too wordy?", "conference hall");
+  await send();
+  await comment("Still thinking about this", "It was loud");
+
+  const listed = await threads(docPath, ["--your-turn"]);
+  const json = JSON.parse((await threads(docPath, ["--your-turn", "--json"])).out) as { comments: unknown }[];
+
+  expect(listed.out).toContain("Too wordy?");
+  expect(listed.out).not.toContain("Still thinking");
+  expect(listed.out.trim().split("\n").at(-1)).toBe("2 threads, 2 unseen, 1 your turn, 1 not sent yet");
+  expect(json.map((t) => t.comments)).toEqual([[{ author: "Luis", body: "Too wordy?" }]]);
+});
+
 test.each([
   ["an error", () => new Response("boom", { status: 500 })],
   ["a cut-off answer", () => new Response('{"listening":1,"sentK')],

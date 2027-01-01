@@ -72,6 +72,14 @@ const put = async (b: Booted, baseVersion: number, content: string) =>
 const presence = (b: Booted, from: number, to: number) =>
   fetch(`${b.url}/api/presence`, { method: "PUT", headers: J, body: JSON.stringify({ documentPath: b.path, from, to }) });
 
+/** The person keeps at it: a caret reported once stops blocking a write after a few
+ *  seconds, and the CLI waits that long. Returns how to let go. */
+async function holdCaret(b: Booted, from: number, to: number) {
+  await presence(b, from, to);
+  const timer = setInterval(() => void presence(b, from, to).catch(() => {}), 500);
+  return { [Symbol.dispose]: () => clearInterval(timer) };
+}
+
 /** Wait until the server's fire-and-forget registerInstance has landed. */
 async function registered(port: string) {
   for (let i = 0; i < 100; i++) {
@@ -162,7 +170,7 @@ describe("#100 acm restore on a live document goes through its server", () => {
     const edited = "Second version typed by the human.\n";
     expect(await put(b, 0, edited)).toBe(200);
     await registered(new URL(b.url).port);
-    await presence(b, 0, 10_000);
+    using _caret = await holdCaret(b, 0, 10_000);
     const r = await cli(["restore", ref, "--doc", b.docPath]);
     expect({ code: r.code, disk: readFileSync(b.docPath, "utf8") }).toEqual({ code: 1, disk: edited });
     expect(r.out).toContain("the human's cursor is in that span");
@@ -180,6 +188,19 @@ describe("#100 acm restore on a live document goes through its server", () => {
   });
 });
 
+describe("#82 a write under a resting caret waits for it", () => {
+  test("a reply sent while the caret sits in its thread lands once the caret has rested", async () => {
+    const b = await boot(THREAD);
+    await registered(new URL(b.url).port);
+    await presence(b, 0, 10_000); // reported once: the person pressed Send and is reading
+    const r = await cli(["reply", "hmm", "on it", "--doc", b.docPath]);
+    expect({ code: r.code, disk: readFileSync(b.docPath, "utf8") }).toEqual({
+      code: 0,
+      disk: "Intro {==one==}{>>@luis: hmm<<}{>>@claude: on it<<} tail.\n",
+    });
+  });
+});
+
 describe("#99 a differently spelled path to a live document still routes through its server", () => {
   test("the real path of a doc the editor opened through a symlink hits the cursor guard", async () => {
     const real = mkdtempSync(join(tmpdir(), "acm-clifix-real-"));
@@ -187,7 +208,7 @@ describe("#99 a differently spelled path to a live document still routes through
     symlinkSync(real, alias);
     const b = await boot(THREAD, join(alias, "doc.md"));
     await registered(new URL(b.url).port);
-    await presence(b, 0, 10_000);
+    using _caret = await holdCaret(b, 0, 10_000);
     const r = await cli(["reply", "hmm", "via real path", "--doc", join(real, "doc.md")]);
     expect({ code: r.code, disk: readFileSync(join(real, "doc.md"), "utf8") }).toEqual({ code: 1, disk: THREAD });
   });
@@ -206,7 +227,7 @@ describe("#99 a differently spelled path to a live document still routes through
       [viaAlias, viaReal, join(alias, "doc.md")],
     ] as const) {
       await presence(other, 99_999, 99_999); // cursor away from the text
-      await presence(owner, 0, 10_000); // cursor over the whole doc
+      using _caret = await holdCaret(owner, 0, 10_000); // cursor over the whole doc
       const r = await cli(["reply", "hmm", "two editors", "--doc", doc]);
       expect({ code: r.code, disk: readFileSync(join(real, "doc.md"), "utf8") }).toEqual({ code: 1, disk: THREAD });
       expect(r.out).toContain("the human's cursor is in that span");
@@ -256,22 +277,31 @@ describe("#101 a timed-out live write reports an unknown outcome", () => {
 });
 
 describe("#101 a live write whose response is cut off reports an unknown outcome", () => {
-  test("headers arrive, the body never finishes: no 'Nothing written'", async () => {
+  // Headers, then a partial JSON body that never ends.
+  const cutOff = () =>
+    new Response(
+      new ReadableStream({
+        start(c) {
+          c.enqueue(new TextEncoder().encode('{"version":'));
+        },
+      }),
+      { headers: { "content-type": "application/json" } },
+    );
+  const underCaret = () => Response.json({ conflict: "cursor" }, { status: 409 });
+  const noAnswer = () => new Promise<Response>(() => {});
+
+  test.each([
+    ["headers arrive, the body never finishes", [cutOff]],
+    ["refused for the caret, then the next attempt gets no answer", [underCaret, noAnswer]],
+  ])("%s: no 'Nothing written'", async (_, answers) => {
     const docPath = join(mkdtempSync(join(tmpdir(), "acm-clifix-doc-")), "doc.md");
     writeFileSync(docPath, THREAD);
-    // Answers the probe, then sends 200 + a partial JSON body that never ends.
+    let writes = 0;
     const editor = Bun.serve({
       port: 0,
       fetch: (req) =>
         new URL(req.url).pathname === "/api/agent-write"
-          ? new Response(
-              new ReadableStream({
-                start(c) {
-                  c.enqueue(new TextEncoder().encode('{"version":'));
-                },
-              }),
-              { headers: { "content-type": "application/json" } },
-            )
+          ? answers[Math.min(writes++, answers.length - 1)]()
           : Response.json({}),
     });
     const cfg = join(xdg, "acm");
@@ -566,7 +596,7 @@ describe("#117 acm <verb> --help", () => {
     expect(r.code).toBe(0);
     expect(r.out.split("\n").slice(0, 2)).toEqual([
       "Usage:",
-      "  acm threads [--json]              List threads: anchor, authors, count, [SUGGEST]",
+      "  acm threads [--your-turn] [--json]",
     ]);
   });
 });

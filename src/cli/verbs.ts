@@ -16,7 +16,7 @@ import { listHistory, showVersion, recordHistory } from "../server/history";
 import { readConfig, updateConfig } from "../server/config";
 import {
   AmbiguityError,
-  appendToThread,
+  appendEach,
   addComment,
   addAnchoredComment,
   addSuggestion,
@@ -80,6 +80,7 @@ interface Flags {
   batch?: string;
   json: boolean;
   reply: boolean;
+  yourTurn: boolean;
   positional: string[];
 }
 const VALUE_FLAGS = ["doc", "author", "group", "batch"] as const;
@@ -88,7 +89,7 @@ const VALUE_FLAGS = ["doc", "author", "group", "batch"] as const;
  *  write to ACM_DOC instead. After a bare `--`, every word is positional, so
  *  text that looks like an option (`acm suggest -- "--verbose" …`) still works. */
 function parseFlags(argv: string[]): Flags {
-  const f: Flags = { json: false, reply: false, positional: [] };
+  const f: Flags = { json: false, reply: false, yourTurn: false, positional: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--") {
@@ -107,8 +108,9 @@ function parseFlags(argv: string[]): Flags {
       f[name as (typeof VALUE_FLAGS)[number]] = value;
     } else if (a === "--json") f.json = true;
     else if (a === "--reply" || a === "-r") f.reply = true;
+    else if (a === "--your-turn") f.yourTurn = true;
     else if (/^--[a-z]/i.test(a)) {
-      console.error(`acm: unknown option "${a.split("=")[0]}" (options: --doc --author --group --batch --json --reply; put \`--\` before text that starts with --)`);
+      console.error(`acm: unknown option "${a.split("=")[0]}" (options: --doc --author --group --batch --json --reply --your-turn; put \`--\` before text that starts with --)`);
       process.exit(1);
     } else f.positional.push(a);
   }
@@ -584,12 +586,13 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
       threadsSummary(content, seenKeys, wakeSettings(cfg).humanAuthor),
       await sentThreadKeys(docPath),
     );
+    const listed = f.yourTurn ? summary.filter((t) => t.awaitingAgent) : summary;
     if (f.json) {
       // contentKey repeats every comment in full: internal bookkeeping, left out.
-      console.log(JSON.stringify(summary.map(({ contentKey: _, ...t }) => t), null, 2));
+      console.log(JSON.stringify(listed.map(({ contentKey: _, ...t }) => t), null, 2));
       return;
     }
-    for (const t of summary) {
+    for (const t of listed) {
       const anchor = t.anchor ? `⟦${t.anchor.slice(0, 40)}⟧ ` : "";
       // A thread on an inline suggestion says so, and can be [seen] as well once the
       // person has commented there.
@@ -631,22 +634,20 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
           match: string;
           insert: string;
         }[];
-        let content = before;
         const applied: string[] = [];
         const skipped: string[] = [];
         const errors: string[] = [];
+        const replies: { id: string; match: string; marker: string }[] = [];
         for (const [index, e] of edits.entries()) {
           const id = typeof e?.id === "string" && e.id ? e.id : `#${index + 1}`;
-          try {
-            if (typeof e?.match !== "string" || typeof e?.insert !== "string")
-              throw new Error('needs string "match" and "insert"');
-            const marker = canonicalizeCommentMarker(e.insert);
-            const r = appendToThread(content, e.match, marker); // re-scans each time → offsets fresh
-            content = r.content;
-            (r.skipped ? skipped : applied).push(id);
-          } catch (err) {
-            errors.push(`${id}: ${(err as Error).message}`);
-          }
+          if (typeof e?.match !== "string" || typeof e?.insert !== "string") errors.push(`${id}: needs string "match" and "insert"`);
+          else replies.push({ id, match: e.match, marker: canonicalizeCommentMarker(e.insert) });
+        }
+        const { content, results } = appendEach(before, replies);
+        for (const [index, r] of results.entries()) {
+          const { id } = replies[index];
+          if (r instanceof Error) errors.push(`${id}: ${r.message}`);
+          else (r === "skipped" ? skipped : applied).push(id);
         }
         after = content;
         batchFailed = errors.length > 0;
@@ -784,6 +785,16 @@ function outsideMarkup(text: string, fn: (prose: string) => string): string {
   return out + fn(text.slice(at));
 }
 
+/** How long a write the caret blocks is tried again: longer than the editor guards a
+ *  caret that has stopped moving (PRESENCE_TTL_MS in server.ts). */
+const CARET_WAIT_MS = 6_000;
+
+async function refusedByCaret(res: Response): Promise<boolean> {
+  if (res.status !== 409) return false;
+  const body = (await res.clone().json().catch(() => null)) as { conflict?: unknown } | null;
+  return body?.conflict === "cursor";
+}
+
 /** Snapshot → write (through a live editor's 3-way merge if one's open, else direct)
  *  → re-parse + report. The single write authority for every mutating verb (#38), so
  *  the generic verbs and `spell replace` share one battle-tested path. No-op (with a
@@ -871,8 +882,8 @@ async function commitWrite(
     let res: Response | null = null;
     let refused = false;
     let failure: unknown;
-    try {
-      res = await fetch(`http://127.0.0.1:${live.port}/api/agent-write`, {
+    const send = () =>
+      fetch(`http://127.0.0.1:${live.port}/api/agent-write`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -888,6 +899,17 @@ async function commitWrite(
         // cost 10 real seconds); users never set it.
         signal: AbortSignal.timeout(Number(process.env.ACM_AGENT_WRITE_TIMEOUT_MS) || 10_000),
       });
+    try {
+      res = await send();
+      // Right after Send the person's caret is often still in the text they commented
+      // on. Nothing was written, so ask again until they have been still long enough for
+      // the editor to stop guarding it, rather than leave every agent to do so (#82).
+      const giveUp = Date.now() + CARET_WAIT_MS;
+      while (Date.now() < giveUp && (await refusedByCaret(res))) {
+        await Bun.sleep(500);
+        res = null; // the refusal says nothing about how this next attempt ends
+        res = await send();
+      }
     } catch (err) {
       refused = isConnectionRefused(err);
       failure = err;

@@ -87,7 +87,7 @@ A local editor where people and agents review one Markdown document together.
 The Markdown file stays the source of truth.
 
 Start editing:
-  acm edit                 Open New / Open / Recent Documents
+  acm edit                 Open your projects and recent files
   acm edit essay.md        Open or create an explicitly named document
 
 Review from the shell:
@@ -99,7 +99,7 @@ export const HELP_TEXT = `acm — Agent CriticMarkup editor
 
 Usage:
   acm                         Explain ACM and list the main commands
-  acm edit                    Open the New / Open / Recent Documents launcher
+  acm edit                    Open the home page: your projects and recent files
   acm edit <file.md>          Open the file, creating it if missing
   acm skill                   Open your acm-user-preferences skill
   acm project                 List your projects
@@ -128,7 +128,9 @@ Usage:
 
 Agent verbs (doc resolution: --doc <file.md> > $ACM_DOC > the doc open in the
 running ACM editor; snapshot before every write):
-  acm threads [--json]              List threads: anchor, authors, count, [SUGGEST]
+  acm threads [--your-turn] [--json]
+                                    List threads: #id, anchor, authors, count, flags;
+                                    --json has each whole conversation
   acm status working ["<what>"]     Say on the open page that you are still at it; then
                                      acm status ready when it is the person's turn
   acm comment "<span>" "<text>"     New comment anchored on the unique prose <span>
@@ -150,7 +152,8 @@ running ACM editor; snapshot before every write):
   acm history [n]                   The doc's version history (auto-recorded)
   acm decisions [n] [--json]        Every accept, reject, resolve and delete, with what was said
   acm restore <sha>                 Restore a history version (snapshots first)
-    (verbs take --doc <file>, --author <name>; matching fails safe on ambiguity)
+    (verbs take --doc <file>, --author <name>; matching fails safe on ambiguity;
+     a <phrase> can be a thread's "#id")
 
 Edit options:
   --port <n>         Port to serve on (default 12000; auto-increments if busy)
