@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { applyRangedEdits, groupThreads, scanTokens, spanCommentEdit, suggestionGroupEdits, suggestionThreadEdit } from "./criticmarkup";
 import {
+  deleteFromGroup,
   keepGroupTalk,
   groupTalk,
   groupThread,
@@ -16,7 +17,7 @@ import {
 import { isComment } from "./types";
 import { addAnchoredComment } from "./agentEdits";
 import { combinePlans } from "./agentRound";
-import { structuredSuggestionDecision, structuredSuggestionGroupDecisions, threadResolveDecision, undecidedRemovals } from "./decision";
+import { commentDeletion, structuredSuggestionDecision, structuredSuggestionGroupDecisions, threadResolveDecision, undecidedRemovals } from "./decision";
 
 const FACTS =
   "Some {==fact one==}{>>@claude: NOTE[g:facts]: Source A.<<} and " +
@@ -249,6 +250,28 @@ describe("keepGroupTalk (#97)", () => {
     expect(kept.events[0].comments?.map((c) => c.body)).toEqual(["NOTE[g:x]: one"]); // the answer did not go
     expect(applyRangedEdits(content, kept.edits)).toBe("First a {==b==}{>>@claude: NOTE[g:x]: two<<}{>>@Luis: NOTE[g:x]: to all<<}");
   });
+});
+
+test("what two decided edits leave to one note reads in the order it was said", () => {
+  const content =
+    "A {==a==}{>>@claude: SUGGEST[g:x]: b<<}{>>@claude: NOTE[g:x]: The reason.<<} and {==c==}{>>@claude: SUGGEST[g:x]: d<<}{>>@Sam: NOTE[g:x]: Yes.<<} and {==e==}{>>@claude: NOTE[g:x]: This one too.<<}.";
+  const { edits } = suggestionGroupEdits(content, "x", "accept", "resolve-thread");
+  const [kept] = keepGroupTalk(content, [{ edits, events: [] }]);
+  const after = applyRangedEdits(content, kept.edits);
+  expect(after.indexOf("The reason.")).toBeGreaterThan(after.indexOf("This one too."));
+  expect(after.indexOf("Yes.")).toBeGreaterThan(after.indexOf("The reason."));
+});
+
+test("deleting a thread's last edit of a group moves on what it says about the group, and nothing else does", () => {
+  const content =
+    "A {==a==}{>>@claude: SUGGEST[g:x]: b<<}{>>@claude: NOTE[g:x]: The reason.<<}{>>@Sam: Only here.<<} and {==c==}{>>@claude: SUGGEST[g:x]: d<<}.";
+  const said = scanTokens(content).filter(isComment);
+  const after = (i: number) => {
+    const { edits, event } = deleteFromGroup(content, commentDeletion(content, said[i], "Sam", "gui"));
+    return [applyRangedEdits(content, edits), event.comments?.length];
+  };
+  expect(after(0)).toEqual(["A {==a==}{>>@Sam: Only here.<<} and {==c==}{>>@claude: SUGGEST[g:x]: d<<}{>>@claude: NOTE[g:x]: The reason.<<}.", 1]);
+  expect(after(1)[0]).toBe(content.replace("{>>@claude: NOTE[g:x]: The reason.<<}", ""));
 });
 
 describe("noteGroupMembers", () => {

@@ -130,7 +130,7 @@ import {
   type SuggestionDiscussion,
 } from "./lib/criticmarkup";
 import { isComment, isSuggestion } from "./lib/types";
-import { EDIT_REQUEST_TEXT, groupIdsOf, groupThread, keepGroupTalk, noteGroupResolveEdits, withNoteGroup } from "./lib/commentGroups";
+import { deleteFromGroup, EDIT_REQUEST_TEXT, groupIdsOf, groupThread, keepGroupTalk, noteGroupResolveEdits, withNoteGroup } from "./lib/commentGroups";
 import {
   activeVisibleReviewCard,
   mobileReviewScrollOptions,
@@ -1567,8 +1567,9 @@ function Workspace({
     (comment: CommentToken) => {
       const v = editor.viewRef.current;
       if (!v) return;
-      const { edit, event } = commentDeletion(v.state.doc.toString(), comment, settings.author, "gui");
-      v.dispatch({ changes: edit, annotations: decisionAnnotations([event]) });
+      const content = v.state.doc.toString();
+      const { edits, event } = deleteFromGroup(content, commentDeletion(content, comment, settings.author, "gui"));
+      v.dispatch({ changes: edits, annotations: decisionAnnotations([event]) });
       setActiveId(null);
     },
     [editor.viewRef, settings.author],
