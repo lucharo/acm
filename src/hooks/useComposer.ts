@@ -9,11 +9,11 @@ import {
   pointCommentInsert,
   widenToLiterals,
   wrappableSpan,
-  commentKey,
+  groupCards,
   selectionAnnotationEdit,
 } from "../lib/criticmarkup";
 import type { SelectionAnnotationKind } from "../lib/criticmarkup";
-import { isComment } from "../lib/types";
+import { withCardSeen } from "../lib/seenState";
 import { composerAnchorRange } from "../editor/composerAnchor";
 import type { ComposerAnchorRange } from "../editor/composerAnchor";
 
@@ -175,10 +175,11 @@ export function useComposer(
       const commentStart = result.commentStart;
       if (markSeen && composerKind === "comment") {
         const after = v.state.doc.toString();
-        const fresh = scanTokens(after)
-          .filter(isComment)
-          .find((c) => c.from === commentStart);
-        if (fresh) setSeen((p) => new Set(p).add(commentKey(fresh)));
+        const card = groupCards(scanTokens(after), after).find((c) =>
+          c.comments.some((comment) => comment.from === commentStart),
+        );
+        const fresh = card?.comments.find((comment) => comment.from === commentStart);
+        if (card && fresh) setSeen((p) => withCardSeen(p, { ...card, comments: [fresh] }, true));
       }
       setComposing(false);
       setDraft("");
