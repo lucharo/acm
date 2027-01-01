@@ -191,6 +191,24 @@ describe("keepGroupTalk (#97)", () => {
     expect(combinePlans(content, kept)).toMatchObject({ conflicts: [], content: `One {==new a==}${own} and ${EDIT("b")}${why}${reply}.` });
   });
 
+  test("the same reply twice is written once, and the later one is left with nothing to do", () => {
+    const content = `One ${EDIT("a")}${WHY} and ${EDIT("b")}.`;
+    const [thread] = groupThreads(scanTokens(content).filter(isComment), content);
+    const reply = { edits: [{ from: thread.to, to: thread.to, insert: "{>>@claude: NOTE[g:x]: answer<<}" }], events: [] };
+    const accept = { edits: [suggestionThreadEdit(content, thread.comments[0], "accept", "keep-discussion")!], events: [] };
+    const kept = keepGroupTalk(content, [reply, accept, reply]);
+    expect(kept.map(({ edits }) => edits.length)).toEqual([1, 2, 0]);
+    expect(combinePlans(content, kept).content).toBe(`One new a and ${EDIT("b")}${WHY}{>>@claude: NOTE[g:x]: answer<<}.`);
+  });
+
+  test("an example in the new wording that reads as what was said stays as it is", () => {
+    const content = `One ${EDIT("a")}{>>@claude: NOTE[g:x]: why<<} and ${EDIT("b")}.`;
+    const [thread] = groupThreads(scanTokens(content).filter(isComment), content);
+    const insert = "`{>>@claude: NOTE[g:x]: why<<}`";
+    const [kept] = keepGroupTalk(content, [{ edits: [{ from: thread.from - "{==a==}".length, to: thread.to, insert }], events: [] }]);
+    expect(applyRangedEdits(content, kept.edits)).toBe(`One ${insert} and ${EDIT("b")}{>>@claude: NOTE[g:x]: why<<}.`);
+  });
+
   test("an example of the group's tag in the new wording keeps nothing", () => {
     const content = `One ${EDIT("a")}${WHY} and ${EDIT("b")}.`;
     const [thread] = groupThreads(scanTokens(content).filter(isComment), content);

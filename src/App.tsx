@@ -1932,7 +1932,8 @@ function Workspace({
   // (Inline SUGGEST rendering needs no push: the editor derives the anchored
   // pairs from the document itself — see suggestCardsField.)
 
-  const mobileReview = !commentRailWideEnough && !composing && hasVisibleCards && settings.commentRail !== "hide";
+  // With cards that are only hidden too: the sheet may hold a reply to their group.
+  const mobileReview = !commentRailWideEnough && !composing && cards.length > 0 && settings.commentRail !== "hide";
   // Room below the document: for the margin cards past its end, or for its last lines to
   // scroll clear of the open sheet (the sheet's `max-h` in MobileCommentSheet).
   const mobileReach = mobileReview && activeCard ? "62vh" : null;
@@ -2208,14 +2209,14 @@ function Workspace({
             }
             onGroupResolveNotes={resolveNoteGroup}
             onReplyToGroup={replyToGroup}
-            groupMember={(id) => mobileCards.find((c) => groupIdsOf(c.comments).includes(id) && !inLiteral(doc, c.from)) ?? null}
+            groupMember={(id) => cards.find((c) => groupIdsOf(c.comments).includes(id) && !inLiteral(doc, c.from)) ?? null}
             activeSeen={activeCard !== null && seenThreadIds.has(activeCard.id)}
             unseenCount={unseenCount}
             author={settings.author}
             richPreview={settings.richPreview}
             nextOpen={nextMobileCard}
             onClose={() => setActiveId(null)}
-            onGoTo={focusMobileReviewCard}
+            onGoTo={openFromText}
             onReply={replyToThread}
             onReplyAndSeen={replyAndSeen}
             onResolveThread={resolveThread}
