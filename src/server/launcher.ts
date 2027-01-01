@@ -155,7 +155,7 @@ export function startLauncherServer(opts: StartLauncherOptions): AcmLauncherServ
         const target = prepareDocumentTarget(expandHome(body.path), cwd, body.create ? "create" : "open");
         if (!target.ok) return Response.json({ error: target.message }, { status: target.status });
         try {
-          return Response.json({ ...(await door.open(target.path)), path: target.path, created: target.created });
+          return Response.json({ ...(await door.open(target.path, body.again === true)), path: target.path, created: target.created });
         } catch (error) {
           return Response.json(
             { error: `ACM could not open the document: ${(error as Error).message}` },

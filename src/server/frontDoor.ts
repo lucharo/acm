@@ -90,6 +90,12 @@ export function createFrontDoor(openDocument: OpenDocument) {
     return here && !(kept && kept.openedAt > here.seen) ? here : kept;
   }
 
+  /** The name a file's last editor had it by. */
+  async function lastNameOf(path: string): Promise<string> {
+    const file = realPath(path);
+    return (await listRecentDocuments(Number.POSITIVE_INFINITY)).find((document) => realPath(document.path) === file)?.path ?? path;
+  }
+
   function remember(id: string, editor: { doc: string; assetRoot?: string }) {
     known.set(id, editor.doc);
     lastEditors.set(id, { assetRoot: editor.assetRoot, seen: new Date().toISOString() });
@@ -127,14 +133,16 @@ export function createFrontDoor(openDocument: OpenDocument) {
   }
 
   return {
-    /** Open a document, and say where it is shown and which port has it. */
-    async open(path: string): Promise<{ url: string; port: number; wasOpen: boolean }> {
+    /** Open a document, and say where it is shown and which port has it. `again`: an agent
+     *  asks for one whose editor has gone, so it goes on as it was, by the name its pages know. */
+    async open(path: string, again = false): Promise<{ url: string; port: number; wasOpen: boolean }> {
       const editor = await editorOf(path);
       const id = documentId(path);
       const last = await lastEditorOf(id);
-      // Opened anew, so the default of an earlier editor gives way to what this ACM was given.
-      const port = await openOnce(path, last?.assetRoot ? last : undefined);
-      remember(id, editor ?? { doc: path, ...(await lastEditorOf(id)) });
+      const name = again ? await lastNameOf(path) : path;
+      // Opened anew, the default of an earlier editor gives way to what this ACM was given.
+      const port = await openOnce(name, again || last?.assetRoot ? last : undefined);
+      remember(id, editor ?? { doc: name, ...(await lastEditorOf(id)) });
       return { url: `/d/${id}/`, port, wasOpen: !!editor };
     },
 

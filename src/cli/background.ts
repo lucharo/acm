@@ -82,12 +82,13 @@ export function isNewer(version: string, other: string): boolean {
   return Bun.semver.order(version, other) > 0;
 }
 
-/** Have the ACM in the background open a document, or find the editor that has it. */
-export async function openInHome(home: Home, path: string): Promise<{ url: string; port: number; wasOpen: boolean }> {
+/** Have the ACM in the background open a document, or find the editor that has it. `again`:
+ *  the editor it had has gone, and this one goes on from it. */
+export async function openInHome(home: Home, path: string, again = false): Promise<{ url: string; port: number; wasOpen: boolean }> {
   const response = await fetch(`http://127.0.0.1:${home.port}/api/launcher/open`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ path, create: false }),
+    body: JSON.stringify({ path, create: false, again }),
   });
   const answer = (await response.json()) as { url: string; port: number; wasOpen: boolean; error?: string };
   if (!response.ok) throw new Error(answer.error);
@@ -101,7 +102,7 @@ export async function findAgain(path: string, patience = 5_000): Promise<number 
   do {
     await Bun.sleep(250);
     const home = await runningHome();
-    if (home) return (await openInHome(home, path)).port;
+    if (home) return (await openInHome(home, path, true)).port;
   } while (Date.now() < deadline);
   return undefined;
 }
