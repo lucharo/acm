@@ -271,6 +271,17 @@ describe("putting a past thread back (#108)", () => {
     expect(putBack(talk.slice(0, gone.edit.from) + gone.edit.insert + talk.slice(gone.edit.to), gone.event).text).toBe(talk);
   });
 
+  test("one comment of a thread on no text goes back in its turn, and says where it is", () => {
+    const talk = "Text.{>>@Ana: Question<<}{>>@Luis: Answer<<}";
+    const first = scanTokens(talk).find((t): t is CommentToken => t.type === "comment")!;
+    const { edit, event } = commentDeletion(talk, first, "Luis", "gui");
+    const left = talk.slice(0, edit.from) + edit.insert + talk.slice(edit.to);
+    expect(putBack(left, event).text).toBe(talk);
+    expect(putBackEdit(left, event)!.at).toBe(5);
+    const beside = "{==one==}{>>@Ana: Why?<<}two";
+    expect(putBackEdit(beside, { ...event, anchor: "two", paragraph: undefined })!.at).toBe(beside.length + 6);
+  });
+
   test("one whose words are inside a longer highlight now goes to the end, and is back there", () => {
     const thread = "The {==old mill==}{>>@Luis: Cut this?<<} closed.";
     const [first] = groupThreads(scanTokens(thread).filter((t): t is CommentToken => t.type === "comment"), thread);

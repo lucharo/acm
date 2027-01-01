@@ -1430,19 +1430,19 @@ function Workspace({
       const v = editor.viewRef.current;
       if (!v) return;
       setToasts((ts) => ts.filter((t) => !t.action)); // an Undo from before is settled by this
-      let last: { from: number; atEnd: boolean; key: string } | null = null;
+      let last: { at: number; atEnd: boolean } | null = null;
       for (const event of events) {
         const edit = putBackEdit(v.state.doc.toString(), event);
         if (!edit) continue;
         v.dispatch({ changes: edit });
-        last = { from: edit.from, atEnd: edit.atEnd, key: edit.key };
+        last = edit;
       }
       setReviewTab("open");
       if (!last) return;
       const text = v.state.doc.toString();
       const textTokens = scanTokens(text);
       const all = groupCards(textTokens, text);
-      const card = all.find((c) => c.to >= last.from && c.comments.some((comment) => commentKey(comment) === last.key));
+      const card = all.find((c) => c.comments.some((comment) => comment.from === last.at));
       if (card) {
         // Seen comments may be hidden: this one shows until another is opened.
         if (!settings.showSeen && isCardSeen(card, seen, settings.author)) setOpenedSeen((ids) => [...ids, card.id]);

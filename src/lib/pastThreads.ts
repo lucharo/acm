@@ -4,6 +4,7 @@
 // Resolved list, which can put one back.
 
 import { acceptedMarkdown, commentKey, formatComment, inLiteral, scanTokens, spanCommentEdit, wrappableSpan } from "./criticmarkup";
+import type { CommentThread } from "./types";
 import { eventPlace, isApplied, isElsewhere, likeKey, OUTSIDE_EDIT, talkOf, openLike, standsIn, threadPlaces, threadsLike, timesIn, without, type DecisionAction, type DecisionComment, type DecisionEvent } from "./decision";
 
 export interface PastThread {
@@ -82,17 +83,22 @@ export function textIsGone(content: string, event: DecisionEvent): boolean {
 /** The edit that puts a past thread back on its text, or null when nothing of it is left to
  *  put back. Of several places with that text it takes the one nearest to where it was, also
  *  when another thread is there now. `atEnd`: the text has gone, so the thread goes at the end
- *  of the document, on no text. `key` is its first comment's. */
+ *  of the document, on no text. `at` is where its first comment then starts. */
 export function putBackEdit(
   content: string,
   event: DecisionEvent,
-): { from: number; to: number; insert: string; atEnd: boolean; key: string } | null {
+): { from: number; to: number; insert: string; atEnd: boolean; at: number } | null {
   const talk = talkOf(event, commentsOf(event));
   if (talk.length === 0) return null;
   const marker = talk.map((comment) => formatComment(comment.author ?? "", comment.body)).join("");
-  const key = commentKey(talk[0]);
+  const put = (edit: { from: number; to: number; insert: string }, atEnd = false) => ({ ...edit, atEnd, at: edit.from + edit.insert.lastIndexOf(marker) });
   const was = event.target.beforeFrom ?? 0;
-  const add = (at: number) => ({ from: at, to: at, insert: marker, atEnd: false, key });
+  const add = (at: number) => put({ from: at, to: at, insert: marker });
+  // One comment of a thread goes back in its turn: a request that was answered stays before its answer.
+  const join = (thread: CommentThread) => {
+    const before = event.turn === undefined ? thread.comments.at(-1) : thread.comments.slice(0, event.turn).at(-1);
+    return add(before ? before.to : thread.from);
+  };
 
   const became = event.resultingText ?? "";
   for (const text of event.anchor ? (isApplied(event) ? [became, event.anchor] : [event.anchor, became]) : []) {
@@ -107,14 +113,12 @@ export function putBackEdit(
     };
     for (const at of places.sort((a, b) => away(a) - away(b))) {
       const end = at + text.length;
-      if (wrappableSpan(content, at, end)) return { ...spanCommentEdit(content, at, end, marker), atEnd: false, key };
+      if (wrappableSpan(content, at, end)) return put(spanCommentEdit(content, at, end, marker));
       if (inLiteral(content, at)) continue; // an example in code
       if (!content.startsWith("{==", at - 3) || !content.startsWith("==}", end)) continue;
       const there = open.find(({ thread }) => thread.from >= end + 3); // on that very text
       if (!there || content.slice(end + 3, there.thread.from).trim()) continue;
-      // One comment of it goes back in its turn: a request that was answered stays before its answer.
-      const before = event.turn === undefined ? there.thread.comments.at(-1) : there.thread.comments.slice(0, event.turn).at(-1);
-      return add(before ? before.to : there.thread.from);
+      return join(there.thread);
     }
   }
   if (!event.anchor && event.paragraph) {
@@ -127,17 +131,19 @@ export function putBackEdit(
       .filter(({ to }) => !inLiteral(content, to - 1) && !scanTokens(content).some((token) => token.from < to && to < token.to));
     const away = ({ from, to }: { from: number; to: number }) => Math.max(0, from - was, was - to);
     const [there] = paragraphs.sort((a, b) => away(a) - away(b));
+    const others = event.turn === undefined || !there ? undefined : threadPlaces(content).filter(({ anchor, thread }) => !anchor && there.from <= thread.from && thread.to <= there.to).sort((a, b) => away(a.thread) - away(b.thread))[0];
+    if (others) return join(others.thread);
     // After it, or before it when it stood there.
     if (there) return add(there.from === was && !inLiteral(content, was) ? was : there.to);
   }
   const end = content.trimEnd().length;
   const last = `${content.slice(0, end)}\n\n${marker}`;
-  if (!inLiteral(last, end + 2)) return { from: end, to: end, insert: `\n\n${marker}`, atEnd: true, key };
+  if (!inLiteral(last, end + 2)) return put({ from: end, to: end, insert: `\n\n${marker}` }, true);
   // A code block that never closes takes all that follows: it goes before that.
   let at = end;
   while (at > 0 && inLiteral(content, at - 1)) at -= 1;
   at = content.lastIndexOf("\n", at - 1) + 1;
-  return { from: at, to: at, insert: `${at > 0 && !/\n[^\S\n]*\n$/.test(content.slice(0, at)) ? "\n" : ""}${marker}\n\n`, atEnd: true, key };
+  return put({ from: at, to: at, insert: `${at > 0 && !/\n[^\S\n]*\n$/.test(content.slice(0, at)) ? "\n" : ""}${marker}\n\n` }, true);
 }
 
 /** How long after a write an editor may still record it as an outside edit. It looks at the
