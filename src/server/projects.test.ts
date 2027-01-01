@@ -272,7 +272,7 @@ describe("what a project holds", () => {
     symlinkSync(join(root, "gone.md"), join(root, "p", "sources", "links.md"));
 
     const { notes, sources } = await readProject("P");
-    expect(notes).toEqual([{ path: kept, title: "kept", text: "Kept" }]);
+    expect(notes).toEqual([{ path: kept, title: "Kept", text: "Kept" }]);
     expect(sources.map((source) => source.title)).toEqual(["paper.pdf"]);
   });
 

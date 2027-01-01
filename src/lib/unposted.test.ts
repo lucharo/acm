@@ -198,6 +198,34 @@ describe("words not posted yet", () => {
     expect(words(reloaded())).toEqual(["later", "because it rained"]);
   });
 
+  test("a new comment typed while the store takes no more entries leaves the one of before in it", () => {
+    keep("new", "typed before the reload", 1);
+    const put = store.setItem.bind(store);
+    store.setItem = (name: string, value: string) => {
+      if (store.getItem(name) === null) throw new DOMException("full", "QuotaExceededError");
+      put(name, value);
+    };
+    openUnposted(PATH, "x", store);
+    keep("new", "short", 2);
+    const words = (from: typeof store) => readUnposted(PATH, from).map((u) => u.text);
+    expect(words(store)).toEqual(["short", "typed before the reload"]);
+    expect(words(Object.create(store))).toEqual(["typed before the reload"]);
+    store.setItem = put;
+    dropUnposted(PATH, "another", store);
+    expect(words(Object.create(store))).toEqual(["short", "typed before the reload"]);
+  });
+
+  test("words another tab keeps for a comment this one has not heard of yet wait for it", () => {
+    const first = "x y";
+    const second = "x y z";
+    const third = "x {==y==}{>>@Sam: why?<<} z";
+    const [sam] = scanTokens(third).filter((t) => t.type === "comment");
+    keep(sam.id, "because", 1, spotOf(third, scanTokens(third), sam.id));
+    followUnposted(PATH, first, second, store);
+    followUnposted(PATH, second, third, store);
+    expect(unpostedFor(PATH, sam.id, store)?.text).toBe("because");
+  });
+
   test("words do not come back on another text with the same short id", () => {
     const before = "x {--Aa--} y";
     const after = "x {--B@--} y";

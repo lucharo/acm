@@ -66,8 +66,9 @@ function isUnposted(value: unknown): value is Unposted {
 // while the page is open, since the boxes show what is kept when their card moves.
 const NO_STORE = {};
 // Only what differs from the store, by box: another tab may keep words there meanwhile.
-// "moved": its words are kept under another box now, and its entry goes once they are stored there.
-type Change = Unposted | "dropped" | "moved";
+// `source`: the words stored there are under another box now. Until the store has them
+// there, that entry is their only copy, so it is neither removed nor written over.
+type Change = { words: Unposted | null; source: boolean };
 const unsaved = new WeakMap<object, Map<string, Map<string, Change>>>();
 
 /** What the store holds for this document. */
@@ -99,7 +100,7 @@ function parsed(text: string | null): Unposted | null {
 export function readUnposted(documentPath: string, store = browserStore()): Unposted[] {
   const held = unsaved.get(store ?? NO_STORE)?.get(documentPath);
   const all = stored(documentPath, store).filter((u) => !held?.has(u.key));
-  for (const u of held?.values() ?? []) if (typeof u === "object") all.push(u);
+  for (const { words } of held?.values() ?? []) if (words) all.push(words);
   return all.sort((a, b) => b.at - a.at);
 }
 
@@ -118,20 +119,24 @@ function write(documentPath: string, was: readonly Unposted[], all: readonly Unp
   unsaved.set(store ?? NO_STORE, byDocument);
   const held = byDocument.get(documentPath) ?? new Map<string, Change>();
   byDocument.set(documentPath, held);
+  const change = (key: string, words: Unposted | null, source = false) =>
+    held.set(key, { words, source: source || (held.get(key)?.source ?? false) });
+  const now = new Map(all.map((u) => [u.key, u]));
+  was.forEach((u, i) => {
+    if (!now.has(u.key)) change(u.key, null);
+    // (words that move keep their place in the list)
+    if (all.length === was.length && all[i].key !== u.key) change(u.key, now.get(u.key) ?? null, true);
+  });
   const before = new Map(was.map((u) => [u.key, JSON.stringify(u)]));
-  for (const u of all) {
-    if (before.get(u.key) !== JSON.stringify(u)) held.set(u.key, u);
-    before.delete(u.key);
-  }
-  for (const key of before.keys()) held.set(key, all.length < was.length ? "dropped" : "moved");
+  for (const u of all) if (before.get(u.key) !== JSON.stringify(u)) change(u.key, u);
   for (const listener of listeners) listener(); // (what is kept reads the same from here on)
   if (!store) return;
-  const save = (go: (change: Change) => boolean) => {
-    for (const [key, change] of [...held]) {
-      if (!go(change)) continue;
+  const save = (which: (c: Change) => boolean) => {
+    for (const [key, c] of [...held]) {
+      if (!which(c)) continue;
       try {
         const name = unpostedStorageKey(store, documentPath, key);
-        if (typeof change === "object") store.setItem(name, JSON.stringify(change));
+        if (c.words) store.setItem(name, JSON.stringify(c.words));
         else store.removeItem(name);
         held.delete(key);
       } catch {
@@ -139,9 +144,11 @@ function write(documentPath: string, was: readonly Unposted[], all: readonly Unp
       }
     }
   };
-  save((change) => change === "dropped"); // (first, as it makes room)
-  save((change) => typeof change === "object");
-  if (![...held.values()].some((change) => typeof change === "object")) save((change) => change === "moved");
+  const waits = (which: (c: Change) => boolean) => [...held.values()].some(which);
+  save((c) => !c.words && !c.source); // (first, as it makes room)
+  save((c) => !c.source);
+  if (!waits((c) => !c.source)) save((c) => c.words !== null);
+  if (!waits((c) => c.words !== null)) save(() => true);
 }
 
 /** What a box holds now; `text` is null while a comment being reworded reads as posted. */
@@ -274,12 +281,16 @@ export function followUnposted(
   old = scanTokens(before),
   now = scanTokens(after),
 ): void {
-  const all = readUnposted(documentPath, store);
+  const has = (tokens: readonly CritToken[], id: string) => tokens.some((t) => t.id === id);
+  // (words another tab keeps may belong to a later text than this one: those wait for it)
+  const all = readUnposted(documentPath, store).filter((u) => {
+    const id = tokenOf(u.key);
+    return id === null || has(old, id) || has(now, id);
+  });
   if (all.length === 0) return;
   const { comment } = followIds(before, after, old, now);
-  const has = (tokens: readonly CritToken[], id: string) => tokens.some((t) => t.id === id);
-  // (words another tab keeps may be at their place in the new text already)
-  const follow = (_words: Unposted, id: string) => (has(old, id) ? comment(id) : has(now, id) ? id : null);
+  // (or be at their place in the new text already)
+  const follow = (_words: Unposted, id: string) => (has(old, id) ? comment(id) : id);
   write(documentPath, all, moved(all, after, now, follow), store);
 }
 
