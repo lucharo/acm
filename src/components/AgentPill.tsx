@@ -4,7 +4,7 @@
 // Notify-on-each-comment setting), on the right Send, which hands everything
 // waiting on the agent over as one wake line.
 import { useCallback, useEffect, useState } from "react";
-import type { AgentStatus } from "../lib/types";
+import type { AgentProgress, AgentStatus } from "../lib/types";
 
 type Feedback = (message: string, kind?: "info" | "error") => void;
 
@@ -39,6 +39,52 @@ export function agentPillLabels(status: AgentStatus | null) {
         ? "Send the comments waiting on the agent as one message"
         : "Nothing new to send to the agent",
   };
+}
+
+/** An agent may take minutes over one answer. After this long without one, the page says
+ *  since when, so the person can tell a slow agent from one that has stopped. */
+const NO_NEWS_MS = 10 * 60_000;
+
+/** What the pill says about the work the agent has (#119). `short` is for a phone. */
+export function progressLabels(progress: AgentProgress, now: Date) {
+  const { state, sent, answered, by, note, since } = progress;
+  const count = sent > 0 ? `${answered} of ${sent}` : "";
+  const moved = new Date(since);
+  const at = moved.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (state === "ready") {
+    return {
+      ready: true,
+      label: sent > 0 ? `Ready for you · ${answered} answered` : "Ready for you",
+      short: "Ready",
+      at,
+      title: `${note ? `${note}. ` : ""}Go to the first open comment`,
+    };
+  }
+  const who = by ?? "Agent";
+  const quiet = now.getTime() - moved.getTime() >= NO_NEWS_MS;
+  return {
+    ready: false,
+    label: [quiet ? who : `${who} is working`, count, quiet ? `no news since ${at}` : ""].filter(Boolean).join(" · "),
+    short: count || "Working",
+    at,
+    title: `${note ? `${note}. ` : ""}${count ? `${count} answered or resolved. ` : ""}Last news at ${at}`,
+  };
+}
+
+/** Half a disc while the agent works, a tick when it is the person's turn: the shape says
+ *  it, not a colour. */
+function ProgressSign({ ready }: { ready: boolean }) {
+  return ready ? (
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" className="shrink-0">
+      <circle cx="8" cy="8" r="7.5" fill="var(--ink)" />
+      <path d="M4.8 8.3l2.2 2.2 4.2-4.8" fill="none" stroke="var(--panel)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  ) : (
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" className="shrink-0">
+      <circle cx="8" cy="8" r="6.7" fill="none" stroke="var(--ink)" strokeWidth="1.6" />
+      <path d="M8 1.3a6.7 6.7 0 0 1 0 13.4z" fill="var(--ink)" />
+    </svg>
+  );
 }
 
 /** What the person is told after Send. */
@@ -164,6 +210,8 @@ interface AgentPillProps {
   /** Send saves first, so the agent hears about the comment you just wrote. */
   saveStatus: SaveStatus;
   flushSave: () => void;
+  /** The person took up "Ready for you": show them the first thing that waits on them. */
+  onReady: () => void;
 }
 
 export default function AgentPill({
@@ -174,6 +222,7 @@ export default function AgentPill({
   onFeedback,
   saveStatus,
   flushSave,
+  onReady,
 }: AgentPillProps) {
   const [open, setOpen] = useState(false);
   const [justSent, setJustSent] = useState(false);
@@ -184,6 +233,25 @@ export default function AgentPill({
     return () => clearTimeout(t);
   }, [justSent]);
   const labels = agentPillLabels(status);
+
+  const progress = status?.progress ?? null;
+  const working = progress?.state === "working";
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    if (!working) return;
+    setNow(new Date());
+    const t = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(t);
+  }, [working, progress?.since]);
+  const shown = progress ? progressLabels(progress, now) : null;
+  // While the agent has the work there is nothing to press, so its progress has the whole
+  // pill; Send comes back as soon as something new is written.
+  const unsent = status ? status.toSend.comments + status.toSend.editRequests : 0;
+  const withSend = !shown || unsent > 0 || queued;
+  const takeUp = () => {
+    void fetch("/api/agent/status", { method: "DELETE" }).catch(() => {});
+    onReady();
+  };
 
   const send = useCallback(async () => {
     try {
@@ -220,36 +288,68 @@ export default function AgentPill({
   };
 
   return (
-    <div className="relative flex h-7 items-stretch rounded-full border border-[var(--line-strong)] text-[12px]">
-      <button
-        type="button"
-        onClick={() => setOpen(!open)}
-        className="flex items-center gap-1.5 rounded-l-full px-2.5 text-[var(--muted)] hover:bg-[var(--line)]"
-        title="Agent: who is listening, and when it is notified"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-      >
-        <span
-          aria-hidden="true"
-          className={`inline-block h-2 w-2 shrink-0 rounded-full ${labels.listening ? "bg-[var(--crit-ins)]" : "border border-[var(--faint)]"}`}
-        />
-        <span className="hidden sm:inline">{labels.status}</span>
-      </button>
-      <button
+    <div
+      className={`relative flex h-7 shrink-0 items-stretch whitespace-nowrap rounded-full border text-[12px] ${shown?.ready ? "border-[var(--ink)]" : "border-[var(--line-strong)]"}`}
+    >
+      {shown?.ready ? (
+        <button
+          type="button"
+          onClick={takeUp}
+          className={`flex items-center gap-1.5 px-2.5 font-semibold tabular-nums text-[var(--ink)] hover:bg-[var(--line)] ${withSend ? "rounded-l-full" : "rounded-full"}`}
+          title={shown.title}
+        >
+          <ProgressSign ready />
+          <span className="sm:hidden">{shown.short}</span>
+          <span className="hidden sm:inline">{shown.label}</span>
+          <span aria-hidden="true">→</span>
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          className={`flex items-center gap-1.5 px-2.5 hover:bg-[var(--line)] ${withSend ? "rounded-l-full" : "rounded-full"} ${shown ? "tabular-nums text-[var(--ink)]" : "text-[var(--muted)]"}`}
+          title={shown?.title ?? "Agent: who is listening, and when it is notified"}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+        >
+          {shown ? (
+            <>
+              <ProgressSign ready={false} />
+              <span className="sm:hidden">{shown.short}</span>
+              <span className="hidden sm:inline">{shown.label}</span>
+            </>
+          ) : (
+            <>
+              <span
+                aria-hidden="true"
+                className={`inline-block h-2 w-2 shrink-0 rounded-full ${labels.listening ? "bg-[var(--crit-ins)]" : "border border-[var(--faint)]"}`}
+              />
+              <span className="hidden sm:inline">{labels.status}</span>
+            </>
+          )}
+        </button>
+      )}
+      {withSend ? <button
         type="button"
         onClick={onSend}
         disabled={!labels.canSend || queued}
         className="flex items-center rounded-r-full border-l border-[var(--line-strong)] px-2.5 font-medium text-[var(--ink)] hover:bg-[var(--line)] disabled:font-normal disabled:text-[var(--faint)] disabled:hover:bg-transparent"
         title={labels.sendTitle}
-      >{queued ? "Saving…" : justSent ? "Sent" : labels.send}</button>
+      >{queued ? "Saving…" : justSent ? "Sent" : labels.send}</button> : null}
       {open ? (
         <>
           <div className="fixed inset-0 z-20" onClick={() => setOpen(false)} />
           <div
             role="dialog"
             aria-label="Agent"
-            className="absolute right-0 top-9 z-30 w-72 rounded-lg border border-[var(--line)] bg-[var(--panel)] p-3 text-[12px] shadow-lg"
+            className="absolute right-0 top-9 z-30 w-72 whitespace-normal rounded-lg border border-[var(--line)] bg-[var(--panel)] p-3 text-[12px] shadow-lg"
           >
+            {shown && progress ? (
+              <p className="mb-3 border-b border-[var(--line)] pb-3 text-[13px] text-[var(--ink)]">
+                {progress.note ? <span className="block">{progress.note}</span> : null}
+                <span className="block text-[var(--muted)]">{labels.status}. Last news at {shown.at}.</span>
+              </p>
+            ) : null}
             <AgentSettings
               listening={labels.listening}
               documentPath={documentPath}

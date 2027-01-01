@@ -144,7 +144,7 @@ export interface AgentStatus {
   listening: number;
   toSend: { comments: number; editRequests: number };
   /** How far the agent is with what was sent (#119); null when nothing is under way. */
-  progress?: AgentProgress | null;
+  progress: AgentProgress | null;
 }
 
 /** Messages pushed from the Bun server to the browser over the WebSocket.

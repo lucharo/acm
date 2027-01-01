@@ -431,6 +431,14 @@ test("the page hears each answer to what was sent, and the last one makes it the
     while (heard.length === count && Date.now() < deadline) await Bun.sleep(50);
   }
   ws.close();
-
   expect(heard.slice(-2)).toEqual(["working 1 of 2", "ready 2 of 2"]);
+
+  const seen = () => fetch(`${base}/api/agent/status`, { method: "DELETE" });
+  await seen();
+  expect((await status()).progress).toBeNull();
+
+  await comment("Luis", "One more thing", "was beaming");
+  await sendReview();
+  await seen();
+  expect((await status()).progress).toMatchObject({ state: "working" });
 }, 20_000);

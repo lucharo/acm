@@ -964,6 +964,14 @@ export function startServer(opts: StartServerOptions): AcmServer {
         return Response.json({ progress: progress.current() });
       }
 
+      // DELETE /api/agent/status → the person has seen that it is their turn. Only then: a
+      // new Send may have come in between.
+      if (pathname === "/api/agent/status" && req.method === "DELETE") {
+        if (progress.current()?.state === "ready") progress.clear();
+        void publishAgentStatus();
+        return Response.json({ progress: progress.current() });
+      }
+
       // GET /api/agent/events → a text stream, one wake line each (acm edit --notify
       // attached to this editor). It opens with a `pending` line per thread already
       // handed over and unanswered, so work sent while nobody listened still arrives.
