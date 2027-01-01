@@ -349,7 +349,8 @@ export function startServer(opts: StartServerOptions): AcmServer {
   // Those from before this editor left the document long ago.
   const accounted = readAway(docPath).then((all) => new Set(all.map(awayMove)), () => new Set<string>());
   async function withoutPutAway(removed: readonly DecisionEvent[], before: string, after: string): Promise<DecisionEvent[]> {
-    const words = (text: string) => text.replace(/\{==|==\}|\{--|--\}/g, ""); // a suggested cut is kept without its marks
+    // A suggested cut is kept without its marks, and without the suggestion itself.
+    const words = (text: string) => text.replace(/\{>>[^]*?<<\}|\{==|==\}|\{--|--\}/g, "");
     const times = (text: string, passage: string) => words(text).split(words(passage)).length;
     let rest = [...removed];
     const accountedFor = await accounted;
@@ -359,19 +360,22 @@ export function startServer(opts: StartServerOptions): AcmServer {
       if (times(before, passage.text) <= times(after, passage.text)) continue;
       accountedFor.add(putAway);
       const kept = threadPlaces(passage.text).map(({ thread, anchor }) => ({ anchor, said: thread.comments.map(commentKey) }));
-      rest = rest.filter((event) => {
-        const gone = (event.comments ?? []).map(commentKey);
-        return !kept.some((thread) => {
-          if (event.anchor && (thread.anchor ? thread.anchor !== event.anchor : !passage.text.includes(event.anchor))) return false;
-          const left = [...thread.said];
-          for (const one of gone) {
-            const at = left.indexOf(one);
-            if (at < 0) return false;
-            left.splice(at, 1);
-          }
-          thread.said = left;
-          return true;
-        });
+      rest = rest.flatMap((event) => {
+        const gone = event.comments ?? [];
+        for (const thread of kept) {
+          if (thread.said.length === 0) continue;
+          if (event.anchor && (thread.anchor ? thread.anchor !== event.anchor : !passage.text.includes(event.anchor))) continue;
+          const said = [...thread.said];
+          const left = gone.filter((comment) => {
+            const at = said.indexOf(commentKey(comment));
+            if (at >= 0) said.splice(at, 1);
+            return at < 0;
+          });
+          if (left.length > 0 && said.length > 0) continue; // another thread that says some of it
+          thread.said = said;
+          return left.length > 0 ? [{ ...event, comments: left }] : [];
+        }
+        return [event];
       });
     }
     return rest;

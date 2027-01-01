@@ -740,11 +740,11 @@ function Workspace({
         await null; // an undo is told of before its change is known as one to save
         flushNow();
         while (hasUnsavedContent()) await new Promise((done) => setTimeout(done, 100));
-        if (isAway.current.get(passage.id) === false) await dropPassage(passage.id, passage.text);
+        if (moves.current.get(passage.id) === move) await dropPassage(passage.id, passage.text);
       } catch (error) {
         awayFailed(error);
       } finally {
-        if (isAway.current.get(passage.id) === false) isAway.current.delete(passage.id);
+        if (moves.current.get(passage.id) === move) isAway.current.delete(passage.id);
       }
     },
     [keepPassage, dropPassage, flushNow, hasUnsavedContent, awayFailed],

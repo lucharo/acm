@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFil
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer, type AcmServer } from "../../server";
-import { takeOut, type Passage } from "../lib/putAway";
+import { scanTokens } from "../lib/criticmarkup";
+import { takenByDeletion, takeOut, type Passage } from "../lib/putAway";
 import { readDecisionHistory } from "./decisions";
 
 const DOC = "# Mill\n\nOne.\n\nThe {==mill==}{>>@Ana: Which one?<<} closed.\n\nTwo {==words==}{>>@Ana: Cut?<<}.\n";
@@ -214,6 +215,20 @@ describe("passages put away from a document (#98)", () => {
     await send("POST", "/api/away", { passage: { id: "a1", at: new Date().toISOString(), ...takeOut(windmill, 0, windmill.length)!.passage } });
     expect((await send("PUT", "/api/doc", { serverEpoch, baseVersion: version, content: "Between.\n" })).status).toBe(200);
     expect((await readDecisionHistory(docPath)).decisionEvents.map((event) => event.anchor)).toEqual(["mill"]);
+  });
+
+  test("what was said on a suggested cut is not logged as removed by another editor", async () => {
+    const dir = folder();
+    const docPath = join(dir, "draft.md");
+    const content = "One.\n\nThe {==mill==}{>>@Ana: SUGGEST: <<}{>>@Sam: Keep it for later.<<} closed.\n";
+    writeFileSync(docPath, content);
+    const { send, serverEpoch, version } = await open(docPath);
+    const { from, to, passage } = takenByDeletion(content, scanTokens(content).filter((one) => one.type === "comment")[0])!;
+    await send("POST", "/api/away", { passage: { id: "a1", at: new Date().toISOString(), ...passage } });
+    const left = content.slice(0, from) + content.slice(to);
+    expect((await send("PUT", "/api/doc", { serverEpoch, baseVersion: version, content: left })).status).toBe(200);
+    const said = (await readDecisionHistory(docPath)).decisionEvents.flatMap((event) => event.comments ?? []).map(({ body }) => body);
+    expect(said).not.toContain("Keep it for later.");
   });
 
   test("its comments are not logged as removed, and others that go at the same time are", async () => {
