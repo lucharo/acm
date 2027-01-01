@@ -12,8 +12,9 @@ import { isConnectionRefused, liveInstances } from "./instances";
 import { projectDocumentPaths } from "./projects";
 import { listRecentDocuments } from "./recent";
 
-/** Serve a document, or find the editor that already has it: the server's port. */
-export type OpenDocument = (path: string) => Promise<number>;
+/** Serve a document, or find the editor that already has it: the server's port. `assetRoot`
+ *  is the image folder of the editor it had before, if that was given one. */
+export type OpenDocument = (path: string, assetRoot?: string) => Promise<number>;
 
 interface Relay {
   upstream: WebSocket;
@@ -40,14 +41,15 @@ export function documentId(path: string): string {
 
 export function createFrontDoor(openDocument: OpenDocument) {
   const known = new Map<string, string>(); // id → path
+  const assetRoots = new Map<string, string | undefined>(); // id → the image folder its editor was given
   const opening = new Map<string, Promise<number>>();
 
   /** One request opens a document; others for it meanwhile wait for the same answer. */
-  function openOnce(path: string): Promise<number> {
+  function openOnce(path: string, assetRoot?: string): Promise<number> {
     const file = realPath(path);
     const already = opening.get(file);
     if (already) return already;
-    const started = openDocument(path).finally(() => opening.delete(file));
+    const started = openDocument(path, assetRoot).finally(() => opening.delete(file));
     opening.set(file, started);
     return started;
   }
@@ -73,8 +75,9 @@ export function createFrontDoor(openDocument: OpenDocument) {
       (entry) => !entry.auxiliary && !entry.proxied && realPath(entry.doc) === file,
     );
     const editor = editors.find((entry) => entry.pid === process.pid) ?? editors[0];
-    if (!editor) return openOnce(path);
+    if (!editor) return openOnce(path, assetRoots.get(id));
     known.set(id, editor.doc);
+    assetRoots.set(id, editor.assetRoot);
     return editor.port;
   }
 
@@ -126,7 +129,7 @@ export function createFrontDoor(openDocument: OpenDocument) {
         return await send();
       } catch (error) {
         if (!isConnectionRefused(error)) return new Response("The editor did not answer.", { status: 502 });
-        port = await openOnce(known.get(id) ?? path); // listed as running, but gone: nothing was sent
+        port = await openOnce(known.get(id) ?? path, assetRoots.get(id)); // listed as running, but gone: nothing was sent
         return send();
       }
     },
