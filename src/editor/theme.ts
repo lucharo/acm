@@ -203,6 +203,19 @@ export const acmTheme: Extension = EditorView.theme(
       textDecoration: "underline",
       textUnderlineOffset: "2px",
     },
+    // Beside a note being written: back to its mark (footnoteInsert.ts).
+    ".cm-footnote-back": {
+      marginLeft: "0.6em",
+      padding: "0.1em 0.6em",
+      border: "1px solid var(--line-strong)",
+      borderRadius: "6px",
+      background: "var(--panel)",
+      color: "var(--muted)",
+      fontFamily: "inherit",
+      fontSize: "0.8em",
+      whiteSpace: "nowrap",
+      cursor: "pointer",
+    },
     // Brief highlight on the target a footnote jump lands on.
     ".cm-footnote-flash": {
       backgroundColor: "var(--crit-hl-bg-strong)",
@@ -772,12 +785,12 @@ export const acmTheme: Extension = EditorView.theme(
       borderRadius: "7px",
       backgroundColor: "var(--crit-ins-bg)",
       color: "var(--ink)",
+      cursor: "pointer",
     },
     ".cm-crit-block-toolbar": {
       display: "flex",
       alignItems: "center",
-      justifyContent: "space-between",
-      gap: "0.75em",
+      gap: "0.6rem",
       marginBottom: "0.4em",
       fontFamily: "ui-sans-serif, -apple-system, sans-serif",
     },
@@ -786,37 +799,23 @@ export const acmTheme: Extension = EditorView.theme(
       fontSize: "0.78em",
       fontWeight: "600",
     },
+    // The card's ✓ / ✗ stay in view, unlike an inline suggestion's hover pair, and are
+    // the size of the margin card's.
     ".cm-crit-block-actions": {
       display: "flex",
       alignItems: "center",
-      gap: "0.3em",
+      gap: "0.3rem",
     },
-    ".cm-crit-block-action": {
-      appearance: "none",
-      border: "1px solid var(--line-strong)",
-      borderRadius: "5px",
-      backgroundColor: "var(--panel)",
-      padding: "0.2em 0.48em",
-      fontFamily: "inherit",
-      fontSize: "0.72em",
-      lineHeight: "1.3",
-      cursor: "pointer",
+    ".cm-crit-block-actions > button": {
+      position: "relative",
+      padding: "0",
+      width: "1.5rem",
+      height: "1.5rem",
+      fontSize: "0.8rem",
     },
-    ".cm-crit-block-action:focus-visible": {
+    ".cm-crit-block-actions > button:focus-visible": {
       outline: "2px solid var(--accent)",
       outlineOffset: "2px",
-    },
-    ".cm-crit-block-accept": {
-      color: "var(--crit-ins)",
-    },
-    ".cm-crit-block-reject": {
-      color: "var(--crit-del)",
-    },
-    ".cm-crit-block-raw": {
-      color: "var(--muted)",
-    },
-    ".cm-crit-block-action:hover": {
-      backgroundColor: "var(--line)",
     },
     ".cm-crit-block-content > :first-child": {
       marginTop: "0",
@@ -1076,6 +1075,57 @@ export const acmTheme: Extension = EditorView.theme(
       content: '"Note"',
     },
 
+    // An image and the comments on it, as one box: the dots sit in the image's bottom
+    // right corner (the pencil has the top right) and take no room, so a comment never
+    // moves the page. The panel disc keeps a dot clear on light and dark pictures.
+    ".cm-crit-image-box": {
+      display: "inline-block",
+      position: "relative",
+      maxWidth: "100%",
+      verticalAlign: "baseline",
+    },
+    ".cm-crit-image-box .cm-crit-hl": {
+      backgroundColor: "transparent",
+      boxShadow: "none",
+      padding: "0",
+    },
+    ".cm-crit-image-box .cm-crit-hl--active img": {
+      boxShadow: "0 0 0 2px var(--crit-comment)",
+    },
+    ".cm-crit-image-box > .cm-crit-comment-anchor": {
+      position: "absolute",
+      bottom: "8px",
+      right: "calc(8px + var(--dots-after, 0) * 20px)",
+      width: "18px",
+      height: "18px",
+      margin: "0",
+      boxSizing: "border-box",
+      border: "4px solid var(--panel)",
+      backgroundColor: "var(--crit-comment)",
+      boxShadow: "0 1px 4px rgba(0, 0, 0, 0.25), 0 0 0 1px var(--line-strong)",
+      opacity: "1",
+      zIndex: "2",
+    },
+    ".cm-crit-image-box > .cm-crit-comment-anchor.cm-crit-comment-anchor--count": {
+      width: "auto",
+      height: "auto",
+      border: "0",
+    },
+    // A comment written right after an image is on the image: a dot, not a "Note" pill.
+    ".cm-crit-image-box > .cm-crit-comment-anchor.cm-crit-comment-anchor--point": {
+      width: "18px",
+      height: "18px",
+      padding: "0",
+    },
+    ".cm-crit-image-box > .cm-crit-comment-anchor--point::before": {
+      content: "none",
+    },
+    // A file that did not load is a line of text: its dot follows it, as in text.
+    ".cm-crit-image-box:has(.cm-md-image-missing) > .cm-crit-comment-anchor": {
+      position: "static",
+      marginLeft: "4px",
+    },
+
     // ── Inline SUGGEST: pair (renders like a native substitution) ───────────────
     // The struck "old" half reuses .cm-crit-sub-old (on the anchor highlight); this
     // widget supplies the green "new" half (.cm-crit-sub-new) + ✓/✗ + an optional
@@ -1157,6 +1207,21 @@ export const acmTheme: Extension = EditorView.theme(
         backgroundColor: "transparent",
         opacity: "1",
         pointerEvents: "auto",
+      },
+      // The "Added" card has room for what a line of prose lacks: a finger-sized
+      // target round each button (44px, the two side by side without overlap).
+      ".cm-crit-block-actions": {
+        gap: "18px",
+        marginLeft: "0.4rem",
+      },
+      ".cm-crit-block-actions > button": {
+        width: "26px",
+        height: "26px",
+      },
+      ".cm-crit-block-actions > button::after": {
+        content: '""',
+        position: "absolute",
+        inset: "-10px",
       },
     },
     // Fatten inline review affordances through tablet widths. Inline controls

@@ -9,6 +9,7 @@ This page is for the person deciding. Every comment and suggestion becomes a car
 | In the page | Card in the margin | Your decisions |
 | --- | --- | --- |
 | Green underlined text with ✓ ✗ | **Add**: an inline suggestion to insert text | Accept, reject, edit, reply |
+| A green **Added** card with ✓ ✗ | **Add**: a new heading, a formatted line or a whole added section | Accept, reject, edit, reply |
 | Red struck text with ✓ ✗ | **Delete**: an inline suggestion to remove text | Accept, reject, reply |
 | Struck old → green new | **Replace**: an inline substitution | Accept, reject, edit, reply |
 | Struck span followed by green wording | **Suggested edit**: a SUGGEST card on an anchored span | Apply, Apply & resolve, Reject, edit, reply |
@@ -17,6 +18,7 @@ This page is for the person deciding. Every comment and suggestion becomes a car
 | Yellow highlight, no card | A plain highlight, a marking only | Edit the text |
 
 - Replace and Suggested edit look alike in the page; the card label tells them apart. Both are suggestions, but only SUGGEST cards can join a suggestion group or be accepted from the shell.
+- Click a suggestion, an **Added** card or commented text in the page to bring up its card in the margin, or the sheet at the bottom of a narrow window.
 - Each card shows its author (`@claude`, `@Sam`), coloured per author. Authors are self-declared labels, not accounts.
 - A pill above the cards counts the comment threads, and the suggestions you have replied to, that you have not marked seen ("4 open"), and reads "all caught up" when there are none. Its ↑ and ↓ arrows step through the cards.
 - A document with no cards uses no margin and stays centred; the comments button in the header shows or hides the margin by hand.
@@ -25,7 +27,7 @@ This page is for the person deciding. Every comment and suggestion becomes a car
 ## Decide on a suggestion
 
 - **Accept** applies the change and strips its markup from the file. **Reject** keeps the original text and strips the markup.
-- Inline suggestions have ✓ and ✗ next to the text and on their card.
+- Inline suggestions have ✓ and ✗ next to the text, on the **Added** card in the page, and on their card in the margin.
 - A SUGGEST card has **Apply**, **Apply & resolve** and **Reject**. **Apply** puts the new wording in place and, by default, keeps any replies on the new text. **Apply & resolve** also removes the replies. With **Apply also resolves** turned on in Settings, Apply and Apply all remove the replies too.
 - A suggestion whose anchor text no longer exists in the document still shows its suggested wording but offers no Apply.
 - **Edit** (pencil) changes the proposed wording before you accept it, keeping the original author.
@@ -42,14 +44,15 @@ Comments can share a group too (an agent writes them with `acm comment --group <
 
 - **Select text** to reveal **Add comment** and **Make suggestion** beside the selection, or press `Cmd+Option+M` / `Cmd+Option+S` (`Ctrl+Alt+M` / `Ctrl+Alt+S` on Windows and Linux). The comment box takes the cursor, so you can type straight away.
 - **Reply** adds a comment to the thread. **Suggest edit** on a thread proposes new wording for its span.
-- **Mark seen** records that you have read a thread, and hides its card unless **Show seen comments** is on. Agents see the same seen state in `acm threads`.
+- Type `@` in a comment or reply to list everyone who has commented in the document, and any agent listening now. Type more to narrow the list, move with the arrows and pick with Enter or Tab; Esc closes the list and keeps your text. The name stands out in the comment, and the file keeps plain `@name`. It does not direct the comment to that person yet.
+- **Mark seen** records that you have read a thread, and hides its card unless **Show seen comments** is on. To read one hidden card again, click its text in the document: it shows until you click elsewhere or press Escape, still marked seen, and the others stay hidden. Agents see the same seen state in `acm threads`.
 - An inline suggestion you have replied to has **Mark seen** too. It stays in the document, still to accept or reject, and becomes unseen again when someone else comments on it or its wording changes. A suggestion you have not replied to stays visible until you decide it.
 - **Resolve** removes the whole thread, comments and anchor markup, keeps the prose and moves to the next card. A resolved thread is gone from the file; [history](#undo-and-history) still has it.
 - **Ask agent to edit** on a comment thread with a highlighted span replies "please suggest an edit" and marks the thread seen. An agent running `acm threads` sees it marked `[edit requested]` and answers with a SUGGEST card. Like a comment, it waits for **Send**, and is counted in it; with **Notify agent on each comment** on, a listening agent is woken at once. The button is on only while an agent is listening. With none, it is greyed out and its tooltip says how to start one. To leave a request for an agent that reads `acm threads` later, reply "please suggest an edit" yourself.
 
 ## Send your comments to the agent
 
-The pill in the header shows whether an agent is listening (a filled dot) and **Send N to agent**, the threads where you had the last word that the agent has not been sent yet, edit requests included. Nothing reaches the agent until you press it, so you can write as many comments as you like first. Press **Send** at the end of a review round to wake the agent once for all of them, and a message confirms it. **Send** is on only while an agent is listening. An agent that uses `--wait` stops listening while it works on what it received, so for these buttons prefer `--notify`.
+The pill in the header shows whether an agent is listening (a filled dot) and **Send N to agent**, the threads where you had the last word that the agent has not been sent yet, edit requests included. Nothing reaches the agent until you press it, so you can write as many comments as you like first. Press **Send** at the end of a review round to wake the agent once for all of them, and a message confirms it. `Cmd+Option+Enter` (`Ctrl+Alt+Enter`) presses it from anywhere on the page: text still in an open comment box is posted first, then everything is sent. **Send** is on only while an agent is listening. An agent that uses `--wait` stops listening while it works on what it received, so for these buttons prefer `--notify`.
 
 Click the status side of the pill, or open **Settings > Review**, for **Notify agent on each comment**. Off (the default), your comments and edit requests wait for **Send**; on, each one wakes the agent as it saves. An agent listens with `acm edit <file.md> --notify`; see [Agents](agents.md#waking-the-agent-from-the-editor).
 
@@ -70,10 +73,12 @@ The review keys work only when the focus is outside the text (click the card, or
 ## Edit the document
 
 - The page stays visual while you edit: headings, bold, italic, underline, strikethrough, inline code, lists, checklists, blockquotes, links, tables, footnotes, images, and maths (`$…$` or `$$…$$`) stay rendered without expanding raw syntax on the active line or shifting paragraphs.
-- **Links, maths and images**: click a rendered link to edit its text inline while a floating popover lets you change the text or URL, open it or unlink (`Cmd`-click / `Ctrl`-click still opens it directly). Click a rendered equation to edit its LaTeX with a live KaTeX preview. Hover or click an image and press `✎` to edit its alt text or path.
+- **Links, maths and images**: click a rendered link to edit its text inline while a floating popover lets you change the text or URL, open it or unlink (`Cmd`-click / `Ctrl`-click still opens it directly). Click a rendered equation to edit its LaTeX with a live KaTeX preview. Hover or click an image and press `✎` to edit its alt text or path. A click selects the whole image, ready for **Add comment**; a right click offers it in the menu. On an image that has a thread, they open the thread and offer **Reply**.
 - **Tables**: click a cell (or focus it and press `Enter`) to edit it in place; `Tab` moves between cells. Type `/table` on an empty line to insert one.
+- **Footnotes**: type `/footnote` and press `Enter`, or use **Insert footnote** in the toolbar or the command palette. ACM puts the mark at the cursor, adds the note after the ones before it and takes you there to write it; `Esc` or **Back to text** returns you to the mark. A footnote added before others takes its number in reading order, and the later ones move up by one. Click a mark or a note's label to jump between them.
 - **Lists**: deleting, moving or inserting an item renumbers the list. Click a checklist box to toggle it; `Enter` continues a checklist and `Backspace` at the start of a heading, bullet, quote or checklist unwraps its prefix cleanly.
 - **Collapsible sections**: `<details><summary>…</summary>…</details>` blocks start folded in visual mode (or expanded with `<details open>`). Click the summary line to open or close the section and edit its Markdown body inline; toggling does not modify the file and preserves the raw HTML tags on save.
+- **Pasted text**: a draft copied from Google Docs, Word, a writing app or a web page keeps its headings, lists, links, tables and emphasis as Markdown. `Cmd+Shift+V` pastes the words alone.
 - **Images**: drag an image onto the page or paste a screenshot. ACM saves it in an `assets/` folder beside the document and inserts the reference. Relative image paths may point anywhere in the document's git repository (or, outside a repository, its folder); `acm edit --asset-root <dir>` names another folder.
 - **Toolbar**: the title bar holds undo, redo, the paragraph style (Normal text, Heading 1 to 3), bold, italic, underline (⌘U, written to the file as `<u>…</u>`, since Markdown has no underline of its own), link (opens the link popover in visual mode), bulleted, numbered and checklist lists, and Add comment / Suggest replacement. Each edits the Markdown, the same as the keyboard.
 - **Page view** (on by default in Settings) shows the page's edges on a light grey background, marks where A4 page breaks fall and shows a page count.
@@ -87,7 +92,7 @@ The review keys work only when the focus is outside the text (click the card, or
 
 - `Cmd+Z` undoes in the editor, including a group applied in one step.
 - While ACM edits a document it records a history of versions. Every agent write through `acm` also takes a snapshot first. See `acm history` and `acm restore` in the [CLI reference](cli.md#acm-history).
-- Every accept, reject and resolve is logged; `acm decisions` lists them.
+- Every accept, reject and resolve, and every deleted comment, is logged with what was said, so resolving a thread doesn't lose it. `acm decisions --json` shows the comments.
 
 ## Narrow screens
 

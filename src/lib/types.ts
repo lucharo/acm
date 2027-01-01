@@ -38,7 +38,9 @@ export interface DeleteToken extends CritTokenBase {
   inner: string;
 }
 
-/** `{~~old~>new~~}` — a substitution (old struck, new green). */
+/** `{~~old~>new~~}` — a substitution (old struck, new green). A deletion touching an
+ *  insertion, `{--old--}{++new++}` or the other way round, is read as one too: `raw` then
+ *  holds both constructs. */
 export interface SubstituteToken extends CritTokenBase {
   type: "substitute";
   oldText: string;
@@ -130,6 +132,8 @@ export interface DocState {
 export interface AgentStatus {
   listening: number;
   toSend: { comments: number; editRequests: number };
+  /** The names the listening agents comment under. */
+  names: string[];
 }
 
 /** Messages pushed from the Bun server to the browser over the WebSocket.

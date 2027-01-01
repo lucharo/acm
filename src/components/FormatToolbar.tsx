@@ -14,6 +14,7 @@ import {
   MessageSquarePlus,
   PencilLine,
   Redo2,
+  Superscript,
   Underline,
   Undo2,
 } from "lucide-react";
@@ -29,6 +30,7 @@ interface FormatToolbarProps {
   hasSelection: boolean;
   /** Custom Insert link handler (opens the floating link popover in rich preview). */
   onInsertLink?: () => void;
+  onInsertFootnote: () => void;
   onAddComment: () => void;
   onMakeSuggestion: () => void;
 }
@@ -41,7 +43,7 @@ const STYLES: Array<{ value: BlockStyle; label: string }> = [
 ];
 
 export default function FormatToolbar(props: FormatToolbarProps) {
-  const { view, hasSelection, onInsertLink, onAddComment, onMakeSuggestion } = props;
+  const { view, hasSelection, onInsertLink, onInsertFootnote, onAddComment, onMakeSuggestion } = props;
   const keep = (event: ReactMouseEvent) => event.preventDefault(); // keep the editor selection
   const run = (fn: (v: EditorView) => unknown) => () => {
     if (!view) return;
@@ -125,6 +127,9 @@ export default function FormatToolbar(props: FormatToolbarProps) {
         aria-label="Insert link"
       >
         <Link size={16} strokeWidth={1.8} />
+      </button>
+      <button type="button" className={button} onMouseDown={keep} onClick={onInsertFootnote} title="Insert footnote" aria-label="Insert footnote">
+        <Superscript size={16} strokeWidth={1.8} />
       </button>
       {divider}
       <button type="button" className={button} onMouseDown={keep} onClick={run((v) => toggleList(v, "bullet"))} title="Bulleted list" aria-label="Bulleted list">

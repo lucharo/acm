@@ -4,6 +4,7 @@ import {
   mobileReviewScrollOptions,
   nextUnseenCard,
   nextVisibleReviewCard,
+  keptOpenedCards,
   visibleReviewCards,
 } from "./visibleReviewCards";
 import { groupCards, scanTokens } from "./criticmarkup";
@@ -59,6 +60,35 @@ describe("visibleReviewCards", () => {
     const cards = [comment("seen")];
 
     expect(visibleReviewCards(cards, new Set(["seen"]), false, new Set(["seen"]))).toEqual(cards);
+  });
+});
+
+describe("keptOpenedCards", () => {
+  const text = "{==a==}{>>@claude: one<<}{>>@Sam: ok<<} {==b==}{>>@claude: two<<} {++c++}{>>@Sam: three<<}";
+  const cards = groupCards(scanTokens(text), text);
+  const [first, second, suggested] = cards;
+  const allSeen = new Set(cards.map((card) => card.id));
+  const kept = (opened: SidebarCard[], active: string | null, drafts: SidebarCard[] = []) =>
+    keptOpenedCards(opened.map((c) => c.id), cards, active, (id) => drafts.some((c) => c.id === id));
+
+  test("a seen card opened from its text shows alone, on the rail and on a phone", () => {
+    for (const card of [first, second, suggested]) {
+      const active = card.comments.at(-1)!.id;
+      const open = new Set(kept([card], active));
+      expect(visibleReviewCards(cards, allSeen, false, open)).toEqual([card]);
+      expect(activeVisibleReviewCard(cards, allSeen, false, active, open)).toBe(card);
+    }
+  });
+
+  test("it hides once another card, or none, is active, unless it holds a typed reply", () => {
+    expect(kept([first, second], second.comments[0].id)).toEqual([second.id]);
+    expect(kept([first], null)).toEqual([]);
+    expect(kept([first, second], second.comments[0].id, [first])).toEqual([first.id, second.id]);
+    expect(kept([first], null, [first])).toEqual([first.id]);
+  });
+
+  test("being active alone never opens one", () => {
+    expect(kept([], first.comments[0].id)).toEqual([]);
   });
 });
 

@@ -24,9 +24,11 @@ import type { SidebarCard, CommentToken, SuggestionToken } from "../lib/types";
 import { suggestionReplacement } from "../lib/criticmarkup";
 import type { SuggestionGroupMember } from "../lib/criticmarkup";
 import {
+  ADDED_CARD_INSET,
   CARD_CONNECTOR_Y,
   CARD_LEFT,
   CONNECTOR_TEXT_GAP,
+  addedCardBlock,
   commentStatusOccluded,
   connectorPath,
   innerScrollerTakesWheel,
@@ -39,14 +41,17 @@ import { composerAnchorField } from "../editor/composerAnchor";
 import { foldedDetailsBlockAt } from "../editor/detailsFold";
 import { EDIT_REQUEST_TEXT, noteGroupId, noteText, threadEditRequested, withNoteGroup } from "../lib/commentGroups";
 import type { GroupNoteMember, ReviewGroupInfo } from "../lib/commentGroups";
-import { commentSegments } from "../lib/commentLinks";
 import { canMarkSeen } from "../lib/seenState";
 import { visibleReviewCards } from "../lib/visibleReviewCards";
 import { authorColor, groupColor } from "./authorColor";
 import { SuggestionDiff } from "./SuggestionDiff";
 import CommentComposer from "./CommentComposer";
+import { useOpenDraft } from "../lib/openDrafts";
 import { handleCommentKey, mayDiscardDraft } from "./commentKeys";
+import MentionTextarea, { CommentText } from "./Mentions";
 import ReviewTextEditor, { closeReviewEditorAfterSuccessfulSave } from "./ReviewTextEditor";
+
+const NO_IDS: ReadonlySet<string> = new Set();
 
 interface CommentSidebarProps {
   view: EditorView | null;
@@ -59,6 +64,10 @@ interface CommentSidebarProps {
   seenIds: Set<string>;
   /** Reveal seen threads (dimmed). When false, seen threads are hidden entirely. */
   showSeen: boolean;
+  /** Seen cards opened from their text while the others stay hidden. */
+  openedSeenIds?: ReadonlySet<string>;
+  /** A reply box closed, its text posted or dropped. */
+  onReplyClosed?: () => void;
   /** Unseen cards remaining — drives the zero-inbox counter. */
   unseenCount: number;
   /** The person's name: a suggestion they have commented on can be marked seen. */
@@ -241,6 +250,8 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     activeId,
     seenIds,
     showSeen,
+    openedSeenIds = NO_IDS,
+    onReplyClosed,
     unseenCount,
     author,
     onToggleSeen,
@@ -310,7 +321,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   // Threads actually shown: seen ones are HIDDEN by default (zero-inbox), revealed
   // (dimmed) only when "Show seen" is on. Cards mid-exit-animation stay rendered so
   // they can fade. Used for BOTH layout and render so hidden cards take no space.
-  const visibleCards = visibleReviewCards(cards, seenIds, showSeen, exiting);
+  const visibleCards = visibleReviewCards(cards, seenIds, showSeen, new Set([...exiting, ...openedSeenIds]));
 
   const composerRange = composerOpen ? readComposerRange(view) : { from: 0, to: 0 };
   const layoutItems = [
@@ -359,6 +370,9 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   const [pageEdgeX, setPageEdgeX] = useState(0);
 
   const [replyingId, setReplyingId] = useState<string | null>(null);
+  useEffect(() => {
+    if (replyingId === null) onReplyClosed?.();
+  }, [replyingId, onReplyClosed]);
   const [replyDraft, setReplyDraft] = useState("");
   const [replyMode, setReplyMode] = useState<"reply" | "suggestion">("reply");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -498,10 +512,10 @@ export default function CommentSidebar(props: CommentSidebarProps) {
             };
           }
           if (item.standalone) {
-            const block = view0.lineBlockAt(aFrom);
+            const block = addedCardBlock(view0.lineBlockAt(aFrom));
             return {
               id: item.id,
-              anchorY: docTop + block.top + Math.min(CARD_CONNECTOR_Y, block.height / 2),
+              anchorY: docTop + block.top + Math.min(ADDED_CARD_INSET + CARD_CONNECTOR_Y, block.height / 2),
               startX: fallbackStartX,
               height,
             };
@@ -621,7 +635,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     // openControl: opening a group popover can change a card's height, so the
     // greedy stack must re-measure or following cards overlap.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, structureKey, repositionKey, replyingId, activeId, showSeen, seenIds, openControl, composerOpen, composerDraft]);
+  }, [view, structureKey, repositionKey, replyingId, activeId, showSeen, openedSeenIds, seenIds, openControl, composerOpen, composerDraft]);
 
   // Wheel over the comment column scrolls the DOCUMENT. The column is a sibling
   // panel with no scrollable content of its own (cards are absolutely positioned
@@ -735,6 +749,11 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     }
     closeReply();
   }
+  useOpenDraft(() => {
+    const card = replyDraft.trim() ? cards.find((c) => c.id === replyingId) : undefined;
+    if (card) submitReply(card, false);
+    return true;
+  });
 
   return (
     <div ref={containerRef} className="relative h-full w-full">
@@ -868,6 +887,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                 return (
                   <div
                     key={card.id}
+                    data-review-card={card.id}
                     ref={(el) => {
                       if (el) cardRefs.current.set(card.id, el);
                       else cardRefs.current.delete(card.id);
@@ -1123,6 +1143,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                               <ReviewTextEditor
                                 value={editDraft}
                                 label={repl === null ? "Edit comment" : "Edit suggestion"}
+                                mentions={repl === null}
                                 onChange={setEditDraft}
                                 onSave={() => closeReviewEditorAfterSuccessfulSave(
                                   () => repl === null
@@ -1218,11 +1239,12 @@ export default function CommentSidebar(props: CommentSidebarProps) {
 
                     {replyingId === card.id ? (
                       <div className="mt-2.5" onClick={(e) => e.stopPropagation()}>
-                        <textarea
+                        <MentionTextarea
+                          mentions={replyMode === "reply"}
                           autoFocus
                           rows={1}
                           value={replyDraft}
-                          onChange={(e) => setReplyDraft(e.target.value)}
+                          onText={setReplyDraft}
                           onKeyDown={(e) => handleCommentKey(e, () => submitReply(card, false), () => submitReply(card, true), cancelReply)}
                           aria-label={replyMode === "suggestion" ? "Suggested replacement" : "Reply"}
                           placeholder={replyMode === "suggestion" ? "Write the replacement text…" : "Reply…  (⇧↵ for a new line)"}
@@ -1337,32 +1359,6 @@ function SeenIcon() {
       <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" />
       <circle cx="12" cy="12" r="3" />
     </svg>
-  );
-}
-
-/** A plain comment body with its URLs and `[text](url)` links made clickable
- *  (#68). Links open in a new tab and never activate the card underneath. */
-function CommentText({ body }: { body: string }) {
-  return (
-    <>
-      {commentSegments(body).map((segment, index) =>
-        segment.kind === "text" ? (
-          segment.text
-        ) : (
-          <a
-            key={index}
-            href={segment.href}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={(e) => e.stopPropagation()}
-            title={segment.href}
-            className="text-[var(--accent)] underline decoration-[var(--line-strong)] underline-offset-2 hover:decoration-current"
-          >
-            {segment.text}
-          </a>
-        ),
-      )}
-    </>
   );
 }
 

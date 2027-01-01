@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { withFileUpdateLock } from "./fileLock";
+import { processStart, startFromPs } from "./processStart";
 
 let dir = "";
 
@@ -262,4 +263,65 @@ describe("cross-process file update lock", () => {
     expect(result).toBe("recovered");
     expect(existsSync(path)).toBe(false);
   });
+
+  /** The record a real owner leaves, for a process that is still running. */
+  async function ownerRecord(path: string): Promise<Record<string, unknown>> {
+    return withFileUpdateLock(path, "test file", async () =>
+      JSON.parse(readFileSync(join(path, "owner.json"), "utf8")));
+  }
+
+  // The number of a crashed owner can belong to another program by now (#128).
+  test.each(["owner.json", "takeover.json"])("a crashed process named in %s loses the lock once its pid is another's", async (file) => {
+    const path = lockPath();
+    const record = await ownerRecord(path);
+    // Two processes can start in the same second, which is as fine as `ps` tells.
+    const crashed = { ...record, start: `before ${record.start}`, token: "crashed", createdAt: 0 };
+    const other = Bun.spawn(["sleep", "30"]);
+    try {
+      mkdirSync(path);
+      writeFileSync(join(path, "owner.json"), JSON.stringify({ ...crashed, pid: other.pid }));
+      if (file !== "owner.json") writeFileSync(join(path, file), JSON.stringify({ ...crashed, pid: other.pid, token: "claimer" }));
+
+      const result = await withFileUpdateLock(path, "test file", async () => "recovered", { timeoutMs: 2_000 });
+
+      expect(result).toBe("recovered");
+      expect(existsSync(path)).toBe(false);
+    } finally {
+      other.kill();
+    }
+  });
+
+  // createdAt far in the past is also what a clock set forward during a save looks like.
+  test.each([
+    ["still the same process", {}],
+    ["recorded by an ACM that did not note its start", { start: undefined }],
+  ])("an owner that is %s keeps its lock, however old", async (_what, change) => {
+    const path = lockPath();
+    const contents = JSON.stringify({ ...(await ownerRecord(path)), createdAt: 0, ...change });
+    mkdirSync(path);
+    writeFileSync(join(path, "owner.json"), contents);
+
+    await expect(
+      withFileUpdateLock(path, "test file", async () => "entered", { timeoutMs: 100 }),
+    ).rejects.toThrow("Timed out waiting to update ACM test file");
+
+    expect(readFileSync(join(path, "owner.json"), "utf8")).toBe(contents);
+  });
+});
+
+test.each([
+  ["this system", processStart],
+  ["ps", startFromPs],
+])("a process's start from %s stays the same and differs from another's", async (_how, startOf) => {
+  const child = Bun.spawn(["sleep", "30"]);
+  try {
+    const start = await startOf(child.pid);
+    expect(start).toBeTruthy();
+    expect(await startOf(child.pid)).toBe(start);
+    expect(await startOf(1)).not.toBe(start);
+  } finally {
+    child.kill();
+    await child.exited;
+  }
+  expect(await startOf(child.pid)).toBeNull();
 });

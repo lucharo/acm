@@ -6,7 +6,7 @@ Any agent that can read and write a text file can review in ACM. This page cover
 
 - The whole review lives in one CriticMarkup `.md` file: prose, comments, suggestions, groups. There is no database or hidden document model.
 - An agent reviews by writing [CriticMarkup](syntax.md) into that file. ACM re-reads it and redraws the page within about a second.
-- What ACM keeps beside the file (history, snapshots, provenance, decisions) sits in a `.acm/` folder next to the document. Seen state and settings live in `$XDG_CONFIG_HOME/acm/` (default `~/.config/acm/`). None of it is needed to read the review.
+- What ACM keeps beside the file (history, snapshots, provenance, decisions, review rounds) sits in a `.acm/` folder next to the document. Seen state and settings live in `$XDG_CONFIG_HOME/acm/` (default `~/.config/acm/`). None of it is needed to read the review.
 
 ## The acm-review skill
 
@@ -36,7 +36,7 @@ The skill's source is [`skills/acm-review/SKILL.md`](https://github.com/lucharo/
 | Writing the file directly (`printf >>`, an editor) | ❌ skips the cursor guard; overlapping typing can be lost | ✅ safe |
 
 - Every review command that writes snapshots the document first, into `.acm/snapshots/` beside it. `acm import` is not a review command: it writes its output file directly.
-- While the document is live, a write is refused rather than merged when it overlaps the cursor or selection you moved in the last few seconds, or text that changed on disk while the command ran. The agent retries after you move on.
+- While the document is live, a write is refused rather than merged when it overlaps the cursor or selection you moved in the last few seconds, or text that changed on disk while the command ran. A write with several places in it is refused only for a cursor in one of them. `acm` waits up to 6 seconds for your cursor to rest or move on before it gives up.
 - Matching is by text: `acm suggest "<span>" …` changes nothing unless exactly one place in the prose matches.
 
 A first review from the shell looks like this:

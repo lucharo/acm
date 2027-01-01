@@ -6,6 +6,8 @@
 //     yellow highlight) — provided via EditorView.outerDecorations so they WRAP
 //     (not fragment) the markdown styling underneath.
 //   • inline ✓ / ✗ AcceptRejectWidget after each suggestion (ins/del/sub).
+//   • an "Added" card (StandaloneInsertionWidget) for an added block, with its own
+//     ✓ / ✗; a click on it, or on any suggestion's text, opens the margin card.
 //   • a clickable 💬 CommentAnchorWidget that REPLACES (hides) the raw comment
 //     markup — stacked comments produce several adjacent bubbles in a row.
 //   • atomicRanges over the hidden markup so the cursor skips it, and
@@ -32,13 +34,23 @@ import {
 import type { DecorationSet, ViewUpdate } from "@codemirror/view";
 import { Facet, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
 import type { EditorState, Extension, Range, RangeSet } from "@codemirror/state";
-import { groupThreads, scanTokens, suggestCards, threadAnchorHighlightFor } from "../lib/criticmarkup";
+import type { SyntaxNode } from "@lezer/common";
+import {
+  ANCHOR_GAP,
+  groupThreads,
+  replacementForm,
+  writtenParts,
+  scanTokens,
+  suggestCards,
+  threadAnchorHighlightFor,
+} from "../lib/criticmarkup";
 import type { CommentToken } from "../lib/types";
 import type { SuggestCard } from "../lib/criticmarkup";
 import { appendRichBlocks } from "./richMarkdown";
 import { standaloneInsertionTokens } from "./standaloneInsertion";
 import { criticEditing, hiddenInlineSpans } from "./criticEditing";
 import { mergeAdjacentSpans } from "./markdownEditing";
+import { imageDestinationUrlNode } from "./markdownHiddenRanges";
 
 // ── Active / seen highlight state (App → editor bridge) ───────────────────────
 // App tells the editor which comment-anchor highlights are ACTIVE (selected) or
@@ -105,6 +117,9 @@ export interface CritCallbacks {
   onAccept(from: number, to: number): void;
   onReject(from: number, to: number): void;
   onCommentClick(from: number, to: number): void;
+  /** A click on a suggestion's own text or its "Added" card. (from,to) is the tracked
+   *  change, or the comment range of a SUGGEST: pair. */
+  onSuggestionClick(from: number, to: number): void;
   /** Accept a SUGGEST: pair — (from,to) is the comment range. */
   onAcceptSuggestion(from: number, to: number): void;
   /** Reject a SUGGEST: pair — keep the original span. (from,to) = comment range. */
@@ -127,12 +142,32 @@ export const critCallbacksFacet = Facet.define<CritCallbacks, CritCallbacks>({
           onAccept: noop,
           onReject: noop,
           onCommentClick: noop,
+          onSuggestionClick: noop,
           onAcceptSuggestion: noop,
           onRejectSuggestion: noop,
         },
 });
 
 // ── Widgets ───────────────────────────────────────────────────────────────────
+
+/** A ✓ / ✗ of the "Added" card: a real button, so it takes keyboard focus and has a
+ *  name, unlike the hover pair of an inline suggestion whose look it shares. */
+function blockDecisionButton(glyph: string, title: string, look: string, decide: () => void): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = look;
+  button.textContent = glyph;
+  button.title = title;
+  button.setAttribute("aria-label", `${title} suggestion`);
+  // Leave the cursor where it is in the text.
+  button.addEventListener("mousedown", (event) => event.preventDefault());
+  button.addEventListener("click", (event) => {
+    // The text below moves up under the pointer: nothing behind may read this click.
+    event.stopPropagation();
+    decide();
+  });
+  return button;
+}
 
 class StandaloneInsertionWidget extends WidgetType {
   constructor(
@@ -162,20 +197,55 @@ class StandaloneInsertionWidget extends WidgetType {
     label.className = "cm-crit-block-label";
     label.textContent = "Added";
     toolbar.appendChild(label);
+    const callbacks = () => view.state.facet(critCallbacksFacet);
+    const actions = document.createElement("span");
+    actions.className = "cm-crit-block-actions";
+    actions.append(
+      blockDecisionButton("✓", "Accept", "cm-crit-accept", () => callbacks().onAccept(this.from, this.to)),
+      blockDecisionButton("✗", "Reject", "cm-crit-reject", () => callbacks().onReject(this.from, this.to)),
+    );
+    toolbar.appendChild(actions);
     wrap.appendChild(toolbar);
 
     const content = document.createElement("div");
     content.className = "cm-crit-block-content";
     appendRichBlocks(content, this.inner);
     wrap.appendChild(content);
+
+    // CodeMirror ignores events inside a block widget, so the browser's own text
+    // selection, copy and links work here; only a plain click is ours.
+    wrap.addEventListener("click", (event) => {
+      if ((event.target as Element).closest("a")) return;
+      if (selectionTouches(wrap)) return;
+      // A comment around the card must not take this click as one on its own text.
+      event.stopPropagation();
+      callbacks().onSuggestionClick(this.from, this.to);
+    });
     return block;
   }
 }
 
-/** Rich block additions are a visual document preview; one consistent review
- * action surface lives in the comment rail. */
-export function standaloneInsertionPresentation() {
-  return { label: "Added", actionSurface: "rail" } as const;
+/** Whether text is selected in `element`: the click that ends a drag or a double-click. */
+function selectionTouches(element: Element): boolean {
+  const selection = element.ownerDocument.getSelection();
+  return !!selection && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(element);
+}
+
+/** Points from the old text to the new between the halves of a replace pair, which has
+ *  no `~>` of its own to draw as an arrow. */
+class PairArrowWidget extends WidgetType {
+  constructor(readonly glyph: "→" | "←") {
+    super();
+  }
+  eq(other: PairArrowWidget) {
+    return other.glyph === this.glyph;
+  }
+  toDOM() {
+    const arrow = document.createElement("span");
+    arrow.className = "cm-md-sub-arrow";
+    arrow.textContent = this.glyph;
+    return arrow;
+  }
 }
 
 /** ✓ / ✗ controls rendered after a suggestion. Carries the node [from,to). */
@@ -309,6 +379,8 @@ class CommentAnchorWidget extends WidgetType {
     el.setAttribute("contenteditable", "false");
     el.setAttribute("data-from", String(this.from));
     el.setAttribute("data-to", String(this.to));
+    // On an image the dots sit side by side in its corner, in reading order.
+    if (!folds) el.style.setProperty("--dots-after", String(this.stack.size - 1 - this.stack.index));
     return el; // visual is a CSS dot (theme.ts); a folded stack shows its count
   }
   ignoreEvent() {
@@ -351,6 +423,7 @@ class SuggestionInlineWidget extends WidgetType {
   toDOM() {
     const wrap = document.createElement("span");
     wrap.className = "cm-crit-suggest";
+    wrap.dataset.commentFrom = String(this.from); // a click on the wording opens its card
     wrap.setAttribute("contenteditable", "false");
 
     if (this.alternativeIndex > 0) {
@@ -370,6 +443,8 @@ class SuggestionInlineWidget extends WidgetType {
       neu.className = "cm-crit-suggest-del";
       neu.textContent = "(delete)";
     }
+    neu.setAttribute("data-from", String(this.from));
+    neu.setAttribute("data-to", String(this.to));
     wrap.appendChild(neu);
 
     const controls = document.createElement("span");
@@ -419,6 +494,41 @@ class SuggestionInlineWidget extends WidgetType {
   }
 }
 
+/** The range that boxes an image with the comments on it, so their dots can sit in its
+ * corner instead of taking a line of their own: the highlight that holds only the image
+ * (or the image itself, for a comment written right after it) and the comments touching
+ * its end. Null when the image has none, or they wrap past its line. */
+export function commentedImageRange(state: EditorState, image: SyntaxNode): { from: number; to: number } | null {
+  if (!imageDestinationUrlNode(state.doc, image)) return null; // shown as its text
+  // Out through a link or emphasis that holds only the image, to a highlight on it.
+  let holder = image;
+  let highlighted = false;
+  for (let next = image.parent; next && !highlighted; next = next.parent) {
+    const marks = next.getChildren(next.name === "Link" ? "LinkMark" : "EmphasisMark");
+    highlighted = next.name === "CMHighlight";
+    if (!highlighted && marks.length < 2) break;
+    const inside = highlighted ? [next.from + 3, next.to - 3] : [marks[0].to, marks[1].from];
+    if (state.sliceDoc(inside[0], inside[1]).trim() !== state.sliceDoc(holder.from, holder.to)) {
+      highlighted = false;
+      break;
+    }
+    holder = next;
+  }
+  const anchor = highlighted ? holder : image;
+  const suggestions = state.field(suggestCardsField, false) ?? [];
+  let to = anchor.to;
+  for (let next = anchor.nextSibling; next?.name === "CMComment"; next = next.nextSibling) {
+    const { from } = next;
+    // A stray space before the first comment still leaves it on the highlight.
+    const gap = state.sliceDoc(to, from);
+    if (gap && !(highlighted && to === anchor.to && ANCHOR_GAP.test(gap))) break;
+    if (suggestions.some((s) => s.commentFrom === from)) return null; // drawn as text, not a dot
+    to = next.to;
+  }
+  if (to === anchor.to || state.doc.lineAt(anchor.from).to < to) return null;
+  return { from: anchor.from, to };
+}
+
 // ── MARK plugin (→ outerDecorations) ──────────────────────────────────────────
 // Pure colouring marks. By going through EditorView.outerDecorations these wrap
 // AROUND the markdown style marks, so e.g. bold-inside-insertion keeps both.
@@ -431,6 +541,7 @@ function buildMarks(view: EditorView): DecorationSet {
   const delMark = Decoration.mark({ class: "cm-crit-del" });
   const subOld = Decoration.mark({ class: "cm-crit-sub-old" });
   const subNew = Decoration.mark({ class: "cm-crit-sub-new" });
+  const imageBox = Decoration.mark({ class: "cm-crit-image-box", inclusive: true });
   const hlState = view.state.field(critHighlightField, false);
   // Anchor highlights of SUGGEST: pairs render as a substitution's struck "old"
   // half (the proposed wording is shown by the inline widget), not yellow.
@@ -445,11 +556,16 @@ function buildMarks(view: EditorView): DecorationSet {
       enter: (node) => {
         if (node.name === "CMInsert" && standaloneInsertions.has(node.from)) return false;
         switch (node.name) {
+          case "Image": {
+            const box = commentedImageRange(view.state, node.node);
+            if (box) ranges.push(imageBox.range(box.from, box.to));
+            return;
+          }
           case "CMInsert":
-            ranges.push(insMark.range(node.from, node.to));
+            ranges.push((view.state.field(replacePairsField).get(node.from) ? subNew : insMark).range(node.from, node.to));
             return false;
           case "CMDelete":
-            ranges.push(delMark.range(node.from, node.to));
+            ranges.push((view.state.field(replacePairsField).get(node.from) ? subOld : delMark).range(node.from, node.to));
             return false;
           case "CMHighlight": {
             // A SUGGEST: anchor → strike it like a substitution's old half (unified
@@ -523,6 +639,35 @@ const markPlugin = ViewPlugin.fromClass(
     }
   },
 );
+
+/** A deletion touching an insertion, read as one replacement (scanTokens). */
+interface ReplacePair {
+  readonly from: number;
+  readonly to: number;
+  readonly deletionFirst: boolean;
+}
+
+/** The replace pairs of a document, under the offset of each of their two halves, which
+ *  are separate nodes in the syntax tree. */
+function replacePairs(content: string): Map<number, ReplacePair> {
+  const pairs = new Map<number, ReplacePair>();
+  for (const token of scanTokens(content)) {
+    if (token.type !== "substitute") continue;
+    const form = replacementForm(token);
+    if (form === "substitution") continue;
+    const deletionFirst = form === "deletion-first";
+    const pair = { from: token.from, to: token.to, deletionFirst };
+    for (const half of writtenParts(token)) pairs.set(half.from, pair);
+  }
+  return pairs;
+}
+
+const replacePairsField = StateField.define<Map<number, ReplacePair>>({
+  create: (state) => replacePairs(state.doc.toString()),
+  update(value, tr) {
+    return tr.docChanged ? replacePairs(tr.newDoc.toString()) : value;
+  },
+});
 
 /** Offsets of the POINT comments: comments with no anchoring highlight, by
  * the same rules every card uses (a stray space or a reply's thread root still
@@ -606,10 +751,21 @@ function buildWidgets(view: EditorView): DecorationSet {
           case "CMInsert":
           case "CMDelete":
           case "CMSubstitute": {
+            // A replace pair has one ✓ / ✗, after its second half, and an arrow between.
+            const pair = view.state.field(replacePairsField).get(node.from);
+            if (pair && node.from === pair.from) {
+              ranges.push(
+                Decoration.widget({
+                  widget: new PairArrowWidget(pair.deletionFirst ? "→" : "←"),
+                  side: 1,
+                }).range(node.to),
+              );
+              return false;
+            }
             // Widget sits at the node's end, side 1 (after the markup).
             ranges.push(
               Decoration.widget({
-                widget: new AcceptRejectWidget(node.from, node.to),
+                widget: new AcceptRejectWidget(pair?.from ?? node.from, node.to),
                 side: 1,
               }).range(node.to),
             );
@@ -727,9 +883,37 @@ const widgetPlugin = ViewPlugin.fromClass(
         event.preventDefault();
         return true;
       },
+      // A plain click on a suggestion's own text opens its margin card, as a click on
+      // commented text does (App). The click still places the cursor.
+      click(event, view) {
+        const target = event.target as Element | null;
+        if (!target || !view.state.selection.main.empty) return false;
+        const proposed = target.closest(".cm-crit-suggest-new, .cm-crit-suggest-del");
+        const mark = target.closest(".cm-crit-ins, .cm-crit-del, .cm-crit-sub-old, .cm-crit-sub-new");
+        const suggestion = proposed
+          ? { from: Number(proposed.getAttribute("data-from")), to: Number(proposed.getAttribute("data-to")) }
+          : mark && trackedChangeAt(view.state, view.posAtDOM(mark));
+        if (suggestion) {
+          // As on the "Added" card: the comment around this text does not get the click.
+          event.stopPropagation();
+          view.state.facet(critCallbacksFacet).onSuggestionClick(suggestion.from, suggestion.to);
+        }
+        return false;
+      },
     },
   },
 );
+
+/** The tracked change whose markup covers `pos`. The struck half of a SUGGEST pair is
+ *  a highlight, not a tracked change, and stays with the comment click in App. */
+function trackedChangeAt(state: EditorState, pos: number): { from: number; to: number } | null {
+  for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1); node; node = node.parent) {
+    if (node.name === "CMInsert" || node.name === "CMDelete" || node.name === "CMSubstitute") {
+      return state.field(replacePairsField).get(node.from) ?? { from: node.from, to: node.to };
+    }
+  }
+  return null;
+}
 
 function buildStandaloneInsertionDecorations(state: EditorState): DecorationSet {
   const ranges: Range<Decoration>[] = [];
@@ -798,6 +982,7 @@ export function criticMarkupExtension(): Extension {
   return [
     critHighlightField,
     suggestCardsField,
+    replacePairsField,
     pointCommentsField,
     commentStacksField,
     standaloneInsertionPreviewField,
