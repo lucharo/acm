@@ -46,7 +46,7 @@ function show(at: number) {
   const cards = groupCards(scanTokens(DOC), DOC);
   const first = scanTokens(DOC).find((t) => t.type === "comment" && t.body.startsWith("SUGGEST[g:x]"))!;
   const steps = ["Which one", "in June", `#${first.id}`].map((phrase) => guideStep(DOC, phrase, `About ${phrase}`, "Sam"));
-  const stops = guideStops({ author: "claude", time: "", steps }, cards, "Sam");
+  const stops = guideStops({ author: "claude", time: "", steps }, DOC, cards, "Sam");
   act(() =>
     root.render(
       <ItemCard
@@ -83,5 +83,21 @@ describe("the box of a guided review", () => {
     key(box, "Escape");
     expect(calls).toHaveLength(3);
     expect(host.querySelector("textarea")).toBeNull();
+  });
+
+  test("a reply being written is not left behind by a key without asking", () => {
+    show(1);
+    act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === "Reply")!.click());
+    const box = host.querySelector("textarea")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "Not yet");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const asked = window.confirm;
+    window.confirm = () => false;
+    for (const name of ["ArrowRight", "Escape"]) key(host.querySelector("button")!, name);
+    window.confirm = asked;
+    expect(calls).toEqual([]);
+    expect(host.querySelector("textarea")!.value).toBe("Not yet");
   });
 });

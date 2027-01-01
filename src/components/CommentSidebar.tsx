@@ -343,16 +343,17 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   // they can fade. Used for BOTH layout and render so hidden cards take no space.
   const visibleCards = visibleReviewCards(cards, seenIds, showSeen, new Set([...exiting, ...openedSeenIds]));
 
-  // A group's card goes right above the first of its cards on show (#97).
-  const groupIdOfCard = (card: SidebarCard) =>
-    card.comments.map((c) => groupOf.get(c.id)?.id).find(Boolean) ?? null;
+  // A group's card goes right above the first of its cards on show (#97). A thread can
+  // hold edits or notes of several groups: it has the colour of the first.
+  const groupIdsOfCard = (card: SidebarCard) => [...new Set(card.comments.flatMap((c) => groupOf.get(c.id)?.id ?? []))];
+  const groupIdOfCard = (card: SidebarCard) => groupIdsOfCard(card)[0] ?? null;
   const ordered: RailCard[] = [];
   const headed = new Map<string, SidebarCard>(); // group id → that first card
   for (const card of [...visibleCards].sort((a, b) => a.from - b.from)) {
-    const id = groupIdOfCard(card);
-    if (id && !headed.has(id)) {
+    for (const id of groupIdsOfCard(card)) {
+      if (headed.has(id)) continue;
       headed.set(id, card);
-      const members = cards.filter((c) => groupIdOfCard(c) === id);
+      const members = cards.filter((c) => groupIdsOfCard(c).includes(id));
       const info = card.comments.map((c) => groupOf.get(c.id)).find((g) => g?.id === id)!;
       ordered.push({ ...card, kind: "comment", id: groupCardId(id), comments: groupTalk(cards, id), group: { info, members } });
     }
@@ -723,6 +724,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view]);
 
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(NO_IDS); // group cards with all their talk on show
   const isActiveCard = (c: RailCard) =>
     !c.group && (c.id === activeId || c.comments.some((cc) => cc.id === activeId));
   const active = ordered.find(isActiveCard) ?? null;
@@ -918,7 +920,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                 const asLine = cardGroupId !== null && !card.group && card.kind === "comment" && !isActive &&
                   replyingId !== card.id && !card.comments.some((c) => c.id === editingId);
                 // What is said about the whole group stands on the group's card only.
-                const talk = new Set(!card.group && cardGroupId ? groupTalk([card], cardGroupId).map((c) => c.id) : []);
+                const talk = new Set(card.group ? [] : groupIdsOfCard(card).flatMap((id) => groupTalk([card], id).map((c) => c.id)));
                 const said = card.comments.filter((c) => !talk.has(c.id));
                 const shell = {
                   "data-review-card": card.id,
@@ -1125,14 +1127,18 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                     {said.map((c, i) => {
                       // A long thread at rest shows its first and last comment and
                       // a count of the rest (#79); focusing the card shows them all.
-                      const collapsed = !isActive && said.length > 3;
+                      const collapsed = !isActive && !unfolded.has(card.id) && said.length > 3;
                       const hidden = said.length - 2;
                       if (collapsed && i > 0 && i < said.length - 1) {
                         return i === 1 ? (
                           <button
                             key={`${card.id}-more`}
                             type="button"
-                            onClick={(e) => { e.stopPropagation(); onFocusThread(card); }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (card.group) setUnfolded((ids) => new Set([...ids, card.id]));
+                              else onFocusThread(card);
+                            }}
                             className="mt-2.5 flex w-full items-center gap-2 border-t border-[var(--line)] pt-2.5 text-[12px] font-medium text-[var(--accent-doc)] hover:underline"
                           >
                             {hidden} more {hidden === 1 ? "reply" : "replies"}

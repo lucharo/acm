@@ -15,6 +15,8 @@ import {
 } from "./commentGroups";
 import { isComment } from "./types";
 import { addAnchoredComment } from "./agentEdits";
+import { combinePlans } from "./agentRound";
+import { structuredSuggestionDecision, threadResolveDecision } from "./decision";
 
 const FACTS =
   "Some {==fact one==}{>>@claude: NOTE[g:facts]: Source A.<<} and " +
@@ -76,7 +78,12 @@ describe("keepGroupTalk (#97)", () => {
   const WHY = "{>>@claude: NOTE[g:x]: why<<}{>>@Luis: NOTE[g:x]: fine<<}";
   const decide = (content: string, phrase: string, discussion: "keep-discussion" | "resolve-thread") => {
     const comment = scanTokens(content).filter(isComment).find((c) => c.body.includes(phrase))!;
-    return applyRangedEdits(content, keepGroupTalk(content, [suggestionThreadEdit(content, comment, "accept", discussion)!]));
+    const event = structuredSuggestionDecision(content, comment, "accept", discussion === "resolve-thread" ? "apply-resolve" : "accept", "Luis", "gui")!;
+    const [kept] = keepGroupTalk(content, [{ edits: [suggestionThreadEdit(content, comment, "accept", discussion)!], events: [event] }]);
+    const after = applyRangedEdits(content, kept.edits);
+    const { afterFrom, afterTo } = kept.events[0].target;
+    expect(after.slice(afterFrom, afterTo)).toBe(event.resultingText!); // the decision says where its result is
+    return after;
   };
 
   test.each(["keep-discussion", "resolve-thread"] as const)("deciding the edit that holds it alone moves it on (%s)", (discussion) => {
@@ -99,11 +106,30 @@ describe("keepGroupTalk (#97)", () => {
     expect(decide(content, "SUGGEST[g:x]: b", "keep-discussion")).toBe(`One {==b==}{>>@claude: SUGGEST[g:x]: c<<}${WHY} and ${EDIT("d")}.`);
   });
 
+  test("two decided in one write hand it to a third, or keep it", () => {
+    const plan = (content: string, word: string) => {
+      const comment = scanTokens(content).filter(isComment).find((c) => c.body.endsWith(`new ${word}`))!;
+      return {
+        edits: [suggestionThreadEdit(content, comment, "accept", "keep-discussion")!],
+        events: [structuredSuggestionDecision(content, comment, "accept", "accept", "Luis", "cli")!],
+      };
+    };
+    const both = (content: string) => combinePlans(content, keepGroupTalk(content, [plan(content, "a"), plan(content, "b")]));
+    const three = both(`${EDIT("a")}${WHY} ${EDIT("b")} ${EDIT("c")}.`);
+    expect([three.conflicts, three.content]).toEqual([[], `new a new b ${EDIT("c")}${WHY}.`]);
+    expect(three.events.map(({ target }) => three.content.slice(target.afterFrom, target.afterTo))).toEqual(["new a", "new b"]);
+    const two = both(`${EDIT("a")}${WHY} ${EDIT("b")}.`);
+    expect([two.conflicts, two.content]).toEqual([[], `{==new a==}${WHY} new b.`]);
+  });
+
   test("resolving a group's first note leaves the answers with the next one", () => {
     const content = "{==a==}{>>@claude: NOTE[g:x]: one<<}{>>@Luis: NOTE[g:x]: to all<<} {==b==}{>>@claude: NOTE[g:x]: two<<}";
     const second = scanTokens(content).filter(isComment)[2].id;
-    const { edits } = noteGroupResolveEdits(content, "x", new Set([second]));
-    expect(applyRangedEdits(content, edits)).toBe("a {==b==}{>>@claude: NOTE[g:x]: two<<}{>>@Luis: NOTE[g:x]: to all<<}");
+    const { edits, threads } = noteGroupResolveEdits(content, "x", new Set([second]));
+    const events = threads.map((thread) => threadResolveDecision(content, thread, "Luis", "gui"));
+    const [kept] = keepGroupTalk(content, [{ edits, events }]);
+    expect(kept.events[0].comments?.map((c) => c.body)).toEqual(["NOTE[g:x]: one"]); // the answer did not go
+    expect(applyRangedEdits(content, kept.edits)).toBe("a {==b==}{>>@claude: NOTE[g:x]: two<<}{>>@Luis: NOTE[g:x]: to all<<}");
   });
 });
 

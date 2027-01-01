@@ -12,14 +12,14 @@ const make = (content: string, ...phrases: string[]): Guide => ({
   steps: phrases.map((phrase) => guideStep(content, phrase, `about ${phrase}`, "Sam")),
 });
 const states = (guide: Guide, content: string) =>
-  guideStops(guide, groupCards(scanTokens(content), content), "Sam").map((stop) => stop.state);
+  guideStops(guide, content, groupCards(scanTokens(content), content), "Sam").map((stop) => stop.state);
 
 describe("guided review (#96)", () => {
   const group = scanTokens(DOC).find((t) => t.type === "comment" && t.body.includes("one-name"))!;
   const guide = make(DOC, "in June", "Which one", `#${group.id}`, "Is this right");
 
   test("a step is over a suggestion, a thread, a whole group or a tracked change", () => {
-    expect(guide.steps.map((step) => [step.ids.length, step.group])).toEqual([[1, null], [1, null], [2, "one-name"], [1, null]]);
+    expect(guide.steps.map((step) => [step.targets.length, step.group])).toEqual([[1, null], [1, null], [2, "one-name"], [1, null]]);
     expect(states(guide, DOC)).toEqual(["open", "open", "open", "open"]);
   });
 
@@ -45,13 +45,24 @@ describe("guided review (#96)", () => {
     expect(states(guide, DOC.replace(first, `${first}{>>@Sam: NOTE[g:one-name]: No, garden.<<}`))[2]).toBe("answered");
   });
 
+  test("of items that read the same each keeps its own step when another is settled", () => {
+    const cut = "{>>@claude: SUGGEST: <<}";
+    const text = `The {==old ==}${cut}mill closed. Then the {==very ==}${cut}last baker left.`;
+    const [one, two] = scanTokens(text).filter((t) => t.type === "comment");
+    const both = make(text, `#${two.id}`, `#${one.id}`);
+    expect(states(both, text.replace(`{==old ==}${cut}`, ""))).toEqual(["open", "settled"]);
+    expect(states(both, text.replace(`{==very ==}${cut}`, ""))).toEqual(["settled", "open"]);
+    expect(states(both, text.replace("==old ==", "==older ==").replace("the {==very", "a {==very"))).toEqual(["open", "open"]);
+    expect(states(make(text, `#${one.id}`), text.replace(`{==old ==}${cut}`, ""))).toEqual(["settled"]);
+  });
+
   test("a thread that waits on the agent can't be a step", () => {
     const waiting = "A mill{>>@Sam: Which one?<<}.\n";
     expect(() => make(waiting, "Which one")).toThrow("waits on you");
   });
 
   test("going on skips what needs nothing, and back and next reach what was answered", () => {
-    const stops = (["open", "settled", "answered", "open", "settled"] as const).map((state) => ({ step: guide.steps[0], cards: [], state }));
+    const stops = (["open", "settled", "answered", "open", "settled"] as const).map((state) => ({ step: guide.steps[0], ids: [], cards: [], state }));
     expect([nextOpenStop(stops, -1), nextOpenStop(stops, 0), nextOpenStop(stops, 3)]).toEqual([0, 3, null]);
     expect([besideStop(stops, 0, 1), besideStop(stops, 3, -1), besideStop(stops, 0, -1), besideStop(stops, 3, 1)]).toEqual([2, 2, null, null]);
   });

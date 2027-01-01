@@ -3,15 +3,15 @@
 // under its own paragraph, so the person can write right there; the margin cards step aside
 // meanwhile. It starts only when the person starts it, and can be left at any point.
 
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import type { EditorView } from "@codemirror/view";
 import { closeGuidedPlace, openGuidedPlace } from "../editor/guidedPlace";
-import { groupTalk, noteText } from "../lib/commentGroups";
+import { groupTalk, noteGroupId, noteText } from "../lib/commentGroups";
 import { suggestionGroupId, suggestionReplacement } from "../lib/criticmarkup";
 import { besideStop, type GuideStop } from "../lib/guide";
 import { useOpenDraft } from "../lib/openDrafts";
-import type { SidebarCard } from "../lib/types";
+import type { CommentToken, SidebarCard } from "../lib/types";
 import { handleCommentKey, mayDiscardDraft } from "./commentKeys";
 import MentionTextarea, { CommentText } from "./Mentions";
 
@@ -26,8 +26,8 @@ export const stepCount = (n: number) => `${n} item${n === 1 ? "" : "s"}`;
 /** What the item in front of the person asks of them, for the buttons it gets. */
 export function stopKind(stop: GuideStop, applicable: ReadonlySet<string>): "edit" | "comment" {
   const edit = stop.cards.some(
-    (card) => (card.kind === "suggestion" && stop.step.ids.includes(card.suggestion.id)) ||
-      card.comments.some((c) => stop.step.ids.includes(c.id) && applicable.has(c.id)),
+    (card) => (card.kind === "suggestion" && stop.ids.includes(card.suggestion.id)) ||
+      card.comments.some((c) => stop.ids.includes(c.id) && applicable.has(c.id)),
   );
   return edit ? "edit" : "comment";
 }
@@ -76,7 +76,7 @@ export function ItemCard({ stops, at, cards, kind, onGo, onLeave, onSkip, onAppl
   const [draft, setDraft] = useState<string | null>(null);
   const back = besideStop(stops, at, -1);
   const on = besideStop(stops, at, 1);
-  const many = step.ids.length > 1;
+  const many = stop.ids.length > 1;
 
   const post = () => {
     if (draft?.trim()) onReply(draft.trim());
@@ -95,9 +95,9 @@ export function ItemCard({ stops, at, cards, kind, onGo, onLeave, onSkip, onAppl
 
   const onKeyDown = (e: KeyboardEvent) => {
     if ((e.target as HTMLElement).tagName === "TEXTAREA" || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.key === "Escape") onLeave();
-    else if (e.key === "ArrowRight" && on !== null) onGo(on);
-    else if (e.key === "ArrowLeft" && back !== null) onGo(back);
+    if (e.key === "Escape") leaving(onLeave)();
+    else if (e.key === "ArrowRight" && on !== null) leaving(() => onGo(on))();
+    else if (e.key === "ArrowLeft" && back !== null) leaving(() => onGo(back))();
     else return;
     e.preventDefault();
   };
@@ -123,7 +123,7 @@ export function ItemCard({ stops, at, cards, kind, onGo, onLeave, onSkip, onAppl
         <div className="mt-3 flex flex-wrap items-center gap-2">
           {kind === "edit" ? (
             <>
-              <button type="button" className={solid} onClick={onApply}>{many ? `Apply all ${step.ids.length}` : "Apply"}</button>
+              <button type="button" className={solid} onClick={onApply}>{many ? `Apply all ${stop.ids.length}` : "Apply"}</button>
               <button type="button" className={quiet} onClick={onReject}>{many ? "Reject all" : "Reject"}</button>
             </>
           ) : (
@@ -159,7 +159,9 @@ export function ItemCard({ stops, at, cards, kind, onGo, onLeave, onSkip, onAppl
 function Said({ stop, cards }: { stop: GuideStop; cards: readonly SidebarCard[] }) {
   const { step } = stop;
   const talk = step.group ? groupTalk(cards, step.group) : stop.cards[0].comments.filter((c) => suggestionReplacement(c.body) === null);
-  const lines = step.group && step.ids.length > 1 ? stop.cards.flatMap((card) => memberWords(card, step.ids)) : [];
+  // A single edit is in the text; a single note is nowhere else.
+  const members = stop.cards.flatMap((card) => card.comments.filter((c) => stop.ids.includes(c.id)));
+  const lines = step.group && (members.length > 1 || members.some((c) => noteGroupId(c.body))) ? members.map(memberWords) : [];
   if (talk.length === 0 && lines.length === 0) return null;
   return (
     <div className="space-y-1.5 text-[13.5px] leading-relaxed">
@@ -178,11 +180,9 @@ function Said({ stop, cards }: { stop: GuideStop; cards: readonly SidebarCard[] 
   );
 }
 
-function memberWords(card: SidebarCard, ids: readonly string[]): ReactNode[] {
-  return card.comments.filter((c) => ids.includes(c.id)).map((c) => {
-    if (suggestionGroupId(c.body) === null) return noteText(c.body);
-    return suggestionReplacement(c.body)?.trim() || "A cut";
-  });
+function memberWords(c: CommentToken): string {
+  if (suggestionGroupId(c.body) === null) return noteText(c.body);
+  return suggestionReplacement(c.body)?.trim() || "A cut";
 }
 
 function Chevron({ d }: { d: string }) {

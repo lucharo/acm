@@ -4,14 +4,27 @@
 // at them by id, and how far the person is follows from the document, never from a record.
 
 import { noteGroupId, groupTalk } from "./commentGroups";
-import { applicableSuggestionIds, groupCards, groupThreads, scanTokens, suggestionGroupId } from "./criticmarkup";
+import { anchorHighlightFor, applicableSuggestionIds, groupCards, groupThreads, scanTokens, suggestionGroupId } from "./criticmarkup";
 import { findThread } from "./agentEdits";
 import { isComment, type CommentToken, type SidebarCard } from "./types";
+
+/** A comment or suggestion as it was when the guide was made. Its id comes from its words,
+ *  numbered when others read the same, and those numbers move up when one of them goes: so
+ *  where it stood tells it from them. */
+export interface GuideTarget {
+  id: string;
+  /** The words it is on, and the text right before them. */
+  on: string;
+  before: string;
+  /** How many read the same, and how many of those were on the same words. */
+  alike: number;
+  alikeOn: number;
+}
 
 export interface GuideStep {
   /** What is open while the step is: a suggestion, a thread's first comment, or every edit
    *  of a group. The step is settled once none of them is left. */
-  ids: string[];
+  targets: GuideTarget[];
   /** The group, when the step is about a whole one. */
   group: string | null;
   /** What is wanted of the person, in a line. */
@@ -28,6 +41,8 @@ export interface Guide {
 
 export interface GuideStop {
   step: GuideStep;
+  /** Those of its targets that are still there, by the ids they have now. */
+  ids: string[];
   /** The step's cards, in document order; none once it is settled. */
   cards: SidebarCard[];
   /** `answered`: the person has the last word, and it waits on the agent. */
@@ -37,14 +52,67 @@ export interface GuideStop {
 const holds = (card: SidebarCard, ids: readonly string[]) =>
   (card.kind === "suggestion" && ids.includes(card.suggestion.id)) || card.comments.some((c) => ids.includes(c.id));
 
-/** Where each step of `guide` stands in the document `cards` are from. */
-export function guideStops(guide: Guide, cards: readonly SidebarCard[], person: string): GuideStop[] {
+const wordsOf = (id: string) => id.split(".")[0];
+
+/** Every comment and suggestion in `content` as a target, by what it reads. */
+function allTargets(content: string): Map<string, GuideTarget[]> {
+  const tokens = scanTokens(content);
+  const on = new Map<string, { text: string; from: number }>();
+  for (const thread of groupThreads(tokens.filter(isComment), content)) {
+    const anchor = anchorHighlightFor(content, thread.comments[0], tokens);
+    if (anchor?.type === "highlight") for (const c of thread.comments) on.set(c.id, { text: anchor.inner, from: anchor.from });
+  }
+  const all = new Map<string, GuideTarget[]>();
+  for (const token of tokens) {
+    if (token.type === "highlight") continue;
+    const place = on.get(token.id) ?? { text: "", from: token.from };
+    const before = content.slice(Math.max(0, place.from - 24), place.from);
+    const like = all.get(wordsOf(token.id)) ?? [];
+    all.set(wordsOf(token.id), [...like, { id: token.id, on: place.text, before, alike: 0, alikeOn: 0 }]);
+  }
+  for (const like of all.values()) {
+    for (const target of like) {
+      target.alike = like.length;
+      target.alikeOn = like.filter((other) => other.on === target.on).length;
+    }
+  }
+  return all;
+}
+
+/** The id each target has now, for those still there. Of several that read the same it is the
+ *  one in its place; one whose surroundings were edited is known only while none has gone. */
+function currentIds(guide: Guide, content: string): Map<GuideTarget, string> {
+  const now = allTargets(content);
+  const found = new Map<GuideTarget, string>();
+  const taken = new Set<string>();
+  const targets = guide.steps.flatMap((step) => step.targets);
+  const same: ((was: GuideTarget, is: GuideTarget) => boolean)[] = [
+    (was, is) => is.on === was.on && is.before === was.before,
+    (was, is) => is.on === was.on && is.alikeOn >= was.alikeOn,
+    (was, is) => is.alike >= was.alike,
+  ];
+  for (const matches of same) {
+    for (const was of targets) {
+      if (found.has(was)) continue;
+      const is = now.get(wordsOf(was.id))?.find((one) => !taken.has(one.id) && matches(was, one));
+      if (!is) continue;
+      found.set(was, is.id);
+      taken.add(is.id);
+    }
+  }
+  return found;
+}
+
+/** Where each step of `guide` stands in `content`, whose cards are `cards`. */
+export function guideStops(guide: Guide, content: string, cards: readonly SidebarCard[], person: string): GuideStop[] {
+  const current = currentIds(guide, content);
   return guide.steps.map((step) => {
-    const mine = cards.filter((card) => holds(card, step.ids)).sort((a, b) => a.from - b.from);
-    if (mine.length === 0) return { step, cards: mine, state: "settled" };
+    const ids = step.targets.flatMap((target) => current.get(target) ?? []);
+    const mine = cards.filter((card) => holds(card, ids)).sort((a, b) => a.from - b.from);
+    if (mine.length === 0) return { step, ids, cards: mine, state: "settled" };
     // What is said about a whole group counts, not a word on one of its edits.
     const said = step.group ? groupTalk(cards, step.group) : mine[0].comments;
-    return { step, cards: mine, state: said.at(-1)?.author === person.trim() ? "answered" : "open" };
+    return { step, ids, cards: mine, state: said.at(-1)?.author === person.trim() ? "answered" : "open" };
   });
 }
 
@@ -67,8 +135,10 @@ export function guideStep(content: string, phrase: string, ask: string, person: 
   const tokens = scanTokens(content);
   const thread = findThread(content, phrase);
   const tagged = thread.comments.map((c) => suggestionGroupId(c.body) ?? noteGroupId(c.body)).find(Boolean) ?? null;
-  const step = tagged ? groupStep(content, tagged, ask) : { ids: [ownId()], group: null, ask };
-  const [stop] = guideStops({ author: "", time: "", steps: [step] }, groupCards(tokens, content), person);
+  const ids = tagged ? groupIds(content, tagged) : [ownId()];
+  const all = [...allTargets(content).values()].flat();
+  const step = { targets: ids.flatMap((id) => all.find((target) => target.id === id) ?? []), group: tagged, ask };
+  const [stop] = guideStops({ author: "", time: "", steps: [step] }, content, groupCards(tokens, content), person);
   if (stop.state === "answered") throw new Error(`"${phrase.slice(0, 48)}" waits on you, not on them: answer it first`);
   return step;
 
@@ -80,19 +150,20 @@ export function guideStep(content: string, phrase: string, ask: string, person: 
   }
 }
 
-function groupStep(content: string, group: string, ask: string): GuideStep {
+function groupIds(content: string, group: string): string[] {
   const comments = scanTokens(content).filter((t): t is CommentToken => isComment(t));
   const edits = comments.filter((c) => suggestionGroupId(c.body) === group);
   const notes = groupThreads(comments, content).flatMap((th) => th.comments.find((c) => noteGroupId(c.body) === group) ?? []);
-  return { ids: (edits.length ? edits : notes).map((c) => c.id), group, ask };
+  return (edits.length ? edits : notes).map((c) => c.id);
 }
 
 /** A guide read from disk or sent over the wire, or null when it isn't one. */
 export function parseGuide(value: unknown): Guide | null {
   const guide = value as Guide | null;
   const text = (v: unknown): v is string => typeof v === "string";
+  const target = (t: GuideTarget) => text(t?.id) && text(t.on) && text(t.before) && Number.isInteger(t.alike) && Number.isInteger(t.alikeOn);
   const good =
     text(guide?.author) && text(guide.time) && Array.isArray(guide.steps) && guide.steps.length > 0 &&
-    guide.steps.every((s) => text(s?.ask) && (s.group === null || text(s.group)) && Array.isArray(s.ids) && s.ids.every(text));
+    guide.steps.every((s) => text(s?.ask) && (s.group === null || text(s.group)) && Array.isArray(s.targets) && s.targets.every(target));
   return good ? guide : null;
 }

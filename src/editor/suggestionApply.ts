@@ -31,6 +31,7 @@ export function runSuggestionDecision(
     mode === "reject" ? "reject" : effectiveDiscussion === "resolve-thread" ? "apply-resolve" : "apply";
   const event = structuredSuggestionDecision(content, comment, mode, action, actor, "gui");
   if (!event) return false;
-  view.dispatch({ changes: keepGroupTalk(content, [edit]), annotations: decisionAnnotations([event]) });
+  const [{ edits, events }] = keepGroupTalk(content, [{ edits: [edit], events: [event] }]);
+  view.dispatch({ changes: edits, annotations: decisionAnnotations(events) });
   return true;
 }

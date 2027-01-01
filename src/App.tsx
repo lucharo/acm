@@ -827,7 +827,7 @@ function Workspace({
   // once neither a visible card nor a composer needs it.
   // A guided review shows its items in the page (#96), so the margin cards step aside,
   // unless the person opens one of them from the text or writes a comment.
-  const stops = useMemo(() => (guide ? guideStops(guide, cards, settings.author) : []), [guide, cards, settings.author]);
+  const stops = useMemo(() => (guide ? guideStops(guide, doc, cards, settings.author) : []), [guide, doc, cards, settings.author]);
   const [guideAt, setGuideAt] = useState<number | null>(null);
   const [guideStarted, setGuideStarted] = useState(false);
   const guidePutAwayKey = `acm-guide-put-away:${encodeURIComponent(documentPath)}`;
@@ -1093,7 +1093,8 @@ function Workspace({
           pushToast("Could not record every group decision. No changes were made.", "error");
           return;
         }
-        v.dispatch({ changes: keepGroupTalk(content, edits), annotations: decisionAnnotations(events) });
+        const [kept] = keepGroupTalk(content, [{ edits, events }]);
+        v.dispatch({ changes: kept.edits, annotations: decisionAnnotations(kept.events) });
         setActiveId(null);
         if (skipped > 0) {
           pushToast(
@@ -1448,7 +1449,8 @@ function Workspace({
       const content = v.state.doc.toString();
       const edit = resolveAnchorEdit(content, thread.from, thread.to);
       const event = threadResolveDecision(content, thread, settings.author, "gui");
-      v.dispatch({ changes: keepGroupTalk(content, [edit]), annotations: decisionAnnotations([event]) });
+      const [kept] = keepGroupTalk(content, [{ edits: [edit], events: [event] }]);
+      v.dispatch({ changes: kept.edits, annotations: decisionAnnotations(kept.events) });
       if (stay) return;
       // Move on to the next card still in the rail (#43), read from the edited
       // buffer because every offset after the resolved span has shifted.
@@ -1479,7 +1481,8 @@ function Workspace({
       const { edits, threads: resolved, skipped } = noteGroupResolveEdits(content, groupId, unticked);
       if (edits.length) {
         const events = resolved.map((thread) => threadResolveDecision(content, thread, settings.author, "gui"));
-        v.dispatch({ changes: edits, annotations: decisionAnnotations(events) });
+        const [kept] = keepGroupTalk(content, [{ edits, events }]);
+        v.dispatch({ changes: kept.edits, annotations: decisionAnnotations(kept.events) });
         setActiveId(null);
       }
       if (skipped > 0) {
@@ -1641,11 +1644,18 @@ function Workspace({
     if (guideTime) localStorage.setItem(guidePutAwayKey, guideTime);
   };
   /** Take the item at `guideAt` as dealt with, and go to the next one still open. */
-  const goOnFrom = (at: number, settled: boolean) => {
-    const next = nextOpenStop(stops, at);
+  /** Go on to the next item, read from the text as it now is. One that is still open stays
+   *  on show unless it is skipped: its edit was refused, or only some of a group went. */
+  const goOnFrom = (at: number, skip: boolean) => {
+    const v = editor.viewRef.current;
+    if (!v || !guide) return;
+    const text = v.state.doc.toString();
+    const now = guideStops(guide, text, groupCards(scanTokens(text), text), settings.author);
+    if (!skip && now[at].state === "open") return;
+    const next = nextOpenStop(now, at);
     goToStop(next);
     if (next !== null) return;
-    const left = openStops - (settled && stops[at].state === "open" ? 1 : 0);
+    const left = now.filter((stop) => stop.state === "open").length;
     pushToast(left > 0 ? `That was the last one. ${left} left open.` : "That was the last one.");
   };
   // Settled in another way while it is open (an undo elsewhere, the agent, a tab): pass on.
@@ -1991,15 +2001,15 @@ function Workspace({
 
   // What the buttons of a guided item do, each by the same path as on the item's own card.
   const guideActions = (at: number) => {
-    const { step, cards: mine } = stops[at];
+    const { step, ids, cards: mine } = stops[at];
     const card = mine[0];
-    const edit = mine.flatMap((c) => c.comments).find((c) => step.ids.includes(c.id));
+    const edit = mine.flatMap((c) => c.comments).find((c) => ids.includes(c.id));
     const decide = (mode: "accept" | "reject") => () => {
       const discussion = mode === "accept" ? defaultApplyDiscussion : "keep-discussion";
       if (step.group) runGroupEdit(step.group, mode, discussion);
       else if (card?.kind === "suggestion") (mode === "accept" ? acceptToken : rejectToken)(card.suggestion);
       else if (edit) runSuggestionEdit(edit, mode, discussion);
-      goOnFrom(at, true);
+      goOnFrom(at, false);
     };
     return {
       onApply: decide("accept"),
@@ -2007,12 +2017,12 @@ function Workspace({
       onDone: () => {
         if (step.group) resolveNoteGroup(step.group);
         else if (card?.kind === "comment") resolveThread(card, true);
-        goOnFrom(at, true);
+        goOnFrom(at, false);
       },
       onReply: (text: string) => {
         if (step.group) replyToGroup(step.group, text, false);
         else if (card) replyToThread(card, text);
-        goOnFrom(at, true);
+        goOnFrom(at, false);
       },
     };
   };
@@ -2246,7 +2256,7 @@ function Workspace({
           kind={stopKind(stops[guideAt], applicableSuggestionIds)}
           onGo={goToStop}
           onLeave={() => goToStop(null)}
-          onSkip={() => goOnFrom(guideAt, false)}
+          onSkip={() => goOnFrom(guideAt, true)}
           {...guideActions(guideAt)}
         />
       ) : null}
