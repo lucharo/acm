@@ -9,11 +9,25 @@ import type { AgentProgress } from "../lib/types";
 
 export const STATUS_NOTE_MAX = 80;
 
-/** A thread as the count follows it. Its id comes from its first comment, so it changes
- *  when the person rewords that; the words it is about stay. */
+/** A thread as the count follows it. Its id is no name to follow: it changes when the
+ *  person rewords the first comment, and passes to another thread when one that says the
+ *  same is added above. What is said in it, and the words it is about, tell it. */
 export interface RoundThread {
   id: string;
   anchor: string | null;
+  contentKey: string;
+}
+
+/** `threads` without one of each in `others`: the one on the same words first, else one that
+ *  says the same (the words it is on were edited). */
+function without(threads: readonly RoundThread[], others: readonly RoundThread[]): RoundThread[] {
+  const left = [...others];
+  const unless = (same: (a: RoundThread, b: RoundThread) => boolean) => (thread: RoundThread) => {
+    const at = left.findIndex((other) => other.contentKey === thread.contentKey && same(other, thread));
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  };
+  return threads.filter(unless((a, b) => a.anchor === b.anchor)).filter(unless(() => true));
 }
 
 export class ProgressTracker {
@@ -40,20 +54,19 @@ export class ProgressTracker {
     if (!underWay) this.agentSaysWorking = false;
     this.pending = pending;
     // Notifying on each comment hands over only the new ones: older ones still wait for a Send.
-    this.unsent = this.unsent.filter(({ id }) => !pending.some((t) => t.id === id));
+    this.unsent = without(this.unsent, pending);
   }
 
   /** The document changed: `pending` threads wait on the agent, and `unsent` ones wait for
    *  a Send. A thread the person writes in again, or rewords, goes from the first to the
    *  second: it is no longer part of the round, not answered. */
   look(pending: readonly RoundThread[], unsent: readonly RoundThread[]): void {
-    const among = (threads: readonly RoundThread[], { id }: RoundThread) => threads.some((t) => t.id === id);
-    const gone = this.pending.filter((thread) => !among(pending, thread));
-    const written = unsent.filter((thread) => !among(this.unsent, thread));
+    const gone = without(this.pending, pending);
+    const written = without(unsent, this.unsent);
     let takenBack = 0;
     for (const thread of gone) {
-      const same = written.findIndex((t) => t.id === thread.id);
-      const at = same >= 0 ? same : written.findIndex((t) => t.anchor !== null && t.anchor === thread.anchor);
+      // On no words, only its first comment tells it, which is what the id comes from.
+      const at = written.findIndex((t) => t.anchor === thread.anchor && (t.anchor !== null || t.id === thread.id));
       if (at < 0) continue;
       written.splice(at, 1);
       takenBack += 1;
