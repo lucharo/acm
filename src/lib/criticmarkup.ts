@@ -508,6 +508,7 @@ function validInlineSuggestionText(text: string, close: "++}" | "~~}"): boolean 
  * proposed wording to edit and therefore remain unsupported.
  */
 export function suggestionProposalEdit(
+  content: string,
   suggestion: CommentToken | SuggestionToken,
   proposal: string,
 ): ReviewItemEdit {
@@ -536,11 +537,16 @@ export function suggestionProposalEdit(
     return { ok: false, reason: "invalid-markup" };
   }
   const insert = suggestion.type === "insert" ? `{++${proposal}++}` : writeReplacement(suggestion, proposal);
+  const { from, to } = suggestion;
   // New wording that starts a block of its own (a heading, a list) would split a pair.
-  if (suggestion.type === "substitute" && scanTokens(insert)[0]?.raw !== insert) {
-    return { ok: false, reason: "invalid-markup" };
+  // Only the whole document tells: a list's indent decides what starts a block in it.
+  if (suggestion.type === "substitute") {
+    const edited = scanTokens(content.slice(0, from) + insert + content.slice(to));
+    if (!edited.some((token) => token.from === from && token.raw === insert)) {
+      return { ok: false, reason: "invalid-markup" };
+    }
   }
-  return { ok: true, change: { from: suggestion.from, to: suggestion.to, insert } };
+  return { ok: true, change: { from, to, insert } };
 }
 
 export type SelectionAnnotationKind = "comment" | "suggestion";

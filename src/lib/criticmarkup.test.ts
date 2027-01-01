@@ -223,12 +223,16 @@ describe("a deletion touching an insertion", () => {
   });
 
   test.each(["{--old--}{++new++}", "{++new++}{--old--}"])("an edit that would split %s is refused, a line break is not", (pair) => {
-    const [token] = scanTokens(pair) as [SubstituteToken];
-
-    for (const split of ["new\n# Heading", "new\n- item"]) {
-      expect(suggestionProposalEdit(token, split)).toEqual({ ok: false, reason: "invalid-markup" });
+    for (const [content, split, kept] of [
+      [`Say ${pair} here.`, "new\n# Heading", "new\nwords"],
+      [`Say ${pair} here.`, "new\n- item", "new\n    words"],
+      // Inside a list, four spaces are its own indent and not a deeper line.
+      [`- Say ${pair} here.`, "new\n    # Heading", "new\n  words"],
+    ]) {
+      const token = scanTokens(content)[0] as SubstituteToken;
+      expect(suggestionProposalEdit(content, token, split)).toEqual({ ok: false, reason: "invalid-markup" });
+      expect(suggestionProposalEdit(content, token, kept)).toMatchObject({ ok: true });
     }
-    expect(suggestionProposalEdit(token, "new\nwords")).toMatchObject({ ok: true });
   });
 
   test("an edit changes only the new wording and keeps the way the file is written", () => {
@@ -237,11 +241,11 @@ describe("a deletion touching an insertion", () => {
       ["{++new++}{--old--}", "{++newer++}{--old--}"],
     ]) {
       const [token] = scanTokens(pair) as [SuggestionToken];
-      expect(suggestionProposalEdit(token, "newer")).toEqual({
+      expect(suggestionProposalEdit(pair, token, "newer")).toEqual({
         ok: true,
         change: { from: 0, to: pair.length, insert: edited },
       });
-      expect(suggestionProposalEdit(token, "a ++} b")).toEqual({ ok: false, reason: "invalid-markup" });
+      expect(suggestionProposalEdit(pair, token, "a ++} b")).toEqual({ ok: false, reason: "invalid-markup" });
     }
   });
 });
@@ -1349,7 +1353,7 @@ describe("review-item editing", () => {
     const source = "{==old words==}{>>@codex: SUGGEST[g:clarity]: new words<<}";
     const comment = scanTokens(source).find(isComment)!;
 
-    const result = suggestionProposalEdit(comment, "much clearer words");
+    const result = suggestionProposalEdit(source, comment, "much clearer words");
 
     expect(result).toEqual({
       ok: true,
@@ -1365,11 +1369,11 @@ describe("review-item editing", () => {
     const source = "{++draft++} and {~~old~>draft~~}";
     const suggestions = scanTokens(source).filter(isSuggestion);
 
-    expect(suggestionProposalEdit(suggestions[0], "final")).toEqual({
+    expect(suggestionProposalEdit(source, suggestions[0], "final")).toEqual({
       ok: true,
       change: { from: 0, to: 11, insert: "{++final++}" },
     });
-    expect(suggestionProposalEdit(suggestions[1], "final")).toEqual({
+    expect(suggestionProposalEdit(source, suggestions[1], "final")).toEqual({
       ok: true,
       change: {
         from: source.indexOf("{~~"),
@@ -1385,11 +1389,11 @@ describe("review-item editing", () => {
     const insertion = scanTokens("{++draft++}").find(isSuggestion)!;
 
     expect(commentBodyEdit(comment, "   ")).toEqual({ ok: false, reason: "empty" });
-    expect(suggestionProposalEdit(deletion, "replacement")).toEqual({
+    expect(suggestionProposalEdit("{--remove me--}", deletion, "replacement")).toEqual({
       ok: false,
       reason: "unsupported",
     });
-    expect(suggestionProposalEdit(insertion, "break ++} markup")).toEqual({
+    expect(suggestionProposalEdit("{++draft++}", insertion, "break ++} markup")).toEqual({
       ok: false,
       reason: "invalid-markup",
     });
