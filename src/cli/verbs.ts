@@ -47,7 +47,7 @@ import {
   scanTokens,
   validateMarkup,
 } from "../lib/criticmarkup";
-import { keepGroupTalk, noteGroupId } from "../lib/commentGroups";
+import { keepGroupTalk, liveComments, noteGroupId } from "../lib/commentGroups";
 import { loadSpellEngine } from "./spellEngine";
 import type { SpellEngine } from "./spellEngine";
 import { matchCase } from "../lib/spellModel";
@@ -804,9 +804,9 @@ const noSuchGroup = (group: string) => `no edit or note is in group "${group}"`;
 
 /** Whether `edit` ends with a new edit or note of `group`, so that a reply can follow it. */
 function startsGroup(edit: Plan["edits"][number], group: string): boolean {
-  const last = scanTokens(edit.insert).at(-1);
+  const last = liveComments(edit.insert).at(-1);
   return (
-    last?.type === "comment" && last.to === edit.insert.length && (suggestionGroupId(last.body) ?? noteGroupId(last.body)) === group
+    last !== undefined && last.to === edit.insert.length && (suggestionGroupId(last.body) ?? noteGroupId(last.body)) === group
   );
 }
 

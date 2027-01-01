@@ -560,7 +560,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     if (cardsTrackRef.current) cardsTrackRef.current.style.transform = t;
     if (connTrackRef.current) connTrackRef.current.style.transform = t;
     if (statusRef.current) {
-      const bounds = visibleCards.flatMap((card) => {
+      const bounds = ordered.flatMap((card) => {
         const position = layoutRef.current.get(card.id);
         const element = cardRefs.current.get(card.id);
         if (!position || !element) return [];
