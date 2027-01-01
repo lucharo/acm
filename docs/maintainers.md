@@ -46,8 +46,10 @@ The history tests run real git. A document's history is a bare git repository at
 A side panel or a card that shows the editor names itself in the address, and the page takes its colours and font:
 
 ```text
-http://127.0.0.1:12000/?host=fluide&scheme=dark&font=Inter&size=15&c.bg=1e1e1e&c.ink=eeeeee
+http://127.0.0.1:12000/?host=fluide&scheme=dark&font=Charter&ui=Inter&size=15&c.bg=1e1e1e&c.ink=eeeeee
 ```
+
+`font` is the document's and `ui` the one for the buttons and comments around it (the document's, where left out).
 
 The page writes what that program needs to know into the address's fragment: `#acm=saved&typing=0&line=12`.
 `acm` is the save state (`disconnected` once the server is gone), `typing` is 1 while words sit in a comment box

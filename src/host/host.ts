@@ -1,7 +1,7 @@
 // ── ACM's page inside another program's window ──────────────────────────────
 // A side panel or a card that shows this page names itself in the address:
 //
-//   /?host=fluide&scheme=dark&font=Inter&size=15&c.bg=1e1e1e&c.ink=eeeeee
+//   /?host=fluide&scheme=dark&font=Charter&ui=Inter&size=15&c.bg=1e1e1e&c.ink=eeeeee
 //
 // The page then takes that program's colours and font, leaves out what the window
 // around it already says (host.css), and says in the address's fragment what the
@@ -40,8 +40,11 @@ export function readHost(query: string): Host | null {
     const value = params.get(`c.${colour}`);
     if (value && /^(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value)) vars[`--${colour}`] = `#${value}`;
   }
-  const font = params.get("font");
-  if (font && /^[\p{L}\p{N} ,'"_-]{1,300}$/u.test(font)) vars["--host-font"] = font;
+  // The document's font, and the one the buttons and comments around it are in.
+  for (const [param, name] of [["font", "--host-font"], ["ui", "--host-ui"]]) {
+    const font = params.get(param);
+    if (font && /^[\p{L}\p{N} ,'"_-]{1,300}$/u.test(font)) vars[name] = font;
+  }
   const size = Number(params.get("size"));
   if (size >= 10 && size <= 32) vars["--host-size"] = `${size}px`;
   const scheme = params.get("scheme");

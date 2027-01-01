@@ -15,5 +15,5 @@ html[data-host] .acm-workspace > header button { white-space: nowrap; }
 
 /* Over the page's own font setting, which the settings write on the same element. */
 html[data-host] { --editor-font: var(--host-font, ui-sans-serif, system-ui, sans-serif) !important; }
-html[data-host] body { font-family: var(--editor-font); }
+html[data-host] body { font-family: var(--host-ui, var(--editor-font)); }
 html[data-host] .cm-editor { font-size: var(--host-size, 16px) !important; }

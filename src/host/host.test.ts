@@ -7,12 +7,13 @@ describe("the window around the page", () => {
   });
 
   test("its colours, font and text size are taken from the address", () => {
-    const host = readHost("?host=fluide&scheme=dark&c.bg=1f1f1e&c.cm-selection=6fcf8a22&font=Inter%2C%20sans-serif&size=15")!;
+    const host = readHost("?host=fluide&scheme=dark&c.bg=1f1f1e&c.cm-selection=6fcf8a22&font=Inter%2C%20sans-serif&ui=Geist&size=15")!;
     expect(host.scheme).toBe("dark");
     expect(host.vars).toEqual({
       "--bg": "#1f1f1e",
       "--cm-selection": "#6fcf8a22",
       "--host-font": "Inter, sans-serif",
+      "--host-ui": "Geist",
       "--host-size": "15px",
     });
   });
@@ -21,6 +22,7 @@ describe("the window around the page", () => {
     ["a colour that is a url", "c.bg=url(http%3A%2F%2Fexample.com)"],
     ["a name that is not one of the page's colours", "c.spacing=101010"],
     ["a font that closes the rule", "font=x%3B%7D%20body%7Bdisplay%3Anone"],
+    ["a font for the buttons that loads something", "ui=url(http%3A%2F%2Fexample.com)"],
     ["a font that loads something", "font=url(http%3A%2F%2Fexample.com)"],
     ["a text size nobody can read", "size=2"],
     ["a scheme that is neither", "scheme=sepia"],
