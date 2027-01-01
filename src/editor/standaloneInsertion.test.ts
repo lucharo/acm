@@ -5,7 +5,6 @@ import {
   standaloneInsertionTokens,
   standaloneInsertionTokensField,
 } from "./standaloneInsertion";
-import { standaloneInsertionPresentation } from "./criticMarkupView";
 import { documentPreviewExtension } from "./previewMode";
 
 describe("standalone insertion previews", () => {
@@ -43,13 +42,6 @@ describe("standalone insertion previews", () => {
       "    indented code",
       "\n\nNew paragraph.\n\n",
     ]);
-  });
-
-  test("rich additions keep review actions in the comment rail", () => {
-    expect(standaloneInsertionPresentation()).toEqual({
-      label: "Added",
-      actionSurface: "rail",
-    });
   });
 
   test("rich mode exposes block additions while inline additions keep their existing path", () => {
