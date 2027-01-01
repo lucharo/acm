@@ -110,7 +110,7 @@ export default function Toc({ view, headings, pinned, onClose, onJump }: TocProp
     const onEscape = (event: globalThis.KeyboardEvent) => {
       const at = event.target as HTMLElement | null;
       if (event.key !== "Escape" || event.defaultPrevented || at?.closest("input, textarea, select, [role=dialog]")) return;
-      if (document.querySelector("[role=menu], [aria-modal=true]")) return; // that is on top, and closes first
+      if (document.querySelector("[role=menu], [aria-modal=true], [data-over-page]")) return; // that is on top, and closes first
       event.preventDefault(); // this press closes the list, and nothing behind it
       giveBack.current = nav.current?.contains(at) ?? false;
       close();
@@ -120,7 +120,7 @@ export default function Toc({ view, headings, pinned, onClose, onJump }: TocProp
   });
   const onKeyDown = (event: KeyboardEvent) => {
     const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-    if (!step) return;
+    if (!step || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return; // with Alt it steps through the review
     event.preventDefault();
     const all = rows();
     const at = all.indexOf(document.activeElement as HTMLButtonElement) + step;

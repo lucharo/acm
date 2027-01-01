@@ -131,6 +131,17 @@ export default function Header(props: HeaderProps) {
       current = false;
     };
   }, [settingsOpen]);
+  // Escape closes the settings, and nothing under them.
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("[aria-modal=true]")) return;
+      event.preventDefault();
+      onSetSettingsOpen(false);
+    };
+    document.addEventListener("keydown", onEscape);
+    return () => document.removeEventListener("keydown", onEscape);
+  }, [settingsOpen, onSetSettingsOpen]);
 
   return (
     <header className="relative flex min-h-14 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-[var(--line)] bg-[var(--panel)] px-3 py-1.5">
@@ -234,7 +245,7 @@ export default function Header(props: HeaderProps) {
         {settingsOpen ? (
           <>
             <div className="fixed inset-0 z-20" onClick={() => onSetSettingsOpen(false)} />
-            <div className="absolute right-3 top-11 z-30 max-h-[calc(100vh-4rem)] w-60 overflow-y-auto rounded-lg border border-[var(--line)] bg-[var(--panel)] p-1.5 shadow-lg">
+            <div data-over-page className="absolute right-3 top-11 z-30 max-h-[calc(100vh-4rem)] w-60 overflow-y-auto rounded-lg border border-[var(--line)] bg-[var(--panel)] p-1.5 shadow-lg">
               {/* Purpose-based tabs keep review behaviour distinct from visual
                   preferences and give the dictionary its own home. */}
               <div className="mb-1.5 flex gap-1 rounded-md bg-[var(--line)] p-0.5">

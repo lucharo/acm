@@ -77,8 +77,8 @@ const show = (width: number, text = source) => {
 const bars = () => host.querySelector<HTMLButtonElement>("[aria-label='Open the table of contents']");
 const rows = () => [...host.querySelectorAll<HTMLButtonElement>("button[data-heading]")];
 const click = (el: HTMLElement) => act(() => el.click());
-const press = (el: Element, key: string) =>
-  act(() => void el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+const press = (el: Element, key: string, held: KeyboardEventInit = {}) =>
+  act(() => void el.dispatchEvent(new KeyboardEvent("keydown", { key, ...held, bubbles: true, cancelable: true })));
 
 describe("the table of contents", () => {
   test("has bars with room beside the page and more than one heading", () => {
@@ -116,14 +116,27 @@ describe("the table of contents", () => {
     expect(rows()).toEqual([]);
   });
 
+  test("arrows move through it, but not with Alt, which steps through the review", () => {
+    show(200);
+    click(bars()!);
+    act(() => rows()[0]!.focus());
+    press(rows()[0]!, "ArrowDown", { altKey: true });
+    expect(document.activeElement).toBe(rows()[0]!);
+    press(rows()[0]!, "ArrowDown");
+    expect(document.activeElement).toBe(rows()[1]!);
+  });
+
   test("Escape leaves it open under what stands over the page", () => {
     show(200);
     const header = host.querySelector<HTMLElement>("#header")!;
     click(header);
     const sheet = host.appendChild(document.createElement("div"));
-    sheet.setAttribute("aria-modal", "true");
-    press(header, "Escape");
-    expect(rows()).toHaveLength(2);
+    for (const [name, value] of [["aria-modal", "true"], ["data-over-page", ""]] as const) {
+      sheet.setAttribute(name, value);
+      press(header, "Escape");
+      expect(rows()).toHaveLength(2);
+      sheet.removeAttribute(name);
+    }
     sheet.remove();
     press(header, "Escape");
     expect(rows()).toEqual([]);
