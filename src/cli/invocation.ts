@@ -128,7 +128,9 @@ Usage:
 
 Agent verbs (doc resolution: --doc <file.md> > $ACM_DOC > the doc open in the
 running ACM editor; snapshot before every write):
-  acm threads [--json]              List threads: anchor, authors, count, [SUGGEST]
+  acm threads [--your-turn] [--json]
+                                    List threads: #id, anchor, authors, count, flags;
+                                    --json has each whole conversation
   acm comment "<span>" "<text>"     New comment anchored on the unique prose <span>
   acm reply "<phrase>" "<text>"     Reply to the thread matching <phrase> (= comment -r)
   acm suggest "<span>" "<new>"      Anchor a SUGGEST: on the unique prose <span>
@@ -148,7 +150,8 @@ running ACM editor; snapshot before every write):
   acm history [n]                   The doc's version history (auto-recorded)
   acm decisions [n] [--json]        Every accept, reject, resolve and delete, with what was said
   acm restore <sha>                 Restore a history version (snapshots first)
-    (verbs take --doc <file>, --author <name>; matching fails safe on ambiguity)
+    (verbs take --doc <file>, --author <name>; matching fails safe on ambiguity;
+     a <phrase> can be a thread's "#id")
 
 Edit options:
   --port <n>         Port to serve on (default 12000; auto-increments if busy)

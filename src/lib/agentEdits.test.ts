@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   AmbiguityError,
   findThread,
+  appendEach,
   appendToThread,
   addComment,
   addSuggestion,
@@ -261,7 +262,81 @@ describe("resolveThread", () => {
   });
 });
 
+describe("a thread named by its #id", () => {
+  // Two threads that say the same thing: no phrase can tell them apart.
+  const TWINS =
+    "Sown in {==February==}{>>@luis: which year?<<}, picked in {==April==}{>>@luis: which year?<<}.";
+  const april = () => `#${threadsSummary(TWINS)[1].id}`;
+
+  test("reply and resolve act on that thread alone", () => {
+    expect(addComment(TWINS, april(), "claude", "2024")).toBe(
+      "Sown in {==February==}{>>@luis: which year?<<}, picked in {==April==}{>>@luis: which year?<<}{>>@claude: 2024<<}.",
+    );
+    expect(resolveThread(TWINS, april())).toBe("Sown in {==February==}{>>@luis: which year?<<}, picked in April.");
+  });
+
+  test("a phrase that matches both is refused, naming their ids", () => {
+    const [a, b] = threadsSummary(TWINS).map((t) => `#${t.id}`);
+    expect(() => addComment(TWINS, "which year?", "claude", "2024")).toThrow(
+      `matched 2 threads (need exactly 1): ${a}, ${b}. Use the #id in place of the text`,
+    );
+  });
+
+  test("accept takes the card's own id, or the id of the thread it answers", () => {
+    const doc = "A {==wet==}{>>@luis: dull<<}{>>@claude: SUGGEST: sodden<<} bed, a {==wet==}{>>@claude: SUGGEST: sodden<<} path.";
+    const [bed, path] = threadsSummary(doc).map((t) => `#${t.id}`);
+    expect(resolveSuggestion(doc, path, "accept")).toBe(
+      "A {==wet==}{>>@luis: dull<<}{>>@claude: SUGGEST: sodden<<} bed, a sodden path.",
+    );
+    expect(resolveSuggestion(doc, bed, "accept")).toBe(
+      "A {==sodden==}{>>@luis: dull<<} bed, a {==wet==}{>>@claude: SUGGEST: sodden<<} path.",
+    );
+  });
+
+  test("two different comments never share an id, even when their hashes collide", () => {
+    const doc = "A {==x==}{>>@luis: Ab<<} b {==y==}{>>@luis: BA<<}.";
+    const [, second] = threadsSummary(doc).map((t) => `#${t.id}`);
+    expect(resolveThread(doc, second)).toBe("A {==x==}{>>@luis: Ab<<} b y.");
+  });
+
+  test("a batch's ids mean the document as it was listed, whatever its earlier items add", () => {
+    // The first reply repeats the text of the two later threads, so their ids shift.
+    const doc = "{==a==}{>>@luis: hm<<} {==b==}{>>@claude: ack<<} {==c==}{>>@claude: ack<<}.";
+    const third = `#${threadsSummary(doc)[2].id}`;
+    const ack = "{>>@claude: ack<<}";
+    const { content, results } = appendEach(doc, [
+      { match: "hm", marker: ack },
+      { match: third, marker: "{>>@claude: one<<}" },
+      { match: third, marker: "{>>@claude: two<<}" },
+      { match: "gone", marker: ack },
+    ]);
+    expect(content).toBe(
+      "{==a==}{>>@luis: hm<<}{>>@claude: ack<<} {==b==}{>>@claude: ack<<} {==c==}{>>@claude: ack<<}{>>@claude: one<<}{>>@claude: two<<}.",
+    );
+    expect(results.map((r) => (r instanceof Error ? r.message : r))).toEqual([
+      "applied",
+      "applied",
+      "applied",
+      '"gone" matched 0 threads (need exactly 1)',
+    ]);
+  });
+
+  test("text that looks like an id but names no thread is still matched as text", () => {
+    const doc = "A {==claim==}{>>@luis: see #120<<}.";
+    expect(addComment(doc, "#120", "claude", "done")).toBe("A {==claim==}{>>@luis: see #120<<}{>>@claude: done<<}.");
+  });
+});
+
 describe("threadsSummary", () => {
+  test("carries every comment in full, however long", () => {
+    const long = "word ".repeat(60).trim();
+    const doc = `A {==claim==}{>>@luis: ${long}<<}{>>@claude: on it<<}.`;
+    expect(threadsSummary(doc)[0].comments).toEqual([
+      { author: "luis", body: long },
+      { author: "claude", body: "on it" },
+    ]);
+  });
+
   test("summarises anchor, authors, count, applicability", () => {
     const s = threadsSummary(DOC);
     const dog = s.find((t) => t.anchor === "lazy dog")!;
