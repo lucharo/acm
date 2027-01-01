@@ -148,6 +148,17 @@ describe("#82 — a write with several places is guarded place by place", () => 
     expect(await disk(docPath)).toBe(round);
   });
 
+  test.each([
+    ["wraps several lines", "one\ntwo\nthree\n", "{==one\ntwo\nthree==}{>>@claude: SUGGEST: x<<}\n"],
+    ["comes off several lines", "{==one\ntwo\nthree==}{>>@claude: note<<}\n", "one\ntwo\nthree\n"],
+  ])("a caret in the middle of a card that %s blocks it", async (_name, from, to) => {
+    const { url, docPath } = await boot(from);
+    const at = from.indexOf("two") + 1;
+    await presence(url, at, at);
+    expect((await agentWrite(url, from, to)).status).toBe(409);
+    expect(await disk(docPath)).toBe(from);
+  });
+
   test("a caret in the last of its places blocks all of it", async () => {
     const { url, docPath } = await boot(seed);
     const at = seed.indexOf("Last point.") + "Last point.".length;

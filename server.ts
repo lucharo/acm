@@ -23,9 +23,9 @@ import { stat } from "node:fs/promises";
 import { dirname, basename, resolve } from "node:path";
 import type { ServerMessage } from "./src/lib/types";
 import { insertComment } from "./src/lib/criticmarkup";
-import { addAnchoredComment, threadsSummary } from "./src/lib/agentEdits";
+import { addAnchoredComment, guardedSpans, threadsSummary } from "./src/lib/agentEdits";
 import { AgentWake, formatWakeLine, listenerName, readLatest, wakeSettings } from "./src/server/agentWake";
-import { KEEP_VERSIONS, merge3, mergeKeepingBoth, changedSpans, changedFragments } from "./src/lib/merge";
+import { KEEP_VERSIONS, merge3, mergeKeepingBoth, changedFragments } from "./src/lib/merge";
 import { readConfig, SETTINGS_FILE, updateConfig } from "./src/server/config";
 import { registerInstance } from "./src/server/instances";
 import { recordHistory } from "./src/server/history";
@@ -328,7 +328,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
     if (next === theirs || !humanSel || Date.now() - humanSel.at >= PRESENCE_TTL_MS) return false;
     const lo = Math.min(humanSel.from, humanSel.to);
     const hi = Math.max(humanSel.from, humanSel.to);
-    return changedSpans(theirs, next).some((span) => span.from <= hi && lo <= span.to);
+    return guardedSpans(theirs, next).some((span) => span.from <= hi && lo <= span.to);
   }
 
   async function commitWrite(

@@ -348,6 +348,13 @@ export function changedSpan(base: string, content: string): { from: number; to: 
   return { from: p, to: base.length - s, inserted: content.slice(p, content.length - s) };
 }
 
+/** One changed place: its range in the base, and `now`, the range that replaced it. */
+export interface ChangedPlace {
+  from: number;
+  to: number;
+  now: { from: number; to: number };
+}
+
 /**
  * Each separate place where `content` changes `base`, as ranges in `base`: one per run
  * of changed lines, trimmed to what differs in it. The cursor guard compares the caret
@@ -356,7 +363,7 @@ export function changedSpan(base: string, content: string): { from: number; to: 
  * last (#82). Two changes on one line stay one place: a card wrapped around a span
  * touches the text inside it.
  */
-export function changedSpans(base: string, content: string): { from: number; to: number }[] {
+export function changedSpans(base: string, content: string): ChangedPlace[] {
   if (base === content) return [];
   const o = lines(base);
   const x = lines(content);
@@ -370,12 +377,11 @@ export function changedSpans(base: string, content: string): { from: number; to:
       atEnd && line < starts.length ? starts[line] - 1 : lineBoundary(text, starts, line);
     const from = start(base, oStarts, h.oStart);
     const to = lineBoundary(base, oStarts, h.oStart + h.oLen);
-    const after = content.slice(
-      start(content, xStarts, h.sideStart),
-      lineBoundary(content, xStarts, h.sideStart + h.sideLen),
-    );
+    const nowFrom = start(content, xStarts, h.sideStart);
+    const after = content.slice(nowFrom, lineBoundary(content, xStarts, h.sideStart + h.sideLen));
     const span = changedSpan(base.slice(from, to), after);
-    return { from: from + span.from, to: from + span.to };
+    const now = { from: nowFrom + span.from, to: nowFrom + span.from + span.inserted.length };
+    return { from: from + span.from, to: from + span.to, now };
   });
 }
 
