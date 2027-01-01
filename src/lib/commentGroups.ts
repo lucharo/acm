@@ -118,13 +118,14 @@ export function keepGroupTalk<P extends { edits: RangedEdit[]; events: DecisionE
         );
       const last = partly ?? (heir ? undefined : edits.find(added));
       if (!heir && !last) continue;
+      const before = taken.edit.insert;
       for (const { raw } of talk) {
         // The comment itself, not an example in the new wording that reads the same.
         const there = liveComments(taken.edit.insert).findLast((c) => c.raw === raw);
         if (there) taken.edit.insert = taken.edit.insert.slice(0, there.from) + taken.edit.insert.slice(there.to);
       }
       // Nothing else was said there: the words need no highlight any more.
-      const bare = /^\{==([\s\S]*)==\}$/.exec(taken.edit.insert);
+      const bare = taken.edit.insert !== before && /^\{==([\s\S]*)==\}$/.exec(taken.edit.insert);
       if (bare && !bare[1].includes("==}")) {
         taken.edit.insert = bare[1];
         taken.unwrapped = true;
