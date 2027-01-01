@@ -532,7 +532,7 @@ function Workspace({
 
   // The comment column's two lists: the open comments, and those no longer in the text (#108).
   const [reviewTab, setReviewTab] = useState<"open" | "resolved">("open");
-  const { past, decided } = usePastThreads(doc, saveState === "saved", connected);
+  const { past, decided } = usePastThreads(doc, saveState === "saved", connected, reviewTab === "resolved");
 
   // Bottom-right toasts — feedback for actions with an off-screen side effect
   // (an image drop writes a file: "Saved assets/…"). Auto-dismiss after 4s.
@@ -1456,6 +1456,14 @@ function Workspace({
     [editor.viewRef, settings.showSeen, settings.author, seen, commentRailWideEnough, focusThread, focusMobileReviewCard, pushToast],
   );
 
+  const keptAt = useRef<number | null>(null);
+  useEffect(() => {
+    const v = editor.viewRef.current;
+    if (!v || keptAt.current === null || undoDepth(v.state) >= keptAt.current) return;
+    keptAt.current = null; // undone already: there is nothing left for the toast to take back
+    setToasts((ts) => ts.filter((t) => !t.action));
+  }, [doc, editor.viewRef]);
+
   /** Say where resolved threads went. Undo takes the change back, or, once something else was
    *  written, puts them back where they were. */
   const sayKept = useCallback(
@@ -1464,10 +1472,12 @@ function Workspace({
       if (!v) return;
       const after = v.state.doc;
       const step = undoDepth(v.state);
+      keptAt.current = step;
       const open = (text: string, event: DecisionEvent) => threadsLike(threadPlaces(text), eventPlace(event), event.comments ?? []);
       pushToast("Resolved. Kept in the Resolved list.", "info", {
         label: "Undo",
         run: () => {
+          keptAt.current = null;
           if (v.state.doc.eq(after) && undoDepth(v.state) === step) undo(v);
           else {
             // Of several that say the same in one place, as many as are not back already.

@@ -9,7 +9,7 @@ import { at } from "./address";
 /** Nothing here waits on a key press: the list follows once the typing stops. */
 const SETTLE_MS = 400;
 
-export function usePastThreads(content: string, saved: boolean, connected: boolean): { past: PastThreadEvent[]; decided: DecisionEvent[] } {
+export function usePastThreads(content: string, saved: boolean, connected: boolean, listed: boolean): { past: PastThreadEvent[]; decided: DecisionEvent[] } {
   // An object, as a comment made and resolved in that time leaves the same text and a new record.
   const [settled, setSettled] = useState({ content });
   useEffect(() => {
@@ -19,6 +19,13 @@ export function usePastThreads(content: string, saved: boolean, connected: boole
 
   const [events, setEvents] = useState<DecisionEvent[]>([]);
   const read = useRef<string | null>(null); // the log as it was last read: the server sends it only when it changed
+  // Another page may have made and resolved one in a single save, which leaves the text as it was.
+  const [looks, setLooks] = useState(0);
+  useEffect(() => {
+    const look = () => setLooks((n) => n + 1);
+    window.addEventListener("focus", look);
+    return () => window.removeEventListener("focus", look);
+  }, []);
   useEffect(() => {
     if (!saved || !connected) return; // what others decided meanwhile is read on coming back
     let current = true;
@@ -37,7 +44,7 @@ export function usePastThreads(content: string, saved: boolean, connected: boole
     return () => {
       current = false;
     };
-  }, [saved, connected, settled]);
+  }, [saved, connected, settled, listed, looks]);
 
   const past = useMemo(() => pastThreadEvents(events, settled.content), [events, settled.content]);
   return { past, decided: events };
