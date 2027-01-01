@@ -31,7 +31,7 @@ Another program already uses that name. Set `ACM_FORCE=1` before `sh` to replace
 
 ### The editor still behaves like the old version
 
-Installing replaces the binary but leaves running editors alone. Stop the editor (`Ctrl+C`) and run `acm edit` again.
+Installing replaces the binary but leaves running editors alone. Run `acm edit`: a newer ACM takes the place of the one in the background. Stop an editor that holds its terminal with `Ctrl+C`, then open the document again.
 
 ## Building from source
 
@@ -148,7 +148,7 @@ acm heal --doc notes.md
 
 ### Port 12000 is already in use
 
-`acm edit` moves to the next free port by itself and prints the address it chose. To choose one, pass `--port`:
+`acm edit` moves to the next free port by itself and prints the address it chose. To choose one, pass `--port`, which runs a separate ACM in that terminal:
 
 ```bash
 acm edit notes.md --port 12345

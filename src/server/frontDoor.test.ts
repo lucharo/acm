@@ -7,11 +7,14 @@ import { documentId } from "./frontDoor";
 import { liveInstances, registerInstance } from "./instances";
 import { startLauncherServer, type AcmLauncherServer } from "./launcher";
 import { createProject } from "./projects";
+import { findAgain } from "../cli/background";
+import { recordRecentDocument } from "./recent";
 
 let root: string;
 let home: AcmLauncherServer;
 let origin: string;
 let started: AcmServer[];
+let homeFolder: string | undefined; // the image folder the home was given
 let own: Map<string, AcmServer>; // what the home page opened itself: it asks for one again and gets the same
 const savedConfig = process.env.XDG_CONFIG_HOME;
 
@@ -22,7 +25,8 @@ beforeEach(() => {
   writeFileSync(join(root, "dist", "index.html"), "the page");
   started = [];
   own = new Map();
-  home = startLauncherServer({ cwd: root, port: 0, staticDir: join(root, "dist"), openDocument: async (path, assetRoot) => (own.get(path) ?? start(path, true, assetRoot)).port });
+  homeFolder = undefined;
+  home = startLauncherServer({ cwd: root, port: 0, staticDir: join(root, "dist"), openDocument: async (path, last) => (own.get(path) ?? start(path, true, last ? last.assetRoot : homeFolder)).port });
   origin = `http://127.0.0.1:${home.port}`;
 });
 afterEach(async () => {
@@ -134,6 +138,57 @@ describe("every document at the home page's address", () => {
     end(agents);
     expect(await image()).toBe(200);
     expect(started).toHaveLength(2);
+  });
+
+  test("and the folder of a later editor, which this page never saw, comes before it", async () => {
+    mkdirSync(join(root, "draft"));
+    const path = write("draft/one.md", "![](../plot.png)");
+    write("plot.png", "pixels");
+    const agents = start(path, false, root);
+    await listed(agents);
+    const image = async () => (await fetch(`${origin}/d/${documentId(path)}/api/asset?path=../plot.png`)).status;
+    expect(await image()).toBe(200);
+    end(agents);
+    await recordRecentDocument(path, new Date(Date.now() + 1000).toISOString()); // one with no folder of its own
+    expect(await image()).toBe(403);
+  });
+
+  test("an editor with the default folder is taken over with it, and a new one gets this ACM's", async () => {
+    mkdirSync(join(root, "draft"));
+    write("plot.png", "pixels");
+    homeFolder = root;
+    const image = async (path: string) => (await fetch(`${origin}/d/${documentId(path)}/api/asset?path=../plot.png`)).status;
+    const path = write("draft/one.md", "![](../plot.png)");
+    const agents = start(path);
+    await listed(agents);
+    expect(await image(path)).toBe(403);
+    end(agents);
+    expect(await image(path)).toBe(403);
+
+    const other = write("draft/two.md", "![](../plot.png)");
+    await open(other);
+    expect(await image(other)).toBe(200);
+  });
+
+  test("an agent that looks for its document by another name leaves it as its pages know it", async () => {
+    mkdirSync(join(root, "draft"));
+    write("plot.png", "pixels");
+    homeFolder = root;
+    const path = write("draft/one.md", "![](../plot.png)");
+    symlinkSync(path, join(root, "draft", "link.md"));
+    await recordRecentDocument(join(root, "draft", "link.md"), "2026-08-06T10:00:00.000Z"); // opened by it once
+    const agents = start(path);
+    await listed(agents);
+    await recordRecentDocument(path);
+    const address = `${origin}/d/${documentId(path)}/`;
+    await read(address);
+    end(agents);
+
+    writeFileSync(join(root, "config", "acm", "home.json"), JSON.stringify({ port: home.port, pid: process.pid, version: "1.0.0" }));
+    const port = await findAgain(join(root, "draft", "link.md"));
+    expect(port).toBe(own.get(path)?.port);
+    expect((await read(address)).path).toBe(path);
+    expect((await fetch(`${address}api/asset?path=../plot.png`)).status).toBe(403); // as its editor had it
   });
 
   test("a long document is saved, and one reached by a link keeps the path its editor used", async () => {
