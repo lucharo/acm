@@ -846,8 +846,10 @@ function Workspace({
     setGuideStarted(false);
   }
   const guiding = guideAt !== null && guideAt < stops.length;
+  const [answering, setAnswering] = useState(false); // in the margin, with text already written
   const railNeeded =
-    commentRailExpanded(settings.commentRail, hasVisibleCards, composing) && (!guiding || composing || activeCard !== null || cardHoldsText());
+    commentRailExpanded(settings.commentRail, hasVisibleCards || answering, composing) &&
+    (!guiding || composing || activeCard !== null || answering || cardHoldsText());
   const [railMounted, setRailMounted] = useState(railNeeded);
   useEffect(() => {
     if (railNeeded && commentRailWideEnough) {
@@ -2183,6 +2185,7 @@ function Workspace({
                     seenIds={seenThreadIds}
                     showSeen={settings.showSeen}
                     openedSeenIds={openedSeenIds}
+                    onAnswering={setAnswering}
                     onReplyClosed={hideInactiveSeen}
                     unseenCount={unseenCount}
                     author={settings.author}
