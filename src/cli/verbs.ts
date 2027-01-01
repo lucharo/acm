@@ -64,6 +64,7 @@ import {
 } from "../lib/decision";
 import { merge3 } from "../lib/merge";
 import { recordProvenanceWrite } from "../server/provenance";
+import { agentAuthor } from "./agentListen";
 import { applySendState, wakeSettings } from "../server/agentWake";
 
 const VERBS = new Set(["reply", "apply", "comment", "suggest", "accept", "reject", "resolve", "threads", "wrap", "import", "heal", "history", "decisions", "restore", "spell"]);
@@ -457,7 +458,7 @@ export async function writeDirectWithAudit(
 
 export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
   const f = parseFlags(argv);
-  const author = f.author ?? process.env.ACM_AUTHOR ?? "claude";
+  const author = f.author ?? agentAuthor();
 
   // ── Import: docx → CriticMarkup .md — the ONE verb that needs no ACM_DOC ────
   if (cmd === "import") {
@@ -561,13 +562,13 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
     }
     for (const t of summary) {
       const anchor = t.anchor ? `⟦${t.anchor.slice(0, 40)}⟧ ` : "";
-      // seen: true → [seen]; null (suggestion-attached, no seen state) → [suggestion],
-      // so an unmarked line always means genuinely unseen and matches the count below.
-      const marks = `${t.applicable ? " [SUGGEST]" : ""}${t.seen === true ? " [seen]" : t.seen === null ? " [suggestion]" : ""}${t.editRequested ? " [edit requested]" : ""}${t.awaitingAgent ? " [your turn]" : ""}${t.awaitingSend ? " [not sent yet]" : ""}`;
+      // A thread on an inline suggestion says so, and can be [seen] as well once the
+      // person has commented there.
+      const marks = `${t.applicable ? " [SUGGEST]" : ""}${t.onSuggestion ? " [suggestion]" : ""}${t.seen ? " [seen]" : ""}${t.editRequested ? " [edit requested]" : ""}${t.awaitingAgent ? " [your turn]" : ""}${t.awaitingSend ? " [not sent yet]" : ""}`;
       console.log(`#${t.id} (${t.count}) @${t.authors.join(" @")}${marks}  ${anchor}${t.preview}`);
     }
-    // seen === null (suggestion-attached, no GUI seen state) stays out of the count,
-    // matching the GUI's inbox counter.
+    // seen === null (a suggestion the person has not commented on) stays out of the
+    // count, matching the GUI's inbox counter.
     const unseen = summary.filter((t) => t.seen === false).length;
     const yourTurn = summary.filter((t) => t.awaitingAgent).length;
     // Threads the person is still writing are counted apart, never as your turn:
