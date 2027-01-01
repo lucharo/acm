@@ -51,7 +51,7 @@ http://127.0.0.1:12000/?host=fluide&scheme=dark&font=Inter&size=15&c.bg=1e1e1e&c
 
 The page writes what that program needs to know into the address's fragment: `#acm=saved&typing=0&line=12`.
 `acm` is the save state (`disconnected` once the server is gone), `typing` is 1 while words sit in a comment box
-unposted, and `line` is the line at the top. Opened with that fragment, the page starts at the same line. The names and
+unposted, and `line` is the line at the top. Opened with that fragment, the page starts at the same line. `Cmd+K` and `Cmd+,` stay that program's own. The names and
 the colours are in `src/host/host.ts`, and the layout is one stylesheet, `src/host/host.css`.
 
 ## Shipping

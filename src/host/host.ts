@@ -61,6 +61,16 @@ export function applyHost(root: HTMLElement, h: Host | null = host): void {
   for (const [name, value] of Object.entries(h.vars)) root.style.setProperty(name, value);
 }
 
+/** Keys the program around the page uses for itself (its own command palette and
+ *  settings): the page leaves them alone there, so they go on to that program. */
+export function isHostKey(
+  event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">,
+  hosted = isHosted,
+): boolean {
+  if (!hosted || event.shiftKey || event.altKey || !(event.metaKey || event.ctrlKey)) return false;
+  return event.key.toLowerCase() === "k" || event.key === ",";
+}
+
 /** Everything said to the host: whether the document is on disk, whether words sit in
  *  a comment box unposted, and the line at the top of the page. */
 export function hostFragment(state: SaveState, connected: boolean, typing: boolean, line: number): string {
@@ -73,9 +83,13 @@ export function lineOfFragment(fragment: string): number | null {
   return Number.isInteger(line) && line > 0 ? line : null;
 }
 
+/** A line put at the top sits a few pixels under the edge (CodeMirror's own margin). */
+const TOP_SLACK_PX = 8;
+
 function topLine(view: EditorView): number {
-  const top = view.scrollDOM.scrollTop;
-  return top <= 0 ? 1 : view.state.doc.lineAt(view.lineBlockAtHeight(top).from).number;
+  if (view.scrollDOM.scrollTop <= 0) return 1;
+  const top = view.scrollDOM.getBoundingClientRect().top - view.documentTop + TOP_SLACK_PX;
+  return view.state.doc.lineAt(view.lineBlockAtHeight(top).from).number;
 }
 
 const SCROLL_SETTLES_MS = 200;

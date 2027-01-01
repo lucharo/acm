@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { applyHost, hostFragment, lineOfFragment, readHost } from "./host";
+import { applyHost, hostFragment, isHostKey, lineOfFragment, readHost } from "./host";
 
 describe("the window around the page", () => {
   test("a page of its own has none", () => {
@@ -52,4 +52,13 @@ describe("what the page tells it", () => {
     expect(lineOfFragment("#a-heading")).toBeNull();
     expect(lineOfFragment("")).toBeNull();
   });
+});
+
+test("only inside a host are its command palette and settings keys left to it", () => {
+  const key = (key: string, more = {}) => ({ key, metaKey: true, ctrlKey: false, shiftKey: false, altKey: false, ...more });
+  expect(isHostKey(key("k"), true)).toBe(true);
+  expect(isHostKey(key(","), true)).toBe(true);
+  expect(isHostKey(key("k"), false)).toBe(false);
+  expect(isHostKey(key("s"), true)).toBe(false);
+  expect(isHostKey(key("k", { metaKey: false }), true)).toBe(false);
 });

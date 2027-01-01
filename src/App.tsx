@@ -68,7 +68,7 @@ import ToastStack from "./components/Toast";
 import type { ToastItem } from "./components/Toast";
 import PrintDocument, { waitForPrintImages } from "./components/PrintDocument";
 import Launcher from "./components/Launcher";
-import { useHostReport } from "./host/host";
+import { isHostKey, useHostReport } from "./host/host";
 import UnpostedStrip from "./components/UnpostedStrip";
 import { followToken } from "./lib/activeCard";
 import {
@@ -1268,6 +1268,7 @@ function Workspace({
   }, [spellReviewOpen, settingsOpen, refreshFlagged]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (isHostKey(e)) return;
       const mod = e.metaKey || e.ctrlKey;
       if (isPrintShortcut(e)) {
         e.preventDefault();
