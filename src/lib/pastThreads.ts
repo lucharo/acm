@@ -3,7 +3,7 @@
 // was about and every comment in it. Used by `acm threads --resolved` and the editor's
 // Resolved list, which can put one back.
 
-import { acceptedMarkdown, commentKey, type CommentToken, formatComment, inLiteral, scanTokens, spanCommentEdit, wrappableSpan } from "./criticmarkup";
+import { acceptedMarkdown, commentKey, type CommentToken, formatComment, groupCards, inLiteral, scanTokens, spanCommentEdit, wrappableSpan } from "./criticmarkup";
 import type { CommentThread } from "./types";
 import { threadOrder, eventPlace, isApplied, isElsewhere, likeKey, OUTSIDE_EDIT, talkOf, openLike, standsIn, threadPlaces, threadsLike, timesIn, without, type DecisionAction, type DecisionComment, type DecisionEvent } from "./decision";
 
@@ -96,20 +96,33 @@ export function putBackEdit(
   const put = (edit: { from: number; to: number; insert: string }, atEnd = false) => ({ ...edit, atEnd, at: edit.from + edit.insert.lastIndexOf(marker) });
   const was = event.target.beforeFrom ?? 0;
   const add = (at: number) => put({ from: at, to: at, insert: marker });
-  // One comment of a thread goes back in its turn: a request that was answered stays before its answer.
-  // Any decision on that thread that names both says which of two came first.
-  const name = (event.turn === undefined ? undefined : event.thread?.[event.turn]) ?? threadOrder(talk)[0];
-  const orders = [event, ...decided].flatMap(({ thread }) => (thread?.includes(name) ? [thread] : []));
-  const join = (thread: CommentThread) => {
-    const names = threadOrder(thread.comments);
-    const order = (comment: CommentToken) => {
-      const other = names[thread.comments.indexOf(comment)];
-      const both = orders.find((one) => one.includes(other));
-      return both ? both.indexOf(other) - both.indexOf(name) : 0;
+  // Each comment of a thread goes back in its turn: a request that was answered stays before its
+  // answer. Any decision on that thread that names two says which of them came first.
+  const said = commentsOf(event);
+  const unnamed = threadOrder(talk);
+  const names = talk.map((comment, i) => event.thread?.[event.turns?.[said.indexOf(comment)] ?? -1] ?? unnamed[i]);
+  const orders = [event, ...decided].flatMap(({ thread }) => (thread ? [thread] : []));
+  const join = (comments: readonly CommentToken[]) => {
+    const there = threadOrder(comments);
+    const spot = (name: string) => {
+      const order = (other: string) => {
+        const both = orders.find((one) => one.includes(name) && one.includes(other));
+        return both ? both.indexOf(other) - both.indexOf(name) : 0;
+      };
+      const before = there.findLastIndex((other) => order(other) < 0);
+      const after = there.findIndex((other) => order(other) > 0);
+      return before >= 0 ? comments[before].to : after >= 0 ? comments[after].from : comments.at(-1)!.to;
     };
-    const before = thread.comments.findLast((comment) => order(comment) < 0);
-    const after = thread.comments.find((comment) => order(comment) > 0);
-    return add(before ? before.to : after ? after.from : thread.to);
+    const spots = names.map(spot);
+    const [from, to] = [Math.min(...spots), Math.max(...spots)];
+    let insert = "";
+    let done = from;
+    const inOrder = talk.map((comment, i) => ({ comment, spot: spots[i] })).sort((x, y) => x.spot - y.spot);
+    for (const { comment, spot: next } of inOrder) {
+      insert += content.slice(done, next) + formatComment(comment.author ?? "", comment.body);
+      done = next;
+    }
+    return { from, to, insert, atEnd: false, at: from };
   };
 
   const became = event.resultingText ?? "";
@@ -129,9 +142,15 @@ export function putBackEdit(
       if (inLiteral(content, at)) continue; // an example in code
       if (!content.startsWith("{==", at - 3) || !content.startsWith("==}", end)) continue;
       const there = open.find(({ thread }) => thread.from >= end + 3); // on that very text
-      if (there && !content.slice(end + 3, there.thread.from).trim()) return join(there.thread);
+      if (there && !content.slice(end + 3, there.thread.from).trim()) return join(there.thread.comments);
       if (!content.startsWith("==}", end + 3)) return add(end + 3); // its highlight is there without it
     }
+  }
+  if (event.change) {
+    const [card] = groupCards(scanTokens(content), content)
+      .flatMap((one) => (one.kind === "suggestion" && one.suggestion.raw === event.change ? [one] : []))
+      .sort((a, b) => Math.abs(a.suggestion.to - was) - Math.abs(b.suggestion.to - was));
+    if (card) return card.comments.length > 0 ? join(card.comments) : add(card.suggestion.to);
   }
   if (!event.anchor && event.paragraph) {
     const paragraphs = [...content.matchAll(/[^\n][^]*?(?=\n[^\S\n]*\n|$(?![^]))/g)]
@@ -144,7 +163,7 @@ export function putBackEdit(
     const away = ({ from, to }: { from: number; to: number }) => Math.max(0, from - was, was - to);
     const [there] = paragraphs.sort((a, b) => away(a) - away(b));
     const others = !event.thread || !there ? undefined : threadPlaces(content).filter(({ anchor, thread }) => !anchor && there.from <= thread.from && thread.to <= there.to).sort((a, b) => away(a.thread) - away(b.thread))[0];
-    if (others) return join(others.thread);
+    if (others) return join(others.thread.comments);
     // After it, or before it when it stood there.
     if (there) return add(there.from === was && !inLiteral(content, was) ? was : there.to);
   }

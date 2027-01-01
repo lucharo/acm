@@ -4,6 +4,7 @@
 import type { CommentThread, CommentToken, SuggestionToken } from "./types";
 import { textChangeHunks } from "./merge";
 import {
+  groupCards,
   hashId,
   acceptedMarkdown,
   commentKey,
@@ -72,9 +73,11 @@ export interface DecisionEvent {
   /** For a comment on no highlighted text (`anchor` is ""): the paragraph it stood in. */
   paragraph?: string;
   /** For a comment of a thread that stays: all that were in it, as `threadOrder` names them,
-   *  and how many of them stood before it. */
+   *  and which of them each of `comments` is. */
   thread?: string[];
-  turn?: number;
+  turns?: number[];
+  /** For a comment on a tracked change: the change, as the document has it. */
+  change?: string;
   /** How many other threads like it were open after it: with these comments on the same
    *  words, or with what is left of them where it would be put back. Set when the write is committed, from the text that is on disk then. */
   alike?: number;
@@ -163,7 +166,8 @@ export function isDecisionEvent(value: unknown): value is DecisionEvent {
       (typeof event.proposer === "string" && event.proposer.trim().length > 0)) &&
     (event.comments === undefined || (Array.isArray(event.comments) && event.comments.every(isDecisionComment))) &&
     optionalString(event.paragraph) &&
-    (event.turn === undefined || typeof event.turn === "number") &&
+    (event.turns === undefined || (Array.isArray(event.turns) && event.turns.every((one) => Number.isInteger(one)))) &&
+    optionalString(event.change) &&
     (event.thread === undefined || (Array.isArray(event.thread) && event.thread.every((one) => typeof one === "string"))) &&
     (event.alike === undefined || typeof event.alike === "number")
   );
@@ -211,9 +215,9 @@ function commentsTakenOut(
   content: string,
   edit: { from: number; to: number; insert: string },
   decided?: CommentToken,
-): Pick<DecisionEvent, "comments"> {
+): CommentToken[] {
   const kept = scanTokens(edit.insert).filter(isCommentToken).map((comment) => comment.raw);
-  const comments = scanTokens(content)
+  return scanTokens(content)
     .filter(isCommentToken)
     .filter((comment) => comment.from >= edit.from && comment.to <= edit.to)
     .reverse()
@@ -223,9 +227,18 @@ function commentsTakenOut(
       if (index >= 0) kept.splice(index, 1);
       return index < 0;
     })
-    .reverse()
-    .map(({ author, body }) => ({ author, body }));
-  return comments.length > 0 ? { comments } : {};
+    .reverse();
+}
+
+/** The `taken` comments as the log keeps them, with their places in a `thread` that stays. */
+function takenRecord(taken: readonly CommentToken[], thread?: CommentThread): Pick<DecisionEvent, "comments" | "thread" | "turns"> {
+  if (taken.length === 0) return {};
+  const turns = taken.map(({ from }) => thread?.comments.findIndex((comment) => comment.from === from) ?? -1);
+  const stays = thread && taken.length < thread.comments.length && !turns.includes(-1);
+  return {
+    comments: taken.map(({ author, body }) => ({ author, body })),
+    ...(stays ? { thread: threadOrder(thread.comments), turns } : {}),
+  };
 }
 
 /** The paragraph around `[from, to)` as a reader would see it, without that range and
@@ -425,7 +438,7 @@ export function structuredSuggestionDecision(
   const edit = suggestionThreadEdit(content, comment, mode, discussion);
   if (!edit) return null;
   const resultingText = mode === "accept" ? proposedText : highlight.inner;
-  const taken = commentsTakenOut(content, edit, comment);
+  const taken = takenRecord(commentsTakenOut(content, edit, comment), thread);
   const resultOffset = resultingText.length === 0 ? 0 : edit.insert.indexOf(resultingText);
   if (resultOffset < 0) return null;
   return createDecisionEvent({
@@ -448,7 +461,6 @@ export function structuredSuggestionDecision(
     resultingText,
     proposer: comment.author,
     ...taken,
-    ...(taken.comments && taken.comments.length < thread.comments.length ? { thread: threadOrder(thread.comments), turn: thread.comments.findIndex((item) => commentKey(item) === commentKey(taken.comments![0])) } : {}),
   });
 }
 
@@ -507,16 +519,20 @@ function removalRecord(
   content: string,
   anchor: string,
   edit: { from: number; to: number; insert: string },
-  comments?: DecisionComment[],
+  thread?: CommentThread,
+  comments: readonly CommentToken[] = commentsTakenOut(content, edit),
 ): Omit<DecisionEventDraft, "action" | "actor" | "source" | "target"> {
   const paragraph = anchor ? "" : paragraphAround(content, edit.from, edit.to);
-  const taken = comments ? { comments } : commentsTakenOut(content, edit);
+  const change = anchor ? undefined : groupCards(scanTokens(content), content).find((card) =>
+    card.kind === "suggestion" && card.comments.some(({ from }) => comments.some((comment) => comment.from === from)),
+  );
   return {
     anchor,
     originalText: content.slice(edit.from, edit.to),
     proposedText: null,
     resultingText: edit.insert,
-    ...taken,
+    ...takenRecord(comments, thread),
+    ...(change?.kind === "suggestion" ? { change: change.suggestion.raw } : {}),
     ...(paragraph ? { paragraph } : {}),
   };
 }
@@ -604,8 +620,7 @@ function singleCommentDecision(
       beforeFrom: edit.from, // where to put it back
       beforeTo: edit.to,
     },
-    ...removalRecord(content, highlight?.type === "highlight" ? highlight.inner : "", edit),
-    ...(thread && thread.comments.length > 1 ? { thread: threadOrder(thread.comments), turn: thread.comments.findIndex((item) => item.id === comment.id) } : {}),
+    ...removalRecord(content, highlight?.type === "highlight" ? highlight.inner : "", edit, thread),
   });
 }
 
@@ -807,7 +822,7 @@ export function undecidedRemovals(
       from: thread.from,
       to: thread.to,
       insert: "",
-    }, comments.map(({ author, body }) => ({ author, body })));
+    }, thread, comments);
     return [
       createDecisionEvent({
         action: "delete",
@@ -815,7 +830,6 @@ export function undecidedRemovals(
         source,
         target: { kind: "thread", id: thread.id, threadId: thread.id, beforeFrom: thread.from, beforeTo: thread.to },
         ...record,
-        ...(comments.length < thread.comments.length ? { thread: threadOrder(thread.comments), turn: thread.comments.findIndex((comment) => lost.has(comment.id)) } : {}),
       }),
     ];
   });

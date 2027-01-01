@@ -95,6 +95,22 @@ describe("past threads (#108)", () => {
     expect(now.slice(0, back.from) + back.insert + now.slice(back.to)).toBe(text);
   });
 
+  test("two taken together go back around what stayed between them", () => {
+    const [ask, suggest] = ["{>>@Luis: please suggest an edit<<}", "{>>@claude: SUGGEST: windmill<<}"];
+    const text = `The {==mill==}${ask}${suggest}${ask} closed.`;
+    const now = `The {==mill==}${suggest} closed.`;
+    const back = putBackEdit(now, undecidedRemovals(text, now, [], "External edit", "cli")[0])!;
+    expect(now.slice(0, back.from) + back.insert + now.slice(back.to)).toBe(text);
+    expect(back.at).toBe(text.indexOf(ask));
+  });
+
+  test("a comment on a tracked change goes back on it", () => {
+    const text = "The {~~old~>new~~}{>>@Sam: Why?<<} mill.";
+    const now = "The {~~old~>new~~} mill.";
+    const back = putBackEdit(now, undecidedRemovals(text, now, [], "External edit", "cli")[0])!;
+    expect(now.slice(0, back.from) + back.insert + now.slice(back.to)).toBe(text);
+  });
+
   test("a comment whose highlight is still there goes back on it", () => {
     const text = "The {==mill==}{>>@Luis: Cut?<<} closed.";
     const now = "The {==mill==} closed.";
