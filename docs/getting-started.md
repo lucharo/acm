@@ -111,7 +111,7 @@ ACM only answers on this machine unless you allow another host name. With Tailsc
 tailscale serve --bg --https=10464 http://127.0.0.1:12000
 ```
 
-Use the port `acm edit` printed if it is not 12000. Open documents with `acm edit <file>` for this: the home page stays local, because opening a document from it moves to a new port the forward does not follow.
+Use the port `acm edit` printed if it is not 12000. Open documents with `acm edit <file>` for this: the home page stays local, because it can open any Markdown file on the computer.
 
 ## What ACM writes on disk
 

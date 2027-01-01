@@ -58,7 +58,7 @@ Prints a short overview.
 
 ## acm edit { data-toc-label="edit" }
 
-Opens one document in the editor, creating the file if it is missing. With no file, opens the home page: a row of pages for each [project](#acm-project), then recent files that belong to none. It stays open while you write, so the browser's Back button returns to it.
+Opens one document in the editor, creating the file if it is missing. With no file, opens the home page: a row of pages for each [project](#acm-project), then recent files that belong to none. It stays open while you write, so the browser's Back button returns to it. Every document opened from it is at the same address, under `/d/`, and stays open there if the agent that had it stops.
 
 | Option | Meaning | Default |
 | --- | --- | --- |
