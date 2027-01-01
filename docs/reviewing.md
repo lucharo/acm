@@ -99,6 +99,8 @@ The review keys work only when the focus is outside the text (click the card, or
 - While ACM edits a document it records a history of versions. Every agent write through `acm` also takes a snapshot first. See `acm history` and `acm restore` in the [CLI reference](cli.md#acm-history).
 - Every accept, reject and resolve, and every deleted comment, is logged with what was said, so resolving a thread doesn't lose it. Comments that go without a decision are kept too, as when an agent rewrites a passage. `acm threads --resolved` lists them all in full, for you and your agent.
 
+**What you type and have not posted is kept** in this browser: it is still there when the document changes, when you open another card and after a reload. If its comment goes away first, your words show at the top of the page until you discard them.
+
 ## Narrow screens
 
 On a phone the margin cards move into a bottom sheet behind the "4 open" pill, and the page uses the full width. Every decision stays available.
