@@ -128,6 +128,8 @@ export function useHostReport(
       settle = setTimeout(() => tell.current(), SCROLL_SETTLES_MS);
     };
     const offUnposted = onUnpostedChange(() => tell.current());
+    const onHide = () => tell.current(); // (a scroll just made has not been told yet)
+    document.addEventListener("visibilitychange", onHide);
     const line = lineOfFragment(location.hash);
     // After the editor's own landing on the last open comment, which waits a frame too.
     let frame = requestAnimationFrame(() => {
@@ -146,6 +148,7 @@ export function useHostReport(
       clearTimeout(settle);
       settled.current = () => {};
       offUnposted();
+      document.removeEventListener("visibilitychange", onHide);
       view.scrollDOM.removeEventListener("scroll", onScroll);
     };
   }, [view]);
