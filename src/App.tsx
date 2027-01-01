@@ -141,6 +141,7 @@ import { SEND_KEYS } from "./lib/shortcuts";
 import AgentPill, { type AgentPillHandle, agentAvailable, askFeedback, saveStatusOf } from "./components/AgentPill";
 import { MentionContext } from "./components/Mentions";
 import { composerKeyOutsideBox } from "./components/commentKeys";
+import { at } from "./client/address";
 
 
 
@@ -584,7 +585,7 @@ function Workspace({
       from: String(selectionRange.from),
       to: String(selectionRange.to),
     });
-    void fetch(`/api/provenance?${query}`, { signal: controller.signal })
+    void fetch(at(`/api/provenance?${query}`), { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error(`provenance request failed (${response.status})`);
         return response.json() as Promise<{ segments?: ProvenanceSegment[] }>;

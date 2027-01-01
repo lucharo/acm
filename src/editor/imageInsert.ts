@@ -16,6 +16,7 @@ import { EditorView } from "@codemirror/view";
 import type { Extension } from "@codemirror/state";
 import { IMAGE_EXT_BY_MIME, RENDERABLE_IMAGE_EXTS } from "../lib/imageTypes";
 import type { ToastKind } from "../lib/types";
+import { at } from "../client/address";
 
 /** Bottom-right toast, provided by the app shell. */
 export type ToastFn = (message: string, kind?: ToastKind) => void;
@@ -63,7 +64,7 @@ export function fileFromDataUri(uri: string): File | null {
  *  the doc-relative path + the slugged stem for the alt text — the client
  *  never re-parses the naming scheme. */
 async function upload(file: File): Promise<{ path: string; stem: string }> {
-  const res = await fetch(`/api/asset?name=${encodeURIComponent(file.name)}`, {
+  const res = await fetch(at(`/api/asset?name=${encodeURIComponent(file.name)}`), {
     method: "POST",
     body: file,
   });

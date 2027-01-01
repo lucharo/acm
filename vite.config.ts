@@ -74,6 +74,9 @@ export default defineConfig({
     },
     watch: { ignored: [docFile, "**/seed/**"] },
   },
+  // The page is shown at `/` and, by the home page, at `/d/<id>/`, so it names its files
+  // relative to itself.
+  base: "./",
   build: {
     outDir: "dist",
     emptyOutDir: true,

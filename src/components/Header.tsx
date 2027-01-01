@@ -144,7 +144,7 @@ export default function Header(props: HeaderProps) {
   }, [settingsOpen, onSetSettingsOpen]);
 
   return (
-    <header className="relative flex min-h-14 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-[var(--line)] bg-[var(--panel)] px-3 py-1.5">
+    <header className="relative flex min-h-14 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-[var(--line)] bg-[var(--panel)] py-1.5 pl-[calc(0.75rem+var(--side-button,0px))] pr-3">
       <div className="flex items-center gap-1">
         <button
           type="button"

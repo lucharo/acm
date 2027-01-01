@@ -32,7 +32,7 @@ The history tests run real git. A document's history is a bare git repository at
 | Path | Holds |
 | --- | --- |
 | `cli.ts`, `src/cli/` | The `acm` command: invocation parsing, review verbs, spelling, Google Docs import |
-| `server.ts`, `src/server/` | `Bun.serve` routes, file watching, merge, history, snapshots, launcher, instance registry |
+| `server.ts`, `src/server/` | `Bun.serve` routes, file watching, merge, history, snapshots, home page and the addresses it gives documents, instance registry |
 | `src/lib/criticmarkup.ts` | The shared CriticMarkup scanner: tokens, threads, accept and reject, heal. Used by the card margin, server and CLI; the editor's own parser (`src/editor/criticMarkupParser.ts`) must agree with it |
 | `src/editor/` | CodeMirror 6: the CriticMarkup parser, decorations, live Markdown preview |
 | `src/components/`, `src/App.tsx` | The card margin, header, table of contents and the integration around them |
@@ -64,3 +64,4 @@ The history tests run real git. A document's history is a bare git repository at
 | [0006](adr/0006-local-only-no-accounts.md) | Local only, no accounts |
 | [0007](adr/0007-proxy-verified-authors.md) | Behind an identity-aware proxy, the proxy's user is the author |
 | [0008](adr/0008-projects-are-a-grouping.md) | Projects are a grouping |
+| [0009](adr/0009-one-address-many-servers.md) | One address for every document, a server for each |

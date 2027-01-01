@@ -158,7 +158,7 @@ export default function Toc({ view, headings, pinned, onClose, onJump }: TocProp
           {open ? (
             <div
               ref={list}
-              className="ml-3 w-[400px] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-xl border border-[var(--line)] bg-[var(--panel)] py-2 shadow-2xl"
+              className="ml-3 w-[400px] max-w-[calc(100vw-1.5rem-var(--side,0px))] overflow-y-auto rounded-xl border border-[var(--line)] bg-[var(--panel)] py-2 shadow-2xl"
               style={{ maxHeight: height }}
             >
               {headings.length === 0 ? <p className="px-4 py-2 text-[15px] text-[var(--muted)]">No headings yet.</p> : null}
