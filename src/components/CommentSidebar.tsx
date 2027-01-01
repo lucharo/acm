@@ -319,6 +319,12 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     onContentExtent,
   } = props;
 
+  const [replyingId, setReplyingId] = useState<string | null>(null);
+  useEffect(() => {
+    if (replyingId === null) onReplyClosed?.();
+  }, [replyingId, onReplyClosed]);
+  const [replyDraft, setReplyDraft] = useState("");
+
   // Smooth the "mark seen" hide: keep a just-seen card mounted for a short fade
   // (≈220ms) instead of yanking it from the DOM (which blinks). `exiting` holds the
   // ids mid-animation; they render with opacity 0 + a slight scale, then unmount.
@@ -344,11 +350,16 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   // Threads actually shown: seen ones are HIDDEN by default (zero-inbox), revealed
   // (dimmed) only when "Show seen" is on. Cards mid-exit-animation stay rendered so
   // they can fade. Used for BOTH layout and render so hidden cards take no space.
-  const visibleCards = visibleReviewCards(cards, seenIds, showSeen, new Set([...exiting, ...openedSeenIds]));
+  const groupIdsOfCard = (card: SidebarCard) => [...new Set(card.comments.flatMap((c) => groupOf.get(c.id)?.id ?? []))];
+  // One with a reply being written stays too, or the words would go with it: for a reply to a
+  // group, that is the group's first.
+  const answering = replyDraft.trim()
+    ? cards.find((card) => card.id === replyingId || groupIdsOfCard(card).some((id) => groupCardId(id) === replyingId))
+    : undefined;
+  const visibleCards = visibleReviewCards(cards, seenIds, showSeen, new Set([...exiting, ...openedSeenIds, ...(answering ? [answering.id] : [])]));
 
   // A group's card goes right above the first of its cards on show (#97). A thread can
   // hold edits or notes of several groups: it has the colour of the first.
-  const groupIdsOfCard = (card: SidebarCard) => [...new Set(card.comments.flatMap((c) => groupOf.get(c.id)?.id ?? []))];
   const groupIdOfCard = (card: SidebarCard) => groupIdsOfCard(card)[0] ?? null;
   const ordered: RailCard[] = [];
   const headed = new Map<string, SidebarCard>(); // group id → that first card
@@ -409,11 +420,6 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   // outside the page sheet. Negative when the page sits left of this column.
   const [pageEdgeX, setPageEdgeX] = useState(0);
 
-  const [replyingId, setReplyingId] = useState<string | null>(null);
-  useEffect(() => {
-    if (replyingId === null) onReplyClosed?.();
-  }, [replyingId, onReplyClosed]);
-  const [replyDraft, setReplyDraft] = useState("");
   const [replyMode, setReplyMode] = useState<"reply" | "suggestion">("reply");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");

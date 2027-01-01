@@ -131,6 +131,8 @@ export interface AcmServer {
   port: number;
   docPath: string;
   serverEpoch: string;
+  /** Let the write in hand finish, record and all, and begin no other: for a process about to end. */
+  finishWrites: () => Promise<void>;
   stop: () => void;
 }
 
@@ -164,6 +166,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
   const { port } = opts;
   const serverEpoch = crypto.randomUUID();
   let reviewSkillServer: AcmServer | undefined;
+  let ending = false;
 
   // ── Source-of-truth state ───────────────────────────────────────────────────
   let version = 0;
@@ -569,6 +572,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
           const skillPath = create ? createUserReviewSkill() : findUserReviewSkill();
           if (!skillPath) return Response.json({ error: NO_REVIEW_PREFERENCES }, { status: 404 });
           if (skillPath === docPath) return Response.json({ url: new URL(req.url).origin });
+          if (ending) return Response.json({ error: "ACM is closing" }, { status: 503 });
           reviewSkillServer ??= startServer({ docPath: skillPath, port: 0, staticDir, staticAssets, auxiliary: true, log: opts.log });
           return Response.json({ url: `http://localhost:${reviewSkillServer.port}` });
         } catch (error) {
@@ -1171,6 +1175,16 @@ export function startServer(opts: StartServerOptions): AcmServer {
     port: boundPort,
     docPath,
     serverEpoch,
+    finishWrites: async () => {
+      ending = true;
+      await reviewSkillServer?.finishWrites();
+      await new Promise<void>((finished) => {
+        void withLock(() => {
+          finished();
+          return new Promise<never>(() => {}); // the lock is never given back
+        });
+      });
+    },
     stop: () => {
       reviewSkillServer?.stop();
       for (const listener of wakeListeners) listener.close(); // attached listeners see the end

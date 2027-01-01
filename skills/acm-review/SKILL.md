@@ -31,6 +31,10 @@ It prints the address it opened on. If it stops, run it again; stop it yourself 
 the document. The header shows the person whether an agent is listening; without one
 they can't press **Send**.
 
+If the person has ACM running in the background (they ran `acm edit` with no file), this command opens the
+document there and only listens, so ending it leaves their page open. Leave out `--port` then, which
+starts a separate editor, and never run `acm stop`: it closes every document they have open.
+
 ### When a line arrives
 
 1. Run `acm threads --your-turn --json` and read each thread's `comments` in full. Go by what it lists, not by the
