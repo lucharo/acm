@@ -4,12 +4,14 @@
 // `acm edit <file.md>` opens one explicitly named Markdown document. Agent verbs
 // remain top-level because they operate on the document already open in ACM.
 
+import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { startServer } from "./server";
 import { resolveAllowedHosts } from "./src/server/http";
 import { tailscaleDnsName } from "./src/server/tailscale";
 import { openBrowser } from "./src/server/browserOpen";
 import { HELP_TEXT, OVERVIEW_TEXT, parseInvocation } from "./src/cli/invocation";
+import { runProject } from "./src/cli/project";
 import { isAgentVerb, runAgentVerb } from "./src/cli/verbs";
 import { ACM_BUILD, ACM_VERSION } from "./src/version";
 import { formatBuild } from "./src/buildInfo";
@@ -91,6 +93,10 @@ if (invocation.kind === "agent") {
   }
   await runAgentVerb(invocation.verb, invocation.args);
   process.exit(0);
+}
+
+if (invocation.kind === "project") {
+  process.exit(await runProject(invocation.command));
 }
 
 const assets = await loadStaticAssets();
@@ -211,6 +217,9 @@ try {
     if (invocation.open) openBrowser(url);
   } else {
     let launcher: ReturnType<typeof startLauncherServer>;
+    let lastPort = 0; // each document opened stays up, so the next one looks for a port above it
+    // The shared list of editors is written a moment after one starts, so this page keeps its own.
+    const opened = new Map<string, ReturnType<typeof startServer>>();
     launcher = startOnFreePort(preferredPort, (port) =>
       startLauncherServer({
         port,
@@ -219,12 +228,22 @@ try {
         activateDocument: async (documentPath) => {
           const served = await servedOwnerOf(documentPath);
           if (served) throw new Error(servedDocumentMessage("acm edit", documentPath, served.port));
-          const documentStartPort = launcher.port < 65_535 ? launcher.port + 1 : 0;
+          const file = realpathSync(documentPath);
+          const mine = opened.get(file);
+          const still = mine && existsSync(mine.docPath) && realpathSync(mine.docPath) === file; // a link can be pointed elsewhere
+          const port = still ? mine.port : (await findEditorFor(documentPath))?.port;
+          if (port !== undefined) {
+            await rememberRecentDocument(documentPath);
+            return { url: `http://localhost:${port}` }; // one editor per document
+          }
+          lastPort ||= launcher.port;
+          const documentStartPort = lastPort < 65_535 ? lastPort + 1 : 0;
           const acm = startOnFreePort(documentStartPort, (documentPort) =>
             startServer({ docPath: documentPath, port: documentPort, assetRoot: assetRootArg, allowedHosts, ...assets }),
           );
+          lastPort = acm.port;
+          opened.set(file, acm);
           await rememberRecentDocument(documentPath);
-          setTimeout(() => launcher.stop(), 750);
           return { url: `http://localhost:${acm.port}` };
         },
       }),

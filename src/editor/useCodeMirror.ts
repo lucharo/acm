@@ -32,6 +32,7 @@ import { relocateSelectionOutsideDetailsWrappers } from "./detailsFold";
 import { documentPreviewExtension } from "./previewMode";
 import { imageInsert } from "./imageInsert";
 import type { ToastFn } from "./imageInsert";
+import { footnoteInsert } from "./footnoteInsert";
 import { richPaste } from "./richPaste";
 import { footnotes } from "./footnotes";
 import { documentLineNumbers } from "./lineNumbers";
@@ -262,6 +263,7 @@ export function useCodeMirror(opts: UseCodeMirrorOptions): UseCodeMirrorResult {
         imageInsert((msg, kind) => optsRef.current.onToast?.(msg, kind)),
         richPaste, // after imageInsert: a copied picture is a file first
         footnotes,
+        footnoteInsert,
         composerAnchorExtension,
         acmTheme,
         callbacksCompartment.current.of(

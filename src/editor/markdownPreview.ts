@@ -344,13 +344,13 @@ class ImageWidget extends WidgetType {
     media.addEventListener("click", (event) => {
       if (handleModifiedWidgetLinkClick(event, view, wrap)) return;
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      // Goes on to App, which selects the image or opens its thread (see imageComment.ts).
       event.preventDefault();
-      event.stopPropagation();
       for (const prev of view.dom.querySelectorAll(".cm-md-image--selected")) {
         if (prev !== wrap) prev.classList.remove("cm-md-image--selected");
       }
       wrap.classList.add("cm-md-image--selected");
-      edit.focus();
+      edit.focus({ preventScroll: true });
     });
 
     wrap.appendChild(edit);

@@ -23,9 +23,9 @@ import { stat } from "node:fs/promises";
 import { dirname, basename, resolve } from "node:path";
 import type { ServerMessage } from "./src/lib/types";
 import { insertComment } from "./src/lib/criticmarkup";
-import { addAnchoredComment, threadsSummary } from "./src/lib/agentEdits";
+import { addAnchoredComment, guardedSpans, threadsSummary } from "./src/lib/agentEdits";
 import { AgentWake, formatWakeLine, listenerName, readLatest, wakeSettings } from "./src/server/agentWake";
-import { KEEP_VERSIONS, merge3, mergeKeepingBoth, changedSpan, changedFragments } from "./src/lib/merge";
+import { KEEP_VERSIONS, merge3, mergeKeepingBoth, changedFragments } from "./src/lib/merge";
 import { readConfig, SETTINGS_FILE, updateConfig } from "./src/server/config";
 import { registerInstance } from "./src/server/instances";
 import { recordHistory } from "./src/server/history";
@@ -321,15 +321,14 @@ export function startServer(opts: StartServerOptions): AcmServer {
     keepBothOnOverlap?: boolean;
   }
 
-  /** Does the change from `theirs` to `next` touch the human's live caret? Both
+  /** Does any change from `theirs` to `next` touch the human's live caret? Both
    *  are the current document, the coordinates presence is reported in: the
    *  agent's edit is compared as it would land, whatever base it was made on. */
   function touchesCaret(theirs: string, next: string): boolean {
     if (next === theirs || !humanSel || Date.now() - humanSel.at >= PRESENCE_TTL_MS) return false;
-    const span = changedSpan(theirs, next);
     const lo = Math.min(humanSel.from, humanSel.to);
     const hi = Math.max(humanSel.from, humanSel.to);
-    return span.from <= hi && lo <= span.to;
+    return guardedSpans(theirs, next).some((span) => span.from <= hi && lo <= span.to);
   }
 
   async function commitWrite(

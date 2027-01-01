@@ -46,7 +46,7 @@ The verdict that applies a suggestion — the proposed text replaces the origina
 **Apply**:
 The act of landing an accepted suggestion's text — the GUI's button on a SUGGEST
 card ("Apply", "Apply all"), and where "applicable" comes from. Accept is the
-verdict; apply is what it does to the prose. Not a CLI verb: replying in batch is
+verdict; apply is what it does to the prose. Not a CLI verb: answering a whole round is
 `acm reply --batch` (the old `acm apply` spelling is deprecated for this reason).
 
 **Reject**:
@@ -110,6 +110,24 @@ removed — what word count and pagination operate on. (Spell check is looser: i
 skips comments but still checks pending deletions and the old side of a
 substitution, so it runs on the buffer-minus-comments, not on prose proper.)
 _Avoid_: content, body text.
+
+## Projects
+
+**Project**:
+The documents, sources and notes of one piece of writing, kept together. It has
+its own folder and can also hold documents that live elsewhere. ACM stores only
+the grouping; everything in it is an ordinary file.
+_Avoid_: workspace, collection, vault.
+
+**Source**:
+Something a project's writing draws on: a line of `sources/links.md` (a link and
+why it matters) or a file beside it, such as a PDF.
+_Avoid_: reference, material.
+
+**Note**:
+A loose thought kept with a project, one Markdown file in its `notes/` folder.
+Not the **Note** button on a point comment, which is a comment in a document.
+_Avoid_: scrap, snippet.
 
 ## Reading & instances
 

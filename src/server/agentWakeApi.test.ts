@@ -231,10 +231,12 @@ describe("the event stream acm edit --notify attaches to", () => {
 
   test("the status names each listening agent once, and an unnamed one stays unnamed", async () => {
     const { base, status } = await boot();
+    const open: Response[] = [];
     const listen = async (name?: string) => {
       const controller = new AbortController();
       const headers = name === undefined ? AGENT : { ...AGENT, "X-ACM-Agent-Name": name };
-      await fetch(`${base}/api/agent/events`, { headers, signal: controller.signal });
+      // Held until the end: a response nobody holds is collected, and its listener with it.
+      open.push(await fetch(`${base}/api/agent/events`, { headers, signal: controller.signal }));
       return () => controller.abort();
     };
     const stopZoe = await listen(encodeURIComponent("Zoë\nreview"));
@@ -246,6 +248,7 @@ describe("the event stream acm edit --notify attaches to", () => {
     const deadline = Date.now() + 4000;
     while ((await status()).listening !== 4 && Date.now() < deadline) await Bun.sleep(50);
     expect((await status()).names).toEqual(["claude"]);
+    expect(open).toHaveLength(5);
     for (const stop of stops) stop();
   });
 

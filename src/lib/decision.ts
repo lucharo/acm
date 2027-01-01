@@ -4,6 +4,7 @@
 import type { CommentThread, CommentToken, SuggestionToken } from "./types";
 import { textChangeHunks } from "./merge";
 import {
+  acceptedMarkdown,
   groupThreads,
   resolveAnchorEdit,
   scanTokens,
@@ -14,7 +15,7 @@ import {
   threadAnchorHighlightFor,
 } from "./criticmarkup";
 
-export const DECISION_ACTIONS = ["accept", "reject", "resolve", "apply", "apply-resolve"] as const;
+export const DECISION_ACTIONS = ["accept", "reject", "resolve", "delete", "apply", "apply-resolve"] as const;
 export type DecisionAction = (typeof DECISION_ACTIONS)[number];
 
 export const DECISION_SOURCES = ["gui", "cli"] as const;
@@ -39,6 +40,12 @@ export interface DecisionTarget {
   afterTo?: number;
 }
 
+/** A comment as it read when a decision took it out of the document. */
+export interface DecisionComment {
+  author: string | null;
+  body: string;
+}
+
 /**
  * One append-only record of a successful review decision. Text fields are
  * explicit `null` when they do not apply, so JSONL remains inspectable and every
@@ -57,6 +64,10 @@ export interface DecisionEvent {
   resultingText: string | null;
   /** Author of a structured suggestion. The reviewer remains `actor`. */
   proposer?: string | null;
+  /** Every comment this decision took out of the document, in order. */
+  comments?: DecisionComment[];
+  /** For a comment on no highlighted text (`anchor` is ""): the paragraph it stood in. */
+  paragraph?: string;
 }
 
 /** Pending audit changes emitted alongside one editor document transaction. */
@@ -105,6 +116,12 @@ function isDecisionTarget(value: unknown): value is DecisionTarget {
   );
 }
 
+function isDecisionComment(value: unknown): value is DecisionComment {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const comment = value as Record<string, unknown>;
+  return nullableString(comment.author) && typeof comment.body === "string";
+}
+
 /** Exactly what createDecisionEvent stamps. Date.parse alone also takes "foo 12"
  * and 31 February, neither of which any ACM producer can have written. */
 function isCanonicalTimestamp(value: unknown): boolean {
@@ -133,7 +150,9 @@ export function isDecisionEvent(value: unknown): value is DecisionEvent {
     nullableString(event.resultingText) &&
     (event.proposer === undefined ||
       event.proposer === null ||
-      (typeof event.proposer === "string" && event.proposer.trim().length > 0))
+      (typeof event.proposer === "string" && event.proposer.trim().length > 0)) &&
+    (event.comments === undefined || (Array.isArray(event.comments) && event.comments.every(isDecisionComment))) &&
+    optionalString(event.paragraph)
   );
 }
 
@@ -167,6 +186,53 @@ export function createDecisionEvent(draft: DecisionEventDraft): DecisionEvent {
     ...draft,
     actor,
   };
+}
+
+const isCommentToken = (token: { type: string }): token is CommentToken => token.type === "comment";
+
+/** The comments in the document that `edit` leaves out of what it writes back: `decided`,
+ * the suggestion the decision is on, and any other that is gone. Of several that read the
+ * same it is the later ones that stay, since Apply drops only the edit requests before
+ * the suggestion. */
+function commentsTakenOut(
+  content: string,
+  edit: { from: number; to: number; insert: string },
+  decided?: CommentToken,
+): Pick<DecisionEvent, "comments"> {
+  const kept = scanTokens(edit.insert).filter(isCommentToken).map((comment) => comment.raw);
+  const comments = scanTokens(content)
+    .filter(isCommentToken)
+    .filter((comment) => comment.from >= edit.from && comment.to <= edit.to)
+    .reverse()
+    .filter((comment) => {
+      if (comment.from === decided?.from) return true;
+      const index = kept.indexOf(comment.raw);
+      if (index >= 0) kept.splice(index, 1);
+      return index < 0;
+    })
+    .reverse()
+    .map(({ author, body }) => ({ author, body }));
+  return comments.length > 0 ? { comments } : {};
+}
+
+/** The paragraph around `[from, to)` as a reader would see it, without that range and
+ * without review markup. A comment on a line of its own belongs to the paragraph above. */
+function paragraphAround(content: string, from: number, to: number): string {
+  const paragraphs = (part: string) => part.split(/\n[^\S\n]*\n/);
+  const read = (part: string) => {
+    const accepted = acceptedMarkdown(part);
+    if (accepted.ok) return paragraphs(accepted.markdown);
+    // Broken markup somewhere: read paragraph by paragraph, so it spoils only its own.
+    return paragraphs(part).map((paragraph) => {
+      const alone = acceptedMarkdown(paragraph);
+      return alone.ok ? alone.markdown : paragraph.replace(/\{>>[\s\S]*?<<\}/g, "");
+    });
+  };
+  const above = read(content.slice(0, from));
+  const below = read(content.slice(to));
+  const around = `${above.at(-1)}${below[0]}`.trim();
+  const filled = (paragraph: string) => paragraph.trim() !== "";
+  return around || (above.findLast(filled) ?? below.find(filled) ?? "").trim();
 }
 
 function mapPositionThroughDocumentChange(
@@ -342,6 +408,7 @@ export function structuredSuggestionDecision(
     proposedText,
     resultingText,
     proposer: comment.author,
+    ...commentsTakenOut(content, edit, comment),
   });
 }
 
@@ -394,6 +461,24 @@ export function structuredSuggestionGroupDecisions(
     });
 }
 
+/** The shared part of taking comments out of `[from, to)`: what they were about, what
+ * they said, and the source before and after. */
+function removalRecord(
+  content: string,
+  anchor: string,
+  edit: { from: number; to: number; insert: string },
+): Omit<DecisionEventDraft, "action" | "actor" | "source" | "target"> {
+  const paragraph = anchor ? "" : paragraphAround(content, edit.from, edit.to);
+  return {
+    anchor,
+    originalText: content.slice(edit.from, edit.to),
+    proposedText: null,
+    resultingText: edit.insert,
+    ...commentsTakenOut(content, edit),
+    ...(paragraph ? { paragraph } : {}),
+  };
+}
+
 /** Build the shared event for resolving a whole thread. */
 export function threadResolveDecision(
   content: string,
@@ -404,7 +489,6 @@ export function threadResolveDecision(
   const root = thread.comments[0];
   const tokens = scanTokens(content);
   const highlight = root ? threadAnchorHighlightFor(content, root, tokens, [thread]) : null;
-  const edit = resolveAnchorEdit(content, thread.from, thread.to);
   return createDecisionEvent({
     action: "resolve",
     actor,
@@ -415,10 +499,11 @@ export function threadResolveDecision(
       threadId: thread.id,
       ...(root ? { commentId: root.id } : {}),
     },
-    anchor: highlight?.type === "highlight" ? highlight.inner : "",
-    originalText: content.slice(edit.from, edit.to),
-    proposedText: null,
-    resultingText: edit.insert,
+    ...removalRecord(
+      content,
+      highlight?.type === "highlight" ? highlight.inner : "",
+      resolveAnchorEdit(content, thread.from, thread.to),
+    ),
   });
 }
 
@@ -429,14 +514,41 @@ export function commentResolveDecision(
   actor: string,
   source: DecisionSource,
 ): DecisionEvent {
+  return singleCommentDecision("resolve", content, comment, resolveAnchorEdit(content, comment.from, comment.to), actor, source);
+}
+
+/** The edit that deletes one comment, and its event. The last comment on a highlight
+ * takes the highlight with it; any other leaves the thread as it is. */
+export function commentDeletion(
+  content: string,
+  comment: CommentToken,
+  actor: string,
+  source: DecisionSource,
+): { edit: { from: number; to: number; insert: string }; event: DecisionEvent } {
+  const thread = groupThreads(scanTokens(content).filter(isCommentToken), content).find((candidate) =>
+    candidate.comments.some((item) => item.id === comment.id),
+  );
+  const edit =
+    thread?.comments.length === 1
+      ? resolveAnchorEdit(content, thread.from, thread.to)
+      : { from: comment.from, to: comment.to, insert: "" };
+  return { edit, event: singleCommentDecision("delete", content, comment, edit, actor, source) };
+}
+
+function singleCommentDecision(
+  action: "resolve" | "delete",
+  content: string,
+  comment: CommentToken,
+  edit: { from: number; to: number; insert: string },
+  actor: string,
+  source: DecisionSource,
+): DecisionEvent {
   const tokens = scanTokens(content);
-  const comments = tokens.filter((token): token is CommentToken => token.type === "comment");
-  const threads = groupThreads(comments, content);
+  const threads = groupThreads(tokens.filter(isCommentToken), content);
   const thread = threads.find((candidate) => candidate.comments.some((item) => item.id === comment.id));
   const highlight = threadAnchorHighlightFor(content, comment, tokens, threads);
-  const edit = resolveAnchorEdit(content, comment.from, comment.to);
   return createDecisionEvent({
-    action: "resolve",
+    action,
     actor,
     source,
     target: {
@@ -445,9 +557,6 @@ export function commentResolveDecision(
       commentId: comment.id,
       ...(thread ? { threadId: thread.id } : {}),
     },
-    anchor: highlight?.type === "highlight" ? highlight.inner : "",
-    originalText: content.slice(edit.from, edit.to),
-    proposedText: null,
-    resultingText: edit.insert,
+    ...removalRecord(content, highlight?.type === "highlight" ? highlight.inner : "", edit),
   });
 }
