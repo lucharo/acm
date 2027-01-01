@@ -533,6 +533,10 @@ describe("comments that leave without a decision (#108)", () => {
     const comments = scanTokens(text).filter((t): t is CommentToken => t.type === "comment");
     const resolved = threadResolveDecision(text, groupThreads(comments, text)[1], "Luis", "gui");
     expect(gone(text, "The mill closed.\n\nIt reopened in May.", [resolved])).toEqual([["mill", ["please suggest an edit"]]]);
+    // Another write had taken out the resolved one by then.
+    expect(gone(`The {==mill==}${ask} closed.\n\nIt reopened in May.`, "The mill closed.\n\nIt reopened in May.", [resolved])).toEqual([
+      ["mill", ["please suggest an edit"]],
+    ]);
   });
 
   test("what the write's own decisions recorded is not recorded twice", () => {
@@ -540,5 +544,7 @@ describe("comments that leave without a decision (#108)", () => {
     const thread = groupThreads(comments, THREAD)[0];
     const decided = threadResolveDecision(THREAD, thread, "Luis", "gui");
     expect(gone(THREAD, "The old mill closed.", [decided])).toEqual([]);
+    // Nor when its words were changed in the same write, before it was resolved.
+    expect(gone(THREAD.replace("old mill", "mill"), "The old mill closed.", [decided])).toEqual([]);
   });
 });

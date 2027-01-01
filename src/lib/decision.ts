@@ -566,7 +566,7 @@ function singleCommentDecision(
 export const OUTSIDE_EDIT = "External edit";
 
 /** What is left of `items` once one of each `taken` key is taken away. */
-function without<T>(items: readonly T[], key: (item: T) => string, taken: readonly string[]): T[] {
+export function without<T>(items: readonly T[], key: (item: T) => string, taken: readonly string[]): T[] {
   const left = [...taken];
   return items.filter((item) => {
     const index = left.indexOf(key(item));
@@ -624,9 +624,13 @@ export function undecidedRemovals(
     hunks.some((hunk) => hunk.beforeFrom < comment.to && hunk.beforeTo > comment.from);
   const untouchedFirst = [...was.filter((comment) => !touched(comment)), ...was.filter(touched)];
   const logged = decided.flatMap((event) =>
-    (event.comments ?? []).map((comment) => ({ key: commentKey(comment), placed: placedKey(comment, eventPlace(event)) })),
+    (event.comments ?? []).map((comment) => {
+      const place = eventPlace(event);
+      // Its words are still here without it: another write had taken that comment already.
+      return { key: commentKey(comment), placed: placedKey(comment, place), elsewhere: place !== "" && before.includes(place) };
+    }),
   );
-  const accounted: { key: string; placed: string; now?: CommentToken }[] = [
+  const accounted: { key: string; placed: string; now?: CommentToken; elsewhere?: boolean }[] = [
     ...logged,
     ...is.map((now) => ({ key: commentKey(now), placed: isPlaced(now), now })),
   ];
@@ -642,7 +646,8 @@ export function undecidedRemovals(
   // text changed around it) or changed both places as one. Else one went and one is new.
   let gone = left.filter((comment) => {
     const index = elsewhere.findIndex(
-      ({ key, now }) => key === commentKey(comment) && (!now || !touched(comment) || sameChange(comment, now)),
+      ({ key, now, elsewhere }) =>
+        key === commentKey(comment) && !elsewhere && (!now || !touched(comment) || sameChange(comment, now)),
     );
     if (index >= 0) elsewhere.splice(index, 1);
     return index < 0;

@@ -31,6 +31,12 @@ describe("past threads (#108)", () => {
     expect(pastThreads(events, MILL).map((t) => t.about)).toEqual(["I walk daily."]);
   });
 
+  test("one that holds a comment twice is back only when both are", () => {
+    const twice = resolve("The {==old mill==}{>>@Luis: Cut?<<}{>>@Luis: Cut?<<} closed.", "2026-12-29T09:15:00.000Z");
+    expect(pastThreads([twice], "The {==old mill==}{>>@Luis: Cut?<<} closed.")).toHaveLength(1);
+    expect(pastThreads([twice], "The {==old mill==}{>>@Luis: Cut?<<}{>>@Luis: Cut?<<} closed.")).toEqual([]);
+  });
+
   test("an open thread that says the same on other text does not hide a past one", () => {
     const ask = resolve("The {==old mill==}{>>@Luis: Cut?<<} closed.", "2026-12-29T09:15:00.000Z");
     expect(pastThreads([ask], "The old mill {==closed==}{>>@Luis: Cut?<<}.").map((t) => t.about)).toEqual(["old mill"]);
