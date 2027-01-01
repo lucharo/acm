@@ -147,22 +147,26 @@ Replies to the thread whose comment text matches `<phrase>`: `acm reply "<phrase
 --8<-- "reply.txt"
 ```
 
-For many replies in one write, pass a JSON file:
+To answer a whole review in one write, pass a JSON file:
 
 ```bash
-acm reply --batch edits.json
+acm reply --batch round.json
 ```
 
 ```json
 [
-  { "id": "bridge", "match": "Which bridge", "insert": "{>>@claude: The one by the lock.<<}" }
+  ["reply", "Which bridge", "The one by the lock."],
+  ["suggest", "--after", "past the lock", " and over the bridge", "--group", "route"],
+  ["suggest", "--direct", "map-old.png", "map.png"],
+  ["resolve", "#1x2y3z"]
 ]
 ```
 
-- `match` finds the thread, as in `acm reply`.
-- `insert` is the exact markup to add after it, author included.
-- Re-running the same file skips replies already there.
-- If any item fails, the others are still written and the command exits 1.
+- Each item is a command as a list of its words: `reply`, `comment`, `suggest`, `accept`, `reject` or `resolve`, with their own options.
+- Either every item is written or none is. Items that can't be made are all named, and the command exits 1. That includes two items that change the same text, a `--direct` change that touches another item's change, and an item that would leave markup the editor can't show or apply.
+- Every item is matched and checked against the document as it was before the file ran, so an item can't match what another one adds. What someone else changes in that moment is merged, and a problem it causes is a warning, as for every command.
+- An item can also be `{ "id": "bridge", "match": "Which bridge", "insert": "{>>@claude: The one by the lock.<<}" }`: a reply given as markup, author included.
+- A reply that is already there is skipped.
 
 ## acm suggest { data-toc-label="suggest" }
 

@@ -1106,7 +1106,7 @@ describe("acm write lint (#27)", () => {
     );
   });
 
-  test("a batch insert that leaves a delimiter dangling is reported at its line", () => {
+  test("a batch insert that leaves a delimiter dangling is refused, naming its line", () => {
     writeFileSync(doc, HEADING_DOC);
     writeFileSync(
       edits,
@@ -1115,15 +1115,37 @@ describe("acm write lint (#27)", () => {
 
     const r = run("reply", "--batch", edits);
 
-    expect(r.code).toBe(0);
+    expect({ code: r.code, doc: readFileSync(doc, "utf8") }).toEqual({ code: 1, doc: HEADING_DOC });
     expect(r.err).toBe(
-      `acm reply: ${WARNING_HEAD}` +
-        '  line 3 "## {==Wrapping up==}{>>@luis: this heading is weak<<} {==half an anchor": ' +
+      "acm reply: nothing written, 1 to fix:\n" +
+        '  ✗ t1: line 3 "## {==Wrapping up==}{>>@luis: this heading is weak<<} {==half an anchor": ' +
         "highlight doesn't close in this paragraph — its {== renders raw\n",
     );
-    expect(r.out.split("\n").at(-2)).toBe(
-      "  comments: 1 | applicable SUGGEST cards: 0 | ⚠ 1 new markup problem",
+  });
+
+  test("two halves of a comment are refused, though together they make one", () => {
+    writeFileSync(doc, HEADING_DOC);
+    const halves = ["{>>@claude: first", " second<<}"].map((insert) => ({ match: "this heading is weak", insert }));
+    writeFileSync(edits, JSON.stringify(halves));
+
+    const r = run("reply", "--batch", edits);
+
+    expect({ code: r.code, doc: readFileSync(doc, "utf8") }).toEqual({ code: 1, doc: HEADING_DOC });
+    expect(r.err).toContain("#1: ");
+  });
+
+  test("a batch names an item that would leave raw braces beside one that matches nothing", () => {
+    writeFileSync(doc, HEADING_DOC);
+    writeFileSync(
+      edits,
+      JSON.stringify([["reply", "gone", "ok"], { id: "t2", match: "this heading is weak", insert: " {==half an anchor" }]),
     );
+
+    const r = run("reply", "--batch", edits);
+
+    expect(r.err).toContain("nothing written, 2 to fix:");
+    expect(r.err).toContain('#1 reply gone: "gone" matched 0 threads');
+    expect(r.err).toContain("t2: line 3");
   });
 
   test("problems already in the doc are not reported for a clean write", () => {
@@ -1190,10 +1212,10 @@ describe("acm write lint (#27)", () => {
 
     const r = run("reply", "--batch", edits);
 
-    expect(r.code).toBe(0);
+    expect(r.code).toBe(1);
     expect(r.err).toBe(
-      `acm reply: ${WARNING_HEAD}` +
-        '  line 1 "First {==one==}{>>@luis: early<<} {++oops end.": {++ never closes in this paragraph\n',
+      "acm reply: nothing written, 1 to fix:\n" +
+        '  ✗ t1: line 1 "First {==one==}{>>@luis: early<<} {++oops end.": {++ never closes in this paragraph\n',
     );
   });
 
@@ -1254,6 +1276,127 @@ describe("acm suggest --after, --edit, --direct", () => {
     const r = run(...args);
     expect({ code: r.code, doc: readFileSync(doc, "utf8") }).toEqual({ code: 1, doc: DOC });
     expect(r.err).toContain(message);
+  });
+});
+
+describe("acm reply --batch with a whole round", () => {
+  const ROUND_DOC =
+    "# Beds\n\nI went the shop.\n\n{==![Bed](old.png)==}{>>@luis: use the new one<<}\n\n" +
+    "The {==wet==}{>>@claude: SUGGEST: sodden<<}{>>@luis: too strong<<} bed {==drains==}{>>@luis: nice<<}.\n";
+  const round = (items: unknown) => {
+    writeFileSync(doc, ROUND_DOC);
+    writeFileSync(edits, JSON.stringify(items));
+    return run("reply", "--batch", edits);
+  };
+
+  test("replies, a new suggestion, an addition, a reword, a swap and a resolve land in one write", async () => {
+    const r = round([
+      ["suggest", "--after", "went", " to", "--group", "typos"],
+      ["suggest", "--direct", "old.png", "new.png"],
+      ["reply", "use the new one", "Swapped."],
+      ["suggest", "--edit", "sodden", "damp"],
+      ["reply", "too strong", "Now damp."],
+      ["resolve", "nice"],
+    ]);
+
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("applied 6/6 in one write");
+    expect(readFileSync(doc, "utf8")).toBe(
+      "# Beds\n\nI {==went==}{>>@claude: SUGGEST[g:typos]: went to<<} the shop.\n\n" +
+        "{==![Bed](new.png)==}{>>@luis: use the new one<<}{>>@claude: Swapped.<<}\n\n" +
+        "The {==wet==}{>>@claude: SUGGEST: damp<<}{>>@luis: too strong<<}{>>@claude: Now damp.<<} bed drains.\n",
+    );
+    const events = (await listDecisionEvents(doc)).map((e) => e.action);
+    expect(events).toEqual(["resolve"]);
+  });
+
+  test("names every item that can't be made, and writes none of them", () => {
+    const r = round([
+      ["reply", "nice", "Thanks."],
+      ["reply", "gone", "x"],
+      ["suggest", "e", "x"],
+      ["wrap", "40"],
+      ["suggest", "--afterr", "went", "x"],
+      ["resolve", "nice", "--doc", "other.md"],
+    ]);
+    expect({ code: r.code, doc: readFileSync(doc, "utf8") }).toEqual({ code: 1, doc: ROUND_DOC });
+    expect(r.err).toContain("nothing written, 5 to fix:");
+    expect(r.err).toContain('#2 reply gone: "gone" matched 0 threads');
+    expect(r.err).toMatch(/#3 suggest e: "e" occurs \d+ times/);
+    expect(r.err).toContain("#4 wrap 40: a batch takes reply, comment, suggest, accept, reject, resolve");
+    expect(r.err).toContain("#5 suggest --afterr went: acm: unknown option");
+    expect(r.err).toContain("#6 resolve nice: an item takes the command's own words");
+  });
+
+  test("two items on the same text are refused, naming both", () => {
+    const r = round([["resolve", "nice"], ["wrap"], ["reply", "nice", "Thanks."]]);
+    expect({ code: r.code, doc: readFileSync(doc, "utf8") }).toEqual({ code: 1, doc: ROUND_DOC });
+    expect(r.err).toContain("nothing written, 2 to fix:");
+    expect(r.err).toContain("#1 resolve nice and #3 reply nice change the same text");
+  });
+
+  test("an item that opens a code block over another's suggestion is refused", () => {
+    writeFileSync(doc, "Fence\n\nTarget.\n");
+    writeFileSync(edits, JSON.stringify([["suggest", "--direct", "Fence", "```"], ["suggest", "Target", "Goal"]]));
+    const r = run("reply", "--batch", edits);
+    expect({ code: r.code, doc: readFileSync(doc, "utf8") }).toEqual({ code: 1, doc: "Fence\n\nTarget.\n" });
+    expect(r.err).toContain("#2 suggest Target: another item opens a code block over it");
+  });
+
+  test.each([
+    ["join two comments", "{==bed==}{>>@luis: first<<}xy{>>@luis: second<<}\n", [["suggest", "--direct", "x", ""], ["suggest", "--direct", "y", ""]]],
+    ["join them with a decision", "{==bed==}{>>@luis: first<<}x{--y--}{>>@luis: second<<}\n", [["suggest", "--direct", "x", ""], ["accept", "y"]]],
+    ["empty a commented span", "{==wet bed==}{>>@luis: note<<}\n", [["suggest", "--direct", "wet", ""], ["suggest", "--direct", "bed", ""]]],
+  ])("direct changes that would only together %s are refused", (_, text, items) => {
+    writeFileSync(doc, text);
+    writeFileSync(edits, JSON.stringify(items));
+    const r = run("reply", "--batch", edits);
+    expect({ code: r.code, doc: readFileSync(doc, "utf8") }).toEqual({ code: 1, doc: text });
+    expect(r.err).toContain("change the same text, or text that touches");
+  });
+
+  test("direct changes that would together write a comment are refused", () => {
+    writeFileSync(doc, "Set {q>x>note<y<z}.\n");
+    writeFileSync(edits, JSON.stringify(["q", "x", "y", "z"].map((s) => ["suggest", "--direct", s, ""])));
+    expect(run("reply", "--batch", edits).err).toContain("together these items would turn plain text into a comment");
+    expect(readFileSync(doc, "utf8")).toBe("Set {q>x>note<y<z}.\n");
+  });
+
+  test("direct changes and a decision that would together write a comment are refused", () => {
+    // The same comment elsewhere is no reason to let this one through.
+    const text = "Set {q>{--x--}>note<y<{--z--}}.\n\nReal {>>note<<}.\n";
+    writeFileSync(doc, text);
+    writeFileSync(edits, JSON.stringify([["suggest", "--direct", "q", ""], ["suggest", "--direct", "y", ""], ["accept", "x"], ["accept", "z"]]));
+    expect(run("reply", "--batch", edits).err).toContain("turn plain text into a comment");
+    expect(readFileSync(doc, "utf8")).toBe(text);
+  });
+
+  test("a direct change inside an example in code lands", () => {
+    writeFileSync(doc, "Use `{++old++}`.\n");
+    writeFileSync(edits, JSON.stringify([["suggest", "--direct", "old", "new"]]));
+    expect(run("reply", "--batch", edits).code).toBe(0);
+    expect(readFileSync(doc, "utf8")).toBe("Use `{++new++}`.\n");
+  });
+
+  test("two direct changes to words side by side land together", () => {
+    writeFileSync(doc, "The wet bed.\n");
+    writeFileSync(edits, JSON.stringify([["suggest", "--direct", "wet", "dry"], ["suggest", "--direct", "bed", "path"]]));
+    expect(run("reply", "--batch", edits).code).toBe(0);
+    expect(readFileSync(doc, "utf8")).toBe("The dry path.\n");
+  });
+
+  test("the same reply twice is written once, and said so", () => {
+    const r = round([["reply", "nice", "Thanks."], ["reply", "nice", "Thanks."]]);
+    expect(r.out).toContain("applied 1/2 in one write, skipped 1 (idempotent): #2 reply nice");
+    expect(readFileSync(doc, "utf8").split("Thanks.")).toHaveLength(2);
+  });
+
+  test("an item after a flag is named by its words", () => {
+    expect(round([["suggest", "--after", "gone", "x"]]).err).toContain('#1 suggest --after gone: "gone" occurs 0 times');
+  });
+
+  test("a file that is not a list is refused", () => {
+    expect(round({ reply: "x" })).toMatchObject({ code: 1 });
   });
 });
 

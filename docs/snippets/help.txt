@@ -48,7 +48,8 @@ running ACM editor; snapshot before every write):
   acm accept "<phrase>"             Accept the suggestion matching <phrase>
   acm reject "<phrase>"             Reject it (keep the original span)
   acm resolve "<phrase>"            Strip the thread matching <phrase>
-  acm reply --batch <edits.json>    Batch reply-append (idempotent); [{id,match,insert}]
+  acm reply --batch <round.json>    A whole round in one write, or none of it:
+                                    [["reply","<phrase>","<text>"],["resolve","…"],…]
   acm wrap [width]                  Hard-wrap prose (default 88); markup-safe
   acm heal                          Repair markup that renders raw; snapshot-first
   acm heal --check [--json]         List the markup problems; writes nothing
