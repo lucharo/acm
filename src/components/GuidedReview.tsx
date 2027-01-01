@@ -200,7 +200,11 @@ export function ItemCard({ stops, at, kind, onGo, onLeave, onSkip, onApply, onRe
             autoFocus
             rows={1}
             value={draft}
-            onText={setDraft}
+            onText={(text) => {
+              // (one may have been begun in the card while this box stood empty)
+              if (!writing && text.trim() && !onBegin()) setDraft(null);
+              else setDraft(text);
+            }}
             onKeyDown={(e) => handleCommentKey(e, post, post, close)}
             aria-label="Reply"
             placeholder="Reply…  (⇧↵ for a new line)"

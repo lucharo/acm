@@ -1742,6 +1742,14 @@ function Workspace({
     setGuideAt(at);
     if (at !== null) setGuideStarted(true);
   }, [activeId]);
+  // One box for one reply: while it is written in the page, its card does not open beside it.
+  const replyInPage = guiding && guideWriting ? (stops[guideAt].step.group ? groupReplyKey(stops[guideAt].step.group!) : (stops[guideAt].cards[0]?.id ?? null)) : null;
+  const openTwice = replyInPage !== null && activeCard !== null && stops[guideAt!].cards.some((card) => card.id === activeCard.id);
+  useLayoutEffect(() => {
+    if (!openTwice) return;
+    setActiveId(null);
+    document.querySelector<HTMLElement>("[data-guided-item] textarea")?.focus();
+  }, [openTwice, setActiveId]);
   const openStops = stops.filter((stop) => stop.state === "open").length;
   const startGuide = useCallback(() => {
     if (guiding) return; // already at an item, maybe with a reply half written
@@ -2318,6 +2326,7 @@ function Workspace({
                     showSeen={settings.showSeen}
                     openedSeenIds={openedSeenIds}
                     onAnswering={setAnswering}
+                    replyInPage={replyInPage}
                     onReplyClosed={hideInactiveSeen}
                     unseenCount={unseenCount}
                     author={settings.author}

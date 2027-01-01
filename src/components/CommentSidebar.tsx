@@ -77,6 +77,8 @@ interface CommentSidebarProps {
   openedSeenIds?: ReadonlySet<string>;
   /** Told whether a reply with text in it is open, whose card stays though it is seen. */
   onAnswering?: (answering: boolean) => void;
+  /** The reply being written in the page, in a guided review: its card opens no box for it too. */
+  replyInPage?: string | null;
   /** A reply box closed, its text posted or dropped. */
   onReplyClosed?: () => void;
   /** Unseen cards remaining — drives the zero-inbox counter. */
@@ -287,6 +289,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     showSeen,
     openedSeenIds = NO_IDS,
     onAnswering,
+    replyInPage = null,
     onReplyClosed,
     unseenCount,
     author,
@@ -339,6 +342,11 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     if (replyingId === null) onReplyClosed?.();
   }, [replyingId, onReplyClosed]);
   const [replyDraft, setReplyDraft] = useState("");
+  useLayoutEffect(() => {
+    if (replyingId === null || replyingId !== replyInPage) return;
+    setReplyingId(null);
+    setReplyDraft("");
+  }, [replyingId, replyInPage]);
 
   // Smooth the "mark seen" hide: keep a just-seen card mounted for a short fade
   // (≈220ms) instead of yanking it from the DOM (which blinks). `exiting` holds the
