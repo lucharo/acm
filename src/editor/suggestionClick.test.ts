@@ -4,8 +4,8 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { EditorState } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { EditorState, type Extension } from "@codemirror/state";
+import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 
 import { addedCardBlock } from "../lib/commentRail";
 import { scanTokens } from "../lib/criticmarkup";
@@ -28,7 +28,7 @@ afterEach(() => {
 type Call = [name: keyof CritCallbacks, text: string];
 
 /** Draw `doc`, recording each callback with the markup its range covers. */
-function draw(doc: string): { view: EditorView; calls: Call[] } {
+function draw(doc: string, extra: Extension = []): { view: EditorView; calls: Call[] } {
   const calls: Call[] = [];
   const record = (name: keyof CritCallbacks) => (from: number, to: number) => {
     calls.push([name, doc.slice(from, to)]);
@@ -41,6 +41,7 @@ function draw(doc: string): { view: EditorView; calls: Call[] } {
       extensions: [
         markdown({ base: markdownLanguage, extensions: [CriticMarkup] }),
         documentPreviewExtension(true),
+        extra,
         critCallbacksFacet.of({
           onAccept: record("onAccept"),
           onReject: record("onReject"),
@@ -151,6 +152,21 @@ describe("where the margin card points (#115)", () => {
 
     expect(card.widget).toBeTruthy();
     expect(card.top).toBeGreaterThan(line.top);
+  });
+
+  test("at the Added card, not at a page break above it", () => {
+    class PageBreak extends WidgetType {
+      toDOM() {
+        return document.createElement("div");
+      }
+    }
+    const at = DOC.indexOf(HEADING);
+    const pageBreak = Decoration.widget({ widget: new PageBreak(), side: -1, block: true }).range(at);
+    const { view } = draw(DOC, EditorView.decorations.of(Decoration.set([pageBreak])));
+    const line = view.lineBlockAt(at);
+
+    expect(addedCardBlock(line)).toMatchObject({ from: at, to: at + HEADING.length });
+    expect(addedCardBlock(line).widget).not.toBeInstanceOf(PageBreak);
   });
 
   test("at the line where no card is drawn", () => {
