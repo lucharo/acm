@@ -720,13 +720,14 @@ function Workspace({
   const follow = useCallback(
     async (passage: Passage, away: boolean) => {
       isAway.current.set(passage.id, away);
-      moves.current.set(passage.id, (moves.current.get(passage.id) ?? 0) + 1);
+      const move = (moves.current.get(passage.id) ?? 0) + 1;
+      moves.current.set(passage.id, move);
       unkept.current[away ? "add" : "delete"](passage.id);
       const now = new Date().toISOString(); // also for a redo
-      for (let told = false; away && isAway.current.get(passage.id); ) {
+      for (let told = false; away && moves.current.get(passage.id) === move; ) {
         try {
           await keepPassage({ ...passage, at: now });
-          unkept.current.delete(passage.id);
+          if (moves.current.get(passage.id) === move) unkept.current.delete(passage.id); // else a later one says when
           return;
         } catch (error) {
           if (!told) awayFailed(error); // the text has it no more: tried until the file does

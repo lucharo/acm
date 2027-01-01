@@ -25,7 +25,8 @@ export interface Passage {
 }
 
 const AROUND = 80;
-const MARKERS = /^\s*(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|(?:\d{1,9}|[a-zA-Z]|[ivxlcdm]{2,15}|[IVXLCDM]{2,15})[.)]\s+)*$/; // the labels listRenumber knows
+const LABEL = "(?:\\d{1,9}|[a-zA-Z]|[ivxlcdm]{2,15}|[IVXLCDM]{2,15})"; // those listRenumber knows
+const MARKERS = new RegExp(`^\\s*(?:#{1,6}\\s+|>\\s?|[-*+]\\s+(?:\\[[ xX]\\]\\s+)?|${LABEL}[.)]\\s+)*$`);
 
 /** A tracked change with the comments of its card, and a highlight that holds nothing else.
  *  When the comments are about more than the change, they stay. */
@@ -192,8 +193,9 @@ function asParagraph(content: string, pos: number, text: string): Insertion {
 
 function within(content: string, pos: number, text: string): Insertion {
   const at = outside(content, pos);
-  const lead = at > 0 && !/[\s([{"'“‘]/.test(content[at - 1]) ? " " : "";
-  const tail = /^[\p{L}\p{N}]/u.test(content.slice(at, at + 2)) ? " " : "";
+  const marks = "(?:[*_]{1,3}|~~|`+|\\[)?"; // that open just there
+  const lead = new RegExp(`(?:^|[\\s([{"'“‘])${marks}$`).test(content.slice(0, at)) ? "" : " ";
+  const tail = new RegExp(`^${marks}[\\p{L}\\p{N}]`, "u").test(content.slice(at, at + 8)) ? " " : "";
   return inserted(at, lead, text, tail);
 }
 
@@ -208,12 +210,18 @@ export function atCursor(content: string, pos: number, passage: Passage): Insert
 
 /** Every position in `content` that has `before` just before it and `after` just after. */
 function places(content: string, before: string, after: string): number[] {
-  // The numbers of a list change when one of its items leaves.
-  const numberless = (text: string) => text.replace(/^[ \t]*(?:\d+|[a-zA-Z])(?=[.)][ \t])/gm, (label) => label.replace(/[^ \t]/g, "0"));
-  content = numberless(content);
-  const around = numberless(before + after);
+  // The labels of a list change when one of its items leaves, so they are left out.
+  const labels = new RegExp(`(?<=^[ \\t]*)${LABEL}(?=[.)][ \\t])`, "gm");
+  const left = [...content.matchAll(labels)];
+  const original = (at: number) => {
+    for (const label of left) if (label.index < at) at += label[0].length;
+    return at;
+  };
+  content = content.replace(labels, "");
+  before = before.replace(labels, "");
+  const around = before + after.replace(labels, "");
   const found: number[] = [];
-  for (let at = content.indexOf(around); at >= 0; at = content.indexOf(around, at + 1)) found.push(at + before.length);
+  for (let at = content.indexOf(around); at >= 0; at = content.indexOf(around, at + 1)) found.push(original(at + before.length));
   return found;
 }
 
@@ -241,7 +249,8 @@ export function whereItWas(content: string, passage: Passage): Insertion & { fou
   const at = passage.under ? headings.findIndex((one) => one.text === passage.under) : -1;
   const next = at < 0 ? undefined : headings.slice(at + 1).find((one) => one.level <= headings[at].level);
   const end = (next ? content.slice(0, content.lastIndexOf("\n", next.from - 1) + 1) : content).trimEnd().length;
-  return { ...asParagraph(content, end, text), found: at < 0 ? "end" : "section" };
+  const apart = /^(?:\n[ \t]*(?:\n|$)|$)/.test(content.slice(end));
+  return { ...inserted(end, end > 0 ? "\n\n" : "", text, apart ? "" : "\n"), found: at < 0 ? "end" : "section" };
 }
 
 // ── The file ─────────────────────────────────────────────────────────────────────

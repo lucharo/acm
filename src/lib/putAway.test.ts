@@ -138,6 +138,32 @@ describe("where it goes back", () => {
     expect(at("```\nlet a;\n```\n\nTwo.\n", 14, false)).toBe("```\nlet a;\n```\n\nNew.\n\nTwo.\n");
   });
 
+  test("an item of a list in roman numbers goes back between its neighbours", () => {
+    const content = "i. One\nii. Two\niii. Three\niv. Four\n";
+    const { from, to, passage } = takeOut(content, content.indexOf("Two"), content.indexOf("Two") + 3)!;
+    const left = "i. One\nii. Three\niii. Four\n";
+    expect(content.slice(0, from) + content.slice(to)).toBe("i. One\niii. Three\niv. Four\n");
+    const back = whereItWas(left, { ...passage, id: "a1", at: "2027-01-01T10:00:00.000Z" });
+    expect(left.slice(0, back.from) + back.insert + left.slice(back.from)).toBe("i. One\nii. Two\nii. Three\niii. Four\n");
+  });
+
+  test("the end of its section is before a heading that follows at once", () => {
+    const passage = { ...takeOut("# A\nSome words that are gone by now.\n", 5, 37)!.passage, id: "a1", at: "2027-01-01T10:00:00.000Z" };
+    const now = "# A\nOld.\n# B\nNext.\n";
+    const back = whereItWas(now, { ...passage, before: "nothing that is there ", after: "nor is this at all" });
+    expect(now.slice(0, back.from) + back.insert + now.slice(back.from)).toBe(`# A\nOld.\n\n${passage.text}\n\n# B\nNext.\n`);
+  });
+
+  test("at the cursor it stands apart from a word that is set in bold", () => {
+    const at = (content: string, pos: number) => {
+      const { from, insert } = atCursor(content, pos, { ...takeOut("saved words", 0, 5)!.passage, id: "a1", at: "2027-01-01T10:00:00.000Z" });
+      return content.slice(0, from) + insert + content.slice(from);
+    };
+    expect(at("Before **after**.", 7)).toBe("Before saved **after**.");
+    expect(at("Before **after**.", 9)).toBe("Before **saved after**.");
+    expect(at("Before **after**.", 16)).toBe("Before **after** saved.");
+  });
+
   test("an item of a lettered list leaves with its letter", () => {
     const content = "a. One\nb. Two\nc. Three\n";
     const { from, to, passage } = takeOut(content, content.indexOf("Two"), content.indexOf("Two") + 3)!;
