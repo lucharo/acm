@@ -16,8 +16,10 @@ let jumps: number[];
 const realObserver = globalThis.ResizeObserver;
 const source = "# Hills\n\nText.\n\n## Food\n\nText.\n";
 
-/** Lays the column out `width` wide, which the test page has no layout to do. */
+/** Lays the column out `width` wide, which the test page has no layout to do. The open list
+ *  is 400 wide. */
 function layOut(width: number) {
+  Object.defineProperty(HTMLDivElement.prototype, "offsetWidth", { value: 400, configurable: true });
   globalThis.ResizeObserver = class {
     constructor(private readonly changed: () => void) {}
     observe(el: Element) {
@@ -52,6 +54,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   globalThis.ResizeObserver = realObserver;
+  Reflect.deleteProperty(HTMLDivElement.prototype, "offsetWidth");
 });
 
 function Page({ text }: { text: string }) {
@@ -163,13 +166,23 @@ describe("the table of contents", () => {
     expect(document.activeElement).toBe(bars());
   });
 
-  test("where it covers the text, it closes after a jump", () => {
-    show(20);
+  test.each([20, 200])("where it covers the text, it closes after a jump (%i wide)", (width) => {
+    show(width);
     click(host.querySelector("#header")!);
     act(() => rows()[1]!.focus());
     click(rows()[1]!);
     expect(jumps).toEqual([source.indexOf("## Food")]);
     expect(rows()).toEqual([]);
-    expect(document.activeElement).toBe(host.querySelector("#header"));
+    expect(document.activeElement).toBe(bars() ?? host.querySelector("#header"));
+  });
+
+  test("beside the text, the one the header's button opened stays after a jump", () => {
+    const wide = window.matchMedia;
+    window.matchMedia = (() => ({ matches: true })) as never; // a page with a pointer
+    show(500);
+    click(host.querySelector("#header")!);
+    click(rows()[1]!);
+    window.matchMedia = wide;
+    expect(rows()).toHaveLength(2);
   });
 });
