@@ -36,6 +36,7 @@ import { Facet, RangeSetBuilder, StateEffect, StateField } from "@codemirror/sta
 import type { EditorState, Extension, Range, RangeSet } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
 import {
+  ANCHOR_GAP,
   groupThreads,
   replacementForm,
   scanTokens,
@@ -48,6 +49,7 @@ import { appendRichBlocks } from "./richMarkdown";
 import { standaloneInsertionTokens } from "./standaloneInsertion";
 import { criticEditing, hiddenInlineSpans } from "./criticEditing";
 import { mergeAdjacentSpans } from "./markdownEditing";
+import { imageDestinationUrlNode } from "./markdownHiddenRanges";
 
 // ── Active / seen highlight state (App → editor bridge) ───────────────────────
 // App tells the editor which comment-anchor highlights are ACTIVE (selected) or
@@ -376,6 +378,8 @@ class CommentAnchorWidget extends WidgetType {
     el.setAttribute("contenteditable", "false");
     el.setAttribute("data-from", String(this.from));
     el.setAttribute("data-to", String(this.to));
+    // On an image the dots sit side by side in its corner, in reading order.
+    if (!folds) el.style.setProperty("--dots-after", String(this.stack.size - 1 - this.stack.index));
     return el; // visual is a CSS dot (theme.ts); a folded stack shows its count
   }
   ignoreEvent() {
@@ -489,6 +493,41 @@ class SuggestionInlineWidget extends WidgetType {
   }
 }
 
+/** The range that boxes an image with the comments on it, so their dots can sit in its
+ * corner instead of taking a line of their own: the highlight that holds only the image
+ * (or the image itself, for a comment written right after it) and the comments touching
+ * its end. Null when the image has none, or they wrap past its line. */
+export function commentedImageRange(state: EditorState, image: SyntaxNode): { from: number; to: number } | null {
+  if (!imageDestinationUrlNode(state.doc, image)) return null; // shown as its text
+  // Out through a link or emphasis that holds only the image, to a highlight on it.
+  let holder = image;
+  let highlighted = false;
+  for (let next = image.parent; next && !highlighted; next = next.parent) {
+    const marks = next.getChildren(next.name === "Link" ? "LinkMark" : "EmphasisMark");
+    highlighted = next.name === "CMHighlight";
+    if (!highlighted && marks.length < 2) break;
+    const inside = highlighted ? [next.from + 3, next.to - 3] : [marks[0].to, marks[1].from];
+    if (state.sliceDoc(inside[0], inside[1]).trim() !== state.sliceDoc(holder.from, holder.to)) {
+      highlighted = false;
+      break;
+    }
+    holder = next;
+  }
+  const anchor = highlighted ? holder : image;
+  const suggestions = state.field(suggestCardsField, false) ?? [];
+  let to = anchor.to;
+  for (let next = anchor.nextSibling; next?.name === "CMComment"; next = next.nextSibling) {
+    const { from } = next;
+    // A stray space before the first comment still leaves it on the highlight.
+    const gap = state.sliceDoc(to, from);
+    if (gap && !(highlighted && to === anchor.to && ANCHOR_GAP.test(gap))) break;
+    if (suggestions.some((s) => s.commentFrom === from)) return null; // drawn as text, not a dot
+    to = next.to;
+  }
+  if (to === anchor.to || state.doc.lineAt(anchor.from).to < to) return null;
+  return { from: anchor.from, to };
+}
+
 // ── MARK plugin (→ outerDecorations) ──────────────────────────────────────────
 // Pure colouring marks. By going through EditorView.outerDecorations these wrap
 // AROUND the markdown style marks, so e.g. bold-inside-insertion keeps both.
@@ -501,6 +540,7 @@ function buildMarks(view: EditorView): DecorationSet {
   const delMark = Decoration.mark({ class: "cm-crit-del" });
   const subOld = Decoration.mark({ class: "cm-crit-sub-old" });
   const subNew = Decoration.mark({ class: "cm-crit-sub-new" });
+  const imageBox = Decoration.mark({ class: "cm-crit-image-box", inclusive: true });
   const hlState = view.state.field(critHighlightField, false);
   // Anchor highlights of SUGGEST: pairs render as a substitution's struck "old"
   // half (the proposed wording is shown by the inline widget), not yellow.
@@ -515,6 +555,11 @@ function buildMarks(view: EditorView): DecorationSet {
       enter: (node) => {
         if (node.name === "CMInsert" && standaloneInsertions.has(node.from)) return false;
         switch (node.name) {
+          case "Image": {
+            const box = commentedImageRange(view.state, node.node);
+            if (box) ranges.push(imageBox.range(box.from, box.to));
+            return;
+          }
           case "CMInsert":
             ranges.push((view.state.field(replacePairsField).get(node.from) ? subNew : insMark).range(node.from, node.to));
             return false;

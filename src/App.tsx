@@ -83,7 +83,9 @@ import {
   TABLE_CELL_COMMENT_EVENT,
 } from "./editor/markdownPreview";
 import type { InlineEditEventDetail } from "./editor/markdownPreview";
+import { insertFootnote } from "./editor/footnoteInsert";
 import { flashRange } from "./editor/footnotes";
+import { imageRangeAt, imageThread } from "./editor/imageComment";
 import { unfoldDetailsEffects } from "./editor/detailsFold";
 import {
   scanTokens,
@@ -671,7 +673,9 @@ function Workspace({
       const action = selectionAuthoringShortcut(event);
       if (!action) return;
       const current = editor.viewRef.current;
-      if (!current?.hasFocus || current.state.selection.main.empty) return;
+      // A clicked image is selected with the focus on its pencil.
+      const focused = current?.hasFocus || document.activeElement?.closest(".cm-md-image");
+      if (!current || !focused || current.state.selection.main.empty) return;
       event.preventDefault();
       if (action === "comment") openComposer();
       else openSuggestionComposer();
@@ -1163,7 +1167,8 @@ function Workspace({
   // dot) — the whole span is a target, not just the tiny glyph. A no-op for plain
   // highlights or normal prose, so it never interferes with cursor placement. A
   // suggestion's text does the same while its card is seen and hidden: that is the
-  // only way back to it. Returns whether the click landed on such text.
+  // only way back to it. An image is one target: it opens its thread, or is selected
+  // whole for a comment. Returns whether the click opened a card.
   const focusCommentAtPoint = useCallback(
     (clientX: number, clientY: number, target: HTMLElement | null = null): boolean => {
       const v = editor.viewRef.current;
@@ -1180,6 +1185,14 @@ function Workspace({
         }
       }
       if (target?.closest("button, .cm-crit-controls")) return false;
+      const image = imageRangeAt(v, target);
+      if (image) {
+        const thread = imageThread(image, v.state.doc.toString(), tokens, threads);
+        const card = thread && cards.find((c) => c.comments.some((cc) => cc.id === thread.comments[0].id));
+        if (card) openFromText(card);
+        else v.dispatch({ selection: { anchor: image.from, head: image.to } });
+        return Boolean(card);
+      }
       const pos = v.posAtCoords({ x: clientX, y: clientY });
       if (pos == null) return false;
       const hl = tokens.find((t) => t.type === "highlight" && pos >= t.from && pos <= t.to);
@@ -1195,7 +1208,7 @@ function Workspace({
       openFromText(card);
       return true;
     },
-    [editor.viewRef, doc, tokens, cards, openFromText, settings.showSeen, seenThreadIds],
+    [editor.viewRef, doc, tokens, threads, cards, openFromText, settings.showSeen, seenThreadIds],
   );
 
   // Put a seen card opened from its text away again, unless it holds an unposted reply.
@@ -1276,6 +1289,13 @@ function Workspace({
     }
     v.dispatch({ changes: result.change, scrollIntoView: true });
     pushToast("Table source aligned. Undo restores the previous spacing.");
+  }, [editor.viewRef, pushToast]);
+
+  const addFootnote = useCallback(() => {
+    const v = editor.viewRef.current;
+    if (!v) return;
+    if (!insertFootnote(v)) pushToast("A footnote cannot go inside code, a link address, a comment or another footnote.", "error");
+    v.focus();
   }, [editor.viewRef, pushToast]);
 
   // ── Command palette (⌘K) ──────────────────────────────────────────────────────
@@ -1626,6 +1646,7 @@ function Workspace({
       { id: "print", label: "Print / save as PDF", hint: `${MOD}P`, run: requestPrint },
       { id: "wrap", label: "Hard-wrap prose to 88 columns", hint: "acm wrap", run: wrapDoc },
       { id: "format-table", label: "Format table source at cursor", disabled: settings.richPreview, run: formatTableSource },
+      { id: "footnote", label: "Insert footnote", hint: "/footnote ↵", run: addFootnote },
       { id: "comment", label: "Comment on selection", hint: `${MOD}${ALT}M`, disabled: !hasSelection, run: openComposer },
       { id: "suggest", label: "Suggest replacement", hint: `${MOD}${ALT}S`, disabled: !hasSelection, run: openSuggestionComposer },
       { id: "send", label: "Send to agent", hint: SEND_KEYS, disabled: !agentAvailable(agentStatus), run: () => agentPill.current?.send() },
@@ -1646,7 +1667,7 @@ function Workspace({
       { id: "spell-review", label: "Review spelling", disabled: !settings.spellcheck, run: openSpellReview },
       { id: "toc", label: tocOpen ? "Hide table of contents" : "Show table of contents", run: () => setTocOpen((o) => !o) },
     ];
-  }, [editor.viewRef, threads, cards, anchorRangeByCardId, wrapDoc, formatTableSource, hasSelection, openComposer, openSuggestionComposer, diagnostics.length, goToFirstIssue, requestPrint, settings, onChangeSettings, tocOpen, openSpellReview, commentsEdgeVisible, toggleCommentRail, agentStatus]);
+  }, [editor.viewRef, threads, cards, anchorRangeByCardId, wrapDoc, formatTableSource, addFootnote, hasSelection, openComposer, openSuggestionComposer, diagnostics.length, goToFirstIssue, requestPrint, settings, onChangeSettings, tocOpen, openSpellReview, commentsEdgeVisible, toggleCommentRail, agentStatus]);
 
 
   // ── Right-click context menu ──────────────────────────────────────────────────
@@ -1669,14 +1690,22 @@ function Workspace({
       const v = editor.viewRef.current;
       if (!v) return;
       const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
-      const tok = pos == null ? undefined : tokens.find((t) => pos >= t.from && pos <= t.to);
-      const sel = v.state.selection.main;
+      const image = imageRangeAt(v, e.target as Element);
+      const tok = image
+        ? tokens.find((t) => image.from >= t.from && image.to <= t.to)
+        : pos == null ? undefined : tokens.find((t) => pos >= t.from && pos <= t.to);
+      const imageComments = image && imageThread(image, v.state.doc.toString(), tokens, threads);
+      let sel = v.state.selection.main;
+      if (image && !imageComments && !(tok && isSuggestion(tok)) && !(sel.from <= image.from && sel.to >= image.to)) {
+        v.dispatch({ selection: { anchor: image.from, head: image.to } });
+        sel = v.state.selection.main;
+      }
       const items: MenuItem[] = [];
       if (tok && isSuggestion(tok)) {
         items.push({ label: "Accept suggestion", onClick: () => acceptToken(tok) });
         items.push({ label: "Reject suggestion", danger: true, onClick: () => rejectToken(tok) });
-      } else if (tok && isComment(tok)) {
-        const thread = threads.find((th) => th.comments.some((c) => c.id === tok.id));
+      } else if (imageComments || (tok && isComment(tok))) {
+        const thread = imageComments ?? threads.find((th) => th.comments.some((c) => c.id === tok?.id));
         if (thread) {
           items.push({ label: "Reply", onClick: () => requestReply(thread) });
           items.push({ label: "Resolve thread", danger: true, onClick: () => resolveThread(thread) });
@@ -1953,6 +1982,7 @@ function Workspace({
             selectionTick={toolbarTick}
             hasSelection={hasSelection}
             onInsertLink={handleToolbarInsertLink}
+            onInsertFootnote={addFootnote}
             onAddComment={openComposer}
             onMakeSuggestion={openSuggestionComposer}
           />

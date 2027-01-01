@@ -1689,7 +1689,10 @@ let literalCache: { content: string; ranges: SourceRange[] } | null = null;
 /** Markdown literal ranges with every comment blanked out first (same offsets,
  *  newlines kept), so a backtick inside one comment can't pair with a backtick
  *  in another and turn the markup between them into a code span (#116). */
-function criticAwareLiteralRanges(text: string, options: { wholeLinks?: boolean } = {}): SourceRange[] {
+export function criticAwareLiteralRanges(
+  text: string,
+  options: { wholeLinks?: boolean; linkTargets?: boolean } = {},
+): SourceRange[] {
   const comments = scanTokens(text).filter((t): t is CommentToken => t.type === "comment");
   const genuine = new Set<CommentToken>();
   let source = text;
