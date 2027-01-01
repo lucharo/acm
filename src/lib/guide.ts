@@ -132,7 +132,9 @@ function currentIds(guide: Guide, content: string): Map<GuideTarget, string> {
     const beside = found.has(was) ? [] : (all.find((is) => sameKind(was, is))?.beside ?? []);
     if (beside.length < was.beside.length) continue; // one was decided, not reworded
     const changed = was.beside.filter((id) => !beside.includes(id));
-    const reworded = beside.filter((id) => !was.beside.includes(id))[changed.indexOf(was.id)];
+    const fresh = beside.filter((id) => !was.beside.includes(id));
+    // With another one added beside it the turn says nothing: the last is then the one to decide.
+    const reworded = beside.length === was.beside.length ? fresh[changed.indexOf(was.id)] : fresh.at(-1);
     if (reworded) found.set(was, reworded);
   }
   return found;

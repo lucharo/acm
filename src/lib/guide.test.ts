@@ -85,6 +85,7 @@ describe("guided review (#96)", () => {
     expect(wanted(two.replace("SUGGEST: in July", "SUGGEST: early in July"))).toEqual(["SUGGEST: early in July"]);
     expect(wanted(two.replace("SUGGEST: in June", "SUGGEST: in May"))).toEqual(["SUGGEST: in July"]);
     expect(wanted(two.replace("SUGGEST: in June", "SUGGEST: in May").replace("SUGGEST: in July", "SUGGEST: in August"))).toEqual(["SUGGEST: in August"]);
+    expect(wanted(two.replace("SUGGEST: in July<<}", "SUGGEST: in September<<}{>>@claude: SUGGEST: in August<<}"))).toEqual(["SUGGEST: in August"]);
     expect(states(own, two.replace("{>>@claude: SUGGEST: in July<<}", ""))[0]).toBe("settled");
     expect(states(own, two.replace("{++ early++}", "{++ too early++}"))[1]).toBe("open");
   });
