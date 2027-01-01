@@ -135,6 +135,8 @@ describe("where it goes back", () => {
       return content.slice(0, from) + insert + content.slice(from);
     };
     expect(at("One.\n\nTwo.\n", 5, true)).toBe("One.\n\nNew.\n\nTwo.\n");
+    expect(at("Intro.\n# Next\nMore.\n", 3, true)).toBe("Intro.\n\nNew.\n\n# Next\nMore.\n");
+    expect(at("    let x = 1;\n", 0, false)).toBe("New.\n\n    let x = 1;\n");
     expect(at("```\nlet a;\n```\n\nTwo.\n", 14, false)).toBe("```\nlet a;\n```\n\nNew.\n\nTwo.\n");
   });
 

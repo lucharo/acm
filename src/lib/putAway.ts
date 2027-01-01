@@ -214,7 +214,7 @@ function asParagraph(content: string, pos: number, text: string): Insertion {
   }
   let end = outside(content, pos);
   for (;;) {
-    const gap = /\n[ \t]*(?=\n|$)/.exec(content.slice(end));
+    const gap = /\n[ \t]*(?=\n|$|#{1,6}[ \t])/.exec(content.slice(end));
     const at = gap ? end + gap.index : content.length;
     if (at >= content.length || (outside(content, at) === at && !(inLiteral(content, at) && inLiteral(content, at - 1)))) {
       end = at;
@@ -222,7 +222,8 @@ function asParagraph(content: string, pos: number, text: string): Insertion {
     }
     end = at + 1;
   }
-  return inserted(end, content.slice(0, end).trim() ? "\n\n" : "", text, "");
+  const close = /^\n[ \t]*#/.test(content.slice(end)); // a heading right below
+  return inserted(end, content.slice(0, end).trim() ? "\n\n" : "", text, close ? "\n" : "");
 }
 
 function within(content: string, pos: number, text: string): Insertion {
@@ -236,7 +237,8 @@ function within(content: string, pos: number, text: string): Insertion {
 export function atCursor(content: string, pos: number, passage: Passage): Insertion {
   const at = outside(content, pos);
   const lineStart = content.lastIndexOf("\n", at - 1) + 1;
-  const beforeFence = !content.slice(lineStart, at).trim() && /^[ \t]*(?:`{3}|~{3})/.test(content.slice(at));
+  const indented = /^(?: {4}|\t)[ \t]*/.exec(content.slice(lineStart))?.[0].length ?? 0;
+  const beforeFence = !content.slice(lineStart, at).trim() && (/^[ \t]*(?:`{3}|~{3})/.test(content.slice(at)) || (indented > 0 && inLiteral(content, lineStart + indented)));
   const onFence = /^[ \t]*(?:`{3}|~{3})/.test(content.slice(lineStart));
   const inCodeBlock = beforeFence || (at > 0 && (inLiteral(content, at) || onFence) && inLiteral(content, at - 1));
   return (passage.block || inCodeBlock ? asParagraph : within)(content, pos, passage.text);
