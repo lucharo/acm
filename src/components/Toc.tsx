@@ -35,6 +35,7 @@ function useActiveHeading(view: EditorView | null, headings: readonly Heading[])
     const update = () => view.requestMeasure(request);
     const observer = new ResizeObserver(update); // also once now
     observer.observe(el);
+    observer.observe(view.contentDOM); // text that wraps anew moves the headings
     el.addEventListener("scroll", update, { passive: true });
     return () => {
       observer.disconnect();
