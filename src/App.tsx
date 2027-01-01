@@ -367,6 +367,8 @@ function Workspace({
   // comments reachable. Driven by the reading area's actual width.
   const readingRef = useRef<HTMLDivElement | null>(null);
   const [commentRailWideEnough, setCommentRailWideEnough] = useState(true);
+  const railWide = useRef(true);
+  railWide.current = commentRailWideEnough;
   useEffect(() => {
     const el = readingRef.current;
     if (!el) return;
@@ -975,7 +977,13 @@ function Workspace({
     setOpenedSeen([card.id]); // (a seen one would be hidden, and the words with it)
     setActiveId(card.id);
     const at = tokenAnchorPos(card, cards, anchorRangeByCardId);
-    requestAnimationFrame(() => editor.viewRef.current?.dispatch({ effects: EditorView.scrollIntoView(at, { y: "center" }) }));
+    // (a frame later still, the page knows whether its comments open beside the text or over the lower half of it)
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const v = editor.viewRef.current;
+      if (!v) return;
+      const place = railWide.current ? ({ y: "center" } as const) : mobileReviewScrollOptions();
+      v.dispatch({ effects: [...unfoldDetailsEffects(v.state, at), EditorView.scrollIntoView(at, place)] });
+    }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
