@@ -98,6 +98,14 @@ export async function recordHistory(docPath: string, source: string): Promise<st
   }
 }
 
+/** The latest recorded version's short SHA, or null when there is none. */
+export async function currentVersion(docPath: string): Promise<string | null> {
+  if (!existsSync(gitDirFor(docPath))) return null;
+  // One history serves every document in the folder: this one's own last version.
+  const log = await git(docPath, ["log", "-1", "--pretty=format:%h", "--", basename(docPath)]);
+  return log.ok && log.out ? log.out : null;
+}
+
 /** The history, newest first: `<short-sha>  <relative time>  <message>` lines. */
 export async function listHistory(docPath: string, n = 20): Promise<string[]> {
   if (!existsSync(gitDirFor(docPath))) return [];
