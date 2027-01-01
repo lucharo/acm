@@ -74,7 +74,7 @@ export function createFrontDoor(openDocument: OpenDocument) {
     ];
     const path = paths.find((candidate) => sameDocument(documentId(candidate), id));
     if (path) known.set(id, path);
-    if (!assetRoots.has(id)) assetRoots.set(id, recent.find((document) => document.path === path)?.assetRoot);
+    if (!assetRoots.has(id)) assetRoots.set(id, recent.find((document) => sameDocument(documentId(document.path), id))?.assetRoot);
     return path;
   }
 
@@ -116,8 +116,9 @@ export function createFrontDoor(openDocument: OpenDocument) {
     /** Open a document, and say where it is shown and which port has it. */
     async open(path: string): Promise<{ url: string; port: number; wasOpen: boolean }> {
       const wasOpen = (await editorsOf(path)).length > 0;
-      const port = await openOnce(path);
       const id = documentId(path);
+      await pathOf(id); // finds the image folder its editor had before
+      const port = await openOnce(path, assetRoots.get(id));
       known.set(id, path);
       return { url: `/d/${id}/`, port, wasOpen };
     },

@@ -163,6 +163,13 @@ describe("the ACM in the background", () => {
     expect(address(await ws.runWith({ ACM_ASSET_ROOT: ws.path("") }, "edit", "essay.md", "--no-open"))).toStartWith(`${home}/d/`);
   });
 
+  test("one that names no folder joins an ACM that was started with one", async () => {
+    const ws = workspace();
+    const home = address(await ws.runWith({ ACM_ASSET_ROOT: tmpdir() }, "edit", "--no-open"));
+
+    expect(address(await ws.run("edit", "essay.md", "--no-open"))).toStartWith(`${home}/d/`);
+  });
+
   test("a document that needs another folder for its images gets an editor of its own", async () => {
     const ws = workspace();
     const home = address(await ws.run("edit", "--no-open"));
@@ -200,11 +207,18 @@ describe("the ACM in the background", () => {
     await own.exited;
     await session(page); // the home page has it now
     await ws.run("stop");
+    const folders = () => {
+      const editors = JSON.parse(readFileSync(ws.path(".config/acm/instances.json"), "utf8")) as Record<string, { assetRoot?: string }>;
+      return Object.values(editors).map((entry) => entry.assetRoot);
+    };
     await ws.run("edit", "--no-open");
     await session(page);
+    expect(folders()).toEqual([resolve(tmpdir())]);
 
-    const editors = JSON.parse(readFileSync(ws.path(".config/acm/instances.json"), "utf8")) as Record<string, { assetRoot?: string }>;
-    expect(Object.values(editors).map((entry) => entry.assetRoot)).toEqual([resolve(tmpdir())]);
+    await ws.run("stop");
+    await ws.run("edit", "--no-open");
+    await ws.run("edit", "essay.md", "--no-open"); // an agent's, before the page is back
+    expect(folders()).toEqual([resolve(tmpdir())]);
   });
 
   test("--port runs a separate one, and leaves it alone", async () => {

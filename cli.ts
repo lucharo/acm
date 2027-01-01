@@ -210,7 +210,7 @@ try {
       ? "\n  listening: wake lines on stdout, the default when an agent runs acm edit (--no-notify turns it off)"
       : "";
     const home = separate ? undefined : await runningHome();
-    if (home && home.assetRoot === assetRootArg) {
+    if (home && !(await otherImageFolder())) {
       const { url, port, wasOpen } = await openInHome(home, target.path);
       if (target.created) say(`Created new document: ${target.path}`);
       say(`\n  ACM ready → ${url}\n  editing: ${target.path}${defaultLine}\n`);
