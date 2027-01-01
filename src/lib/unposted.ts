@@ -52,8 +52,15 @@ function isUnposted(value: unknown): value is Unposted {
   );
 }
 
+// What a full or switched-off store would not take, by store and document: kept here
+// while the page is open, since the boxes show what is kept when their card moves.
+const NO_STORE = {};
+const unsaved = new WeakMap<object, Map<string, Unposted[]>>();
+
 /** Everything kept for this document, newest first. */
 export function readUnposted(documentPath: string, store = browserStore()): Unposted[] {
+  const held = unsaved.get(store ?? NO_STORE)?.get(documentPath);
+  if (held) return held;
   try {
     const stored: unknown = JSON.parse(store?.getItem(unpostedStorageKey(documentPath)) ?? "[]");
     return Array.isArray(stored) ? stored.filter(isUnposted).sort((a, b) => b.at - a.at) : [];
@@ -63,11 +70,15 @@ export function readUnposted(documentPath: string, store = browserStore()): Unpo
 }
 
 function write(documentPath: string, all: Unposted[], store: Store | null): void {
+  const held = unsaved.get(store ?? NO_STORE) ?? new Map<string, Unposted[]>();
+  unsaved.set(store ?? NO_STORE, held.set(documentPath, all));
   try {
-    if (all.length === 0) store?.removeItem(unpostedStorageKey(documentPath));
-    else store?.setItem(unpostedStorageKey(documentPath), JSON.stringify(all));
+    if (!store) return;
+    if (all.length === 0) store.removeItem(unpostedStorageKey(documentPath));
+    else store.setItem(unpostedStorageKey(documentPath), JSON.stringify(all));
+    held.delete(documentPath);
   } catch {
-    // A full or switched-off store: the box still holds the words on screen.
+    // (kept in `unsaved`)
   }
 }
 
@@ -187,6 +198,16 @@ export function followUnposted(documentPath: string, before: string, after: stri
   const all = readUnposted(documentPath, store);
   if (all.length === 0) return;
   write(documentPath, moved(all, after, scanTokens(after), (_words, id) => followToken(before, after, id)), store);
+}
+
+/** The text around the comments changed and no comment did: what each stands after, as it is now. */
+export function respotUnposted(documentPath: string, text: string, tokens: readonly CritToken[], store = browserStore()): void {
+  const all = readUnposted(documentPath, store);
+  const now = all.map((u) => {
+    const id = tokenOf(u.key);
+    return id === null || !tokens.some((t) => t.id === id) ? u : { ...u, spot: spotOf(text, tokens, id) };
+  });
+  if (now.some((u, i) => u.spot !== all[i].spot)) write(documentPath, now, store);
 }
 
 /** Kept words that no box will show again: their comment has gone, or a reload
