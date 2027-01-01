@@ -520,6 +520,11 @@ describe("comments that leave without a decision (#108)", () => {
     const line = `The {==mill==}${ask} closed in {==May==}${ask}.`;
     expect(gone(line, `In the end the {==mill==}${ask} shut.`)).toEqual([["May", ["please suggest an edit"]]]);
     expect(gone(line, `In {==May==}${ask} it all shut.`)).toEqual([["mill", ["please suggest an edit"]]]);
+    // One goes and another with the same words is added, in the same write.
+    const [mill, may] = [`The {==mill==}${ask} closed.`, `It reopened in {==May==}${ask}.`];
+    expect(gone(`${mill}\n\nIt reopened in May.`, `The mill closed.\n\n${may}`)).toEqual([["mill", ["please suggest an edit"]]]);
+    // Within one line it reads as one comment that moved.
+    expect(gone(`The {==mill==}${ask} closed in May.`, `The mill closed in {==May==}${ask}.`)).toEqual([]);
   });
 
   test("a write that resolves one thread and drops another that says the same keeps the dropped one", () => {

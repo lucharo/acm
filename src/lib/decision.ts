@@ -606,7 +606,7 @@ export function undecidedRemovals(
 ): DecisionEvent[] {
   const was = scanTokens(before).filter(isCommentToken);
   const is = scanTokens(after).filter(isCommentToken);
-  if (without(was, commentKey, is.map(commentKey)).length === 0) return [];
+  if (was.length === 0) return [];
   const threads = threadPlaces(before);
   const keysById = (places: ReturnType<typeof threadPlaces>) => {
     const keys = new Map(
@@ -616,6 +616,7 @@ export function undecidedRemovals(
   };
   const wasPlaced = keysById(threads);
   const isPlaced = keysById(threadPlaces(after));
+  if (without(was, wasPlaced, is.map(isPlaced)).length === 0) return [];
   // Of comments that say the same, those the write decided on, or that are still there, are
   // told by their place first, then by whether the write touched them.
   const hunks = textChangeHunks(before, after);
@@ -625,22 +626,33 @@ export function undecidedRemovals(
   const logged = decided.flatMap((event) =>
     (event.comments ?? []).map((comment) => ({ key: commentKey(comment), placed: placedKey(comment, eventPlace(event)) })),
   );
-  const accounted = [...logged, ...is.map((comment) => ({ key: commentKey(comment), placed: isPlaced(comment) }))];
+  const accounted: { key: string; placed: string; now?: CommentToken }[] = [
+    ...logged,
+    ...is.map((now) => ({ key: commentKey(now), placed: isPlaced(now), now })),
+  ];
   const left = without(untouchedFirst, wasPlaced, accounted.map((c) => c.placed));
   const elsewhere = without(accounted, (c) => c.placed, was.map(wasPlaced));
-  let gone = without(left, commentKey, elsewhere.map((c) => c.key));
+  const sameChange = (comment: CommentToken, now: CommentToken) =>
+    hunks.some(
+      (hunk) =>
+        hunk.beforeFrom <= comment.to && hunk.beforeTo >= comment.from &&
+        hunk.afterFrom <= now.to && hunk.afterTo >= now.from,
+    );
+  // The same words at another place are the same comment only if the write left it alone (its
+  // text changed around it) or changed both places as one. Else one went and one is new.
+  let gone = left.filter((comment) => {
+    const index = elsewhere.findIndex(
+      ({ key, now }) => key === commentKey(comment) && (!now || !touched(comment) || sameChange(comment, now)),
+    );
+    if (index >= 0) elsewhere.splice(index, 1);
+    return index < 0;
+  });
   if (gone.length === 0) return [];
   const added = without(is, commentKey, was.map(commentKey));
   if (added.length > 0) {
     gone = gone.filter((comment) => {
       const index = added.findIndex(
-        (candidate) =>
-          candidate.author === comment.author &&
-          hunks.some(
-            (hunk) =>
-              hunk.beforeFrom <= comment.to && hunk.beforeTo >= comment.from &&
-              hunk.afterFrom <= candidate.to && hunk.afterTo >= candidate.from,
-          ),
+        (candidate) => candidate.author === comment.author && sameChange(comment, candidate),
       );
       if (index >= 0) added.splice(index, 1);
       return index < 0;
