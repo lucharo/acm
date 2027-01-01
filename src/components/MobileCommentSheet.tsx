@@ -229,16 +229,19 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
     setEditingId(null);
   }
   // What is typed goes along to the group or back to the card, unless something waits there.
-  function replyTo(group: string | null) {
+  function replyTo(group: string | null, as: "reply" | "suggestion" = "reply") {
     const key = group === null ? active!.id : groupReplyKey(group);
     const waiting = unpostedFor(documentPath, key);
-    if (waiting) setDraft(waiting.text);
-    else if (boxKey) {
+    const mode = as === "suggestion" ? as : (waiting?.mode ?? as);
+    if (waiting) {
+      setDraft(waiting.text);
+      keepUnposted(documentPath, { ...waiting, mode }, waiting.at);
+    } else if (boxKey) {
       const quoted = group === null ? quote : groupTitle(group);
-      keepUnposted(documentPath, { key, text: draft, mode: "reply", quote: quoted, spot: spotOfToken(key) });
+      keepUnposted(documentPath, { key, text: draft, mode, quote: quoted, spot: spotOfToken(key) });
       dropUnposted(documentPath, boxKey);
     }
-    setComposeMode(group === null ? (waiting?.mode ?? "reply") : { group });
+    setComposeMode(group === null ? mode : { group });
   }
 
   function close() {
@@ -462,7 +465,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
                 Cancel suggestion
               </button>
             ) : (
-              <button type="button" onClick={() => setComposeMode("suggestion")} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--crit-comment)]`}>
+              <button type="button" onClick={() => (replying ? replyTo(null, "suggestion") : setComposeMode("suggestion"))} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--crit-comment)]`}>
                 Suggest edit
               </button>
             )

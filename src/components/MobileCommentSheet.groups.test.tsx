@@ -166,3 +166,16 @@ test("marking that edit seen, which goes on to another card, keeps it; so does g
   expect(done.at(-1)).toEqual(["reply to group", "dates", "Yes to both", false]);
   expect(readUnposted("/docs/draft.md")).toEqual([]);
 });
+
+test("a reply to a group turned into a suggested edit is one from then on", () => {
+  const more = `${text} Then {==x==}{>>@claude: plain<<}.`;
+  show(more, 0, ["names", "dates"]);
+  writeToDates();
+  press(host, "Suggest edit");
+  show(more, 1, []);
+  show(more, 0, ["names", "dates"]);
+  expect(host.querySelector("textarea")!.getAttribute("aria-label")).toBe("Suggested replacement");
+  expect(host.querySelector("textarea")!.value).toBe("Yes to both");
+  press(host, "Create suggestion");
+  expect(readUnposted("/docs/draft.md")).toEqual([]);
+});
