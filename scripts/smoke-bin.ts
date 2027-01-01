@@ -208,6 +208,19 @@ try {
     if (JSON.stringify(documentSession) !== JSON.stringify({ mode: "document", path: documentPath })) {
       throw new Error(`compiled launcher handed off the wrong document: ${JSON.stringify(documentSession)}`);
     }
+    // The home page outlives the hand-off, and a document already open is not opened twice.
+    const { shelves } = (await (await fetch(`${launcherUrl}/api/home`)).json()) as { shelves?: { name?: string }[] };
+    if (shelves?.map((shelf) => shelf.name).join() !== "Smoke") {
+      throw new Error(`compiled home page did not list its project: ${JSON.stringify(shelves)}`);
+    }
+    const again = await fetch(`${launcherUrl}/api/launcher/open`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path: documentPath, create: false }),
+    });
+    if (((await again.json()) as { url?: string }).url !== openedBody.url) {
+      throw new Error("compiled home page opened a second editor on one document");
+    }
   } finally {
     await stop(launcher);
   }
