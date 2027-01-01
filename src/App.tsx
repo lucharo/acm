@@ -139,6 +139,7 @@ import {
 import { mentionPeople } from "./lib/mentions";
 import { isCardSeen, seenAfterDecisions, withCardSeen } from "./lib/seenState";
 import {
+  commentDeletion,
   commentResolveDecision,
   inlineSuggestionDecision,
   structuredSuggestionGroupDecisions,
@@ -1537,16 +1538,11 @@ function Workspace({
     (comment: CommentToken) => {
       const v = editor.viewRef.current;
       if (!v) return;
-      const thread = threads.find((th) => th.comments.some((c) => c.id === comment.id));
-      if (thread && thread.comments.length === 1) {
-        const edit = resolveAnchorEdit(v.state.doc.toString(), thread.from, thread.to);
-        v.dispatch({ changes: edit });
-      } else {
-        v.dispatch({ changes: { from: comment.from, to: comment.to, insert: "" } });
-      }
+      const { edit, event } = commentDeletion(v.state.doc.toString(), comment, settings.author, "gui");
+      v.dispatch({ changes: edit, annotations: decisionAnnotations([event]) });
       setActiveId(null);
     },
-    [editor.viewRef, threads],
+    [editor.viewRef, settings.author],
   );
 
   const editComment = useCallback(
