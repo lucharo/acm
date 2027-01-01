@@ -148,7 +148,7 @@ export function putBackEdit(
   }
   if (event.change) {
     const [card] = groupCards(scanTokens(content), content)
-      .flatMap((one) => (one.kind === "suggestion" && one.suggestion.raw === event.change ? [one] : []))
+      .flatMap((one) => (one.kind === "suggestion" && one.suggestion.raw === event.change && !inLiteral(content, one.suggestion.from) ? [one] : []))
       .sort((a, b) => Math.abs(a.suggestion.to - was) - Math.abs(b.suggestion.to - was));
     if (card) return card.comments.length > 0 ? join(card.comments) : add(card.suggestion.to);
   }

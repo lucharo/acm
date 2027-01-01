@@ -95,6 +95,14 @@ describe("past threads (#108)", () => {
     expect(now.slice(0, back.from) + back.insert + now.slice(back.to)).toBe(text);
   });
 
+  test("a comment on a tracked change does not go in an example in code of it", () => {
+    const text = "The {~~old~>new~~}{>>@Sam: Why?<<} mill.";
+    const code = "```\n{~~old~>new~~}\n```";
+    const now = `The new mill.\n\n${code}\n`;
+    const back = putBackEdit(now, undecidedRemovals(text, "The {~~old~>new~~} mill.", [], "External edit", "cli")[0])!;
+    expect(now.slice(0, back.from) + back.insert + now.slice(back.to)).toContain(code);
+  });
+
   test("two taken together go back around what stayed between them", () => {
     const [ask, suggest] = ["{>>@Luis: please suggest an edit<<}", "{>>@claude: SUGGEST: windmill<<}"];
     const text = `The {==mill==}${ask}${suggest}${ask} closed.`;
