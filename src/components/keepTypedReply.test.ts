@@ -163,14 +163,14 @@ test("a reply turned into a suggested edit comes back as one", () => {
 function UnderApp({ surface, doc }: { surface: "sheet" | "margin"; doc: string }) {
   const boxes = useRef<((follow: FollowIds) => void) | null>(null);
   const before = useRef(doc);
-  const [openId, setOpenId] = useState(() => cardsOf(doc).at(-1)!.id);
+  const [openId, setOpenId] = useState<string | null>(() => cardsOf(doc).at(-1)!.id);
   useLayoutEffect(() => {
     const was = before.current;
     before.current = doc;
     if (was === doc) return;
     followUnposted(PATH, was, doc);
     boxes.current?.({ card: (id) => id && followCard(was, doc, id), comment: (id) => id && followToken(was, doc, id) });
-    setOpenId((id) => followCard(was, doc, id)!);
+    setOpenId((id) => id && followCard(was, doc, id));
   }, [doc]);
   const open = cardsOf(doc).find((c) => c.id === openId || c.comments.some((t) => t.id === openId)) ?? null;
   return surface === "sheet"
@@ -190,17 +190,15 @@ describe.each(["sheet", "margin"] as const)("the %s's open reply, when the docum
   const draw = (doc: string) => act(() => root.render(createElement(UnderApp, { surface, doc })));
   const openLast = () => surface === "margin" && act(() => [...host.querySelectorAll("button")].filter((b) => b.textContent === "Reply").at(-1)!.click());
 
-  test("stays with its comment when a copy of it is written above", () => {
+  test("closes when a copy of its comment is written, and its words are set aside: either could be the one", () => {
     const before = `We asked ${SAM} twice.`;
     const after = `Then ${SAM} came.\n\n${before}`;
     draw(before);
     openLast();
     write("half a reply");
     draw(after);
-    write("half a reply, and more");
-    const [copy, original] = cardsOf(after);
-    expect(unpostedFor(PATH, original.id)?.text).toBe("half a reply, and more");
-    expect(unpostedFor(PATH, copy.id)).toBeNull();
+    expect(cardsOf(after).map((c) => unpostedFor(PATH, c.id))).toEqual([null, null]);
+    expect(strandedUnposted(readUnposted(PATH), new Set(cardsOf(after).map((c) => c.id))).map((u) => u.text)).toEqual(["half a reply"]);
   });
 
   test("stays when a comment is written above its thread's first one", () => {
@@ -214,7 +212,7 @@ describe.each(["sheet", "margin"] as const)("the %s's open reply, when the docum
     expect(unpostedFor(PATH, cardsOf(after)[0].id)?.text).toBe("half a reply");
   });
 
-  test("is not mixed with that of a copied comment now above it", () => {
+  test("is not mixed with one to a comment whose copy now stands above it", () => {
     const before = `${ANN}\n\n${SAM} twice.`;
     const after = `${ANN}\n\n{==Plot 9==}{>>@Ann: why?<<}{>>@Sam: which?<<} twice.`;
     keepUnposted(PATH, { key: cardsOf(before)[0].id, text: "to Ann", mode: "reply", quote: "", spot: null });
@@ -223,7 +221,8 @@ describe.each(["sheet", "margin"] as const)("the %s's open reply, when the docum
     write("to Sam");
     draw(after);
     const [ann, sam] = cardsOf(after);
-    expect([unpostedFor(PATH, ann.id)?.text, unpostedFor(PATH, sam.id)?.text]).toEqual(["to Ann", "to Sam"]);
+    expect(unpostedFor(PATH, sam.id)?.text).toBe("to Sam");
+    expect(strandedUnposted(readUnposted(PATH), new Set([ann.id, sam.id])).map((u) => u.text)).toEqual(["to Ann"]);
     expect(host.querySelector("textarea")!.value).toBe("to Sam");
   });
 
@@ -240,6 +239,18 @@ describe.each(["sheet", "margin"] as const)("the %s's open reply, when the docum
     expect(host.querySelector("textarea")!.value).toBe("to Sam");
     expect(strandedUnposted(readUnposted(PATH), new Set([sam.id, ann.id])).map((u) => u.text)).toEqual(["to Ann"]);
   });
+});
+
+test("Suggest edit pressed on a card with a kept reply keeps the words as a suggestion, from another card's box too", () => {
+  const doc = `{==a==}{>>@Ann: one<<} and {==b==}{>>@Sam: two<<}`;
+  const [ann] = cardsOf(doc);
+  const press = (label: string, at: number) => act(() => [...host.querySelectorAll("button")].filter((b) => b.textContent === label)[at].click());
+  act(() => root.render(createElement(UnderApp, { surface: "margin", doc })));
+  press("Reply", 0);
+  write("new words");
+  press("Reply", 0); // (the other card's: this one's has given way to its box)
+  press("Suggest edit", 0);
+  expect(unpostedFor(PATH, ann.id)).toMatchObject({ text: "new words", mode: "suggestion" });
 });
 
 test("a comment being reworded in the sheet keeps its words when its editor is opened again", () => {

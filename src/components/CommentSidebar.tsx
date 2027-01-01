@@ -42,7 +42,7 @@ import type { GroupNoteMember, ReviewGroupInfo } from "../lib/commentGroups";
 import { commentSegments } from "../lib/commentLinks";
 import { visibleReviewCards } from "../lib/visibleReviewCards";
 import type { FollowIds } from "../lib/activeCard";
-import { cardWords, dropUnposted, readUnposted, rewordable, rewordingKey, unpostedFor, useKeepUnposted } from "../lib/unposted";
+import { keepUnposted, cardWords, dropUnposted, readUnposted, rewordable, rewordingKey, unpostedFor, useKeepUnposted } from "../lib/unposted";
 import { authorColor, groupColor } from "./authorColor";
 import { SuggestionDiff } from "./SuggestionDiff";
 import CommentComposer from "./CommentComposer";
@@ -413,6 +413,8 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     setReplyingId(id);
     setReplyDraft(kept?.text ?? "");
     setReplyMode(mode === "suggestion" ? mode : (kept?.mode ?? mode));
+    // (asked for over the words of a reply: kept so, as if switched in the box)
+    if (kept && mode === "suggestion") keepUnposted(documentPath, { ...kept, mode }, kept.at);
   }
   function openEdit(id: string, text: string | null) {
     setEditingId(id);

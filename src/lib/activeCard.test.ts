@@ -25,38 +25,34 @@ describe("followToken", () => {
     expect(followToken(doc, doc.replace(NOTE, "no-dig"), thread(doc))).toBeNull();
   });
 
-  test("an exact copy added above moves the id, and the same one is followed", () => {
-    const before = `a ${TWIN} b`;
-    const after = `x ${TWIN} y\n\na ${TWIN} b`;
-    expect(followToken(before, after, idAt(before, 0))).toBe(idAt(after, 1));
+  test.each([
+    ["before it", "One", "Once"],
+    ["between it and its copy", "Then.", "And then."],
+    ["beside it", " b", " bee"],
+    ["after both", "End", "The end"],
+  ])("one of two copies stays open when the text changes %s", (_name, from, to) => {
+    const before = `One. a ${TWIN} b\n\nThen.\n\nc ${TWIN} d. End.`;
+    const after = before.replace(from, to);
+    for (const t of scanTokens(before)) expect(followToken(before, after, t.id)).toBe(t.id);
   });
 
-  test("the same one is followed when a copy is written above it and another line changes too", () => {
-    const before = `a ${TWIN} b\n\nEnd.`;
-    const after = `a ${TWIN} copy\n\na ${TWIN} b\n\nDone.`;
-    expect(followToken(before, after, idAt(before, 0))).toBe(idAt(after, 1));
-  });
-
-  test("of two copies, the one whose thread got a reply is still followed", () => {
-    const before = `a ${NOTE} b\n\nc ${NOTE} d`;
-    const after = before.replace(`${NOTE} d`, `${NOTE}{>>@claude: yes<<} d`);
-    const last = (doc: string) => scanTokens(doc).filter((t) => doc.slice(t.from).startsWith("{>>@Sam"))[1].id;
-    expect(followToken(before, after, last(before))).toBe(last(after));
-  });
-
-  test("two copies that change places keep their ids, and each is followed", () => {
-    const before = `a ${TWIN} b\n\nc ${TWIN} d`;
-    const after = `c ${TWIN} d\n\na ${TWIN} b`;
+  const two = (a: string, b: string) => `# ${a}\n\nIntro.\n\n${TWIN} x\n\n# ${b}\n\nIntro.\n\n${TWIN} x`;
+  const line = `We asked ${TWIN} twice.`;
+  test.each([
+    ["a copy is written above", `a ${TWIN} b`, `x ${TWIN} y\n\na ${TWIN} b`],
+    ["a copy is written below", `a ${TWIN} b`, `a ${TWIN} b\n\na ${TWIN} b`],
+    ["its old line is copied and it is edited", `# Original\n\n${line}`, `# Copy\n\n${line}\n\n# Original\n\n${line.replace("twice", "once")}`],
+    ["the two change places", `a ${TWIN} b\n\nc ${TWIN} d`, `c ${TWIN} d\n\na ${TWIN} b`],
+    ["their sections change places", two("One", "Two"), two("Two", "One")],
+    ["one of the two goes", `Top.\n\n${TWIN}\n\n${TWIN}\n\nEnd.`, `Top.\n\n${TWIN}\n\nEnd.`],
+    ["one of two side by side goes", `a${TWIN}${TWIN}b`, `a${TWIN}b`],
+  ])("no copy is followed when %s: either could be the one", (_name, before, after) => {
     expect(mayMove(cards(before), cards(after))).toBe(true);
-    expect(followToken(before, after, idAt(before, 0))).toBe(idAt(after, 1));
-    expect(mayMove(cards(doc), cards(doc.replace("One", "The first")))).toBe(false);
+    for (const t of scanTokens(before)) expect(followToken(before, after, t.id)).toBeNull();
   });
 
-  test("the same new paragraph suggested under two headings goes with its heading", () => {
-    const [one, two] = [`# One\n\n${TWIN}`, `# Two\n\n${TWIN}`];
-    const before = `${one}\n\n${two}`;
-    const after = `${two}\n\n${one}`;
-    expect(followToken(before, after, idAt(before, 0))).toBe(idAt(after, 1));
+  test("text that changes around single words moves no card", () => {
+    expect(mayMove(cards(doc), cards(doc.replace("One", "The first")))).toBe(false);
   });
 
   test("two threads that became one are looked at again", () => {
@@ -64,26 +60,9 @@ describe("followToken", () => {
     expect(mayMove(cards(before), cards(before.replace(" and {==b==}", "")))).toBe(true);
   });
 
-  test("a copied sentence leaves nothing open: either could be the one", () => {
-    const before = `a ${TWIN} b`;
-    expect(followToken(before, `${before}\n\n${before}`, idAt(before, 0))).toBeNull();
-  });
-
-  test("one of two equal paragraphs deleted leaves neither open: the one left could be either", () => {
-    const before = `Top.\n\n${NOTE}\n\n${NOTE}\n\nEnd.`;
-    const after = `Top.\n\n${NOTE}\n\nEnd.`;
-    for (const t of scanTokens(before)) expect(followToken(before, after, t.id)).toBeNull();
-  });
-
   test("a comment written above a thread's first one renames the thread, and it is followed", () => {
     const after = doc.replace("{>>@Sam", "{>>@Priya: first<<}{>>@Sam");
     expect(followCard(doc, after, thread(doc))).toBe(thread(after));
     expect(followToken(doc, after, thread(doc))).not.toBe(thread(after));
-  });
-
-  test("copies that cannot be told apart leave nothing open", () => {
-    const before = `1 ${TWIN} 2 ${TWIN} 3`;
-    const after = `9 ${TWIN} 8`;
-    expect(followToken(before, after, idAt(before, 1))).toBeNull();
   });
 });

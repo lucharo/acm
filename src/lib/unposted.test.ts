@@ -105,14 +105,6 @@ describe("words not posted yet", () => {
     expect(lastTypedInto(readUnposted(PATH, store), new Set())).toBeNull();
   });
 
-  test("words follow a card whose id an outside change moved", () => {
-    const before = "a {--very--} b";
-    const after = "x {--very--} y\n\na {--very--} b";
-    keep(scanTokens(before)[0].id, "why?");
-    followUnposted(PATH, before, after, store);
-    expect(unpostedFor(PATH, scanTokens(after)[1].id, store)?.text).toBe("why?");
-  });
-
   test("words whose comment went stay apart when a copy of it takes over its id", () => {
     const one = "{==a==}{>>@Sam: why?<<}";
     const before = `first ${one} then ${one} end`;

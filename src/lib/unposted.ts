@@ -4,7 +4,7 @@
 // under its own key: a reply under its card's id, a reworded comment under
 // rewordingKey(its id), a new comment under NEW_COMMENT.
 import { useEffect, useRef } from "react";
-import { cardHolding, followToken, wordsAbove } from "./activeCard";
+import { cardHolding, followToken } from "./activeCard";
 import { scanTokens } from "./criticmarkup";
 import type { CritToken } from "./criticmarkup";
 import type { SidebarCard } from "./types";
@@ -137,6 +137,12 @@ const setAside = (u: Unposted): Unposted => ({ ...u, key: `${LEFT}${u.at}:${u.ke
 
 /** A token's id without its count among exact copies (`scanTokens`). */
 const wordsId = (id: string) => id.replace(/\.\d+$/, "");
+
+/** The text above `from` on its own line or, where that is empty, the line of text above. */
+function wordsAbove(text: string, from: number): string {
+  const above = text.slice(0, from);
+  return above.slice(above.lastIndexOf("\n") + 1) || `${above.trimEnd().split("\n").at(-1)}\n`;
+}
 
 /** What the token `id` stands after: its line up to it or, where it starts a line, the
  *  line of text above. Null where another token has exactly the same words. */
