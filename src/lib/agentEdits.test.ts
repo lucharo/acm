@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  guardedSpans,
   AmbiguityError,
   findThread,
   appendToThread,
@@ -390,5 +391,16 @@ describe("threadsSummary", () => {
     const seen = withCardSeen(new Set(), suggestion, true);
     expect(threadsSummary(doc, seen, "Luis").map((t) => t.seen)).toEqual([false]);
     expect(threadsSummary(doc, withCardSeen(seen, feedback, true), "Luis").map((t) => t.seen)).toEqual([true]);
+  });
+});
+
+describe("guardedSpans", () => {
+  test.each([
+    ["first\nmiddle\nlast{++new++}", "{--first\nmiddle\nlast--}{++new++}"],
+    ["{++new++}first\nmiddle\nlast", "{++new++}{--first\nmiddle\nlast--}"],
+  ])("text wrapped as half of a replacement is guarded whole: %j", (base, content) => {
+    const middle = base.indexOf("middle");
+
+    expect(guardedSpans(base, content).some((span) => span.from < middle && middle < span.to)).toBe(true);
   });
 });

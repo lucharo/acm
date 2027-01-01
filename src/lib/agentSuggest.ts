@@ -281,8 +281,8 @@ function planReword(
     const block = addedBlock(wording.replace(/^(?:[ \t]*\r?\n)+|\s+$/g, ""), content.includes("\r\n") ? "\r\n" : "\n");
     return { edits: [{ from: target.from, to: target.to, insert: block }], lastWord: null };
   }
-  const edit = suggestionProposalEdit(target, wording);
-  if (!edit.ok) throw new Error("that wording can't go in this suggestion: it holds a blank line or CriticMarkup delimiters");
+  const edit = suggestionProposalEdit(content, target, wording);
+  if (!edit.ok) throw new Error("that wording can't go in this suggestion: it holds a blank line, a heading, a list or CriticMarkup delimiters");
   return { edits: [edit.change], lastWord: null };
 }
 
