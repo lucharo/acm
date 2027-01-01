@@ -99,10 +99,11 @@ function markPosition(state: EditorState, { notes, literals, maths, tokens }: Re
     if (isComment(t)) return null;
     if (pos < t.from + 3) pos = t.from;
     else if (pos > t.to - 3) pos = t.to;
-    else if (t.type === "substitute" && content.slice(pos - 1, pos + 1) === "~>") pos -= 1; // in its arrow
     const [, second] = writtenParts(t);
-    // Between the halves of a replacement: into its new wording, which accepting it keeps.
-    if (second && Math.abs(pos - second.from) < 3) pos = second.from + (content.startsWith("{++", t.from) ? -3 : 3);
+    if (second) {
+      // Between the halves of a replacement: into its new wording, which accepting it keeps.
+      if (Math.abs(pos - second.from) < 3) pos = second.from + (content.startsWith("{++", t.from) ? -3 : 3);
+    } else if (t.type === "substitute" && content.slice(pos - 1, pos + 1) === "~>") pos -= 1; // in its arrow
   }
   for (const t of tokens) {
     if (!isComment(t) || t.from < pos) continue;

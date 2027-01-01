@@ -156,6 +156,7 @@ describe("insert footnote", () => {
     // In either wording it stays where it is.
     ["{--ol|d--}{++new++}", "{--ol[^1]<d--}{++new++}\n\n[^1]: |"],
     ["{--old--}{++ne|w++}", "{--old--}{++ne[^1]<w++}\n\n[^1]: |"],
+    ["{--old--}{++a~|>b++}", "{--old--}{++a~[^1]<>b++}\n\n[^1]: |"],
   ])("a replacement written as two halves stays whole: %s", (before, after) => {
     expect(insertAt(before)).toBe(after);
   });
