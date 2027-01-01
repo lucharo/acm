@@ -126,6 +126,25 @@ describe("standalone insertions", () => {
     ]);
   });
 
+  test.each([
+    ["one reply", "{>>@You: why?<<}"],
+    ["stacked replies", "{>>@You: why?<<} {>>@claude: asked for<<}"],
+    ["a reply over two lines", "{>>@You: why\nthis one?<<}"],
+  ])("stays a whole-line addition with %s after it", (_name, replies) => {
+    for (const inner of ["## Heading", "## Heading\n\n- first\n\nThe end."]) {
+      const content = `before\n\n{++${inner}++}${replies}\n\nafter`;
+      const insertion = scanTokens(content).find((token) => token.type === "insert");
+      expect(insertion).toMatchObject({ inner });
+      expect(isStandaloneInsertion(content, insertion!)).toBe(true);
+    }
+  });
+
+  test("prose after the reply still makes it an addition in a line", () => {
+    const content = "{++## Heading++}{>>@You: why?<<} and more";
+    expect(isStandaloneInsertion(content, scanTokens(content)[0])).toBe(false);
+    expect(scanTokens("{++one\n\ntwo++}{>>@You: why?<<} and more").map((t) => t.type)).toEqual(["comment"]);
+  });
+
   test("accept keeps exact multiline inner bytes and reject removes the whole token", () => {
     const inner = "# Heading\n\n- [link](url)\n\n**strong** and `code`";
     const raw = `{++${inner}++}`;

@@ -16,7 +16,6 @@ import {
   nestedCommentIssues,
   validateMarkup,
   healDocument,
-  commentKey,
   anchorHighlightFor,
 } from "../lib/criticmarkup";
 import type { SuggestionGroupMember } from "../lib/criticmarkup";
@@ -24,6 +23,7 @@ import { isComment } from "../lib/types";
 import { noteGroupMembers } from "../lib/commentGroups";
 import type { ReviewGroupInfo } from "../lib/commentGroups";
 import { cardAnchorRanges } from "../lib/commentRail";
+import { canMarkSeen, isCardSeen } from "../lib/seenState";
 import type { SidebarCard } from "../lib/types";
 
 export function useDocDerived(doc: string) {
@@ -57,9 +57,6 @@ export function useDocDerived(doc: string) {
   // The full margin set: comment threads + suggestion cards (with adjacent replies),
   // ordered by offset. Drives the sidebar.
   const cards = useMemo(() => groupCards(tokens, doc), [tokens, doc]);
-  // Comment-kind cards only — for seen/unseen accounting (suggestions are accept/
-  // reject, not "seen", and shouldn't inflate the inbox).
-  const commentCards = useMemo(() => cards.filter((c) => c.kind === "comment"), [cards]);
   // The anchored SUGGEST: pairs — ONE pass over the already-memoized tokens, feeding
   // both the editor's inline accept/reject layer and the sidebar's Apply gate. The
   // gate is just their ids, so "what's applyable" can't drift between the two.
@@ -159,7 +156,6 @@ export function useDocDerived(doc: string) {
     comments,
     threads,
     cards,
-    commentCards,
     suggestCardList,
     applicableSuggestionIds,
     suggestionAnchorTextById,
@@ -174,19 +170,14 @@ export function useDocDerived(doc: string) {
   };
 }
 
-/** Seen/unseen accounting over the comment cards (zero-inbox counters). */
-export function useSeenDerived(commentCards: SidebarCard[], seen: Set<string>) {
-  const seenThreadIds = useMemo(
-    () =>
-      new Set(
-        commentCards.filter((t) => t.comments.every((c) => seen.has(commentKey(c)))).map((t) => t.id),
-      ),
-    [commentCards, seen],
-  );
-  // Unseen comment threads remaining (drives the zero-inbox counter).
-  const unseenCount = useMemo(
-    () => commentCards.filter((t) => !t.comments.every((c) => seen.has(commentKey(c)))).length,
-    [commentCards, seen],
-  );
-  return { seenThreadIds, unseenCount };
+/** Seen/unseen accounting (zero-inbox counters). Only cards the person can mark seen
+ *  count: comment threads, and suggestions they have commented on. */
+export function useSeenDerived(cards: SidebarCard[], seen: Set<string>, author: string) {
+  return useMemo(() => {
+    const markable = cards.filter((card) => canMarkSeen(card, author));
+    const seenThreadIds = new Set(
+      markable.filter((card) => isCardSeen(card, seen, author)).map((card) => card.id),
+    );
+    return { seenThreadIds, unseenCount: markable.length - seenThreadIds.size };
+  }, [cards, seen, author]);
 }
