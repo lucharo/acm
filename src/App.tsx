@@ -709,7 +709,7 @@ function Workspace({
       isAway.current.set(passage.id, away);
       for (let told = false; away && isAway.current.get(passage.id); ) {
         try {
-          return await keepPassage(passage);
+          return await keepPassage({ ...passage, at: new Date().toISOString() }); // now, also for a redo
         } catch (error) {
           if (!told) awayFailed(error); // the text has it no more: tried until the file does
           told = true;

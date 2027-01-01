@@ -29,7 +29,7 @@ import { KEEP_VERSIONS, merge3, mergeKeepingBoth, changedFragments } from "./src
 import { readConfig, SETTINGS_FILE, updateConfig } from "./src/server/config";
 import { registerInstance } from "./src/server/instances";
 import { recordHistory } from "./src/server/history";
-import { parsePassage, type Passage } from "./src/lib/putAway";
+import { parsePassage } from "./src/lib/putAway";
 import { addAway, readAway, removeAway } from "./src/server/putAway";
 import { ReviewRounds } from "./src/server/reviewRounds";
 import { readDocText, startsWithBomChar, strictUtf8, writeDocText } from "./src/server/docText";
@@ -196,6 +196,9 @@ export function startServer(opts: StartServerOptions): AcmServer {
   // agent-avoids-cursor guard. Treated as stale after a few seconds of editor quiet.
   let humanSel: { from: number; to: number; at: number } | null = null;
   const PRESENCE_TTL_MS = 4000;
+  /** How long the text of a passage may take to leave the document after the passage is kept:
+   *  a save is tried again while the connection is down, and nobody is held up by this one. */
+  const JUST_PUT_AWAY_MS = 60_000;
 
   // Doc history (#11): a git shadow record in <docDir>/.acm/history.git.
   // Baseline at boot, then a commit after each QUIET PERIOD of writes (saves
@@ -340,29 +343,26 @@ export function startServer(opts: StartServerOptions): AcmServer {
     return guardedSpans(theirs, next).some((span) => span.from <= hi && lo <= span.to);
   }
 
-  /** Passages put away whose text has not left the document yet: the page sends the passage
-   *  first, and the text goes with its next save. */
-  const leaving: Passage[] = [];
-
-  /** `removed` without the comments that went along with a passage, which keeps them (#98).
-   *  Each passage accounts for its own, once: another thread may say the same. */
-  function withoutPutAway(removed: readonly DecisionEvent[]): DecisionEvent[] {
+  /** `removed` without the comments that went along with a passage put away just now, which
+   *  keeps them (#98). Read from the file, since another editor on this document sees the
+   *  same write from outside. Each passage accounts for its own, on its own words: another
+   *  thread may say the same. */
+  async function withoutPutAway(removed: readonly DecisionEvent[]): Promise<DecisionEvent[]> {
     let rest = [...removed];
-    for (const passage of [...leaving]) {
+    for (const passage of await readAway(docPath).catch(() => [])) {
+      if (Date.now() - Date.parse(passage.at) > JUST_PUT_AWAY_MS) continue;
       const said = scanTokens(passage.text).flatMap((token) => (token.type === "comment" ? [commentKey(token)] : []));
-      const its = (event: DecisionEvent) => !!event.anchor && passage.text.includes(event.anchor);
-      for (const event of [...rest].sort((a, b) => Number(its(b)) - Number(its(a)))) {
+      rest = rest.filter((event) => {
+        if (event.anchor && !passage.text.includes(event.anchor)) return true;
         const left = [...said];
-        const all = event.comments?.every((comment) => {
+        for (const comment of event.comments ?? []) {
           const at = left.indexOf(commentKey(comment));
-          if (at >= 0) left.splice(at, 1);
-          return at >= 0;
-        });
-        if (!all) continue;
+          if (at < 0) return true;
+          left.splice(at, 1);
+        }
         said.splice(0, said.length, ...left);
-        rest = rest.filter((one) => one !== event);
-        if (leaving.includes(passage)) leaving.splice(leaving.indexOf(passage), 1);
-      }
+        return false;
+      });
     }
     return rest;
   }
@@ -379,7 +379,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
     try {
       const removed = undecidedRemovals(before, after, decided, actor, source);
       if (removed.length === 0) return;
-      await appendDecisionEvents(docPath, withoutPutAway(removed));
+      await appendDecisionEvents(docPath, await withoutPutAway(removed));
     } catch (error) {
       console.error(`ACM warning: removed comments could not be recorded: ${(error as Error).message}`);
     }
@@ -799,9 +799,6 @@ export function startServer(opts: StartServerOptions): AcmServer {
           try {
             if (passage) await addAway(docPath, passage);
             else if (change) await removeAway(docPath, change.id as string);
-            const at = leaving.findIndex((one) => one.id === (passage?.id ?? change?.id));
-            if (at >= 0) leaving.splice(at, 1);
-            if (passage?.text.includes("{>>")) leaving.push(passage);
             return Response.json({ passages: await readAway(docPath) });
           } catch (error) {
             return new Response((error as Error).message, { status: 500 });

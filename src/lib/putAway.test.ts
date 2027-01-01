@@ -113,6 +113,15 @@ describe("where it goes back", () => {
     const content = "One {++two++} {==three==}{>>@Claude: SUGGEST: 3<<}.";
     for (const token of scanTokens(content)) if (token.type !== "highlight") expect(takenByDeletion(content, token)).toBeNull();
   });
+
+  test("a comment further on that is about nothing stays, also for a selection", () => {
+    const content = "One {--cut--}\n\n{>>@Ana: Separate note<<}\n";
+    const [suggestion] = scanTokens(content).filter((token) => token.type === "delete");
+    const { from, to, passage } = takenByDeletion(content, suggestion)!;
+    expect([content.slice(0, from) + content.slice(to), passage.text]).toEqual(["One \n\n{>>@Ana: Separate note<<}\n", "cut"]);
+    const at = content.indexOf("cut");
+    expect(takeOut(content, at, at + 3)!.passage.text).toBe("{--cut--}");
+  });
 });
 
 describe("the file beside the document", () => {

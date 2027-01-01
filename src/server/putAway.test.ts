@@ -40,7 +40,7 @@ function folder() {
 function cut(text: string, id = "a1") {
   const from = DOC.indexOf(text);
   const { from: start, to, passage } = takeOut(DOC, from, from + text.length)!;
-  return { passage: { id, at: "2027-01-01T10:00:00.000Z", ...passage }, left: DOC.slice(0, start) + DOC.slice(to) };
+  return { passage: { id, at: new Date().toISOString(), ...passage }, left: DOC.slice(0, start) + DOC.slice(to) };
 }
 
 describe("passages put away from a document (#98)", () => {
@@ -114,6 +114,26 @@ describe("passages put away from a document (#98)", () => {
     expect((await send("PUT", "/api/doc", { serverEpoch, baseVersion: saved.version, content: second })).status).toBe(200);
     expect((await readDecisionHistory(docPath)).decisionEvents.map(({ anchor }) => anchor)).toEqual(["words"]);
   });
+
+  test("nor does another editor on the document log its comments", async () => {
+    const dir = folder();
+    const docPath = join(dir, "draft.md");
+    const { send, serverEpoch, version } = await open(docPath);
+    const { url } = await open(docPath);
+    const ws = new WebSocket(`${url.replace("http", "ws")}/ws`); // it watches the file while a page is open
+    await new Promise((done) => (ws.onopen = done));
+    const { passage, left } = cut("The {==mill==}{>>@Ana: Which one?<<} closed.");
+    await send("POST", "/api/away", { passage });
+    await send("PUT", "/api/doc", { serverEpoch, baseVersion: version, content: left });
+    const seen = async () => ((await (await fetch(`${url}/api/doc`)).json()) as { content: string }).content;
+    for (const end = Date.now() + 5000; (await seen()) !== left && Date.now() < end; ) await Bun.sleep(50);
+    expect(await seen()).toBe(left);
+    writeFileSync(docPath, left.replace("{==words==}{>>@Ana: Cut?<<}", "words"));
+    const logged = async () => (await readDecisionHistory(docPath)).decisionEvents.flatMap((event) => event.comments ?? []).map(({ body }) => body);
+    for (const end = Date.now() + 5000; (await logged()).length === 0 && Date.now() < end; ) await Bun.sleep(50);
+    expect(new Set(await logged())).toEqual(new Set(["Cut?"]));
+    ws.close();
+  }, 15_000);
 
   test("its comments are not logged as removed, and others that go at the same time are", async () => {
     const dir = folder();

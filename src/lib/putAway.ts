@@ -2,7 +2,7 @@
 // ordinary Markdown file beside it. Here is what a selection takes along, where a passage
 // goes back, and how that file is written and read.
 
-import { anchorThreadEnd, groupThreads, inLiteral, scanTokens, suggestionReplacement, threadAnchorHighlightFor, widenToLiterals, wrappableSpan } from "./criticmarkup";
+import { anchorThreadEnd, groupCards, groupThreads, inLiteral, scanTokens, suggestionReplacement, threadAnchorHighlightFor, widenToLiterals, wrappableSpan } from "./criticmarkup";
 import { isComment, type CommentToken, type SuggestionToken } from "./types";
 import { documentHeadings } from "./headings";
 
@@ -36,6 +36,8 @@ function whole(content: string, from: number, to: number): { from: number; to: n
   while (b > a && /\s/.test(content[b - 1])) b--;
   if (a === b) return null;
   const tokens = scanTokens(content);
+  // A tracked change has its own comments with it, not one further on that is about nothing.
+  const cards = groupCards(tokens, content).filter((card) => card.kind === "suggestion");
   for (let was = ""; was !== `${a} ${b}`; ) {
     was = `${a} ${b}`;
     ({ from: a, to: b } = widenToLiterals(content, a, b));
@@ -46,7 +48,7 @@ function whole(content: string, from: number, to: number): { from: number; to: n
       const within = a >= open && b <= close;
       if (within && (content.slice(open, a).trim() || content.slice(b, close).trim())) continue; // a part of it
       a = Math.min(a, token.from);
-      b = Math.max(b, token.type === "comment" ? token.to : anchorThreadEnd(content, token.to, tokens));
+      b = Math.max(b, token.type === "comment" ? token.to : (cards.find((card) => card.id === token.id)?.to ?? anchorThreadEnd(content, token.to, tokens)));
     }
     const mark = /(?:\*{1,3}|_{1,3}|~~)$/.exec(content.slice(Math.max(0, a - 3), a))?.[0];
     if (mark && content.startsWith(mark, b)) {
@@ -113,9 +115,10 @@ export function takenByDeletion(content: string, suggestion: CommentToken | Sugg
     text = anchor.inner;
     comments = thread.comments.filter((c) => c.from !== suggestion.from);
   } else if (suggestion.type === "delete") {
-    to = anchorThreadEnd(content, suggestion.to, tokens);
+    const card = groupCards(tokens, content).find((one) => one.id === suggestion.id);
+    if (!card) return null;
+    ({ to, comments } = card);
     text = suggestion.inner;
-    comments = tokens.filter(isComment).filter((c) => c.from >= suggestion.to && c.to <= to);
   }
   if (!text.trim()) return null;
   const lineStart = content.lastIndexOf("\n", from - 1) + 1;
