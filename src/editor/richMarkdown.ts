@@ -379,7 +379,8 @@ function appendInlineNode(parent: HTMLElement, source: string, node: SyntaxNode)
       return;
     }
     const code = parent.ownerDocument.createElement("code") as unknown as HTMLElement;
-    appendText(code, source.slice(marks[0].to, marks.at(-1)!.from));
+    // `` `x` ``: the spaces that part a tick in the code from the ticks around it are not shown.
+    appendText(code, source.slice(marks[0].to, marks.at(-1)!.from).replace(/^ (.*[^ ].*) $/, "$1"));
     parent.appendChild(code);
     return;
   }
@@ -467,6 +468,16 @@ export function appendRichInline(
     return;
   }
   appendInlineRange(parent, source, blocks[0], 0, source.length);
+}
+
+/** A table cell's content. A `|` in code is written `\|` there, or it would end the cell, and
+ *  a backslash before it is doubled. Those belong to the table and are not shown. */
+export function appendTableCell(cell: HTMLElement, source: string, options: { html?: boolean } = {}) {
+  appendRichInline(cell, source, options);
+  if (/<code/i.test(source)) return; // HTML in a cell is read with its escapes undone already
+  for (const code of Array.from(cell.getElementsByTagName("code"))) {
+    code.textContent = (code.textContent ?? "").replace(/(\\+)\|/g, (_, slashes: string) => `${"\\".repeat((slashes.length - 1) / 2)}|`);
+  }
 }
 
 function appendInlineOnly(parent: HTMLElement, source: string) {
@@ -663,7 +674,7 @@ function appendMarkdownTable(parent: HTMLElement, source: string, node: SyntaxNo
   model.header.forEach((value, column) => {
     const cell = parent.ownerDocument.createElement("th") as unknown as HTMLElement;
     if (model.alignments[column]) cell.setAttribute("data-align", model.alignments[column]!);
-    appendRichInline(cell, value, { html: true });
+    appendTableCell(cell, value, { html: true });
     headRow.appendChild(cell);
   });
   head.appendChild(headRow);
@@ -676,7 +687,7 @@ function appendMarkdownTable(parent: HTMLElement, source: string, node: SyntaxNo
       row.forEach((value, column) => {
         const cell = parent.ownerDocument.createElement("td") as unknown as HTMLElement;
         if (model.alignments[column]) cell.setAttribute("data-align", model.alignments[column]!);
-        appendRichInline(cell, value, { html: true });
+        appendTableCell(cell, value, { html: true });
         rowElement.appendChild(cell);
       });
       body.appendChild(rowElement);
