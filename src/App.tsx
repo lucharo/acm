@@ -93,6 +93,7 @@ import {
   anchorHighlightFor,
   formatComment,
   groupCards,
+  groupThreads,
   countWords,
   resolveAnchorEdit,
   healDocument,
@@ -1506,7 +1507,8 @@ function Workspace({
       const v = editor.viewRef.current;
       if (!v) return;
       const content = v.state.doc.toString();
-      const threads = ones.flatMap((card) => (card.kind === "comment" ? [card] : []));
+      // What is said on a tracked change goes, and the change stays.
+      const threads = ones.flatMap((card) => (card.kind === "comment" ? [card] : groupThreads(card.comments, content)));
       const edits = threads.map((thread) => resolveAnchorEdit(content, thread.from, thread.to));
       const apart = threads.filter((_, i) => i === 0 || edits[i].from >= edits[i - 1].to);
       const [kept] = keepGroupTalk(content, [{

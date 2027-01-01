@@ -18,6 +18,8 @@ export interface GuideTarget {
   before: string;
   /** How many read the same, and how many of those were on the same words. */
   alike: number;
+  /** What is after it, for two that have the same before them. */
+  after: string;
   /** What is before each of those on the same text, itself among them. */
   places: string[];
   /** Who it is from and what it is: a comment, a suggested rewording or cut, or a tracked
@@ -74,22 +76,28 @@ function wordsBefore(content: string, pos: number): string {
   return text.replace(/^[^]*<<\}/, "").replace(/\{==|==\}/g, "").slice(-24);
 }
 
+/** The text right after `pos`, as far as the next thing said, without the marks of its own. */
+function wordsAfter(content: string, pos: number): string {
+  const text = content.slice(pos, pos + 2000).replace(/^==\}/, "").replace(/\{>>[^]*?<<\}/g, "");
+  return text.replace(/\{==|==\}/g, "").slice(0, 24);
+}
+
 /** Every comment and suggestion in `content` as a target, by what it reads. */
 function allTargets(content: string): Map<string, GuideTarget[]> {
   const tokens = scanTokens(content);
-  const on = new Map<string, { text: string; from: number }>();
+  const on = new Map<string, { text: string; from: number; to: number }>();
   for (const thread of groupThreads(tokens.filter(isComment), content)) {
     const anchor = anchorHighlightFor(content, thread.comments[0], tokens);
-    if (anchor?.type === "highlight") for (const c of thread.comments) on.set(c.id, { text: anchor.inner, from: anchor.from });
+    if (anchor?.type === "highlight") for (const c of thread.comments) on.set(c.id, { text: anchor.inner, from: anchor.from, to: anchor.to });
   }
   const all = new Map<string, GuideTarget[]>();
   for (const token of tokens) {
     if (token.type === "highlight") continue;
-    const place = on.get(token.id) ?? { text: "", from: token.from };
+    const place = on.get(token.id) ?? { text: "", from: token.from, to: token.to };
     const before = wordsBefore(content, place.from);
     const kind = token.type !== "comment" ? token.type : suggestionReplacement(token.body) === null ? "comment" : "edit";
     const like = all.get(wordsOf(token.id)) ?? [];
-    all.set(wordsOf(token.id), [...like, { id: token.id, on: place.text, before, alike: 0, places: [], by: token.type === "comment" ? token.author : null, kind, beside: [] }]);
+    all.set(wordsOf(token.id), [...like, { id: token.id, on: place.text, before, after: wordsAfter(content, place.to), alike: 0, places: [], by: token.type === "comment" ? token.author : null, kind, beside: [] }]);
   }
   for (const like of all.values()) {
     for (const target of like) {
@@ -129,9 +137,12 @@ function currentIds(guide: Guide, content: string): Map<GuideTarget, string> {
   const inPlace = (was: GuideTarget, is: GuideTarget) => is.on === was.on && is.before === was.before;
   // While as many read the same as then, the number in the id still says which one it is.
   const numbered = (was: GuideTarget, is: GuideTarget) => is.id === was.id && is.alike === was.alike;
+  /** How many on the same text have the same before them. */
+  const times = (one: GuideTarget) => one.places.filter((place) => place === one.before).length;
   const same: ((was: GuideTarget, is: GuideTarget) => boolean)[] = [
-    (was, is) => inPlace(was, is) && numbered(was, is),
-    inPlace,
+    (was, is) => inPlace(was, is) && is.after === was.after && numbered(was, is),
+    (was, is) => inPlace(was, is) && is.after === was.after,
+    (was, is) => inPlace(was, is) && times(is) >= times(was),
     (was, is) => is.on === was.on && numbered(was, is),
     (was, is) => is.on === was.on && is.places.length >= was.places.length,
     numbered,
@@ -244,7 +255,7 @@ function groupIds(cards: readonly SidebarCard[], group: string): string[] {
 export function parseGuide(value: unknown): Guide | null {
   const guide = value as Guide | null;
   const text = (v: unknown): v is string => typeof v === "string";
-  const target = (t: GuideTarget) => text(t?.id) && text(t.on) && text(t.before) && text(t.kind) && Array.isArray(t.beside) && t.beside.every(text) && Number.isInteger(t.alike) && Array.isArray(t.places) && t.places.every(text);
+  const target = (t: GuideTarget) => text(t?.id) && text(t.on) && text(t.before) && text(t.after) && text(t.kind) && Array.isArray(t.beside) && t.beside.every(text) && Number.isInteger(t.alike) && Array.isArray(t.places) && t.places.every(text);
   const good =
     text(guide?.author) && text(guide.id) && Array.isArray(guide.steps) && guide.steps.length > 0 &&
     guide.steps.every((s) => text(s?.ask) && (s.group === null || text(s.group)) && Array.isArray(s.targets) && s.targets.every(target));

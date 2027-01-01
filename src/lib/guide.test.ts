@@ -92,6 +92,16 @@ describe("guided review (#96)", () => {
     expect(states(make(text, ids[0]), `The new and the ${cut} mill.`)).toEqual(["settled"]);
   });
 
+  test("of two with the same words before them, resolving the first leaves the second", () => {
+    const one = "We went to see what the old {==mill==}{>>@claude: Which one?<<} ";
+    const text = `${one}makes now.\n\n${one}had sold.`;
+    const ids = scanTokens(text).flatMap((t) => (t.type === "comment" ? [`#${t.id}`] : []));
+    const both = make(text, ...ids);
+    const gone = (at: number) => text.slice(0, at) + text.slice(at).replace("{==mill==}{>>@claude: Which one?<<}", "mill");
+    expect(states(both, gone(0))).toEqual(["settled", "open"]);
+    expect(states(both, gone(text.lastIndexOf("We")))).toEqual(["open", "settled"]);
+  });
+
   test("a comment that is reworded keeps its step, and one that is removed does not pass it on", () => {
     const text = "The {==mill==}{>>@claude: Which one?<<}{>>@claude: There are two.<<} closed.";
     const one = make(text, "Which one");
