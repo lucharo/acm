@@ -69,8 +69,10 @@ import {
   structuredSuggestionDecision,
   structuredSuggestionGroupDecisions,
   threadResolveDecision,
+  undecidedRemovals,
   type DecisionEvent,
 } from "../lib/decision";
+import { formatPastThread, pastThreads } from "../lib/pastThreads";
 import { merge3 } from "../lib/merge";
 import { recordProvenanceWrite } from "../server/provenance";
 import { agentAuthor } from "./agentListen";
@@ -87,6 +89,7 @@ interface Flags {
   group?: string;
   batch?: string;
   json: boolean;
+  resolved: boolean;
   reply: boolean;
   yourTurn: boolean;
   /** `acm suggest`: what to do instead of replacing a span. */
@@ -105,7 +108,7 @@ class UsageError extends Error {}
  *  write to ACM_DOC instead. After a bare `--`, every word is positional, so
  *  text that looks like an option (`acm suggest -- "--verbose" …`) still works. */
 function parseFlags(argv: string[]): Flags {
-  const f: Flags = { json: false, reply: false, yourTurn: false, check: false, positional: [] };
+  const f: Flags = { json: false, reply: false, yourTurn: false, resolved: false, check: false, positional: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--") {
@@ -122,6 +125,7 @@ function parseFlags(argv: string[]): Flags {
       }
       f[name as (typeof VALUE_FLAGS)[number]] = value;
     } else if (a === "--json") f.json = true;
+    else if (a === "--resolved") f.resolved = true;
     else if (a === "--reply" || a === "-r") f.reply = true;
     else if (a === "--your-turn") f.yourTurn = true;
     else if (a === "--check") f.check = true;
@@ -131,7 +135,7 @@ function parseFlags(argv: string[]): Flags {
       }
       f.mode = name as SuggestMode;
     } else if (/^--[a-z]/i.test(a)) {
-      throw new UsageError(`acm: unknown option "${a.split("=")[0]}" (options: --doc --author --group --batch --json --reply --your-turn --after --edit --direct --check; put \`--\` before text that starts with --)`);
+      throw new UsageError(`acm: unknown option "${a.split("=")[0]}" (options: --doc --author --group --batch --json --reply --your-turn --resolved --after --edit --direct --check; put \`--\` before text that starts with --)`);
     } else f.positional.push(a);
   }
   return f;
@@ -355,7 +359,8 @@ export async function writeDirectWithAudit(
   ) => Promise<{ appended: number }> = appendDecisionEvents,
   identity: DirectWriteIdentity = { author: "Agent", operation: "agent edit" },
 ): Promise<DirectWriteResult> {
-  return withFileUpdateLock(
+  let undecided: DecisionEvent[] = [];
+  const result = await withFileUpdateLock<DirectWriteResult>(
     documentUpdateLockPath(documentPath),
     `document ${documentPath}`,
     async () => {
@@ -366,6 +371,7 @@ export async function writeDirectWithAudit(
         decisionEvents,
         { base: before, mine: proposed, theirs: current, committed: merged.result },
       );
+      undecided = undecidedRemovals(current, merged.result, committedDecisionEvents, identity.author, "cli");
       await writeDocText(documentPath, merged.result);
       const recordCommittedProvenance = async () => {
         try {
@@ -477,6 +483,16 @@ export async function writeDirectWithAudit(
       }
     },
   );
+  const stayed = result.status === "written" || (result.status === "audit-failed" && !result.restored);
+  if (stayed && undecided.length > 0) {
+    // Not a decision, so unlike one it never undoes the write it came with.
+    try {
+      await persistDecisionEvents(documentPath, undecided);
+    } catch (error) {
+      console.error(`acm: warning: the removed comments could not be recorded: ${(error as Error).message}`);
+    }
+  }
+  return result;
 }
 
 export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
@@ -578,6 +594,16 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
   // ── Read-only verb ──────────────────────────────────────────────────────────
   if (cmd === "threads") {
     const content = await readDocText(docPath);
+    if (f.resolved) {
+      const history = await readDecisionHistory(docPath);
+      const past = pastThreads(history.decisionEvents, content, f.positional);
+      for (const issue of history.issues) console.error(`acm threads: warning: ${issue.message}`);
+      if (f.json) return void console.log(JSON.stringify(past, null, 2));
+      for (const thread of past) console.log(`${formatPastThread(thread)}\n`);
+      const matching = f.positional.length > 0 ? ` matching ${JSON.stringify(f.positional.join(" "))}` : "";
+      console.log(`${past.length} past thread${past.length === 1 ? "" : "s"}${matching}`);
+      return;
+    }
     // The human's persisted seen-set: the same ~/.config/acm/settings.json the GUI
     // hydrates from (GET /api/settings is a plain read of this file), so agents see
     // what the human has already read — no live server needed. Read-only here; only
