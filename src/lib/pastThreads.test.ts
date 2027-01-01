@@ -128,6 +128,19 @@ describe("past threads (#108)", () => {
     expect(listed(events[0], at(outside, "2026-12-30T09:15:00.000Z"))).toEqual([["delete", "External edit"], ["resolve", "Luis"]]);
   });
 
+  test("a thread that says part of what another said there is one of its own", () => {
+    const LONG = "{==mill==}{>>@Luis: Cut?<<}{>>@Claude: Yes.<<}";
+    const both = `The ${LONG} closed.\n\nA {==mill==}{>>@Luis: Cut?<<} turns.`;
+    const left = "The mill closed.\n\nA {==mill==}{>>@Luis: Cut?<<} turns.";
+    const none = "The mill closed.\n\nA mill turns.";
+    const first = committed([resolve(both, "2026-12-29T09:15:00.000Z")], both, left)[0];
+    const second = at(undecidedRemovals(left, none, [], "External edit", "cli")[0], "2026-12-29T09:15:20.000Z");
+    expect(pastThreads([first, second], none)).toHaveLength(2);
+
+    const together = undecidedRemovals(both, none, [], "External edit", "cli");
+    expect(pastThreads(together, `The ${LONG} closed.\n\nA mill turns.`).map((t) => t.comments.length)).toEqual([1]);
+  });
+
   test("a search needs every word, in the text, a comment, a name or the date, in any case", () => {
     const found = (...words: string[]) => pastThreads(events, "", words).map((t) => t.about);
     expect(found("MILL")).toEqual(["old mill"]);
