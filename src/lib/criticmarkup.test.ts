@@ -1429,3 +1429,56 @@ describe("selection annotation editing", () => {
     ).toEqual({ ok: false, reason: "empty" });
   });
 });
+
+describe("commenting on words that end where another thread starts (#129)", () => {
+  const FIRST = "{>>@Sam: First thread.<<}{>>@claude: Reply.<<}";
+  const NEW = "{>>@Sam: New comment.<<}";
+  /** Comment on `span` in `content`: the text written, and each card's comments. */
+  const comment = (content: string, span: string, kind: "comment" | "suggestion" = "comment") => {
+    const at = content.indexOf(span);
+    const edit = selectionAnnotationEdit(content, at, at + span.length, "Sam", "New comment.", kind);
+    if (!edit.ok) throw new Error(edit.reason);
+    const { from, to, insert } = edit.change;
+    const text = content.slice(0, from) + insert + content.slice(to);
+    const cards = groupCards(scanTokens(text), text).map((card) =>
+      card.comments.map((c) => c.body),
+    );
+    return { text, cards };
+  };
+
+  test("the new comment is a thread of its own on those words, and the old one keeps its text and order", () => {
+    expect(comment(`Bring a warm coat!${FIRST} Thanks.`, "warm coat!")).toEqual({
+      text: `Bring a ${FIRST}{==warm coat!==}${NEW} Thanks.`,
+      cards: [["First thread.", "Reply."], ["New comment."]],
+    });
+  });
+
+  test("a suggested edit too, and accepting it leaves the old thread and no extra space", () => {
+    const { text, cards } = comment(`Bring a warm coat!${FIRST} Thanks.`, "warm coat!", "suggestion");
+    expect(cards).toEqual([["First thread.", "Reply."], ["SUGGEST: New comment."]]);
+    const suggested = scanTokens(text).filter((t): t is CommentToken => t.type === "comment").at(-1)!;
+    const edit = applySuggestionEdit(text, suggested)!;
+    expect(text.slice(0, edit.from) + edit.insert + text.slice(edit.to)).toBe(`Bring a ${FIRST}New comment. Thanks.`);
+  });
+
+  test("a thread that already stands apart is left where it is", () => {
+    const apart = `Bring a {==coat==}{>>@Sam: Which?<<} {>>@Sam: Or two.<<} today.`;
+    expect(comment(apart, "Bring a ").text).toBe(`{==Bring a ==}${NEW}${apart.slice(8)}`);
+    // One space is enough to keep two threads apart.
+    expect(comment(`Bring a coat ${FIRST} today.`, "coat")).toEqual({
+      text: `Bring a {==coat==}${NEW} ${FIRST} today.`,
+      cards: [["New comment."], ["First thread.", "Reply."]],
+    });
+  });
+
+  test("where moving it would join it to something else, the new comment goes last, not on top", () => {
+    expect(comment(`Coat{>>@Sam: Which?<<}warm${FIRST}.`, "warm").cards).toEqual([
+      ["Which?"],
+      ["First thread.", "Reply.", "New comment."],
+    ]);
+    expect(comment(`Bring {++a warm coat++}${FIRST}.`, "Bring {++a warm coat++}").cards).toEqual([
+      ["First thread.", "Reply.", "New comment."],
+    ]);
+    expect(comment(`Bring {==a ==}coat${FIRST}.`, "coat").cards).toEqual([["First thread.", "Reply.", "New comment."]]);
+  });
+});

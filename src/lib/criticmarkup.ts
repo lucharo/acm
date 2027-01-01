@@ -572,16 +572,40 @@ export function selectionAnnotationEdit(
   if (!wrappableSpan(content, from, to)) {
     return { ok: false, reason: "not-wrappable" };
   }
-  const span = content.slice(from, to);
   const body = kind === "suggestion" ? `SUGGEST: ${text}` : text;
-  return {
-    ok: true,
-    change: {
-      from,
-      to,
-      insert: `{==${span}==}${formatComment(author, body)}`,
-    },
-  };
+  return { ok: true, change: spanCommentEdit(content, from, to, formatComment(author, body)) };
+}
+
+/** Wrap `[from,to)` and put the new comment `marker` on it, always the last thing inserted.
+ *  THE writer for every span comment, the editor's and the agent's. Comments with nothing
+ *  between them are one thread, so when a thread on no text starts right where the span
+ *  ends, it moves to just before the span and stays its own (#129). Where that would only
+ *  join it to something else, the new comment goes last in that thread, not on top.
+ *  `threadEnd` is where that thread ends in `insert`, for a reply to it in the same write. */
+export function spanCommentEdit(
+  content: string,
+  from: number,
+  to: number,
+  marker: string,
+): { from: number; to: number; insert: string; threadEnd?: number } {
+  const anchor = `{==${content.slice(from, to)}==}`;
+  const commentsIn = (tokens: CritToken[]) => tokens.filter((t): t is CommentToken => t.type === "comment");
+  const tokens = scanTokens(content);
+  const next = groupThreads(commentsIn(tokens), content).find((thread) => thread.from === to);
+  if (!next) return { from, to, insert: anchor + marker };
+  const thread = content.slice(next.from, next.to);
+  const apart = thread + anchor + marker;
+  const result = content.slice(0, from) + apart + content.slice(next.to);
+  const cards = groupCards(tokens, content);
+  // A thread that replies to a tracked change in the span belongs right behind it.
+  const ownCard = cards.some((card) => card.kind === "comment" && card.from === next.from);
+  const staysApart =
+    ownCard &&
+    !/==\}\s*$/.test(content.slice(0, from)) &&
+    groupCards(scanTokens(result), result).length === cards.length + 1;
+  return staysApart
+    ? { from, to: next.to, insert: apart, threadEnd: thread.length }
+    : { from, to: next.to, insert: anchor + thread + marker, threadEnd: anchor.length + thread.length };
 }
 
 /** Canonicalise one complete raw comment marker supplied by an agent batch.
