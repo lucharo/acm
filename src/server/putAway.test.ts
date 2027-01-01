@@ -68,6 +68,16 @@ describe("passages put away from a document (#98)", () => {
     expect(readFileSync(file, "utf8")).not.toContain("put-away a1");
   });
 
+  test("putting back what the page has does not let go of what was written in it since", async () => {
+    const dir = folder();
+    const { send, ids } = await open(join(dir, "draft.md"));
+    await send("POST", "/api/away", { passage: cut("One.").passage });
+    const file = join(dir, "draft.put-away.md");
+    writeFileSync(file, readFileSync(file, "utf8").replace("One.", "One, and more."));
+    expect(await ids(send("DELETE", "/api/away", { id: "a1", text: "One." }))).toEqual(["a1"]);
+    expect(await ids(send("DELETE", "/api/away", { id: "a1", text: "One, and more." }))).toEqual([]);
+  });
+
   test("a link to the document leads to the same passages", async () => {
     const dir = folder();
     const other = mkdtempSync(join(tmpdir(), "acm-away-link-"));

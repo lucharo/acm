@@ -7,9 +7,12 @@ import { at } from "./address";
 export interface Away {
   /** The latest first. */
   passages: readonly Passage[];
+  /** As the file has them now. */
+  read: () => Promise<readonly Passage[]>;
   /** Both are done once the file holds it, and throw when it could not be written. */
   keep: (passage: Passage) => Promise<void>;
-  drop: (id: string) => Promise<void>;
+  /** With `text`, only while the passage still says that. */
+  drop: (id: string, text?: string) => Promise<void>;
 }
 
 export function useAway(documentPath: string | undefined): Away {
@@ -21,21 +24,23 @@ export function useAway(documentPath: string | undefined): Away {
     if (!response.ok) throw new Error((await response.text()) || response.statusText);
     const answer = (await response.json()) as { passages: Passage[] };
     if (request === latest.current) setPassages(answer.passages);
+    return answer.passages;
   }, []);
   // An agent, or the person, may have changed the file meanwhile.
   useEffect(() => {
-    const read = () => void ask().catch(() => {}); // asked again with the next look at the page
-    read();
-    window.addEventListener("focus", read);
-    return () => window.removeEventListener("focus", read);
+    const look = () => void ask().catch(() => {}); // asked again with the next look at the page
+    look();
+    window.addEventListener("focus", look);
+    return () => window.removeEventListener("focus", look);
   }, [ask]);
 
   const change = useCallback(
-    (method: string, what: object) =>
-      ask({ method, headers: { "content-type": "application/json" }, body: JSON.stringify({ documentPath, ...what }) }),
+    async (method: string, what: object) =>
+      void await ask({ method, headers: { "content-type": "application/json" }, body: JSON.stringify({ documentPath, ...what }) }),
     [ask, documentPath],
   );
   const keep = useCallback((passage: Passage) => change("POST", { passage }), [change]);
-  const drop = useCallback((id: string) => change("DELETE", { id }), [change]);
-  return { passages, keep, drop };
+  const drop = useCallback((id: string, text?: string) => change("DELETE", { id, text }), [change]);
+  const read = useCallback(() => ask(), [ask]);
+  return { passages, read, keep, drop };
 }

@@ -800,7 +800,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
         return withLock(async () => {
           try {
             if (passage) await addAway(docPath, passage);
-            else if (change) await removeAway(docPath, change.id as string);
+            else if (change) await removeAway(docPath, change.id as string, typeof change.text === "string" ? change.text : undefined);
             return Response.json({ passages: await readAway(docPath) });
           } catch (error) {
             return new Response((error as Error).message, { status: 500 });

@@ -114,6 +114,13 @@ describe("where it goes back", () => {
     for (const token of scanTokens(content)) if (token.type !== "highlight") expect(takenByDeletion(content, token)).toBeNull();
   });
 
+  test("a thread in a thread goes whole", () => {
+    const content = "lead {=={==span==}{>>@a: parent<<}==}{>>@b: reply<<} tail\n";
+    const at = content.indexOf("span");
+    const { from, to, passage } = takeOut(content, at, at + 4)!;
+    expect([content.slice(0, from) + content.slice(to), passage.text]).toEqual(["lead tail\n", "{=={==span==}{>>@a: parent<<}==}{>>@b: reply<<}"]);
+  });
+
   test("a comment further on that is about nothing stays, also for a selection", () => {
     const content = "One {--cut--}\n\n{>>@Ana: Separate note<<}\n";
     const [suggestion] = scanTokens(content).filter((token) => token.type === "delete");

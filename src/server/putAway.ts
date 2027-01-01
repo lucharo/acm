@@ -47,12 +47,13 @@ export function addAway(docPath: string, passage: Passage): Promise<void> {
 }
 
 /** Everything else a person wrote in the file stays. Without any of that, it goes with its
- *  last passage. */
-export function removeAway(docPath: string, id: string): Promise<void> {
+ *  last passage. With `text`, only the passage that still says that goes: one that was written
+ *  in meanwhile is nowhere else. */
+export function removeAway(docPath: string, id: string, text?: string): Promise<void> {
   return alone(docPath, async () => {
     const file = await read(docPath);
     const entry = readAwayFile(file).find((one) => one.passage.id === id);
-    if (!entry) return;
+    if (!entry || (text !== undefined && entry.passage.text !== text)) return;
     const left = file.slice(0, entry.from) + file.slice(entry.to);
     if (left.trim() === awayFileStart(basename(docPath)).trim()) await rm(awayPath(docPath), { force: true });
     else await write(docPath, left);

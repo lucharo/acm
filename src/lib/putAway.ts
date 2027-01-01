@@ -2,7 +2,7 @@
 // ordinary Markdown file beside it. Here is what a selection takes along, where a passage
 // goes back, and how that file is written and read.
 
-import { anchorThreadEnd, groupCards, groupThreads, inLiteral, scanTokens, suggestionReplacement, threadAnchorHighlightFor, widenToLiterals, wrappableSpan } from "./criticmarkup";
+import { anchorThreadEnd, groupCards, groupThreads, inLiteral, scanTokens, suggestionAnchorStart, suggestionReplacement, threadAnchorHighlightFor, widenToLiterals, wrappableSpan } from "./criticmarkup";
 import { isComment, type CommentToken, type SuggestionToken } from "./types";
 import { documentHeadings } from "./headings";
 
@@ -47,7 +47,7 @@ function whole(content: string, from: number, to: number): { from: number; to: n
       const close = token.to - 3;
       const within = a >= open && b <= close;
       if (within && (content.slice(open, a).trim() || content.slice(b, close).trim())) continue; // a part of it
-      a = Math.min(a, token.from);
+      a = Math.min(a, token.type === "highlight" ? suggestionAnchorStart(content, token) : token.from);
       b = Math.max(b, token.type === "comment" ? token.to : (cards.find((card) => card.id === token.id)?.to ?? anchorThreadEnd(content, token.to, tokens)));
     }
     const mark = /(?:\*{1,3}|_{1,3}|~~)$/.exec(content.slice(Math.max(0, a - 3), a))?.[0];
@@ -110,7 +110,7 @@ export function takenByDeletion(content: string, suggestion: CommentToken | Sugg
     const anchor = threadAnchorHighlightFor(content, suggestion, tokens);
     const thread = groupThreads(tokens.filter(isComment), content).find((one) => one.comments.some((c) => c.from === suggestion.from));
     if (anchor?.type !== "highlight" || !thread || suggestionReplacement(suggestion.body) !== "") return null;
-    ({ from } = anchor);
+    from = suggestionAnchorStart(content, anchor);
     ({ to } = thread);
     text = anchor.inner;
     comments = thread.comments.filter((c) => c.from !== suggestion.from);

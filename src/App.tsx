@@ -683,7 +683,7 @@ function Workspace({
 
   // ── Passages put away (#98) ─────────────────────────────────────────────────
   const away = useAway(documentPath);
-  const { keep: keepPassage, drop: dropPassage } = away;
+  const { read: readPassages, keep: keepPassage, drop: dropPassage } = away;
   const placeInList = usePlaceInList();
   // null: never opened or closed, so the first passage put away shows where it went.
   const [awayOpen, setAwayOpen] = useState<boolean | null>(() => {
@@ -735,7 +735,7 @@ function Workspace({
         await null; // an undo is told of before its change is known as one to save
         flushNow();
         while (hasUnsavedContent()) await new Promise((done) => setTimeout(done, 100));
-        if (isAway.current.get(passage.id) === false) await dropPassage(passage.id);
+        if (isAway.current.get(passage.id) === false) await dropPassage(passage.id, passage.text);
       } catch (error) {
         awayFailed(error);
       } finally {
@@ -780,10 +780,14 @@ function Workspace({
     });
   }, [editor.viewRef, putAway, pushToast]);
   const putPassageBack = useCallback(
-    (passage: Passage, here: boolean) => {
+    async ({ id }: Passage, here: boolean) => {
       const v = editor.viewRef.current;
       if (!v) return;
-      if (isAway.current.get(passage.id) === false) return; // it is on its way back
+      if (isAway.current.get(id) === false) return; // it is on its way back
+      isAway.current.set(id, false);
+      // As its file has it now: a person or an agent may have written in it since.
+      const passage = await readPassages().then((all) => all.find((one) => one.id === id), awayFailed);
+      if (!passage) return void isAway.current.delete(id);
       const found = bringBack(v, passage, here);
       void follow(passage, false);
       const beside = matchMedia(BESIDE_PAGE).matches;
@@ -793,7 +797,7 @@ function Workspace({
       }
       if (beside) v.focus(); // elsewhere that brings up the keyboard
     },
-    [editor.viewRef, follow, showAway, pushToast],
+    [editor.viewRef, readPassages, awayFailed, follow, showAway, pushToast],
   );
   const deletePassage = useCallback(
     (passage: Passage) => {
