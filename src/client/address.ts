@@ -7,3 +7,6 @@ export function at(path: string): string {
   const mount = typeof location === "undefined" ? null : location.pathname.match(/^\/d\/[^/]+/);
   return `${mount?.[0] ?? ""}${path}`;
 }
+
+/** Sent on the window by a link that is about to leave the page: the editor saves at once. */
+export const SAVE_NOW = "acm-save-now";

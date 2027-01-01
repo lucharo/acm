@@ -25,12 +25,20 @@ beforeEach(() => {
   home = startLauncherServer({ cwd: root, port: 0, staticDir: join(root, "dist"), openDocument: async (path, assetRoot) => (own.get(path) ?? start(path, true, assetRoot)).port });
   origin = `http://127.0.0.1:${home.port}`;
 });
-afterEach(() => {
+afterEach(async () => {
   for (const server of started) server.stop();
   home.stop();
   if (savedConfig === undefined) delete process.env.XDG_CONFIG_HOME;
   else process.env.XDG_CONFIG_HOME = savedConfig;
-  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }); // an editor may still be listing itself
+  for (let tries = 0; ; tries += 1) {
+    try {
+      rmSync(root, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (tries === 40) throw error;
+      await Bun.sleep(50); // a last history entry was still going in
+    }
+  }
 });
 
 function start(docPath: string, byHome = false, assetRoot?: string): AcmServer {

@@ -10,7 +10,7 @@
 // A project can also hold documents that live elsewhere: those are listed by path.
 
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -272,6 +272,12 @@ function titleOf(text: string, path: string): string {
   return heading ?? basename(path).replace(/\.(md|markdown)$/i, "");
 }
 
+/** A note's heading, or how it starts: most are a line or two with no heading. */
+function noteTitle(text: string, path: string): string {
+  const [first = ""] = acceptedProse(text).trim().split("\n");
+  return /^#{1,6}[ \t]/.test(first) || !first ? titleOf(text, path) : first.replace(/^[-*] /, "").slice(0, 80);
+}
+
 type OpeningDocument = ProjectDocument & { opening: string };
 
 /** Enough text to fill the small page a document is drawn as. */
@@ -317,7 +323,7 @@ async function readNotes(folder: string): Promise<ProjectNote[]> {
     files.map(async (name) => {
       const path = join(folder, name);
       const text = await ifThere(readFile(path, "utf8"));
-      return text === null ? [] : [{ path, title: titleOf(text, path), text }];
+      return text === null ? [] : [{ path, title: noteTitle(text, path), text }];
     }),
   );
   return notes.flat();
@@ -349,21 +355,58 @@ export async function readProject(name: string): Promise<ProjectContents> {
   return { ...project, documents: documents.map(({ opening: _, ...document }) => document), sources, notes };
 }
 
-/** The path of every document in a project, for telling whether ACM was given a file. */
-export async function projectDocumentPaths(): Promise<string[]> {
+/** The paths each project shows, its notes too: which project a file is in, and whether ACM
+ *  was given it at all. */
+export async function projectPaths(): Promise<{ name: string; paths: string[] }[]> {
   const projects = withStore((db) =>
-    (db.query(`SELECT ${COLUMNS} FROM projects`).all() as Project[]).map((project) => ({
+    (db.query(`SELECT ${COLUMNS} FROM projects ORDER BY name`).all() as Project[]).map((project) => ({
+      name: project.name,
       folder: project.folder,
       added: addedDocuments(db, project),
     })),
   );
-  const paths = await Promise.all(
-    projects.map(async ({ folder, added }) => {
-      const own = await names(folder, isMarkdownPath).catch(() => []); // one unreadable folder hides only its own
-      return [...own.map((name) => join(folder, name)), ...added];
+  return Promise.all(
+    projects.map(async ({ name, folder, added }) => {
+      const inside = async (place: string) =>
+        (await names(place, isMarkdownPath).catch(() => [])).map((file) => join(place, file)); // one unreadable folder hides only its own
+      return { name, paths: [...(await inside(folder)), ...added, ...(await inside(join(folder, "notes")))] };
     }),
   );
-  return paths.flat();
+}
+
+/** Add a line to `sources/links.md`: a link, and anything said about it. */
+export function addSource(name: string, line: string): void {
+  const text = line.trim().replace(/\s+/g, " ");
+  if (!parseLinks(text).length) throw new ProjectError("Paste a link that starts with http:// or https://.");
+  const folder = join(withStore((db) => find(db, name)).folder, "sources");
+  mkdirSync(folder, { recursive: true });
+  const file = join(folder, "links.md");
+  const before = existsSync(file) ? readFileSync(file, "utf8") : "";
+  appendFileSync(file, `${before && !before.endsWith("\n") ? "\n" : ""}- ${text}\n`);
+}
+
+/** Keep a thought in `notes/`, in a file of its own named after its first words. */
+export function addNote(name: string, note: string): string {
+  const text = note.trim();
+  if (!text) throw new ProjectError("Write the note first.");
+  const folder = join(withStore((db) => find(db, name)).folder, "notes");
+  mkdirSync(folder, { recursive: true });
+  const words = folderName(text.split(/\s+/).slice(0, 6).join(" ")).slice(0, 60) || "note";
+  for (let copy = 1; ; copy += 1) {
+    const path = join(folder, `${words}${copy > 1 ? `-${copy}` : ""}.md`);
+    try {
+      writeFileSync(path, `${text}\n`, { flag: "wx" });
+      return path;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
+}
+
+/** The file a project's source is, or null: only a file its `sources/` lists. */
+export async function sourceFile(name: string, file: string): Promise<string | null> {
+  const folder = join(withStore((db) => find(db, name)).folder, "sources");
+  return (await names(folder)).includes(file) ? join(folder, file) : null;
 }
 
 /** Every project, the last written first. `listened` names the documents an agent is on. */
