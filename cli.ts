@@ -169,11 +169,18 @@ const allowedHosts = resolveAllowedHosts({
   detect: tailscaleDnsName,
 });
 const remoteLine = allowedHosts.length ? `\n  also allowed: ${allowedHosts.join(", ")}` : "";
-const rememberRecentDocument = async (documentPath: string) => {
-  if (await recordRecentDocument(documentPath)) return;
+const rememberRecentDocument = async (documentPath: string, assetRoot?: string) => {
+  // Its own image folder is only worth keeping where the next ACM would not use it anyway.
+  if (await recordRecentDocument(documentPath, undefined, { assetRoot: assetRoot === assetRootArg ? undefined : assetRoot })) return;
   console.error(
     "acm edit: warning: could not update Recent Documents; the editor remains available.",
   );
+};
+
+/** ACM_ASSET_ROOT names another folder than the running ACM was started with. */
+const otherImageFolder = async () => {
+  const home = assetRootArg && (await runningHome());
+  return !!home && home.assetRoot !== assetRootArg;
 };
 
 try {
@@ -247,7 +254,7 @@ try {
     if (target.created) say(`Created new document: ${target.path}`);
     say(`\n  ACM ready → ${url}\n  editing: ${target.path}${remoteLine}${defaultLine}\n`);
     if (invocation.open) openBrowser(url);
-  } else if (!separate) {
+  } else if (!separate && !(await otherImageFolder())) {
     let home = await runningHome();
     let replaced: typeof home;
     if (home && isNewer(ACM_VERSION, home.version)) {
@@ -266,37 +273,49 @@ try {
     let lastPort = 0; // each document opened stays up, so the next one looks for a port above it
     // The shared list of editors is written a moment after one starts, so this page keeps its own.
     const opened = new Map<string, ReturnType<typeof startServer>>();
+    const roots = new Map<string, string | undefined>(); // the image folder each was given
+    const opening = new Set<Promise<number>>();
+    let ending = false;
     launcher = startOnFreePort(preferredPort, (port) =>
       startLauncherServer({
         port,
         cwd: process.cwd(),
         ...assets,
-        openDocument: async (documentPath, assetRoot = assetRootArg) => {
-          const served = await servedOwnerOf(documentPath);
-          if (served) throw new Error(servedDocumentMessage("acm edit", documentPath, served.port));
-          const file = realpathSync(documentPath);
-          const mine = opened.get(file);
-          const still = mine && existsSync(mine.docPath) && realpathSync(mine.docPath) === file; // a link can be pointed elsewhere
-          const editor = still ? { port: mine.port, doc: mine.docPath } : await findEditorFor(documentPath);
-          if (editor) {
-            await rememberRecentDocument(editor.doc); // the name its pages know it by
-            return editor.port; // one editor per document
-          }
-          lastPort ||= launcher.port;
-          const documentStartPort = lastPort < 65_535 ? lastPort + 1 : 0;
-          const acm = startOnFreePort(documentStartPort, (documentPort) =>
-            startServer({ docPath: documentPath, port: documentPort, assetRoot, allowedHosts, ...assets }),
-          );
-          lastPort = acm.port;
-          opened.set(file, acm);
-          await rememberRecentDocument(documentPath);
-          return acm.port;
+        openDocument: (documentPath, assetRoot) => {
+          const port = openHere(documentPath, assetRoot).finally(() => opening.delete(port));
+          opening.add(port);
+          return port;
         },
       }),
     );
+    async function openHere(documentPath: string, assetRoot = assetRootArg): Promise<number> {
+      const served = await servedOwnerOf(documentPath);
+      if (served) throw new Error(servedDocumentMessage("acm edit", documentPath, served.port));
+      const file = realpathSync(documentPath);
+      const mine = opened.get(file);
+      const still = mine && existsSync(mine.docPath) && realpathSync(mine.docPath) === file; // a link can be pointed elsewhere
+      const editor = still ? { port: mine.port, doc: mine.docPath, assetRoot: roots.get(file) } : await findEditorFor(documentPath);
+      if (editor) {
+        await rememberRecentDocument(editor.doc, editor.assetRoot); // the name its pages know it by
+        return editor.port; // one editor per document
+      }
+      lastPort ||= launcher.port;
+      const documentStartPort = lastPort < 65_535 ? lastPort + 1 : 0;
+      if (ending) throw new Error("this ACM is closing; try again in a moment");
+      const acm = startOnFreePort(documentStartPort, (documentPort) =>
+        startServer({ docPath: documentPath, port: documentPort, assetRoot, allowedHosts, ...assets }),
+      );
+      lastPort = acm.port;
+      opened.set(file, acm);
+      roots.set(file, assetRoot);
+      await rememberRecentDocument(documentPath, assetRoot);
+      return acm.port;
+    }
     if (inBackground && !(await becomeHome({ port: launcher.port, version: ACM_VERSION, assetRoot: assetRootArg }))) process.exit(0); // another started first
     if (inBackground) {
       process.on("SIGTERM", async () => {
+        ending = true;
+        await Promise.allSettled(opening);
         await Promise.all([...opened.values()].map((acm) => acm.finishWrites()));
         process.exit(0);
       });

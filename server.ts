@@ -162,6 +162,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
   const { port } = opts;
   const serverEpoch = crypto.randomUUID();
   let reviewSkillServer: AcmServer | undefined;
+  let ending = false;
 
   // ── Source-of-truth state ───────────────────────────────────────────────────
   let version = 0;
@@ -547,6 +548,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
           const skillPath = create ? createUserReviewSkill() : findUserReviewSkill();
           if (!skillPath) return Response.json({ error: NO_REVIEW_PREFERENCES }, { status: 404 });
           if (skillPath === docPath) return Response.json({ url: new URL(req.url).origin });
+          if (ending) return Response.json({ error: "ACM is closing" }, { status: 503 });
           reviewSkillServer ??= startServer({ docPath: skillPath, port: 0, staticDir, staticAssets, auxiliary: true, log: opts.log });
           return Response.json({ url: `http://localhost:${reviewSkillServer.port}` });
         } catch (error) {
@@ -1136,6 +1138,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
     docPath,
     serverEpoch,
     finishWrites: async () => {
+      ending = true;
       await reviewSkillServer?.finishWrites();
       await new Promise<void>((finished) => {
         void withLock(() => {

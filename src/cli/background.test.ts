@@ -51,13 +51,13 @@ afterEach(async () => {
   while (open.length) await open.pop()!.close();
 });
 
-const address = (printed: string) => printed.match(/ACM ready → (\S+)/)![1];
+const address = (printed: string) => printed.match(/ACM (?:ready|launcher) → (\S+)/)![1];
 
 /** The address a command that keeps running prints. */
 async function readyAddress(output: ReadableStream<Uint8Array>): Promise<string> {
   const reader = output.getReader();
   let printed = "";
-  while (!/ACM ready → \S+\n/.test(printed)) {
+  while (!/ACM (ready|launcher) → \S+\n/.test(printed)) {
     const { done, value } = await reader.read();
     if (done) throw new Error(`it ended without an address: ${printed}`);
     printed += new TextDecoder().decode(value);
@@ -173,6 +173,38 @@ describe("the ACM in the background", () => {
       own.kill();
       await own.exited;
     }
+  });
+
+  test("so does a home page that is asked for with another folder", async () => {
+    const ws = workspace();
+    const home = address(await ws.run("edit", "--no-open"));
+    const own = ws.start(["edit", "--no-open"], { ACM_ASSET_ROOT: tmpdir() });
+    try {
+      expect(await readyAddress(own.stdout)).not.toStartWith(home);
+    } finally {
+      own.kill();
+      await own.exited;
+    }
+    expect(ws.record().assetRoot).toBeUndefined();
+  });
+
+  test("a document keeps the image folder its editor was given, in the next one too", async () => {
+    const ws = workspace();
+    const home = address(await ws.run("edit", "--no-open"));
+    const own = ws.start(["edit", "essay.md", "--no-open", "--port", "0", "--asset-root", tmpdir()]);
+    await readyAddress(own.stdout);
+    const page = address(await ws.run("edit", "essay.md", "--no-open"));
+    expect(page).toStartWith(home);
+    await session(page);
+    own.kill();
+    await own.exited;
+    await session(page); // the home page has it now
+    await ws.run("stop");
+    await ws.run("edit", "--no-open");
+    await session(page);
+
+    const editors = JSON.parse(readFileSync(ws.path(".config/acm/instances.json"), "utf8")) as Record<string, { assetRoot?: string }>;
+    expect(Object.values(editors).map((entry) => entry.assetRoot)).toEqual([resolve(tmpdir())]);
   });
 
   test("--port runs a separate one, and leaves it alone", async () => {

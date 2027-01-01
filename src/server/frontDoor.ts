@@ -74,6 +74,7 @@ export function createFrontDoor(openDocument: OpenDocument) {
     ];
     const path = paths.find((candidate) => sameDocument(documentId(candidate), id));
     if (path) known.set(id, path);
+    if (!assetRoots.has(id)) assetRoots.set(id, recent.find((document) => document.path === path)?.assetRoot);
     return path;
   }
 
