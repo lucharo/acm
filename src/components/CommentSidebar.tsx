@@ -41,6 +41,7 @@ import { EDIT_REQUEST_TEXT, noteGroupId, noteText, threadEditRequested, withNote
 import type { GroupNoteMember, ReviewGroupInfo } from "../lib/commentGroups";
 import { commentSegments } from "../lib/commentLinks";
 import { visibleReviewCards } from "../lib/visibleReviewCards";
+import { cardWords, dropUnposted, readUnposted, rewordable, rewordingKey, unpostedFor, useKeepUnposted } from "../lib/unposted";
 import { authorColor, groupColor } from "./authorColor";
 import { SuggestionDiff } from "./SuggestionDiff";
 import CommentComposer from "./CommentComposer";
@@ -48,6 +49,8 @@ import { handleCommentKey, mayDiscardDraft } from "./commentKeys";
 import ReviewTextEditor, { closeReviewEditorAfterSuccessfulSave } from "./ReviewTextEditor";
 
 interface CommentSidebarProps {
+  /** The open document: words typed here are kept for it until they are posted. */
+  documentPath: string;
   view: EditorView | null;
   /** Comment threads AND suggestions, as one ordered set (see groupCards). */
   cards: SidebarCard[];
@@ -232,6 +235,7 @@ export function standaloneAdditionTitle(source: string): string {
 
 export default function CommentSidebar(props: CommentSidebarProps) {
   const {
+    documentPath,
     view,
     cards,
     richPreview,
@@ -354,11 +358,54 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   // outside the page sheet. Negative when the page sits left of this column.
   const [pageEdgeX, setPageEdgeX] = useState(0);
 
-  const [replyingId, setReplyingId] = useState<string | null>(null);
-  const [replyDraft, setReplyDraft] = useState("");
-  const [replyMode, setReplyMode] = useState<"reply" | "suggestion">("reply");
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editDraft, setEditDraft] = useState("");
+  // A box with words in it is open again after a reload, and words typed on another
+  // card come back with its Reply.
+  const [replyingId, setReplyingId] = useState<string | null>(
+    () => readUnposted(documentPath).find((u) => cards.some((card) => card.id === u.key))?.key ?? null,
+  );
+  const [replyDraft, setReplyDraft] = useState(() => (replyingId && unpostedFor(documentPath, replyingId)?.text) || "");
+  const [replyMode, setReplyMode] = useState<"reply" | "suggestion">(
+    () => (replyingId && unpostedFor(documentPath, replyingId)?.mode) || "reply",
+  );
+  const [editingId, setEditingId] = useState<string | null>(
+    () => cards.flatMap(rewordable).find((t) => unpostedFor(documentPath, rewordingKey(t.id)))?.id ?? null,
+  );
+  const [editDraft, setEditDraft] = useState(
+    () => (editingId && unpostedFor(documentPath, rewordingKey(editingId))?.text) || "",
+  );
+  const [editOriginal, setEditOriginal] = useState("");
+  const wordsOf = (tokenId: string) => {
+    const card = cards.find((c) => c.id === tokenId || rewordable(c).some((t) => t.id === tokenId));
+    return card ? cardWords(card) : null;
+  };
+  // (null once its card has gone: what was typed stays kept, and App shows it)
+  const replyQuote = replyingId ? wordsOf(replyingId) : null;
+  useKeepUnposted(
+    documentPath,
+    replyingId && replyQuote !== null ? { key: replyingId, text: replyDraft, mode: replyMode, quote: replyQuote } : null,
+  );
+  const editQuote = editingId ? wordsOf(editingId) : null;
+  useKeepUnposted(
+    documentPath,
+    editingId && editQuote !== null
+      ? { key: rewordingKey(editingId), text: editDraft === editOriginal ? "" : editDraft, mode: "reply", quote: editQuote }
+      : null,
+  );
+  function openReply(id: string, mode: "reply" | "suggestion") {
+    const kept = unpostedFor(documentPath, id);
+    setReplyingId(id);
+    setReplyDraft(kept?.text ?? "");
+    setReplyMode(kept?.mode ?? mode);
+  }
+  function openEdit(id: string, text: string) {
+    setEditingId(id);
+    setEditDraft(unpostedFor(documentPath, rewordingKey(id))?.text ?? text);
+    setEditOriginal(text);
+  }
+  function closeEdit() {
+    if (editingId) dropUnposted(documentPath, rewordingKey(editingId));
+    setEditingId(null);
+  }
   // Which group CONTROL's "see the whole set" surface is open (popover / inline
   // expand), keyed by the member comment whose chip was clicked — so opening it on
   // one member card doesn't fan the popover out across every sibling card. One at a
@@ -380,9 +427,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   // the effect even for the same thread).
   useEffect(() => {
     if (replyTarget) {
-      setReplyingId(replyTarget.id);
-      setReplyDraft("");
-      setReplyMode("reply");
+      openReply(replyTarget.id, "reply");
     }
   }, [replyTarget]);
 
@@ -713,6 +758,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   }
 
   function closeReply() {
+    if (replyingId) dropUnposted(documentPath, replyingId);
     setReplyingId(null);
     setReplyDraft("");
     setReplyMode("reply");
@@ -920,8 +966,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    setEditingId(s.id);
-                                    setEditDraft(s.type === "insert" ? s.inner : s.newText);
+                                    openEdit(s.id, s.type === "insert" ? s.inner : s.newText);
                                   }}
                                   title="Edit suggestion"
                                   aria-label="Edit suggestion"
@@ -967,9 +1012,9 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                                 onChange={setEditDraft}
                                 onSave={() => closeReviewEditorAfterSuccessfulSave(
                                   () => onEditSuggestion(s, editDraft),
-                                  () => setEditingId(null),
+                                  closeEdit,
                                 )}
-                                onCancel={() => setEditingId(null)}
+                                onCancel={closeEdit}
                               />
                             ) : s.type === "insert" && card.standalone && richPreview ? (
                               <div className="mb-0.5 pr-8">
@@ -1071,8 +1116,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                             onClick={(e) => {
                               e.stopPropagation();
                               const replacement = suggestionReplacement(c.body);
-                              setEditingId(c.id);
-                              setEditDraft(replacement ?? noteText(c.body));
+                              openEdit(c.id, replacement ?? noteText(c.body));
                             }}
                             title={suggestionReplacement(c.body) === null ? "Edit comment" : "Edit suggestion"}
                             aria-label={suggestionReplacement(c.body) === null ? "Edit comment" : "Edit suggestion"}
@@ -1111,9 +1155,9 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                                   () => repl === null
                                     ? onEditComment(c, withNoteGroup(editDraft.trim() ? noteGroupId(c.body) : null, editDraft))
                                     : onEditSuggestion(c, editDraft),
-                                  () => setEditingId(null),
+                                  closeEdit,
                                 )}
-                                onCancel={() => setEditingId(null)}
+                                onCancel={closeEdit}
                               />
                             );
                           }
@@ -1245,9 +1289,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setReplyingId(card.id);
-                            setReplyDraft("");
-                            setReplyMode("reply");
+                            openReply(card.id, "reply");
                             onFocusThread(card);
                           }}
                           className="text-[12px] text-[var(--muted)] hover:text-[var(--ink)]"
@@ -1259,9 +1301,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setReplyingId(card.id);
-                              setReplyDraft("");
-                              setReplyMode("suggestion");
+                              openReply(card.id, "suggestion");
                               onFocusThread(card);
                             }}
                             title="Write a replacement proposal for this anchored text"

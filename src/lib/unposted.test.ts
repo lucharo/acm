@@ -1,0 +1,87 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import { scanTokens } from "./criticmarkup";
+import {
+  NEW_COMMENT,
+  dropUnposted,
+  followUnposted,
+  keepUnposted,
+  lastTypedInto,
+  readUnposted,
+  rewordingKey,
+  setAsideNewComment,
+  strandedUnposted,
+  unpostedFor,
+} from "./unposted";
+
+const PATH = "/docs/allotment.md";
+let store: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+beforeEach(() => {
+  const kept = new Map<string, string>();
+  store = {
+    getItem: (k) => kept.get(k) ?? null,
+    setItem: (k, v) => void kept.set(k, v),
+    removeItem: (k) => void kept.delete(k),
+  };
+});
+const keep = (key: string, text: string, at = 1) =>
+  keepUnposted(PATH, { key, text, mode: "reply", quote: "Plot 9" }, at, store);
+
+describe("words not posted yet", () => {
+  test("each box keeps its own, per document, and an emptied box keeps none", () => {
+    keep("a", "half a reply");
+    keep("b", "another", 2);
+    expect(readUnposted(PATH, store).map((u) => u.text)).toEqual(["another", "half a reply"]);
+    expect(readUnposted("/docs/other.md", store)).toEqual([]);
+
+    keep("a", "  ", 3);
+    expect(unpostedFor(PATH, "a", store)).toBeNull();
+    dropUnposted(PATH, "b", store);
+    expect(readUnposted(PATH, store)).toEqual([]);
+  });
+
+  test("unreadable storage reads as nothing kept", () => {
+    store.setItem(`acm-unposted:${encodeURIComponent(PATH)}`, "{not json");
+    expect(readUnposted(PATH, store)).toEqual([]);
+  });
+
+  test("a full store does not stop the typing", () => {
+    store.setItem = () => {
+      throw new DOMException("full", "QuotaExceededError");
+    };
+    expect(() => keep("a", "half a reply")).not.toThrow();
+  });
+
+  test("words are stranded once their comment has gone, whether a reply or a rewording", () => {
+    keep("here", "reply");
+    keep("gone", "reply to what went");
+    keep(rewordingKey("here"), "reworded");
+    keep(rewordingKey("gone"), "reworded what went");
+    const texts = strandedUnposted(readUnposted(PATH, store), new Set(["here"])).map((u) => u.text);
+    expect(texts.sort()).toEqual(["reply to what went", "reworded what went"]);
+  });
+
+  test("a new comment being typed is not stranded; after a reload it is, and the next one does not write over it", () => {
+    keep(NEW_COMMENT, "first thought", 5);
+    expect(strandedUnposted(readUnposted(PATH, store), new Set())).toEqual([]);
+
+    setAsideNewComment(PATH, store);
+    keep(NEW_COMMENT, "second thought", 6);
+    expect(strandedUnposted(readUnposted(PATH, store), new Set()).map((u) => u.text)).toEqual(["first thought"]);
+  });
+
+  test("a reload goes back to the card typed on last that is still there", () => {
+    keep("old", "x", 1);
+    keep(rewordingKey("newer"), "y", 2);
+    keep("newest", "z", 3);
+    expect(lastTypedInto(readUnposted(PATH, store), new Set(["old", "newer"]))).toBe("newer");
+    expect(lastTypedInto(readUnposted(PATH, store), new Set())).toBeNull();
+  });
+
+  test("words follow a card whose id an outside change moved", () => {
+    const before = "a {--very--} b";
+    const after = "x {--very--} y\n\na {--very--} b";
+    keep(scanTokens(before)[0].id, "why?");
+    followUnposted(PATH, before, after, store);
+    expect(unpostedFor(PATH, scanTokens(after)[1].id, store)?.text).toBe("why?");
+  });
+});

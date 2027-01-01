@@ -760,8 +760,10 @@ function SaveBadge({
   connected: boolean;
   wordCount: number;
 }) {
-  const s = SAVE_BADGE[state];
-  const saved = state === "saved" && lastSavedAt
+  // Saved and out of reach: the file may have moved on, and what is typed next is not
+  // written, so the badge does not go on saying Saved.
+  const s = state === "saved" && !connected ? { ...SAVE_BADGE.offline, label: "Not connected" } : SAVE_BADGE[state];
+  const saved = state === "saved" && connected && lastSavedAt
     ? `Last written to disk at ${new Date(lastSavedAt).toLocaleTimeString()}`
     : s.title;
   const live = connected ? "Live: watching the file" : "Disconnected";

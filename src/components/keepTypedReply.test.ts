@@ -1,0 +1,112 @@
+// A reply being typed in the narrow layout's sheet, drawn in happy-dom: it is still
+// there when the document changes under it, when another card is opened and when the
+// page is loaded again.
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { act, createElement } from "react";
+import type { Root } from "react-dom/client";
+import { groupCards, scanTokens } from "../lib/criticmarkup";
+import type { SidebarCard } from "../lib/types";
+
+const PATH = "/docs/allotment.md";
+const DOC = "We go {==no-dig==}{>>@Sam: is it?<<} in March. {==Plot 9==}{>>@Priya: which?<<} did it.";
+
+let createRoot: typeof import("react-dom/client").createRoot;
+let Sheet: typeof import("./MobileCommentSheet").default;
+beforeAll(async () => {
+  GlobalRegistrator.register();
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  ({ createRoot } = await import("react-dom/client"));
+  Sheet = (await import("./MobileCommentSheet")).default;
+});
+afterAll(() => GlobalRegistrator.unregister());
+
+let root: Root;
+let host: HTMLElement;
+const replies: string[] = [];
+const cardsOf = (doc: string): SidebarCard[] => groupCards(scanTokens(doc), doc);
+
+function load() {
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+}
+beforeEach(() => {
+  localStorage.clear();
+  replies.length = 0;
+  load();
+});
+afterEach(() => act(() => root.unmount()));
+
+const nothing = () => undefined;
+const show = (active: SidebarCard | null) =>
+  act(() =>
+    root.render(
+      createElement(Sheet, {
+        documentPath: PATH,
+        active,
+        activeSeen: false,
+        unseenCount: 2,
+        richPreview: true,
+        nextOpen: null,
+        onClose: nothing,
+        onGoTo: nothing,
+        onReply: (_card, text) => void replies.push(text),
+        onReplyAndSeen: nothing,
+        onResolveThread: nothing,
+        onEditComment: () => true,
+        onEditSuggestion: () => true,
+        onSuggestEdit: nothing,
+        onToggleSeen: nothing,
+        onApplySuggestion: nothing,
+        onApplyAndResolveSuggestion: nothing,
+        onRejectSuggestionEdit: nothing,
+        applicableSuggestionIds: new Set<string>(),
+        onAcceptSuggestion: nothing,
+        onRejectSuggestion: nothing,
+      }),
+    ),
+  );
+const box = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Reply"]')!;
+const type = (text: string) =>
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box(), text);
+    box().dispatchEvent(new Event("input", { bubbles: true }));
+  });
+const press = (label: string) =>
+  act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === label)!.click());
+
+test("a reply being typed stays while the document changes and while another card is open", () => {
+  const [sam, priya] = cardsOf(DOC);
+  show(sam);
+  type("half a reply");
+  show(cardsOf(DOC.replace("in March", "in April"))[0]);
+  expect(box().value).toBe("half a reply");
+
+  show(priya);
+  expect(box().value).toBe("");
+  show(sam);
+  expect(box().value).toBe("half a reply");
+});
+
+test("a reply being typed is there again after the page is loaded again", () => {
+  const [sam] = cardsOf(DOC);
+  show(sam);
+  type("half a reply");
+  act(() => root.unmount());
+  load();
+  show(sam);
+  expect(box().value).toBe("half a reply");
+});
+
+test("a posted reply leaves nothing behind", () => {
+  const [sam] = cardsOf(DOC);
+  show(sam);
+  type("a whole reply");
+  press("Reply");
+  expect(replies).toEqual(["a whole reply"]);
+  act(() => root.unmount());
+  load();
+  show(sam);
+  expect(box().value).toBe("");
+});

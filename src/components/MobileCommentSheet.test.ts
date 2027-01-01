@@ -42,6 +42,7 @@ describe("mobile review state labels", () => {
     const html = renderToStaticMarkup(
       createElement(MobileCommentSheet, {
         active,
+        documentPath: "/docs/draft.md",
         activeSeen: false,
         unseenCount: 0,
         richPreview: true,
@@ -93,6 +94,7 @@ describe("mobile review state labels", () => {
     const html = renderToStaticMarkup(
       createElement(MobileCommentSheet, {
         active,
+        documentPath: "/docs/draft.md",
         activeSeen: false,
         unseenCount: 1,
         richPreview: true,
@@ -144,6 +146,7 @@ describe("mobile review state labels", () => {
     const html = renderToStaticMarkup(
       createElement(MobileCommentSheet, {
         active,
+        documentPath: "/docs/draft.md",
         activeSeen: false,
         unseenCount: 1,
         richPreview: false,

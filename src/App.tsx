@@ -131,6 +131,19 @@ import type {
 } from "./lib/types";
 import AgentPill, { agentAvailable, askFeedback, saveStatusOf } from "./components/AgentPill";
 import { composerKeyOutsideBox } from "./components/commentKeys";
+import UnpostedStrip from "./components/UnpostedStrip";
+import { followToken } from "./lib/activeCard";
+import {
+  NEW_COMMENT,
+  dropUnposted,
+  followUnposted,
+  lastTypedInto,
+  readUnposted,
+  setAsideNewComment,
+  shortWords,
+  strandedUnposted,
+  useKeepUnposted,
+} from "./lib/unposted";
 
 
 
@@ -308,7 +321,11 @@ function Workspace({
 }: WorkspaceProps) {
   // `doc` mirrors the editor buffer so review surfaces can scan tokens.
   const [doc, setDoc] = useState(initialDoc);
-  const [activeId, setActiveId] = useState<string | null>(null);
+  // A reload comes back to the card a reply was being typed on.
+  const [activeId, setActiveId] = useState<string | null>(() => {
+    setAsideNewComment(documentPath);
+    return lastTypedInto(readUnposted(documentPath), new Set(scanTokens(initialDoc).map((t) => t.id)));
+  });
   const [repositionKey, setRepositionKey] = useState(0);
   const [view, setView] = useState<EditorView | null>(null);
   const [tocOpen, setTocOpen] = useState(false);
@@ -621,6 +638,21 @@ function Workspace({
     revealReviewAnchor,
   );
 
+  const selected = composing ? editor.viewRef.current?.state.selection.main : undefined;
+  useKeepUnposted(documentPath, {
+    key: NEW_COMMENT,
+    text: draft,
+    mode: composerKind === "suggestion" ? "suggestion" : "reply",
+    quote: selected ? shortWords(editor.viewRef.current!.state.sliceDoc(selected.from, selected.to)) : "",
+  });
+  // Words whose comment has gone: read again whenever the document's comments change.
+  const [discards, setDiscards] = useState(0);
+  const stranded = useMemo(
+    () => strandedUnposted(readUnposted(documentPath), new Set(tokens.map((t) => t.id))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [documentPath, tokens, discards],
+  );
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const action = selectionAuthoringShortcut(event);
@@ -848,7 +880,8 @@ function Workspace({
     if (!v || threads.length === 0) return;
     const ordered = [...threads].sort((a, b) => a.from - b.from);
     const unseen = ordered.filter((t) => !t.comments.every((c) => seen.has(commentKey(c))));
-    const target = (unseen.length ? unseen : ordered).at(-1)!;
+    const typing = ordered.find((t) => t.comments.some((c) => c.id === activeId));
+    const target = typing ?? (unseen.length ? unseen : ordered).at(-1)!;
     const targetPos = tokenAnchorPos(target, cards, anchorRangeByCardId);
     requestAnimationFrame(() => {
       v.dispatch({ effects: EditorView.scrollIntoView(targetPos, { y: "center" }) });
@@ -858,15 +891,17 @@ function Workspace({
 
   // Register the remote-update handler: rebase the editor (scroll-preserving) and
   // mirror into `doc`. applyRemote tags the transaction so it won't echo-save.
-  // Clearing activeId is essential: token ids are positional, so a background
-  // agent edit that adds/removes a token above the active one would otherwise
-  // leave activeId pointing at a DIFFERENT token (a stray Alt+Y could then accept
-  // the wrong suggestion). Also drains any update buffered before this ran.
+  // The open card stays open only where it is certainly the same one (followToken):
+  // an id can come to name another copy of the same markup, and a stray Alt+Y must
+  // never accept the wrong suggestion. What is typed in its box goes with it.
+  // Also drains any update buffered before this ran.
   useEffect(() => {
     const handler = (content: string) => {
+      const before = editor.viewRef.current?.state.doc.toString() ?? content;
       editor.applyRemote(content);
       setDoc(content);
-      setActiveId(null);
+      followUnposted(documentPath, before, content);
+      setActiveId((id) => id && followToken(before, content, id));
       setActivePopover(null);
     };
     remoteRef.current = handler;
@@ -878,7 +913,7 @@ function Workspace({
     return () => {
       remoteRef.current = null;
     };
-  }, [editor, remoteRef, pendingRemote]);
+  }, [editor, remoteRef, pendingRemote, documentPath]);
 
   // ── Buffer mutations (the shared grammar over the source-of-truth buffer) ─────
   const gotoToken = useCallback(
@@ -1875,6 +1910,14 @@ function Workspace({
         }
       />
 
+      <UnpostedStrip
+        unposted={stranded}
+        onDiscard={(key) => {
+          dropUnposted(documentPath, key);
+          setDiscards((n) => n + 1);
+        }}
+      />
+
       {/* Reading-progress bar — sits flush under the header, grows left→right as
           you scroll the document. Transparent track (nothing shows at the top of
           a doc that doesn't scroll); the accent fill is the indicator. Toggle in
@@ -1943,6 +1986,7 @@ function Workspace({
               >
                 <div className="h-full w-80">
                   <CommentSidebar
+                    documentPath={documentPath}
                     view={view}
                     cards={cards}
                     richPreview={settings.richPreview}
@@ -2062,6 +2106,7 @@ function Workspace({
       {!commentRailWideEnough && !composing && hasVisibleCards && settings.commentRail !== "hide" ? (
         <>
           <MobileCommentSheet
+            documentPath={documentPath}
             active={activeCard}
             activeSeen={activeCard?.kind === "comment" && seenThreadIds.has(activeCard.id)}
             unseenCount={unseenCount}

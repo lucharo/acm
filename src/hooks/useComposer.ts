@@ -120,8 +120,7 @@ export function useComposer(
     // fall back to a point comment (selection cuts markup / crosses a paragraph).
     setComposerAnchored(wrappableSpan(content, range.from, range.to));
     setComposerKind(kind);
-    setDraft("");
-    setComposing(true);
+    setComposing(true); // (words already in an open box stay: posting and cancelling clear them)
   }, [viewRef, setComposerAnchor, onRevealAnchor]);
 
   const openComposer = useCallback(() => openSelectionComposer("comment"), [openSelectionComposer]);
