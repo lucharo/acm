@@ -164,7 +164,7 @@ Add `--group <id>` (any short id without spaces) to each `acm suggest`, and the 
   part they are rewriting now.
 - **Don't reopen threads you have answered.**
 - **Many threads without `[seen]` before you start** mean they haven't caught up: answer rather than add. Identical comments share
-  their seen mark across documents, and a thread on a tracked change has none.
+  their seen mark across documents, and a thread on a tracked change has none until they comment there.
 - **End with every thread they sent answered**, so they can resolve them in one go. Point out errors they
   didn't comment on, too.
 - **Before it ships,** have a fresh read-only subagent copy-edit it. Tell it which choices are deliberate (dialect,
