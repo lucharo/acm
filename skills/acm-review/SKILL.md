@@ -102,6 +102,7 @@ acm reply --batch <edits.json>    # many replies: [{id, match, insert}], insert 
 acm spell --json                  # list misspelled words
 acm import <Google-Docs-URL|file.docx> [out.md]  # with comments and tracked changes
 acm wrap [width]                  # hard-wrap prose, markup-safe
+acm heal --check                  # list what shows raw or can't be applied; writes nothing
 acm heal                          # repair markup that shows raw
 acm history [n] / acm restore <sha>              # versions
 ```
@@ -216,16 +217,15 @@ For a scripted change with an editor open, use its HTTP API. Copy `path` from `G
 
 `PUT /api/doc` is the person's editor saving. Don't use it.
 
-To find positions in a script, use ACM's parser, not a regex, and check each write with it:
+To find positions in a script, use ACM's parser, not a regex:
 
 ```ts
-import { scanTokens, groupThreads, validateMarkup, nestedCommentIssues } from "<acm>/src/lib/criticmarkup";
+import { scanTokens, groupThreads } from "<acm>/src/lib/criticmarkup";
 const comments = scanTokens(text).filter((t) => t.type === "comment"); // from, to, author, body
 const threads = groupThreads(comments, text); // a reply goes at thread.to
-const problems = validateMarkup(text).length + nestedCommentIssues(text).length; // must not go up
 ```
 
-If the count goes up, restore your backup rather than write more.
+Run `acm heal --check` before and after. If it lists more, restore your backup rather than write more.
 
 ## Voice
 

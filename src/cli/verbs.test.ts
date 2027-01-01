@@ -5,6 +5,7 @@
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
 import {
   appendFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -1253,5 +1254,34 @@ describe("acm suggest --after, --edit, --direct", () => {
     const r = run(...args);
     expect({ code: r.code, doc: readFileSync(doc, "utf8") }).toEqual({ code: 1, doc: DOC });
     expect(r.err).toContain(message);
+  });
+});
+
+describe("acm heal --check", () => {
+  const BAD = "A {==wet==}{>>@luis: hm<<} bed.\n\nThe {==wall.\n\nA note {>>@claude: SUGGEST: z<<}.\n";
+
+  test("lists each problem with its line and reason, exits 1 and writes nothing", () => {
+    writeFileSync(doc, BAD);
+    const r = run("heal", "--check");
+    expect({ code: r.code, doc: readFileSync(doc, "utf8") }).toEqual({ code: 1, doc: BAD });
+    expect(r.out).toContain("line 3 ");
+    expect(r.out).toContain("line 5, thread #");
+    expect(r.out).toContain("2 markup problems, 2 after acm heal");
+    expect(existsSync(join(dir, ".acm", "snapshots"))).toBe(false);
+  });
+
+  test("--json has the same problems", () => {
+    writeFileSync(doc, BAD);
+    const problems = JSON.parse(run("heal", "--check", "--json").out) as { line: number; suggestion: boolean }[];
+    expect(problems.map((p) => [p.line, p.suggestion])).toEqual([[3, false], [5, true]]);
+  });
+
+  test("a clean document exits 0", () => {
+    expect(run("heal", "--check")).toMatchObject({ code: 0, out: "acm heal: no markup problems\n" });
+  });
+
+  test("--check on another verb is refused before it writes", () => {
+    const r = run("resolve", "is this clear?", "--check");
+    expect({ code: r.code, doc: readFileSync(doc, "utf8") }).toEqual({ code: 1, doc: DOC });
   });
 });
