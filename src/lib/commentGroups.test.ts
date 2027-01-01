@@ -2,6 +2,9 @@ import { describe, expect, test } from "bun:test";
 
 import { applyRangedEdits, groupThreads, scanTokens, suggestionThreadEdit } from "./criticmarkup";
 import {
+  groupTalk,
+  groupThread,
+  groupTitle,
   noteGroupId,
   noteGroupMembers,
   noteGroupResolveEdits,
@@ -37,6 +40,33 @@ describe("note group tags", () => {
       noteText("plain note"),
       withNoteGroup(null, "plain note"),
     ]).toEqual([null, null, "plain note", "plain note"]);
+  });
+});
+
+describe("what is said about a whole group (#97)", () => {
+  const edits =
+    "{==plot==}{>>@claude: SUGGEST[g:one-name]: garden<<} and " +
+    "{==patch==}{>>@claude: SUGGEST[g:one-name]: garden<<}{>>@claude: NOTE[g:one-name]: Four names.<<}{>>@Luis: only here<<}";
+
+  test("is a tagged note beside one of its edits, and no member of its own", () => {
+    expect(groupTalk(threadsOf(edits), "one-name").map((c) => noteText(c.body))).toEqual(["Four names."]);
+    expect(noteGroupMembers(edits).size).toBe(0);
+  });
+
+  test("in a group of notes, is what follows a note in its thread", () => {
+    const notes = FACTS.replace("thanks<<}", "thanks<<}{>>@Luis: NOTE[g:facts]: Are these all public?<<}");
+    expect(groupTalk(threadsOf(notes), "facts").map((c) => noteText(c.body))).toEqual(["Are these all public?"]);
+  });
+
+  test("goes on in the thread that holds it, else in the group's first", () => {
+    const [first, second] = threadsOf(edits);
+    expect(groupThread([first, second], "one-name")).toBe(second);
+    expect(groupThread([first], "one-name")).toBe(first);
+    expect(groupThread([first, second], "other")).toBeNull();
+  });
+
+  test("its heading is the group's id in words", () => {
+    expect(["one-name", "typos", "--"].map(groupTitle)).toEqual(["One name", "Typos", "--"]);
   });
 });
 
@@ -93,15 +123,10 @@ describe("noteGroupResolveEdits", () => {
     expect([threads.length, skipped]).toEqual([1, 0]);
   });
 
-  test("keeps a note thread open when it holds an unticked edit of the group (#25)", () => {
+  test("leaves a note beside one of the group's edits: it is about the group, and decided with it", () => {
     const content = "A {==one==}{>>@claude: NOTE[g:g1]: why<<}{>>@a: SUGGEST[g:g1]: first<<}.";
-    const suggest = scanTokens(content).find((t) => isComment(t) && t.body.startsWith("SUGGEST"))!;
 
-    expect(noteGroupResolveEdits(content, "g1", new Set([suggest.id]))).toEqual({
-      edits: [],
-      threads: [],
-      skipped: 1,
-    });
+    expect(noteGroupResolveEdits(content, "g1")).toEqual({ edits: [], threads: [], skipped: 0 });
   });
 
   test("returns no edits for an unknown group", () => {

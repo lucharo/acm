@@ -215,6 +215,20 @@ describe("layoutSidebarCards", () => {
     expect(out.get("c1")).toEqual({ anchorY: 433, cardY: 413, startX: -35 });
   });
 
+  test("the active card stays below its group's card, and the two go to their place together", () => {
+    const cards = [
+      { id: "above", anchorY: 190, startX: -30, height: 100 },
+      { id: "group", anchorY: 220, startX: -30, height: 90 },
+      { id: "first", anchorY: 220, startX: -30, height: 120 },
+    ];
+    const at = (headerId: string | null) => {
+      const out = layoutSidebarCards(cards, "first", { headerId });
+      return [out.get("group")!.cardY, out.get("first")!.cardY];
+    };
+    expect(at("group")).toEqual([200, 306]);
+    expect(at(null)).toEqual([286, 200]); // any other active card floats over the rest
+  });
+
   test("clamps cards near the top of the document to minTop", () => {
     const out = layoutSidebarCards(
       [{ id: "top", anchorY: 14, startX: -40, height: 100 }],

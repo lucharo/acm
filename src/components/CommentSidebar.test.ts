@@ -3,7 +3,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 
-import CommentSidebar, { GroupPanel, GroupSurface, groupCountLabel, groupPanelPlacement } from "./CommentSidebar";
+import CommentSidebar, { GroupPanel, groupCountLabel, groupPanelPlacement } from "./CommentSidebar";
+import { useDocDerived } from "../hooks/useDocDerived";
 import type { GroupNoteMember } from "../lib/commentGroups";
 import { groupCards, scanTokens } from "../lib/criticmarkup";
 import type { SuggestionGroupMember } from "../lib/criticmarkup";
@@ -455,17 +456,6 @@ describe("review groups with notes (#77) and the group panel (#67)", () => {
     ]).toEqual(["14 edits", "1 note", "2 edits · 3 notes"]);
   });
 
-  test("shows a grouped note without its tag and with the group chip", () => {
-    const html = renderSidebar([commentCard("note-1", "NOTE[g:facts]: Source 1.")], true, new Set(), false, {
-      groupOf: new Map([["note-1", { id: "facts", edits: 0, notes: 3 }]]),
-      groupNotesOf: new Map([["facts", notes]]),
-    });
-
-    expect(html).toContain("Source 1.");
-    expect(html).not.toContain("NOTE[g:facts]");
-    expect(html).toContain("facts · 3 notes");
-  });
-
   test("the panel lists edits and notes in document order with Apply all and Resolve all", () => {
     const noop = () => {};
     const html = renderToStaticMarkup(
@@ -473,15 +463,12 @@ describe("review groups with notes (#77) and the group panel (#67)", () => {
         group: { id: "facts", edits: 1, notes: 3 },
         members: edits,
         notes,
-        mode: "panel",
-        onMode: noop,
+        open: true,
+        onOpen: noop,
         onGroupEdit: noop,
         onGroupApplyAndResolve: noop,
         onGroupResolveNotes: noop,
         onLocate: noop,
-        unticked: new Set<string>(),
-        onToggle: noop,
-        onToggleAll: noop,
       }),
     );
     const order = ["teh", "Source 1.", "Source 2.", "Source 3."].map((t) => html.indexOf(t));
@@ -546,8 +533,8 @@ describe("group panel beside its card, with ticked rows (#25)", () => {
       group: { id: "g", edits: 3, notes: 2 },
       members: edits,
       notes,
-      mode: "popover" as const,
-      onMode: (mode: unknown) => calls.push(["mode", mode]),
+      open: true,
+      onOpen: (open: boolean) => calls.push(["open", open]),
       onGroupEdit: (id: string, mode: string, unticked?: ReadonlySet<string>) =>
         calls.push(["edit", id, mode, unticked && [...unticked]]),
       onGroupApplyAndResolve: (id: string, unticked?: ReadonlySet<string>) =>
@@ -595,10 +582,6 @@ describe("group panel beside its card, with ticked rows (#25)", () => {
       renderer = create(
         createElement(GroupPanel, {
           ...surfaceProps([]),
-          mode: "panel",
-          unticked: new Set<string>(),
-          onToggle: () => {},
-          onToggleAll: () => {},
           anchor: anchor as never,
         }),
       );
@@ -610,16 +593,12 @@ describe("group panel beside its card, with ticked rows (#25)", () => {
   });
 
   test("every row has a checkbox, ticked unless unticked, and the buttons count the ticked rows", () => {
-    const html = renderToStaticMarkup(
-      createElement(GroupPanel, {
-        ...surfaceProps([]),
-        mode: "panel",
-        unticked: new Set(["edit-2", "note-1"]),
-        onToggle: () => {},
-        onToggleAll: () => {},
-      }),
-    );
-    const boxes = [...html.matchAll(/<input[^>]*value="([^"]+)"[^>]*>/g)].map((m) => [m[1], m[0].includes("checked")]);
+    act(() => {
+      renderer = create(createElement(GroupPanel, surfaceProps([])));
+    });
+    act(() => checkbox("edit-2").props.onChange(event));
+    act(() => checkbox("note-1").props.onChange(event));
+    const boxes = renderer!.root.findAll((n) => n.type === "input").map((n) => [n.props.value, n.props.checked]);
 
     expect(boxes).toEqual([
       ["edit-1", true],
@@ -628,25 +607,14 @@ describe("group panel beside its card, with ticked rows (#25)", () => {
       ["note-1", false],
       ["note-2", true],
     ]);
-    expect(
-      ["Apply 2 of 3", "Apply &amp; resolve 2", "Reject 2", "Resolve 1 of 2 notes"].filter((label) =>
-        html.includes(`>${label}</button>`),
-      ),
-    ).toEqual(["Apply 2 of 3", "Apply &amp; resolve 2", "Reject 2", "Resolve 1 of 2 notes"]);
+    for (const label of ["Apply 2 of 3", "Apply & resolve 2", "Reject 2", "Resolve 1 of 2 notes"]) button(label);
   });
 
   test("with every edit unticked the edit buttons are disabled", () => {
     act(() => {
-      renderer = create(
-        createElement(GroupPanel, {
-          ...surfaceProps([]),
-          mode: "panel",
-          unticked: new Set(["edit-1", "edit-2", "edit-3"]),
-          onToggle: () => {},
-          onToggleAll: () => {},
-        }),
-      );
+      renderer = create(createElement(GroupPanel, surfaceProps([])));
     });
+    for (const id of ["edit-1", "edit-2", "edit-3"]) act(() => checkbox(id).props.onChange(event));
 
     expect(["Apply 0 of 3", "Apply & resolve 0", "Reject 0"].map((label) => button(label).props.disabled)).toEqual([
       true,
@@ -655,10 +623,10 @@ describe("group panel beside its card, with ticked rows (#25)", () => {
     ]);
   });
 
-  test("unticking rows in the popover hands every button the unticked set", () => {
+  test("unticking rows hands every button the unticked set", () => {
     const calls: Call[] = [];
     act(() => {
-      renderer = create(createElement(GroupSurface, surfaceProps(calls)));
+      renderer = create(createElement(GroupPanel, surfaceProps(calls)));
     });
 
     act(() => checkbox("edit-2").props.onChange(event));
@@ -679,7 +647,7 @@ describe("group panel beside its card, with ticked rows (#25)", () => {
   test("with every row ticked the buttons decide the whole group", () => {
     const calls: Call[] = [];
     act(() => {
-      renderer = create(createElement(GroupSurface, surfaceProps(calls)));
+      renderer = create(createElement(GroupPanel, surfaceProps(calls)));
     });
 
     act(() => button("Apply all 3").props.onClick(event));
@@ -694,7 +662,7 @@ describe("group panel beside its card, with ticked rows (#25)", () => {
   test("Untick all then ticking one row applies just that row", () => {
     const calls: Call[] = [];
     act(() => {
-      renderer = create(createElement(GroupSurface, surfaceProps(calls)));
+      renderer = create(createElement(GroupPanel, surfaceProps(calls)));
     });
 
     act(() => button("Untick all").props.onClick(event));
@@ -707,13 +675,76 @@ describe("group panel beside its card, with ticked rows (#25)", () => {
   test("an unticked note travels with Apply all, so an edit in its thread cannot remove it", () => {
     const calls: Call[] = [];
     act(() => {
-      renderer = create(createElement(GroupSurface, surfaceProps(calls)));
+      renderer = create(createElement(GroupPanel, surfaceProps(calls)));
     });
 
     act(() => checkbox("note-1").props.onChange(event));
     act(() => button("Apply all 3").props.onClick(event));
 
     expect(calls).toEqual([["edit", "g", "accept", ["note-1"]]]);
+  });
+});
+
+describe("a group as one card, with a line beside each edit (#97)", () => {
+  const edit = (from: string, to: string, more = "") => `{==${from}==}{>>@claude: SUGGEST[g:one-name]: ${to}<<}${more}`;
+  const DOC = [
+    edit("The plot", "The garden", "{>>@claude: NOTE[g:one-name]: Four names for one place.<<}"),
+    edit("The patch", "The garden", "{>>@claude: This one twice.<<}"),
+    edit("The bed.", ""),
+    "{==mint==}{>>@claude: By the drain?<<}",
+  ].join(" is small.\n\n");
+
+  function Rail({ doc, extra }: { doc: string; extra: Record<string, unknown> }) {
+    const derived = useDocDerived(doc);
+    return sidebarElement(derived.cards, { ...derived, ...extra });
+  }
+  const rail = (doc: string, extra: Record<string, unknown> = {}) => {
+    const html = renderToStaticMarkup(createElement(Rail, { doc, extra }));
+    return html.split("data-review-card=").slice(1).map((card) => ({
+      id: card.match(/^"([^"]*)"/)![1],
+      text: card.replace(/^"[^>]*>/, "").replace(/<[^>]+>|<div $/g, " ").replace(/\s+/g, " ").trim(),
+    }));
+  };
+
+  test("says the reason once, on the group's card, and gives each edit one line", () => {
+    const cards = rail(DOC);
+
+    expect(cards.map((card) => card.text)).toEqual([
+      expect.stringMatching(/^C One name 3 edits ▾ Four names for one place\. Apply all 3 Reject all Reply$/),
+      "One name The garden",
+      "One name The garden 1 reply",
+      "One name Cut: The bed.",
+      expect.stringContaining("By the drain?"),
+    ]);
+    expect(cards[0].id).toBe("group:one-name");
+  });
+
+  test("the edit being read is a full card of its own, without what is said about the group", () => {
+    const first = groupCards(scanTokens(DOC), DOC)[0];
+    const [group, active] = rail(DOC, { activeId: first.id });
+
+    expect(group.text).toContain("Four names for one place.");
+    expect(active.text).toContain("Suggested edit");
+    expect(active.text).not.toContain("Four names");
+  });
+
+  test("a group of notes keeps a card that resolves them together", () => {
+    const notes = ["one", "two"].map((n) => `{==fact ${n}==}{>>@claude: NOTE[g:facts]: Source ${n}.<<}`).join(" and ");
+
+    expect(rail(notes).map((card) => card.text)).toEqual([
+      "Facts 2 notes ▾ Resolve all 2 notes Reply",
+      "Facts Source one.",
+      "Facts Source two.",
+    ]);
+  });
+
+  test("is seen once all of it is, and hidden with its edits", () => {
+    const cards = groupCards(scanTokens(DOC), DOC);
+    const seenIds = new Set(cards.slice(0, 2).map((card) => card.id));
+
+    expect(rail(DOC, { seenIds }).map((card) => card.id)).toEqual(["group:one-name", cards[2].id, cards[3].id]);
+    seenIds.add(cards[2].id);
+    expect(rail(DOC, { seenIds }).map((card) => card.id)).toEqual([cards[3].id]);
   });
 });
 

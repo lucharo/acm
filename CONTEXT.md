@@ -72,7 +72,8 @@ _Avoid_: bubble, item.
 **Suggestion group**:
 A set of SUGGEST cards tagged with a shared group id (`SUGGEST[g:id]:`),
 reviewed and accepted/rejected as one unit. Plain notes can join the same
-group (`NOTE[g:id]:`); the group's notes are resolved as one unit.
+group (`NOTE[g:id]:`); the group's notes are resolved as one unit. A
+`NOTE[g:id]:` beside one of its edits is no member: it is said about the whole group.
 _Avoid_: batch, changeset.
 
 **Edit request**:

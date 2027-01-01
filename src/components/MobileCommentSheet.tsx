@@ -20,12 +20,19 @@ import { SuggestionDiff } from "./SuggestionDiff";
 import { useOpenDraft } from "../lib/openDrafts";
 import { handleCommentKey } from "./commentKeys";
 import MentionTextarea, { CommentText } from "./Mentions";
-import { standaloneAdditionTitle } from "./CommentSidebar";
+import { groupTalk, groupTitle, noteGroupId, noteText, withNoteGroup } from "../lib/commentGroups";
+import type { ReviewGroupInfo } from "../lib/commentGroups";
+import { groupCountLabel, standaloneAdditionTitle } from "./CommentSidebar";
 import ReviewTextEditor, { closeReviewEditorAfterSuccessfulSave } from "./ReviewTextEditor";
 
 interface MobileCommentSheetProps {
   /** The active card (thread or suggestion), or null when nothing is focused. */
   active: SidebarCard | null;
+  /** The review group the active card belongs to, and what is said about all of it (#97). */
+  group: { info: ReviewGroupInfo; talk: CommentToken[] } | null;
+  onGroupEdit: (groupId: string, mode: "accept" | "reject") => void;
+  onGroupResolveNotes: (groupId: string) => void;
+  onReplyToGroup: (groupId: string, text: string, seen: boolean) => void;
   /** Whether the active card is marked seen. */
   activeSeen: boolean;
   /** Open (unseen) comment count — shown in the header, mirrors the desktop pill. */
@@ -73,6 +80,10 @@ export function mobileReviewEntryLabel(
 export default function MobileCommentSheet(props: MobileCommentSheetProps) {
   const {
     active,
+    group,
+    onGroupEdit,
+    onGroupResolveNotes,
+    onReplyToGroup,
     activeSeen,
     unseenCount,
     author,
@@ -97,11 +108,12 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
   } = props;
 
   const [draft, setDraft] = useState("");
-  const [composeMode, setComposeMode] = useState<"reply" | "suggestion">("reply");
+  const [composeMode, setComposeMode] = useState<"reply" | "suggestion" | "group">("reply");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
 
   const open = active != null;
+  const talk = new Set(active && group ? groupTalk([active], group.info.id).map((c) => c.id) : []);
   const headAuthor = active?.comments[0]?.author ?? null;
   const activeSuggestionProposal =
     active?.kind !== "suggestion"
@@ -126,7 +138,8 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
   function submit(markSeen: boolean) {
     const text = draft;
     if (text.trim() && active) {
-      if (composeMode === "suggestion") onSuggestEdit(active, text);
+      if (composeMode === "group" && group) onReplyToGroup(group.info.id, text, markSeen);
+      else if (composeMode === "suggestion") onSuggestEdit(active, text);
       else (markSeen ? onReplyAndSeen : onReply)(active, text);
     }
     setDraft("");
@@ -179,6 +192,45 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
 
         {/* Body: full thread / suggestion (scrolls if long) */}
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-1">
+          {group ? (
+            <section aria-label="The whole group" className="mb-3 rounded-lg bg-[var(--bg)] px-3 py-2.5 text-[14px] leading-relaxed">
+              <p>
+                <span className="font-semibold">{groupTitle(group.info.id)}</span>{" "}
+                <span className="text-[var(--muted)]">{groupCountLabel(group.info)}</span>
+              </p>
+              {group.talk.map((c, i) => (
+                <p key={c.id} className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                  {i > 0 ? <span className="font-medium">{c.author ?? "anonymous"}: </span> : null}
+                  <CommentText body={noteText(c.body)} />
+                </p>
+              ))}
+              <div className="mt-2 flex flex-wrap gap-2">
+                {group.info.edits > 0 ? (
+                  <>
+                    <button type="button" onClick={() => onGroupEdit(group.info.id, "accept")} className={`${sheetBtn} bg-[var(--accent)] text-[var(--panel)]`}>
+                      Apply all {group.info.edits}
+                    </button>
+                    <button type="button" onClick={() => onGroupEdit(group.info.id, "reject")} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--ink)]`}>
+                      Reject all
+                    </button>
+                  </>
+                ) : null}
+                {group.info.notes > 0 ? (
+                  <button type="button" onClick={() => onGroupResolveNotes(group.info.id)} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--ink)]`}>
+                    Resolve all {group.info.notes} notes
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  aria-pressed={composeMode === "group"}
+                  onClick={() => setComposeMode(composeMode === "group" ? "reply" : "group")}
+                  className={`${sheetBtn} border text-[var(--ink)] ${composeMode === "group" ? "border-[var(--ink)]" : "border-[var(--line-strong)]"}`}
+                >
+                  Reply to all
+                </button>
+              </div>
+            </section>
+          ) : null}
           {active?.kind === "suggestion" ? (
             editingId === active.suggestion.id ? (
               <ReviewTextEditor
@@ -210,7 +262,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
             )
           ) : null}
 
-          {active?.comments.map((c, i) => (
+          {active?.comments.filter((c) => !talk.has(c.id)).map((c, i) => (
             <div key={c.id} className={i > 0 || active.kind === "suggestion" ? "mt-3 border-t border-[var(--line)] pt-3" : ""}>
               {/* Reply rows (and suggestion-thread comments) get an author chip */}
               {active.kind === "suggestion" || i > 0 ? (
@@ -225,7 +277,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
                   onClick={() => {
                     const replacement = suggestionReplacement(c.body);
                     setEditingId(c.id);
-                    setEditDraft(replacement ?? c.body);
+                    setEditDraft(replacement ?? noteText(c.body));
                   }}
                   className="min-h-11 rounded-lg px-3 text-[13px] font-medium text-[var(--muted)] hover:bg-[var(--line)] hover:text-[var(--ink)]"
                 >
@@ -240,7 +292,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
                   onChange={setEditDraft}
                   onSave={() => closeReviewEditorAfterSuccessfulSave(
                     () => suggestionReplacement(c.body) === null
-                      ? onEditComment(c, editDraft)
+                      ? onEditComment(c, withNoteGroup(editDraft.trim() ? noteGroupId(c.body) : null, editDraft))
                       : onEditSuggestion(c, editDraft),
                     () => setEditingId(null),
                   )}
@@ -264,13 +316,13 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
           <div className="mt-3">
             <MentionTextarea
               mobile
-              mentions={composeMode === "reply"}
+              mentions={composeMode !== "suggestion"}
               rows={2}
               value={draft}
               onText={setDraft}
               onKeyDown={(e) => handleCommentKey(e, () => submit(false), () => submit(true), onClose)}
               aria-label={composeMode === "suggestion" ? "Suggested replacement" : "Reply"}
-              placeholder={composeMode === "suggestion" ? "Write the replacement text…" : "Reply…"}
+              placeholder={composeMode === "suggestion" ? "Write the replacement text…" : composeMode === "group" && group ? `Reply about all ${groupCountLabel(group.info)}…` : "Reply…"}
               className="block max-h-40 w-full resize-none overflow-y-auto rounded-lg border border-[var(--line-strong)] bg-[var(--bg)] px-3 py-2 text-base leading-relaxed text-[var(--ink)] outline-none [field-sizing:content] focus:border-[var(--accent)]"
             />
           </div>
@@ -400,7 +452,7 @@ function CommentBody({
 }) {
   const repl = suggestionReplacement(comment.body);
   if (repl === null) {
-    return <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-[var(--ink)]"><CommentText body={comment.body} /></p>;
+    return <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-[var(--ink)]"><CommentText body={noteText(comment.body)} /></p>;
   }
   return (
     <div>

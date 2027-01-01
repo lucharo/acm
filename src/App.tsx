@@ -108,7 +108,7 @@ import {
   type SuggestionDiscussion,
 } from "./lib/criticmarkup";
 import { isComment, isSuggestion } from "./lib/types";
-import { EDIT_REQUEST_TEXT, noteGroupResolveEdits } from "./lib/commentGroups";
+import { EDIT_REQUEST_TEXT, groupTalk, groupThread, noteGroupResolveEdits, withNoteGroup } from "./lib/commentGroups";
 import {
   activeVisibleReviewCard,
   mobileReviewScrollOptions,
@@ -446,6 +446,10 @@ function Workspace({
     () => activeVisibleReviewCard(cards, seenThreadIds, settings.showSeen, activeId, openedSeenIds),
     [cards, seenThreadIds, settings.showSeen, activeId, openedSeenIds],
   );
+  const activeGroup = useMemo(() => {
+    const info = activeCard?.comments.map((c) => groupOf.get(c.id)).find(Boolean);
+    return info ? { info, talk: groupTalk(cards, info.id) } : null;
+  }, [activeCard, cards, groupOf]);
   const hasVisibleCards = visibleCards.length > 0;
   // Mutation callbacks invoked by editor widgets. They need the live view, which
   // useCodeMirror returns below — so widgets call through a stable proxy that
@@ -1124,9 +1128,10 @@ function Workspace({
   );
 
   const toggleSeen = useCallback(
-    (card: SidebarCard) => {
-      const wasSeen = isCardSeen(card, seen, settings.author);
-      const next = withCardSeen(seen, card, !wasSeen);
+    // `members`: the cards marked with it, for a whole group (#97).
+    (card: SidebarCard, members: readonly SidebarCard[] = [card]) => {
+      const wasSeen = members.every((c) => isCardSeen(c, seen, settings.author));
+      const next = members.reduce((keys, c) => withCardSeen(keys, c, !wasSeen), seen);
       setSeen(next);
       if (!wasSeen) {
         // Just marked seen → advance to the NEXT still-unseen thread (inbox style):
@@ -1545,11 +1550,11 @@ function Workspace({
   // KEYS come from the real tokens, matching exactly what the sidebar derives (no
   // brittle reconstruction of the reply's parsed author/body).
   const replyAndSeen = useCallback(
-    (card: SidebarCard, text: string) => {
+    (card: SidebarCard, text: string, members: readonly SidebarCard[] = [card]) => {
       const v = editor.viewRef.current;
       if (!v) return;
       const before = v.state.doc.toString();
-      const index = groupCards(scanTokens(before), before).findIndex((c) => c.from === card.from);
+      const places = groupCards(scanTokens(before), before).map((c) => c.from);
       v.dispatch({ changes: { from: card.to, insert: formatComment(settings.author, text) } });
       const content = v.state.doc.toString();
       const afterTokens = scanTokens(content);
@@ -1557,8 +1562,9 @@ function Workspace({
       const afterRanges = cardAnchorRanges(content, afterCards, afterTokens);
       // A reply adds no card, so its card keeps its place among them. Its offset can
       // move: the editor renumbers lists in the same step.
-      const grown = afterCards[index] ?? card;
-      const next = withCardSeen(seen, grown, true);
+      const now = (c: SidebarCard) => afterCards[places.indexOf(c.from)] ?? c;
+      const grown = now(card);
+      const next = members.reduce((keys, c) => withCardSeen(keys, now(c), true), seen);
       setSeen(next);
       // Advance to the next still-unseen thread (inbox flow). Use the re-scanned
       // cards — ids/offsets shift after the insert.
@@ -1578,6 +1584,18 @@ function Workspace({
       }
     },
     [editor.viewRef, settings.author, seen, revealReviewAnchor, commentRailWideEnough],
+  );
+
+  // One reply about a whole review group (#97), in the thread that holds its talk.
+  const replyToGroup = useCallback(
+    (groupId: string, text: string, markSeen: boolean) => {
+      const card = groupThread(cards, groupId);
+      if (!card) return;
+      const note = withNoteGroup(groupId, text);
+      if (markSeen) replyAndSeen(card, note, cards.filter((c) => c.comments.some((cc) => groupOf.get(cc.id)?.id === groupId)));
+      else replyToThread(card, note);
+    },
+    [cards, groupOf, replyAndSeen, replyToThread],
   );
 
   // Keep widget handlers fresh (they capture tokens for comment-click lookup).
@@ -2072,6 +2090,7 @@ function Workspace({
                     onEditSuggestion={editSuggestion}
                     onReply={replyToThread}
                     onReplyAndSeen={replyAndSeen}
+                    onReplyToGroup={replyToGroup}
                     onSuggestEdit={(t, proposal) => replyAndSeen(t, `SUGGEST: ${proposal}`)}
                     agentAvailable={agentAvailable(agentStatus)}
                     notifyEachComment={settings.notifyEachComment}
@@ -2176,6 +2195,12 @@ function Workspace({
         <>
           <MobileCommentSheet
             active={activeCard}
+            group={activeGroup}
+            onGroupEdit={(groupId, mode) =>
+              runGroupEdit(groupId, mode, mode === "accept" ? defaultApplyDiscussion : "keep-discussion")
+            }
+            onGroupResolveNotes={resolveNoteGroup}
+            onReplyToGroup={replyToGroup}
             activeSeen={activeCard !== null && seenThreadIds.has(activeCard.id)}
             unseenCount={unseenCount}
             author={settings.author}

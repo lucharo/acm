@@ -202,7 +202,7 @@ describe("acm <verb> --help (#117)", () => {
       "Options:",
       "  --doc <file.md>    The document (else $ACM_DOC, else the doc open in the running ACM editor)",
       "  --author <name>    Who the comment or decision is from (default: $ACM_AUTHOR, else claude)",
-      "  --group <id>       comment, suggest: tag a set; accept, reject: act on the whole set",
+      "  --group <id>       comment, suggest: tag a set; reply, accept, reject: the whole set",
       "  --json             threads, spell list, decisions: machine-readable output",
       "  --                 End of options: text after it may start with --",
       "  (--doc, --author and --group also take --flag=value; every write snapshots the doc first)",

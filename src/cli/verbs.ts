@@ -18,6 +18,7 @@ import {
   appendEach,
   addComment,
   addAnchoredComment,
+  addGroupReply,
   addSuggestion,
   addSuggestionsAt,
   type SuggestionAt,
@@ -567,7 +568,7 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
       const anchor = t.anchor ? `⟦${t.anchor.slice(0, 40)}⟧ ` : "";
       // A thread on an inline suggestion says so, and can be [seen] as well once the
       // person has commented there.
-      const marks = `${t.applicable ? " [SUGGEST]" : ""}${t.onSuggestion ? " [suggestion]" : ""}${t.seen ? " [seen]" : ""}${t.editRequested ? " [edit requested]" : ""}${t.awaitingAgent ? " [your turn]" : ""}${t.awaitingSend ? " [not sent yet]" : ""}`;
+      const marks = `${t.applicable ? " [SUGGEST]" : ""}${t.onSuggestion ? " [suggestion]" : ""}${t.seen ? " [seen]" : ""}${t.editRequested ? " [edit requested]" : ""}${t.group ? ` [group ${t.group}]` : ""}${t.aboutGroup ? " [about the group]" : ""}${t.awaitingAgent ? " [your turn]" : ""}${t.awaitingSend ? " [not sent yet]" : ""}`;
       console.log(`#${t.id} (${t.count}) @${t.authors.join(" @")}${marks}  ${anchor}${t.preview}`);
     }
     // seen === null (a suggestion the person has not commented on) stays out of the
@@ -630,10 +631,17 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
       case "comment": {
         if (cmd === "reply" || f.reply) {
           // Reply: thread onto the one existing comment whose body matches <phrase>.
-          const [phrase, text] = f.positional;
           const usage = cmd === "reply" ? "acm reply" : "acm comment --reply";
+          if (f.group) {
+            // About the whole group (#97): its reason, or an answer to what was asked about it.
+            const [text, extra] = f.positional;
+            if (!text || extra) throw new Error(`usage: ${usage} --group <id> "<text>" [--doc] [--author]  (one reply for the whole group)`);
+            after = addGroupReply(before, f.group, author, text);
+            note = `replied to group "${f.group}" as @${author}`;
+            break;
+          }
+          const [phrase, text] = f.positional;
           if (!phrase || !text) throw new Error(`usage: ${usage} "<phrase>" "<text>" [--doc] [--author]`);
-          if (f.group) throw new Error(`--group tags a new comment; a reply joins its thread (drop --group)`);
           after = addComment(before, phrase, author, text);
           note = `replied to "${phrase.slice(0, 40)}" as @${author}`;
           break;

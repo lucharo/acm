@@ -28,7 +28,7 @@ import {
 import { changedSpans, textChangeHunks } from "./merge";
 import { canMarkSeen, isCardSeen } from "./seenState";
 import type { CommentToken, CommentThread, MarkupDiagnosticKind } from "./criticmarkup";
-import { threadEditRequested } from "./commentGroups";
+import { groupTalk, groupThread, noteGroupId, threadEditRequested, withNoteGroup } from "./commentGroups";
 
 /** Raised when a phrase/span matches zero or more than one target — the caller
  *  must resolve the ambiguity rather than guess. */
@@ -117,11 +117,22 @@ function uniqueProseIndex(content: string, span: string): number {
  *  thread already carries the exact marker, returns the document unchanged. (Only
  *  that thread: a short marker such as an empty deletion `SUGGEST:` legitimately
  *  repeats on other threads, #47.) */
-export function appendToThread(content: string, phrase: string, marker: string): { content: string; skipped: boolean } {
+export function appendToThread(content: string, phrase: string, reply: string): { content: string; skipped: boolean } {
   const th = findThread(content, phrase);
+  const marker = forWholeGroup(th, reply);
   if (th.comments.some((c) => c.raw === marker)) return { content, skipped: true };
   const pos = Math.max(...th.comments.map((c) => c.to)); // thread end
   return { content: content.slice(0, pos) + marker + content.slice(pos), skipped: false };
+}
+
+/** A reply to what was said about a whole group (#97) is about the group too: it takes
+ *  the same `NOTE[g:id]` tag, so the editor shows it on the group's card and not on the
+ *  one edit whose thread holds it. A suggestion or a tagged reply stays as written. */
+function forWholeGroup(thread: CommentThread, marker: string): string {
+  const group = repliesToGroup(thread);
+  const body = commentsOf(marker)[0]?.body ?? "";
+  if (!group || noteGroupId(body) || suggestionReplacement(body) !== null) return marker;
+  return marker.replace(/^\{>>(?:@[^:\r\n]+:[ \t]*)?/, (start) => `${start}${withNoteGroup(group, "")}`);
 }
 
 /** {@link appendToThread} for several replies at once, each matched against `content` as
@@ -132,9 +143,10 @@ export function appendEach(
   replies: readonly { match: string; marker: string }[],
 ): { content: string; results: ("applied" | "skipped" | Error)[] } {
   const added = new Map<number, string[]>(); // thread end → its new replies
-  const results = replies.map(({ match, marker }) => {
+  const results = replies.map(({ match, marker: reply }) => {
     try {
       const th = findThread(content, match);
+      const marker = forWholeGroup(th, reply);
       const here = added.get(th.to) ?? [];
       if (here.includes(marker) || th.comments.some((c) => c.raw === marker)) return "skipped";
       added.set(th.to, [...here, marker]);
@@ -201,6 +213,22 @@ export function addAnchoredComment(
   const at = uniqueProseIndex(content, span);
   const marker = `{==${span}==}` + formatComment(author, group ? `NOTE[g:${group}]: ${text}` : text);
   return content.slice(0, at) + marker + content.slice(at + span.length);
+}
+
+/** Reply to group `group` as a whole (#97): one `NOTE[g:<group>]` in the thread that
+ *  holds what was said about it, which the editor shows once, on the group's card. */
+export function addGroupReply(content: string, group: string, author: string, text: string): string {
+  const thread = groupThread(groupThreads(commentsOf(content), content), group);
+  if (!thread) throw new AmbiguityError(`no group "${group}" in this document`);
+  return content.slice(0, thread.to) + formatComment(author, withNoteGroup(group, text)) + content.slice(thread.to);
+}
+
+/** The group a reply to this comment should answer as a whole: the comment is itself
+ *  about the group, and not one edit of it. */
+function repliesToGroup(thread: CommentThread): string | null {
+  const last = thread.comments[thread.comments.length - 1];
+  const group = last ? noteGroupId(last.body) : null;
+  return group && groupTalk([thread], group).some((c) => c.id === last.id) ? group : null;
 }
 
 export interface SuggestionAt {
@@ -316,6 +344,8 @@ export interface ThreadSummary {
   awaitingAgent: boolean; // the person (the editor's author name) has the last word: the agent's turn (#31)
   awaitingSend?: boolean; // the person has the last word but has not pressed Send: not the agent's turn yet
   preview: string; // first comment, trimmed
+  group: string | null; // the review group this thread's edit or note belongs to
+  aboutGroup: boolean; // its last comment is about that whole group, and so is a reply to it
   comments: { author: string | null; body: string }[]; // the whole conversation, in full
 }
 
@@ -367,6 +397,8 @@ export function threadsSummary(
       contentKey: JSON.stringify(th.comments.map((c) => [c.author ?? "", c.body])),
       awaitingAgent: lastAuthor === humanAuthor,
       preview: (th.comments[0]?.body ?? "").replace(/\s+/g, " ").trim().slice(0, 80),
+      group: th.comments.map((c) => suggestionGroupId(c.body) ?? noteGroupId(c.body)).find(Boolean) ?? null,
+      aboutGroup: repliesToGroup(th) !== null,
       comments: th.comments.map((c) => ({ author: c.author, body: c.body })),
     };
   });

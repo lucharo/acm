@@ -11,6 +11,7 @@ import {
   isEditRequestBody,
   resolveAnchorEdit,
   scanTokens,
+  suggestionGroupId,
   suggestionReplacement,
 } from "./criticmarkup";
 import type { CommentThread, CommentToken, CritToken } from "./types";
@@ -35,6 +36,36 @@ export function withNoteGroup(groupId: string | null, text: string): string {
   return groupId ? `NOTE[g:${groupId}]: ${text}` : text;
 }
 
+/** What is said about a group as a whole (#97), its reason and the answers to it: a
+ *  `NOTE[g:id]` in a thread that already holds one of the group's edits or notes. The
+ *  first note of a group in a thread of its own is a member, not talk. */
+export function groupTalk<T extends Pick<CommentThread, "comments">>(threads: readonly T[], groupId: string): CommentToken[] {
+  return threads.flatMap(({ comments }) => {
+    const notes = comments.filter((c) => noteGroupId(c.body) === groupId);
+    return holdsEditOf(comments, groupId) ? notes : notes.slice(1);
+  });
+}
+
+function holdsEditOf(comments: readonly CommentToken[], groupId: string): boolean {
+  return comments.some((c) => suggestionGroupId(c.body) === groupId);
+}
+
+/** The thread a reply to the whole group goes in: the one already holding its talk,
+ *  else the group's first. Null when the group has no member. */
+export function groupThread<T extends Pick<CommentThread, "comments">>(threads: readonly T[], groupId: string): T | null {
+  return (
+    threads.find((thread) => groupTalk([thread], groupId).length > 0) ??
+    threads.find(({ comments }) => comments.some((c) => suggestionGroupId(c.body) === groupId || noteGroupId(c.body) === groupId)) ??
+    null
+  );
+}
+
+/** A group's id as a heading: `one-name` reads "One name". */
+export function groupTitle(groupId: string): string {
+  const words = groupId.replace(/[-_]+/g, " ").trim() || groupId;
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 /** A review group as one card sees it: its id and how many edits and notes share it. */
 export interface ReviewGroupInfo {
   id: string;
@@ -57,7 +88,8 @@ export interface GroupNoteMember {
 }
 
 /** groupId → its notes in document order. A thread counts once per group, at its
- *  first tagged comment. */
+ *  first tagged comment, and not at all when it holds one of the group's edits: a note
+ *  there is about the whole group (see {@link groupTalk}). */
 export function noteGroupMembers(
   content: string,
   tokens: CritToken[] = scanTokens(content),
@@ -70,7 +102,7 @@ export function noteGroupMembers(
     const seen = new Set<string>();
     for (const comment of thread.comments) {
       const groupId = noteGroupId(comment.body);
-      if (!groupId || seen.has(groupId)) continue;
+      if (!groupId || seen.has(groupId) || holdsEditOf(thread.comments, groupId)) continue;
       seen.add(groupId);
       const hl = anchorHighlightFor(content, thread.comments[0], tokens);
       const anchored = hl?.type === "highlight" ? hl : null;
@@ -96,8 +128,7 @@ export function noteGroupMembers(
  *  coordinates (one transaction, one undo). `threads` are the resolved threads, for
  *  the decision log. A thread whose resolve range overlaps an earlier one is left
  *  open and counted in `skipped`. `unticked` (#25) holds the group's row ids left
- *  out: those notes stay open, and so does any thread holding an unticked comment
- *  (an edit of the group can share a note's thread). */
+ *  out: those notes stay open. */
 export function noteGroupResolveEdits(
   content: string,
   groupId: string,
@@ -124,7 +155,6 @@ export function noteGroupResolveEdits(
   for (const p of planned) {
     const prev = kept[kept.length - 1];
     if (prev && p.edit.from < prev.edit.to) skipped += 1;
-    else if (p.thread.comments.some((c) => unticked?.has(c.id))) skipped += 1;
     else kept.push(p);
   }
   return { edits: kept.map((p) => p.edit), threads: kept.map((p) => p.thread), skipped };

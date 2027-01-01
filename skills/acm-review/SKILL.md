@@ -91,6 +91,7 @@ acm threads [--your-turn]         # every thread: #id, span, [SUGGEST] [seen] [e
 acm threads --json                # the same, with every comment in full
 acm comment "<span>" "<text>"     # new comment on a unique span of prose
 acm reply "<phrase>" "<text>"     # reply to the thread whose comment contains <phrase>
+acm reply --group <id> "<text>"   # one reply for a whole group: its reason, or an answer
 acm suggest "<span>" "<new>"      # suggest replacing a unique span
 acm accept|reject "<phrase>"      # by the proposed wording; for a deletion, by the text it removes
 acm resolve "<phrase>"            # remove the matching thread
@@ -149,7 +150,11 @@ you proposed shows as a suggestion, not as plain text.
 
 ### Group edits that belong together
 
-Add `--group <id>` (any short id without spaces) to each `acm suggest`, and the person can apply or reject the set at once.
+Add `--group <id>` to each `acm suggest`, and the person can apply, reject or answer the set at once, from one card.
+The id is that card's heading: a few words with hyphens (`one-name`, `shorter-endings`). Then say why, once, for all of
+it: `acm reply --group one-name "The garden has four names on this page. I kept garden."`
+
+A thread marked `[about the group]` asks about all of it; `acm reply` to it answers for the whole group.
 
 - **A pass over the whole document** (typos, grammar): one suggestion per changed sentence, all in one group.
 - **A term renamed throughout, or a clause moved.**

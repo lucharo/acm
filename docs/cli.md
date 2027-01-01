@@ -124,6 +124,7 @@ Lists every comment thread, SUGGEST cards included: id, message count, authors, 
 - `[your turn]` marks a thread whose latest comment is yours (the editor's **Author** setting) and that you have sent: the agent owes it an answer. The last line counts them.
 - `[not sent yet]` marks a thread whose latest comment is yours but that you have not sent to the agent: you are still writing, so an agent leaves it alone. It is counted on its own in the last line, never as `[your turn]`. The sent state lives in the open editor's memory, so with no editor open on the document every waiting thread reads as `[your turn]`, and after the editor restarts you press **Send** again. An editor that is open but does not answer makes every waiting thread read as `[not sent yet]`, with the reason on stderr: unknown never means the agent's turn.
 - `--your-turn` lists only the `[your turn]` threads. The last line still counts the whole document.
+- `[group <id>]` is the group a thread's edit or note belongs to, and `[about the group]` says its last comment is about all of it.
 - `--json` prints the same list as JSON, with every comment of a thread in full under `comments` (`author`, `body`). A thread not sent yet has `awaitingSend: true` and `awaitingAgent: false`.
 
 ## acm comment { data-toc-label="comment" }
@@ -146,6 +147,12 @@ Replies to the thread whose comment text matches `<phrase>`: `acm reply "<phrase
 ```text
 --8<-- "reply.txt"
 ```
+
+| Option | Meaning |
+| --- | --- |
+| `--group <id>` | One reply about the whole group, its reason for example: `acm reply --group <id> "<text>"`. It names no thread, and shows on the group's card |
+
+A reply to something said about a whole group is about the group as well, without the option. A suggestion stays in its own thread.
 
 For many replies in one write, pass a JSON file:
 
