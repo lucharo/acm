@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { applyHost, hostFragment, isHostKey, lineOfFragment, readHost } from "./host";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { EditorState } from "@codemirror/state";
+import { detailsFoldField } from "../editor/detailsFold";
+import { DetailsMarkup } from "../lib/detailsBlocks";
+import { applyHost, hostFragment, isHostKey, lineOfFragment, readHost, unfoldAround } from "./host";
 
 describe("the window around the page", () => {
   test("a page of its own has none", () => {
@@ -63,4 +67,11 @@ test("only inside a host are its command palette and settings keys left to it", 
   expect(isHostKey(key("k"), false)).toBe(false);
   expect(isHostKey(key("s"), true)).toBe(false);
   expect(isHostKey(key("k", { metaKey: false }), true)).toBe(false);
+});
+
+test("a page opened again at a line in a closed block opens it; at the block's own title it stays closed", () => {
+  const doc = "Top\n\n<details>\n<summary>More</summary>\n\nHidden.\n\n</details>\n";
+  const state = EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage, extensions: [DetailsMarkup] }), detailsFoldField] });
+  expect(unfoldAround(state, doc.indexOf("Hidden."))).toHaveLength(1);
+  expect(unfoldAround(state, doc.indexOf("<details>"))).toHaveLength(0);
 });

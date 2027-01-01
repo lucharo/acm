@@ -12,6 +12,7 @@
 // Opened again with that fragment it starts at the same line. With no `host` nothing
 // here does anything.
 import { useEffect, useRef } from "react";
+import type { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { unfoldDetailsEffects } from "../editor/detailsFold";
 import { onUnpostedChange, readUnposted } from "../lib/unposted";
@@ -98,6 +99,11 @@ function topLine(view: EditorView): number {
 
 const SCROLL_SETTLES_MS = 200;
 
+/** What opens the blocks a line the reader was at is hidden in. One that starts on that line
+ *  shows its title either way, so it stays as the document has it. */
+export const unfoldAround = (state: EditorState, lineStart: number) =>
+  unfoldDetailsEffects(state, lineStart).filter((effect) => effect.value.openTagFrom < lineStart);
+
 /** Keep the host told, and start where its fragment says. */
 export function useHostReport(
   view: EditorView | null,
@@ -128,8 +134,7 @@ export function useHostReport(
       frame = requestAnimationFrame(() => {
         if (line !== null && line <= view.state.doc.lines) {
           const at = view.state.doc.line(line).from;
-          // (it may be inside a block the reader had opened)
-          view.dispatch({ effects: [...unfoldDetailsEffects(view.state, at), EditorView.scrollIntoView(at, { y: "start" })] });
+          view.dispatch({ effects: [...unfoldAround(view.state, at), EditorView.scrollIntoView(at, { y: "start" })] });
         }
         view.scrollDOM.addEventListener("scroll", onScroll);
         settled.current = onScroll;
