@@ -1511,7 +1511,7 @@ function Workspace({
       if (!result.ok) {
         const message =
           result.reason === "invalid-markup"
-            ? "That wording contains CriticMarkup delimiters that cannot be embedded safely."
+            ? "That wording can't go in this suggestion. Leave out blank lines, headings, lists and CriticMarkup marks."
             : "This kind of suggestion has no editable proposed wording.";
         pushToast(message, "error");
         return false;
