@@ -100,10 +100,11 @@ describe("safe rich Markdown rendering", () => {
       "| --- | --- |",
       String.raw`| escaped pipe | a\|b |`,
       String.raw`| backslash and pipe | a\\\|b |`,
+      "| in code | `a\\|b` ``c`\\\\\\|d`` |",
     ].join("\n"));
 
     expect(rendered).toBe(
-      '<addition><table class="cm-rich-markdown-table"><thead><tr><th>Kind</th><th>Value</th></tr></thead><tbody><tr><td>escaped pipe</td><td>a|b</td></tr><tr><td>backslash and pipe</td><td>a\\|b</td></tr></tbody></table></addition>',
+      '<addition><table class="cm-rich-markdown-table"><thead><tr><th>Kind</th><th>Value</th></tr></thead><tbody><tr><td>escaped pipe</td><td>a|b</td></tr><tr><td>backslash and pipe</td><td>a\\|b</td></tr><tr><td>in code</td><td><code>a|b</code> <code>c`\\|d</code></td></tr></tbody></table></addition>',
     );
   });
 
