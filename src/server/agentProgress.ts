@@ -9,10 +9,18 @@ import type { AgentProgress } from "../lib/types";
 
 export const STATUS_NOTE_MAX = 80;
 
+/** A thread as the count follows it. Its id comes from its first comment, so it changes
+ *  when the person rewords that; the words it is about stay. */
+export interface RoundThread {
+  id: string;
+  anchor: string | null;
+}
+
 export class ProgressTracker {
   private now: AgentProgress | null = null;
-  /** The threads waiting on the agent at the last look, by id. */
-  private pending: string[] = [];
+  /** The threads waiting on the agent at the last look, and those waiting for a Send. */
+  private pending: readonly RoundThread[] = [];
+  private unsent: readonly RoundThread[] = [];
   /** The agent said it is working: its last answer is then not the end. */
   private agentSaysWorking = false;
 
@@ -25,21 +33,32 @@ export class ProgressTracker {
   /** Work was handed over; the threads `pending` now wait on the agent. It joins the round
    *  while some of that still waits, and starts a new one after: an agent that forgot to
    *  say it was ready is not "working" for ever. */
-  handedOver(pending: string[]): void {
+  handedOver(pending: readonly RoundThread[]): void {
     const underWay = this.pending.length > 0 ? this.now : null;
     const answered = underWay?.answered ?? 0;
     this.set({ state: "working", sent: answered + pending.length, answered, by: underWay?.by ?? null, note: underWay?.note ?? null });
     if (!underWay) this.agentSaysWorking = false;
     this.pending = pending;
+    this.unsent = [];
   }
 
   /** The document changed: `pending` threads wait on the agent, and `unsent` ones wait for
-   *  a Send. A thread the person writes in again goes from the first to the second: it is
-   *  no longer part of the round, not answered. */
-  look(pending: string[], unsent: string[]): void {
-    const gone = this.pending.filter((id) => !pending.includes(id));
-    const takenBack = gone.filter((id) => unsent.includes(id)).length;
+   *  a Send. A thread the person writes in again, or rewords, goes from the first to the
+   *  second: it is no longer part of the round, not answered. */
+  look(pending: readonly RoundThread[], unsent: readonly RoundThread[]): void {
+    const among = (threads: readonly RoundThread[], { id }: RoundThread) => threads.some((t) => t.id === id);
+    const gone = this.pending.filter((thread) => !among(pending, thread));
+    const written = unsent.filter((thread) => !among(this.unsent, thread));
+    let takenBack = 0;
+    for (const thread of gone) {
+      const same = written.findIndex((t) => t.id === thread.id);
+      const at = same >= 0 ? same : written.findIndex((t) => t.anchor === thread.anchor);
+      if (at < 0) continue;
+      written.splice(at, 1);
+      takenBack += 1;
+    }
     this.pending = pending;
+    this.unsent = unsent;
     if (!this.now || gone.length === 0) return;
     const { state, by, note } = this.now;
     const sent = this.now.sent - takenBack;

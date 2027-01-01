@@ -11,23 +11,26 @@ function tracker() {
   return { progress, shown, at: (m: number) => (minute = m) };
 }
 
+/** Sent threads by letter, each on words of its own. */
+const threads = (...ids: string[]) => ids.map((id) => ({ id, anchor: `words ${id}` }));
+
 describe("how far the agent is (#119)", () => {
   test("counts the answers from the document, and is ready at the last", () => {
     const { progress, shown } = tracker();
     expect(shown()).toBeNull();
-    progress.handedOver(["a", "b", "c"]);
+    progress.handedOver(threads("a", "b", "c"));
     expect(shown()).toEqual(["working", "0 of 3", null]);
-    progress.look(["c"], []);
+    progress.look(threads("c"), threads());
     expect(shown()).toEqual(["working", "2 of 3", null]);
-    progress.look([], []);
+    progress.look(threads(), threads());
     expect(shown()).toEqual(["ready", "3 of 3", null]);
   });
 
   test("an agent that says it is working is not done at its last answer, only when it says so", () => {
     const { progress, shown } = tracker();
-    progress.handedOver(["a", "b"]);
+    progress.handedOver(threads("a", "b"));
     progress.say("working", "claude", "redrawing the charts");
-    progress.look([], []);
+    progress.look(threads(), threads());
     expect(shown()).toEqual(["working", "2 of 2", "redrawing the charts"]);
     progress.say("ready", "claude", null);
     expect(shown()).toEqual(["ready", "2 of 2", null]);
@@ -35,33 +38,33 @@ describe("how far the agent is (#119)", () => {
 
   test("a second Send adds to a round under way, and starts anew after one that is over", () => {
     const { progress, shown } = tracker();
-    progress.handedOver(["a", "b", "c", "d", "e"]);
-    progress.look(["c", "d", "e"], ["f", "g"]); // two answered while two more were written
-    progress.handedOver(["c", "d", "e", "f", "g"]);
+    progress.handedOver(threads("a", "b", "c", "d", "e"));
+    progress.look(threads("c", "d", "e"), threads("f", "g")); // two answered while two more were written
+    progress.handedOver(threads("c", "d", "e", "f", "g"));
     expect(shown()).toEqual(["working", "2 of 7", null]);
-    progress.look([], []);
-    progress.handedOver(["h"]);
+    progress.look(threads(), threads());
+    progress.handedOver(threads("h"));
     expect(shown()).toEqual(["working", "0 of 1", null]);
   });
 
   test("an agent that never says it is ready does not stay at work in the next round", () => {
     const { progress, shown } = tracker();
-    progress.handedOver(["a"]);
+    progress.handedOver(threads("a"));
     progress.say("working", "claude", "redrawing the charts");
-    progress.look([], []);
-    progress.handedOver(["b"]);
+    progress.look(threads(), threads());
+    progress.handedOver(threads("b"));
     expect(shown()).toEqual(["working", "0 of 1", null]);
-    progress.look([], []);
+    progress.look(threads(), threads());
     expect(shown()).toEqual(["ready", "1 of 1", null]);
   });
 
   test("what the agent says after its last answer, or before it, keeps the count", () => {
     const { progress, shown } = tracker();
-    progress.handedOver(["a", "b"]);
-    progress.look(["b"], []);
+    progress.handedOver(threads("a", "b"));
+    progress.look(threads("b"), threads());
     progress.say("ready", "claude", null);
     progress.say("working", "claude", "one more picture");
-    progress.look([], []);
+    progress.look(threads(), threads());
     expect(shown()).toEqual(["working", "2 of 2", "one more picture"]);
     progress.say("ready", "claude", null);
     expect(shown()).toEqual(["ready", "2 of 2", null]);
@@ -69,29 +72,39 @@ describe("how far the agent is (#119)", () => {
 
   test("a sent comment the person writes in again leaves the round; it is not an answer", () => {
     const { progress, shown } = tracker();
-    progress.handedOver(["a", "b", "c"]);
-    progress.look(["b", "c"], ["a"]);
+    progress.handedOver(threads("a", "b", "c"));
+    progress.look(threads("b", "c"), threads("a"));
     expect(shown()).toEqual(["working", "0 of 2", null]);
 
     const only = tracker();
-    only.progress.handedOver(["a"]);
-    only.progress.look([], ["a"]);
+    only.progress.handedOver(threads("a"));
+    only.progress.look(threads(), threads("a"));
     expect(only.shown()).toBeNull();
+  });
+
+  test("nor is rewording a sent comment, which gives its thread a new id", () => {
+    const { progress, shown } = tracker();
+    progress.handedOver(threads("a", "b"));
+    progress.look(threads("b"), [{ id: "a, reworded", anchor: "words a" }]);
+    expect(shown()).toEqual(["working", "0 of 1", null]);
+    // A comment written since, somewhere else, is not that one: b was answered.
+    progress.look([], [{ id: "a, reworded", anchor: "words a" }, { id: "c", anchor: "words c" }]);
+    expect(shown()).toEqual(["ready", "1 of 1", null]);
   });
 
   test("a new comment while the agent works changes nothing", () => {
     const { progress, shown } = tracker();
-    progress.handedOver(["a", "b", "c"]);
-    progress.look(["a", "b", "c"], ["d"]);
+    progress.handedOver(threads("a", "b", "c"));
+    progress.look(threads("a", "b", "c"), threads("d"));
     expect(shown()).toEqual(["working", "0 of 3", null]);
   });
 
   test("the time is that of the last thing that moved", () => {
     const { progress, at } = tracker();
     at(5);
-    progress.handedOver(["a", "b"]);
+    progress.handedOver(threads("a", "b"));
     at(9);
-    progress.look(["a", "b"], []);
+    progress.look(threads("a", "b"), threads());
     expect(progress.current()?.since).toBe("2026-12-31T11:05:00.000Z");
     progress.say("working", "claude", null);
     expect(progress.current()?.since).toBe("2026-12-31T11:09:00.000Z");

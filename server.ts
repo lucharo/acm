@@ -247,9 +247,8 @@ export function startServer(opts: StartServerOptions): AcmServer {
   );
   const progress = new ProgressTracker();
   const lookAtProgress = (wake: AgentWake, summary: ThreadSummary[]) => {
-    const pending = wake.pending(summary).map((thread) => thread.id);
-    const unsent = summary.filter((thread) => thread.awaitingAgent && !pending.includes(thread.id));
-    progress.look(pending, unsent.map((thread) => thread.id));
+    const pending = wake.pending(summary);
+    progress.look(pending, summary.filter((thread) => thread.awaitingAgent && !pending.some((p) => p.id === thread.id)));
   };
   const listeningCount = () => wakeListeners.size + (opts.onWakeLine ? 1 : 0);
   const listeningNames = () =>
@@ -300,7 +299,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
         for (const event of events) emitWake(formatWakeLine(event));
         if (events.length > 0) {
           void rounds.sent(summary, wake.pending(summary), content);
-          progress.handedOver(wake.pending(summary).map((thread) => thread.id));
+          progress.handedOver(wake.pending(summary));
         }
         await publishAgentStatus();
       })().catch((error) => console.error(`ACM warning: agent wake check failed: ${(error as Error).message}`));
@@ -948,7 +947,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
         if (sent.comments + sent.editRequests > 0) {
           emitWake(formatWakeLine(event));
           void rounds.sent(summary, wake.pending(summary), content);
-          progress.handedOver(wake.pending(summary).map((thread) => thread.id));
+          progress.handedOver(wake.pending(summary));
         }
         void publishAgentStatus();
         return Response.json({ listening: heard, sent });
