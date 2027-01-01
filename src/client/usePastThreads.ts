@@ -2,8 +2,7 @@
 // They are read from the decision log, which the server writes a moment after the text.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { commentKey } from "../lib/criticmarkup";
-import { isDecisionEvent, threadPlaces, type DecisionEvent } from "../lib/decision";
+import { isDecisionEvent, type DecisionEvent } from "../lib/decision";
 import { pastThreadEvents, type PastThreadEvent } from "../lib/pastThreads";
 import { at } from "./address";
 
@@ -11,29 +10,26 @@ import { at } from "./address";
 const SETTLE_MS = 400;
 
 export function usePastThreads(content: string, saved: boolean): PastThreadEvent[] {
-  const [settled, setSettled] = useState(content);
+  // An object, as a comment made and resolved in that time leaves the same text and a new record.
+  const [settled, setSettled] = useState({ content });
   useEffect(() => {
-    const timer = setTimeout(() => setSettled(content), SETTLE_MS);
+    const timer = setTimeout(() => setSettled({ content }), SETTLE_MS);
     return () => clearTimeout(timer);
   }, [content]);
 
-  // Read the log again only when comments came, went or changed place, not after each save.
-  const comments = useMemo(
-    () => JSON.stringify(threadPlaces(settled).map(({ thread, place }) => [place, thread.comments.map(commentKey)])),
-    [settled],
-  );
   const [events, setEvents] = useState<DecisionEvent[]>([]);
-  const read = useRef<string | null>(null);
+  const read = useRef<string | null>(null); // the log as it was last read: the server sends it only when it changed
   useEffect(() => {
-    if (!saved || read.current === comments) return;
+    if (!saved) return;
     let current = true;
     void (async () => {
       try {
-        const response = await fetch(at("/api/decisions"));
+        const response = await fetch(at("/api/decisions"), { cache: "no-store", headers: read.current ? { "if-none-match": read.current } : {} });
+        if (!current || !response.ok) return;
         const data = (await response.json()) as { decisionEvents?: unknown };
-        if (!current || !response.ok || !Array.isArray(data.decisionEvents)) return;
+        if (!current || !Array.isArray(data.decisionEvents)) return;
         setEvents(data.decisionEvents.filter(isDecisionEvent));
-        read.current = comments;
+        read.current = response.headers.get("etag");
       } catch {
         // No answer: the list stays as it was, and is read again with the next change.
       }
@@ -41,7 +37,7 @@ export function usePastThreads(content: string, saved: boolean): PastThreadEvent
     return () => {
       current = false;
     };
-  }, [saved, comments]);
+  }, [saved, settled]);
 
-  return useMemo(() => pastThreadEvents(events, settled), [events, settled]);
+  return useMemo(() => pastThreadEvents(events, settled.content), [events, settled.content]);
 }

@@ -229,6 +229,27 @@ describe("putting a past thread back (#108)", () => {
     expect(pastThreads([gone], `It reopened.${CUT}\n\n${CUT}\n`)).toEqual([]);
   });
 
+  test("the same said on the new words all along does not count as one put back", () => {
+    const other = `A {==new mill==}${CUT} turns.`;
+    const before = `The {==old mill==}{>>@Claude: SUGGEST: new mill<<}${CUT} closed.\n\n${other}`;
+    const after = `The new mill closed.\n\n${other}`;
+    const suggestion = scanTokens(before).find((t): t is CommentToken => t.type === "comment")!;
+    const log = committed([structuredSuggestionDecision(before, suggestion, "accept", "apply-resolve", "Luis", "gui")!], before, after);
+    expect(pastThreads(log, after)).toHaveLength(1);
+    expect(pastThreads(log, putBack(after, log[0]).text)).toEqual([]);
+  });
+
+  test("an example in code is left as it is", () => {
+    const example = "Write `{==old mill==}{>>@Sam: Example<<}` for it.";
+    expect(putBack(example, ask())).toEqual({ text: `${example}\n\n${CUT}`, atEnd: true });
+  });
+
+  test("of two paragraphs that read the same it goes back to its own, before it if it stood there", () => {
+    for (const text of [`Text.\n\n${CUT}Text.`, `Text.\n\nText.${CUT}`, `Text.${CUT}\n\nText.`]) {
+      expect(putBack("Text.\n\nText.", ask(text)).text).toBe(text);
+    }
+  });
+
   test("one on no text is not put inside a comment that says the same", () => {
     const gone = "The end.{>>@Sam: I walk daily.<<}";
     expect(putBack(gone, ask(`I walk daily.${CUT}\n\nThe end.`))).toEqual({ text: `${gone}\n\n${CUT}`, atEnd: true });

@@ -69,8 +69,8 @@ export interface DecisionEvent {
   comments?: DecisionComment[];
   /** For a comment on no highlighted text (`anchor` is ""): the paragraph it stood in. */
   paragraph?: string;
-  /** How many other threads with these comments were open on the same words after it. Set
-   *  when the write is committed, from the text that is on disk then. */
+  /** How many other threads like it were open after it: with these comments on the same
+   *  words, or with what is left of them where it would be put back. Set when the write is committed, from the text that is on disk then. */
   alike?: number;
 }
 
@@ -314,7 +314,8 @@ function withLikeThreads(events: readonly DecisionEvent[], after: string, last: 
     if (!event.comments?.length) return event;
     const { alike: _, ...rest } = event;
     const key = likeKey(event, event.comments);
-    const alike = threadsLike(open, eventPlace(event), event.comments) + (later.get(key) ?? 0);
+    const elsewhere = open.filter(isElsewhere(event, talkOf(event, event.comments), after)).length;
+    const alike = threadsLike(open, eventPlace(event), event.comments) + elsewhere + (later.get(key) ?? 0);
     later.set(key, (later.get(key) ?? 0) + 1);
     return alike ? { ...rest, alike } : rest;
   }).reverse();
@@ -633,6 +634,39 @@ export function threadsLike(open: ReturnType<typeof threadPlaces>, place: string
     }),
   );
   return open.reduce((sum, one) => sum + (one.place === place ? times(one.thread.comments.map(commentKey)) : 0), 0);
+}
+
+export const isApplied = ({ action }: DecisionEvent) => action === "accept" || action === "apply" || action === "apply-resolve";
+
+/** What would be put back: the conversation, without the one suggestion the decision applied. */
+export function talkOf(event: DecisionEvent, comments: readonly DecisionComment[]): DecisionComment[] {
+  const applied = isApplied(event)
+    ? comments.findIndex(
+        ({ author, body }) =>
+          suggestionReplacement(body) === (event.proposedText ?? event.resultingText) &&
+          (event.proposer === undefined || author === event.proposer), // two can suggest the same
+      )
+    : -1;
+  return comments.filter((_, i) => i !== applied);
+}
+
+/** The text of a document as it is searched for a place: what comments say is not in it. */
+export const withoutComments = (content: string) => content.replace(/\{>>[\s\S]*?<<\}/g, "");
+
+/** Whether a thread stands by itself, as one put at the end of the document does. */
+const isAlone = (content: string, { from, to }: { from: number; to: number }) =>
+  /(^|\n[^\S\n]*\n)\s*$/.test(content.slice(0, from)) && /^[^\S\n]*($|\n\s*($|\n))/.test(content.slice(to));
+
+/** Which open threads are a past one put back where its own words no longer are: on what
+ *  they became, or by itself. One in another paragraph was always there. */
+export function isElsewhere(event: DecisionEvent, talk: readonly DecisionComment[], content: string) {
+  const about = eventPlace(event);
+  const gone = !withoutComments(content).includes(about);
+  return ({ thread, anchor, place }: ReturnType<typeof threadPlaces>[number]) =>
+    talk.length > 0 &&
+    place !== about &&
+    (anchor ? anchor === event.resultingText : gone && isAlone(content, thread)) &&
+    without(talk, commentKey, thread.comments.map(commentKey)).length === 0;
 }
 
 /** The place of a recorded event, to compare with `threadPlaces`. */

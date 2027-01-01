@@ -3,8 +3,8 @@
 // was about and every comment in it. Used by `acm threads --resolved` and the editor's
 // Resolved list, which can put one back.
 
-import { acceptedMarkdown, commentKey, formatComment, inLiteral, scanTokens, spanCommentEdit, suggestionReplacement, wrappableSpan } from "./criticmarkup";
-import { eventPlace, likeKey, OUTSIDE_EDIT, threadPlaces, threadsLike, without, type DecisionAction, type DecisionComment, type DecisionEvent } from "./decision";
+import { acceptedMarkdown, commentKey, formatComment, inLiteral, scanTokens, spanCommentEdit, wrappableSpan } from "./criticmarkup";
+import { eventPlace, isApplied, isElsewhere, likeKey, OUTSIDE_EDIT, talkOf, threadPlaces, threadsLike, without, withoutComments, type DecisionAction, type DecisionComment, type DecisionEvent } from "./decision";
 
 export interface PastThread {
   id: string;
@@ -22,39 +22,6 @@ function commentsOf(event: DecisionEvent): DecisionComment[] {
   return scanTokens(event.originalText ?? "").flatMap((token) =>
     token.type === "comment" ? [{ author: token.author, body: token.body }] : [],
   );
-}
-
-const isApplied = ({ action }: DecisionEvent) => action === "accept" || action === "apply" || action === "apply-resolve";
-
-/** What would be put back: the conversation, without the one suggestion the decision applied. */
-function talkOf(event: DecisionEvent, comments: readonly DecisionComment[]): DecisionComment[] {
-  const applied = isApplied(event)
-    ? comments.findIndex(
-        ({ author, body }) =>
-          suggestionReplacement(body) === (event.proposedText ?? event.resultingText) &&
-          (event.proposer === undefined || author === event.proposer), // two can suggest the same
-      )
-    : -1;
-  return comments.filter((_, i) => i !== applied);
-}
-
-/** The text of a document as it is searched for a place: what comments say is not in it. */
-const withoutComments = (content: string) => content.replace(/\{>>[\s\S]*?<<\}/g, "");
-
-/** Whether a thread stands by itself, as one put at the end of the document does. */
-const isAlone = (content: string, { from, to }: { from: number; to: number }) =>
-  /(^|\n[^\S\n]*\n)\s*$/.test(content.slice(0, from)) && /^[^\S\n]*($|\n\s*($|\n))/.test(content.slice(to));
-
-/** Which open threads are a past one put back where its own words no longer are: on what
- *  they became, or by itself. One in another paragraph was always there. */
-function isElsewhere({ event }: Left, talk: readonly DecisionComment[], content: string) {
-  const about = eventPlace(event);
-  const gone = !withoutComments(content).includes(about);
-  return ({ thread, anchor, place }: ReturnType<typeof threadPlaces>[number]) =>
-    talk.length > 0 &&
-    place !== about &&
-    (anchor ? anchor === event.resultingText : gone && isAlone(content, thread)) &&
-    without(talk, commentKey, thread.comments.map(commentKey)).length === 0;
 }
 
 interface Left {
@@ -81,7 +48,7 @@ function stillGone<T extends Left>(threads: readonly T[], content: string): T[] 
     const { event, comments } = like[0];
     const talk = talkOf(event, comments);
     const inPlace = (one: (typeof open)[number]) => threadsLike([one], eventPlace(event), comments) > 0;
-    const elsewhere = isElsewhere(like[0], talk, content);
+    const elsewhere = isElsewhere(event, talk, content);
     const openNow = threadsLike(open, eventPlace(event), comments) + open.filter(elsewhere).length;
     const back = Math.max(0, openNow - Math.min(...left));
     for (let n = 0; n < back; n += 1) {
@@ -133,20 +100,24 @@ export function putBackEdit(
     for (const at of places.sort(nearest)) {
       const end = at + text.length;
       if (wrappableSpan(content, at, end)) return { ...spanCommentEdit(content, at, end, marker), atEnd: false, key };
+      if (inLiteral(content, at)) continue; // an example in code
       if (!content.startsWith("{==", at - 3) || !content.startsWith("==}", end)) continue;
       const there = open.find(({ thread }) => thread.from >= end + 3); // on that very text
       if (there && !content.slice(end + 3, there.thread.from).trim()) return add(there.thread.to);
     }
   }
   if (!event.anchor && event.paragraph) {
-    const ends = [...content.matchAll(/[^\n][^]*?(?=\n[^\S\n]*\n|$(?![^]))/g)]
+    const paragraphs = [...content.matchAll(/[^\n][^]*?(?=\n[^\S\n]*\n|$(?![^]))/g)]
       .filter(([raw]) => {
         const read = acceptedMarkdown(raw);
         return read.ok && read.markdown.trim() === event.paragraph;
       })
-      .map(({ 0: raw, index }) => index + raw.trimEnd().length)
-      .filter((end) => !inLiteral(content, end - 1) && !scanTokens(content).some((token) => token.from < end && end < token.to));
-    if (ends.length > 0) return add(ends.sort(nearest)[0]);
+      .map(({ 0: raw, index }) => ({ from: index, to: index + raw.trimEnd().length }))
+      .filter(({ to }) => !inLiteral(content, to - 1) && !scanTokens(content).some((token) => token.from < to && to < token.to));
+    const away = ({ from, to }: { from: number; to: number }) => Math.max(0, from - was, was - to);
+    const [there] = paragraphs.sort((a, b) => away(a) - away(b));
+    // After it, or before it when it stood there.
+    if (there) return add(there.from === was && !inLiteral(content, was) ? was : there.to);
   }
   const end = content.trimEnd().length;
   return { from: end, to: end, insert: `\n\n${marker}`, atEnd: true, key };
