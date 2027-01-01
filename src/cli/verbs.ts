@@ -649,7 +649,7 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
       if (!file) throw new Error("usage: acm reply --batch <edits.json> [--doc <file>]");
       ({ after, note, decisionEvents } = await planRound(before, file, author));
     } else if (isReviewVerb(cmd)) {
-      const plan = planVerb(before, cmd, f, author);
+      const [plan] = keepGroupTalk(before, [planVerb(before, cmd, f, author)]);
       if (plan.newGroup) throw new Error(noSuchGroup(plan.newGroup.id));
       after = applyRangedEdits(before, plan.edits);
       note = plan.note;
@@ -761,12 +761,12 @@ function planVerb(before: string, cmd: ReviewVerb, f: Flags, author: string): Ve
           ? structuredSuggestionDecision(before, pending, cmd, cmd, author, "cli")
           : inlineSuggestionDecision(pending, cmd, author, "cli");
       if (!event) throw new Error(`"${phrase.slice(0, 48)}" is not an anchored suggestion`);
-      return { edits: keepGroupTalk(before, [edit]), events: [event], note: `${cmd}ed the suggestion matching "${phrase.slice(0, 40)}"` };
+      return { edits: [edit], events: [event], note: `${cmd}ed the suggestion matching "${phrase.slice(0, 40)}"` };
     }
     case "resolve": {
       if (!phrase) throw new Error('usage: acm resolve "<phrase>" [--doc]');
       return {
-        edits: keepGroupTalk(before, [resolveEdit(before, phrase)]),
+        edits: [resolveEdit(before, phrase)],
         events: [threadResolveDecision(before, findThread(before, phrase), author, "cli")],
         note: `resolved the thread matching "${phrase.slice(0, 40)}"`,
       };
@@ -846,7 +846,7 @@ async function planRound(
       joined.add(index);
     }
   }
-  const { content: after, events, conflicts, repeated, buried, buriesOld, formed } = combinePlans(before, plans);
+  const { content: after, events, conflicts, repeated, buried, buriesOld, formed } = combinePlans(before, keepGroupTalk(before, plans));
   errors.push(...conflicts.map(([a, b]) => `${name(a)} and ${name(b)} change the same text, or text that touches`));
   errors.push(...buried.map((index) => `${name(index)}: another item opens a code block over it, so it would show as code`));
   if (formed) errors.push("together these items would turn plain text into a comment or a suggestion, or break one");

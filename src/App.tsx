@@ -1071,7 +1071,8 @@ function Workspace({
           pushToast("Could not record every group decision. No changes were made.", "error");
           return;
         }
-        v.dispatch({ changes: keepGroupTalk(content, edits), annotations: decisionAnnotations(events) });
+        const [kept] = keepGroupTalk(content, [{ edits, events }]);
+        v.dispatch({ changes: kept.edits, annotations: decisionAnnotations(kept.events) });
         setActiveId(null);
         if (skipped > 0) {
           pushToast(
@@ -1425,7 +1426,8 @@ function Workspace({
       const content = v.state.doc.toString();
       const edit = resolveAnchorEdit(content, thread.from, thread.to);
       const event = threadResolveDecision(content, thread, settings.author, "gui");
-      v.dispatch({ changes: keepGroupTalk(content, [edit]), annotations: decisionAnnotations([event]) });
+      const [kept] = keepGroupTalk(content, [{ edits: [edit], events: [event] }]);
+      v.dispatch({ changes: kept.edits, annotations: decisionAnnotations(kept.events) });
       // Move on to the next card still in the rail (#43), read from the edited
       // buffer because every offset after the resolved span has shifted.
       const after = v.state.doc.toString();
@@ -1455,7 +1457,8 @@ function Workspace({
       const { edits, threads: resolved, skipped } = noteGroupResolveEdits(content, groupId, unticked);
       if (edits.length) {
         const events = resolved.map((thread) => threadResolveDecision(content, thread, settings.author, "gui"));
-        v.dispatch({ changes: edits, annotations: decisionAnnotations(events) });
+        const [kept] = keepGroupTalk(content, [{ edits, events }]);
+        v.dispatch({ changes: kept.edits, annotations: decisionAnnotations(kept.events) });
         setActiveId(null);
       }
       if (skipped > 0) {

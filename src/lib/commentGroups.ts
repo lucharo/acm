@@ -7,6 +7,7 @@
 
 import {
   anchorHighlightFor,
+  commentKey,
   groupThreads,
   isEditRequestBody,
   resolveAnchorEdit,
@@ -14,6 +15,7 @@ import {
   suggestionGroupId,
   suggestionReplacement,
 } from "./criticmarkup";
+import type { DecisionEvent } from "./decision";
 import { isComment, type CommentThread, type CommentToken, type CritToken } from "./types";
 
 // Same id grammar as SUGGEST[g:id]; exactly one optional space after the colon,
@@ -62,33 +64,75 @@ export function groupThread<T extends Pick<CommentThread, "comments">>(threads: 
 
 type RangedEdit = { from: number; to: number; insert: string };
 
-/** `edits` that decide some of a group, with what was said about the whole of it kept (#97):
+/** The groups a comment's thread stands for, by the edits and notes in it. */
+export function groupIdsOf(comments: readonly Pick<CommentToken, "body">[]): string[] {
+  return [...new Set(comments.flatMap((c) => suggestionGroupId(c.body) ?? noteGroupId(c.body) ?? []))];
+}
+
+/** `plans` that decide some of a group, with what was said about the whole of it kept (#97):
  *  it stands in the thread of one member, and would go with that one, or stay behind alone
- *  and read as a note of the group. It moves to a member that stays open; when none does,
- *  the discussion goes as the edits say. */
-export function keepGroupTalk(content: string, edits: readonly RangedEdit[]): RangedEdit[] {
+ *  and read as a note of the group. It moves to a member that none of the plans decides;
+ *  when there is none, the discussion goes as the edits say. Each plan's decisions are told
+ *  where their result now is, and no longer say that the moved comments went. */
+export function keepGroupTalk<P extends { edits: RangedEdit[]; events: DecisionEvent[] }>(content: string, plans: readonly P[]): P[] {
   const threads = groupThreads(scanTokens(content).filter(isComment), content);
-  const touched = (thread: CommentThread) => edits.findIndex((e) => e.from <= thread.from && thread.to <= e.to);
-  const out = edits.map((e) => ({ ...e }));
-  const moved: RangedEdit[] = [];
+  const edits = plans.flatMap((plan, index) => plan.edits.map((old) => ({ index, old, edit: { ...old }, unwrapped: false, talk: [] as CommentToken[] })));
+  const covering = (thread: CommentThread) => edits.find(({ old }) => old.from <= thread.from && thread.to <= old.to);
+  const moved: { index: number; edit: RangedEdit }[] = [];
   for (const thread of threads) {
-    const edit = out[touched(thread)];
-    if (!edit) continue;
-    const groups = new Set(thread.comments.flatMap((c) => suggestionGroupId(c.body) ?? noteGroupId(c.body) ?? []));
-    for (const group of groups) {
+    const taken = covering(thread);
+    if (!taken) continue;
+    for (const group of groupIdsOf(thread.comments)) {
       const talk = groupTalk([thread], group);
-      const member = thread.comments.filter((c) => !talk.includes(c) && (suggestionGroupId(c.body) ?? noteGroupId(c.body)) === group);
-      if (talk.length === 0 || member.some((c) => edit.insert.includes(c.raw))) continue;
-      const heir = threads.find((t) => touched(t) < 0 && t.comments.some((c) => (suggestionGroupId(c.body) ?? noteGroupId(c.body)) === group));
+      const member = thread.comments.filter((c) => !talk.includes(c) && groupIdsOf([c])[0] === group);
+      if (talk.length === 0 || member.some((c) => taken.edit.insert.includes(c.raw))) continue;
+      const heir = threads.find((t) => !covering(t) && groupIdsOf(t.comments).includes(group));
       if (!heir) continue;
-      for (const { raw } of talk) edit.insert = edit.insert.replace(raw, () => "");
+      for (const { raw } of talk) taken.edit.insert = taken.edit.insert.replace(raw, () => "");
       // Nothing else was said there: the words need no highlight any more.
-      const bare = /^\{==([\s\S]*)==\}$/.exec(edit.insert);
-      if (bare && !bare[1].includes("==}")) edit.insert = bare[1];
-      moved.push({ from: heir.to, to: heir.to, insert: talk.map((c) => c.raw).join("") });
+      const bare = /^\{==([\s\S]*)==\}$/.exec(taken.edit.insert);
+      if (bare && !bare[1].includes("==}")) {
+        taken.edit.insert = bare[1];
+        taken.unwrapped = true;
+      }
+      taken.talk.push(...talk);
+      moved.push({ index: taken.index, edit: { from: heir.to, to: heir.to, insert: talk.map((c) => c.raw).join("") } });
     }
   }
-  return [...out, ...moved].sort((a, b) => a.from - b.from);
+  if (moved.length === 0) return [...plans];
+  return plans.map((plan, index) => {
+    const mine = edits.filter((e) => e.index === index);
+    const added = moved.filter((m) => m.index === index).map((m) => m.edit);
+    return {
+      ...plan,
+      edits: [...mine.map((e) => e.edit), ...added].sort((a, b) => a.from - b.from),
+      events: plan.events.map((event) => {
+        const { beforeFrom = 0, beforeTo = 0, afterFrom, afterTo } = event.target;
+        const own = mine.find(({ old }) => old.from <= beforeFrom && beforeTo <= old.to);
+        const before = mine.filter(({ old }) => old.to <= beforeFrom);
+        const shift =
+          before.reduce((sum, { old, edit }) => sum + edit.insert.length - old.insert.length, 0) +
+          added.filter((edit) => edit.to <= beforeFrom).reduce((sum, edit) => sum + edit.insert.length, 0) -
+          (own?.unwrapped ? 3 : 0);
+        const stays = (own?.talk ?? []).map(commentKey);
+        const comments = event.comments?.filter((comment) => {
+          const at = stays.indexOf(commentKey(comment));
+          if (at >= 0) stays.splice(at, 1);
+          return at < 0;
+        });
+        const { comments: _, ...rest } = event;
+        return {
+          ...rest,
+          target: {
+            ...event.target,
+            ...(afterFrom === undefined ? {} : { afterFrom: afterFrom + shift }),
+            ...(afterTo === undefined ? {} : { afterTo: afterTo + shift }),
+          },
+          ...(comments?.length ? { comments } : {}),
+        };
+      }),
+    };
+  });
 }
 
 /** A group's id as a heading: `one-name` reads "One name". */
@@ -188,7 +232,7 @@ export function noteGroupResolveEdits(
     if (prev && p.edit.from < prev.edit.to) skipped += 1;
     else kept.push(p);
   }
-  return { edits: keepGroupTalk(content, kept.map((p) => p.edit)), threads: kept.map((p) => p.thread), skipped };
+  return { edits: kept.map((p) => p.edit), threads: kept.map((p) => p.thread), skipped };
 }
 
 // ── Edit requests (#76) ───────────────────────────────────────────────────────

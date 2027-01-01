@@ -167,9 +167,9 @@ export function appendToThread(content: string, phrase: string, marker: string):
  *  one edit whose thread holds it. A suggestion or a tagged reply stays as written. */
 function forWholeGroup(thread: CommentThread, marker: string): string {
   const group = repliesToGroup(thread);
-  const body = commentsOf(marker)[0]?.body ?? "";
-  if (!group || noteGroupId(body) || suggestionReplacement(body) !== null) return marker;
-  return marker.replace(/^\{>>(?:@[^:\r\n]+:[ \t]*)?/, (start) => `${start}${withNoteGroup(group, "")}`);
+  const said = commentsOf(marker)[0];
+  if (!group || !said || noteGroupId(said.body) || suggestionReplacement(said.body) !== null) return marker;
+  return formatComment(said.author ?? "", withNoteGroup(group, said.body));
 }
 
 /** Reply to the thread matched by `phrase` with a plain comment by `author`, or null when
