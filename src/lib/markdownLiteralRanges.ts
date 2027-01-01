@@ -151,3 +151,13 @@ export function markdownLiteralRanges(
 export function positionInRanges(position: number, ranges: readonly SourceRange[]): boolean {
   return ranges.some((range) => position >= range.from && position < range.to);
 }
+
+/** The end of the top-level block (paragraph, heading, whole list, table…) that
+ *  `position` is in, or of `source` when it is in none. */
+export function markdownBlockEnd(source: string, position: number): number {
+  const top = parseMarkdown(source).topNode;
+  for (let block = top.firstChild; block; block = block.nextSibling) {
+    if (block.from <= position && position < block.to) return block.to;
+  }
+  return source.length;
+}

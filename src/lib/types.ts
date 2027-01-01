@@ -38,7 +38,9 @@ export interface DeleteToken extends CritTokenBase {
   inner: string;
 }
 
-/** `{~~old~>new~~}` — a substitution (old struck, new green). */
+/** `{~~old~>new~~}` — a substitution (old struck, new green). A deletion touching an
+ *  insertion, `{--old--}{++new++}` or the other way round, is read as one too: `raw` then
+ *  holds both constructs. */
 export interface SubstituteToken extends CritTokenBase {
   type: "substitute";
   oldText: string;

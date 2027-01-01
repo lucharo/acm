@@ -151,22 +151,26 @@ Replies to the thread whose comment text matches `<phrase>`: `acm reply "<phrase
 --8<-- "reply.txt"
 ```
 
-For many replies in one write, pass a JSON file:
+To answer a whole review in one write, pass a JSON file:
 
 ```bash
-acm reply --batch edits.json
+acm reply --batch round.json
 ```
 
 ```json
 [
-  { "id": "bridge", "match": "Which bridge", "insert": "{>>@claude: The one by the lock.<<}" }
+  ["reply", "Which bridge", "The one by the lock."],
+  ["suggest", "--after", "past the lock", " and over the bridge", "--group", "route"],
+  ["suggest", "--direct", "map-old.png", "map.png"],
+  ["resolve", "#1x2y3z"]
 ]
 ```
 
-- `match` finds the thread, as in `acm reply`.
-- `insert` is the exact markup to add after it, author included.
-- Re-running the same file skips replies already there.
-- If any item fails, the others are still written and the command exits 1.
+- Each item is a command as a list of its words: `reply`, `comment`, `suggest`, `accept`, `reject` or `resolve`, with their own options.
+- Either every item is written or none is. Items that can't be made are all named, and the command exits 1. That includes two items that change the same text, a `--direct` change that touches another item's change, and an item that would leave markup the editor can't show or apply.
+- Every item is matched and checked against the document as it was before the file ran, so an item can't match what another one adds. What someone else changes in that moment is merged, and a problem it causes is a warning, as for every command.
+- An item can also be `{ "id": "bridge", "match": "Which bridge", "insert": "{>>@claude: The one by the lock.<<}" }`: a reply given as markup, author included.
+- A reply that is already there is skipped.
 
 ## acm suggest { data-toc-label="suggest" }
 
@@ -175,18 +179,35 @@ Proposes new wording for a span of prose as a SUGGEST card: `acm suggest "<span>
 | Option | Meaning |
 | --- | --- |
 | `--group <id>` | Add the card to suggestion group `<id>`, so the reviewer can accept the set in one step |
+| `--after` | Suggest adding text after the span: `acm suggest --after "<span>" "<text>"` |
+| `--edit` | Reword your own pending suggestion: `acm suggest --edit "<phrase>" "<new wording>"` |
+| `--direct` | Change the span at once, with no suggestion: `acm suggest --direct "<span>" "<new text>"` |
 
 ```text
 --8<-- "suggest.txt"
 ```
 
+The line breaks the text of `--after` starts with say where it goes:
+
+| Starts with | Goes | Written as |
+| --- | --- | --- |
+| no line break | in the sentence, right after the span: include the space before it | `{++…++}` |
+| one | on a line of its own after the span's line, such as a list item | a SUGGEST card on that line |
+| two | in a block of its own after the span's paragraph or list | `{++…++}` |
+
+With `--group` it is always a SUGGEST card, because `{++…++}` can't carry a group.
+
+`--edit` finds the suggestion as `acm accept` does and keeps its thread and group. If you have asked for an edit on it since, the reworded card moves below your request. A SUGGEST card by another author is refused.
+
+`--direct` is for text the reviewer has already agreed to, such as the path of a new picture. A comment on the span stays.
+
 ## acm accept and acm reject { data-toc-label="accept, reject" }
 
-Accept puts a SUGGEST card's wording in place; reject keeps the original text. Either way the card's markup leaves the file and any replies stay on the span. Inline suggestions (`{++…++}`, `{--…--}`, `{~~…~~}`) are decided in the editor.
+Accept puts a SUGGEST card's wording in place; reject keeps the original text. Either way the card's markup leaves the file and any replies stay on the span. Inline suggestions (`{++…++}`, `{--…--}`, `{~~…~~}`) are named by their new wording, or for a deletion by the text it removes. An agent withdraws its own pending suggestion with `acm reject`.
 
 | Form | Acts on |
 | --- | --- |
-| `acm accept "<phrase>"` | The one SUGGEST card whose proposed wording matches `<phrase>` (a deletion card also matches its anchor text) |
+| `acm accept "<phrase>"` | The one suggestion whose proposed wording matches `<phrase>` (a deletion also matches the text it removes) |
 | `acm accept --group <id>` | Every card in the group, in one write |
 | `acm reject "<phrase>"`, `acm reject --group <id>` | The same, rejecting |
 
@@ -229,6 +250,8 @@ Checks spelling with the variant (British or American) and personal dictionary s
 ## acm heal { data-toc-label="heal" }
 
 Heals markup that renders as raw braces or a SUGGEST card that cannot apply (a comment nested in another or trapped inside an inline suggestion, a comment inside an anchor's span, an anchor spanning paragraphs) and reports how many issues remain. Snapshots first.
+
+`acm heal --check` lists every problem with its line, thread and reason, and writes nothing. It exits 1 when there are any. `--json` prints them as JSON.
 
 ## acm wrap { data-toc-label="wrap" }
 
