@@ -511,6 +511,8 @@ describe("comments that leave without a decision (#108)", () => {
   test("a comment added in a passage that was cut down is not the one that went with it", () => {
     const before = `The {==mill==}{>>@Luis: Which one?<<} closed in May. ${"It had two wheels and a pond. ".repeat(30)}End.`;
     expect(gone(before, "The mill closed in {==May==}{>>@Luis: When?<<}. End.")).toEqual([["mill", ["Which one?"]]]);
+    const cut = `The mill closed.\n\n${"It had two wheels and a pond. ".repeat(30)}{>>@Luis: Cut this.<<}\n\nEnd.`;
+    expect(gone(cut, "The mill closed{>>@Luis: In May?<<}.\n\nEnd.").map(([, said]) => said)).toEqual([["Cut this."]]);
   });
 
   test("of two threads that end with the same words, the one that went is kept whole", () => {

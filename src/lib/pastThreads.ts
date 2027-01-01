@@ -43,7 +43,7 @@ function stillGone<T extends Left>(threads: readonly T[], content: string): T[] 
   for (const like of alike.values()) {
     const left = like.map(({ event }) => event.alike ?? 0); // open after each one went
     const openNow = threadsLike(open, eventPlace(like[0].event), like[0].comments);
-    const back = Math.max(0, openNow - left[0]);
+    const back = Math.max(0, openNow - Math.min(...left));
     // There were never more of them than this, however often one was resolved and asked again.
     const most = Math.max(...left) + 1;
     for (const thread of back ? like.slice(back, back + Math.max(0, most - openNow)) : like) gone.add(thread);

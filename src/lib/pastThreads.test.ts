@@ -74,6 +74,23 @@ describe("past threads (#108)", () => {
     expect(pastThreads(rejected, `The mill. A ${suggest}.`)).toHaveLength(1);
   });
 
+  test("nor when one was resolved and the other went with its text in the same save", () => {
+    const [one, other] = ["The {==mill==}{>>@Luis: Cut?<<} closed.", "A {==mill==}{>>@Luis: Cut?<<} turns."];
+    const both = `${one}\n\n${other}`;
+    const resolved = committed([resolve(both, "2026-12-29T09:15:00.000Z")], both, "The mill closed.");
+    const log = [...resolved, ...undecidedRemovals(both, "The mill closed.", resolved, "Luis", "gui")];
+    expect(pastThreads(log, "The mill closed.")).toHaveLength(2);
+    expect(pastThreads(log, one)).toHaveLength(1);
+  });
+
+  test("one of two same comments in a thread is past until it is back", () => {
+    const twice = "The {==mill==}{>>@Luis: Cut?<<}{>>@Luis: Cut?<<} closed.";
+    const once = "The {==mill==}{>>@Luis: Cut?<<} closed.";
+    const gone = undecidedRemovals(twice, once, [], "Luis", "gui");
+    expect(pastThreads(gone, once)).toHaveLength(1);
+    expect(pastThreads(gone, twice)).toEqual([]);
+  });
+
   test("one resolved, asked again and resolved again is back once it is open", () => {
     const twice = [resolve(MILL, "2026-12-29T09:15:00.000Z"), resolve(MILL, "2026-12-30T09:15:00.000Z")];
     expect(pastThreads(twice, "The old mill closed.")).toHaveLength(2);
