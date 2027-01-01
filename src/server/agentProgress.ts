@@ -78,7 +78,8 @@ export class ProgressTracker {
         replies.splice(reply, 1);
         continue;
       }
-      const at = written.findIndex(
+      const same = written.findIndex((t) => t.contentKey === thread.contentKey); // its words were edited
+      const at = same >= 0 ? same : written.findIndex(
         (t) => t.anchor === thread.anchor && (t.anchor !== null || t.id === thread.id || t.from === thread.from),
       );
       if (at < 0) continue;

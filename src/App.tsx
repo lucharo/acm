@@ -1157,9 +1157,10 @@ function Workspace({
   const goToFirstOpen = useCallback(() => {
     const first = nextUnseenCard(cards, -1, seen, settings.author);
     if (!first) return;
+    if (settings.commentRail === "hide") onChangeSettings({ commentRail: "auto" }); // it is what they asked to see
     if (commentRailWideEnough) focusThread(first);
     else focusMobileReviewCard(first);
-  }, [cards, seen, settings.author, commentRailWideEnough, focusThread, focusMobileReviewCard]);
+  }, [cards, seen, settings.author, settings.commentRail, onChangeSettings, commentRailWideEnough, focusThread, focusMobileReviewCard]);
 
   // Focus a card from its text. A seen one that is hidden comes back into view, alone,
   // for as long as it is the active card.
