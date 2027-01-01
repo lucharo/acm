@@ -1,6 +1,7 @@
 // The guided review of a document (#96), in `.acm/guide/<doc>.json` beside it: `acm guide`
 // writes it whether or not an editor is open, and the editor reads it.
 
+import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { parseGuide, type Guide } from "../lib/guide";
@@ -28,6 +29,12 @@ export async function writeGuide(docPath: string, guide: Guide | null): Promise<
   if (!guide) return rm(path, { force: true });
   await mkdir(dirname(path), { recursive: true });
   selfIgnoreAcmDir(dirname(dirname(path)));
-  await writeFile(`${path}.tmp`, `${JSON.stringify(guide, null, 2)}\n`);
-  await rename(`${path}.tmp`, path); // an editor never reads half of it
+  // An editor never reads half of it, and two written at once do not share a file.
+  const part = `${path}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(part, `${JSON.stringify(guide, null, 2)}\n`);
+    await rename(part, path);
+  } finally {
+    await rm(part, { force: true });
+  }
 }

@@ -77,8 +77,14 @@ describe("guided review (#96)", () => {
   test("a suggestion that is reworded keeps its step, and one that is decided does not pass it on", () => {
     const two = DOC.replace("SUGGEST: in June<<}", "SUGGEST: in June<<}{>>@claude: SUGGEST: in July<<}");
     const own = make(two, "in June", "Is this right");
-    // The last of them is the one to decide.
-    expect(states(own, two.replace("SUGGEST: in July", "SUGGEST: early in July"))[0]).toBe("open");
+    // The last of them is the one to decide, also once it or the one beside it is reworded.
+    const wanted = (now: string) => {
+      const [stop] = guideStops(own, now, groupCards(scanTokens(now), now), "Sam");
+      return scanTokens(now).flatMap((t) => (stop.ids.includes(t.id) && t.type === "comment" ? t.body : []));
+    };
+    expect(wanted(two.replace("SUGGEST: in July", "SUGGEST: early in July"))).toEqual(["SUGGEST: early in July"]);
+    expect(wanted(two.replace("SUGGEST: in June", "SUGGEST: in May"))).toEqual(["SUGGEST: in July"]);
+    expect(wanted(two.replace("SUGGEST: in June", "SUGGEST: in May").replace("SUGGEST: in July", "SUGGEST: in August"))).toEqual(["SUGGEST: in August"]);
     expect(states(own, two.replace("{>>@claude: SUGGEST: in July<<}", ""))[0]).toBe("settled");
     expect(states(own, two.replace("{++ early++}", "{++ too early++}"))[1]).toBe("open");
   });

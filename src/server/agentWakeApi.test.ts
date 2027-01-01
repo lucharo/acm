@@ -432,7 +432,7 @@ describe("the guided review an open page is offered (#96)", () => {
     const { acm, base, docPath } = await boot();
     const read = async () => ((await (await fetch(`${base}/api/guide`)).json()) as { guide: unknown }).guide;
     expect(await read()).toBeNull();
-    const guide = { author: "claude", time: "2027-01-01T10:00:00.000Z", steps: [{ targets: [{ id: "a", on: "mill", before: "The ", alike: 1, alikeOn: 1, by: "claude", kind: "comment", edits: 0 }], group: null, ask: "Say which" }] };
+    const guide = { author: "claude", time: "2027-01-01T10:00:00.000Z", steps: [{ targets: [{ id: "a", on: "mill", before: "The ", alike: 1, alikeOn: 1, by: "claude", kind: "comment", beside: [] }], group: null, ask: "Say which" }] };
     const pushed = new Promise((done) => {
       const ws = new WebSocket(`ws://127.0.0.1:${acm.server.port}/ws`);
       ws.onmessage = (event) => {

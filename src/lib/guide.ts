@@ -20,11 +20,12 @@ export interface GuideTarget {
   alike: number;
   alikeOn: number;
   /** Who it is from and what it is: a comment, a suggested rewording or cut, or a tracked
-   *  change. With how many of that kind they had there: a suggestion that is reworded gets
-   *  another id, and is known by that. */
+   *  change. */
   by: string | null;
   kind: string;
-  edits: number;
+  /** For a suggestion, the ids of all of that kind they had there, itself among them, in the
+   *  order of the text: one that is reworded gets another id, and is known by its turn. */
+  beside: string[];
 }
 
 export interface GuideStep {
@@ -81,7 +82,7 @@ function allTargets(content: string): Map<string, GuideTarget[]> {
     const before = content.slice(Math.max(0, place.from - 24), place.from);
     const kind = token.type !== "comment" ? token.type : suggestionReplacement(token.body) === null ? "comment" : "edit";
     const like = all.get(wordsOf(token.id)) ?? [];
-    all.set(wordsOf(token.id), [...like, { id: token.id, on: place.text, before, alike: 0, alikeOn: 0, by: token.type === "comment" ? token.author : null, kind, edits: 0 }]);
+    all.set(wordsOf(token.id), [...like, { id: token.id, on: place.text, before, alike: 0, alikeOn: 0, by: token.type === "comment" ? token.author : null, kind, beside: [] }]);
   }
   for (const like of all.values()) {
     for (const target of like) {
@@ -90,7 +91,8 @@ function allTargets(content: string): Map<string, GuideTarget[]> {
     }
   }
   const each = [...all.values()].flat();
-  for (const target of each) target.edits = target.kind === "comment" ? 0 : each.filter((other) => sameKind(target, other)).length;
+  const inOrder = tokens.flatMap((token) => each.find((target) => target.id === token.id) ?? []);
+  for (const target of each) target.beside = inOrder.filter((other) => sameKind(target, other)).map((other) => other.id);
   return all;
 }
 
@@ -127,10 +129,11 @@ function currentIds(guide: Guide, content: string): Map<GuideTarget, string> {
   }
   const all = [...now.values()].flat();
   for (const was of targets) {
-    const reworded = found.has(was) ? undefined : all.find((is) => !taken.has(is.id) && sameKind(was, is) && is.edits >= was.edits);
-    if (!reworded) continue;
-    found.set(was, reworded.id);
-    taken.add(reworded.id);
+    const beside = found.has(was) ? [] : (all.find((is) => sameKind(was, is))?.beside ?? []);
+    if (beside.length < was.beside.length) continue; // one was decided, not reworded
+    const changed = was.beside.filter((id) => !beside.includes(id));
+    const reworded = beside.filter((id) => !was.beside.includes(id))[changed.indexOf(was.id)];
+    if (reworded) found.set(was, reworded);
   }
   return found;
 }
@@ -216,7 +219,7 @@ function groupIds(cards: readonly SidebarCard[], group: string): string[] {
 export function parseGuide(value: unknown): Guide | null {
   const guide = value as Guide | null;
   const text = (v: unknown): v is string => typeof v === "string";
-  const target = (t: GuideTarget) => text(t?.id) && text(t.on) && text(t.before) && text(t.kind) && Number.isInteger(t.edits) && Number.isInteger(t.alike) && Number.isInteger(t.alikeOn);
+  const target = (t: GuideTarget) => text(t?.id) && text(t.on) && text(t.before) && text(t.kind) && Array.isArray(t.beside) && t.beside.every(text) && Number.isInteger(t.alike) && Number.isInteger(t.alikeOn);
   const good =
     text(guide?.author) && text(guide.time) && Array.isArray(guide.steps) && guide.steps.length > 0 &&
     guide.steps.every((s) => text(s?.ask) && (s.group === null || text(s.group)) && Array.isArray(s.targets) && s.targets.every(target));
