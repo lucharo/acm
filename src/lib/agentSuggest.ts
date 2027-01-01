@@ -11,6 +11,7 @@ import {
   groupThreads,
   inLiteral,
   scanTokens,
+  standaloneInsertionRange,
   suggestionProposalEdit,
   suggestionGroupId,
   threadAnchorHighlightFor,
@@ -275,7 +276,7 @@ function planReword(
   }
   if (!wording.trim()) throw new Error("there is no new wording: withdraw the suggestion with `acm reject` instead");
   // A block added on lines of its own may hold paragraphs; the shared rule is for one line.
-  const alone = /(^|\n)[ \t]*$/.test(content.slice(0, target.from)) && /^[ \t]*(\r?\n|$)/.test(content.slice(target.to));
+  const alone = standaloneInsertionRange(content, target.from, target.to);
   if (target.type === "insert" && alone && !DELIMITER.test(wording)) {
     const block = addedBlock(wording.replace(/^(?:[ \t]*\r?\n)+|\s+$/g, ""), content.includes("\r\n") ? "\r\n" : "\n");
     return { edits: [{ from: target.from, to: target.to, insert: block }], lastWord: null };
