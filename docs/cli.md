@@ -81,6 +81,30 @@ The old spelling `acm notes.md` is refused with a hint to use `acm edit notes.md
 
 Opens your `acm-user-preferences` skill in the editor. The skill is yours and ACM doesn't maintain it: your agent creates it when you tell it a lasting preference or ask it to interview you, or use **Create your preferences** in Settings. Until it exists, `acm skill` says so and exits. Takes the same `--port`, `--allow-host`, `--asset-root` and `--no-open` options as `acm edit`.
 
+## acm project { data-toc-label="project" }
+
+A project keeps the documents, sources and notes of one piece of writing together. Everything in it is an ordinary file; ACM keeps only the grouping.
+
+| Command | What it does |
+| --- | --- |
+| `acm project` | Lists your projects. `--json` for JSON |
+| `acm project new <name>` | Makes the project and its folder, `~/Documents/writing/<name>`. `--folder <dir>` uses another folder, new or one you already have; `--about "<text>"` says what it is |
+| `acm project show <name>` | Lists its documents (newest first), sources and notes. `--json` for JSON |
+| `acm project add <name> <file.md>...` | Puts documents that live elsewhere in the project. They do not move |
+| `acm project remove <name> <file.md>...` | Takes those documents out |
+| `acm project remove <name>` | Forgets the project. Its folder and every file stay |
+
+The project's folder is laid out like this:
+
+```text
+reading-on-screens/
+  draft.md            each .md here is a document
+  sources/links.md    a line per link; PDFs and other files sit beside it
+  notes/              one small .md per note
+```
+
+Each line of `sources/links.md` is a link and why it matters, for example `- [Calm technology](https://calmtech.com): where the idea comes from`.
+
 ## acm serve { data-toc-label="serve" }
 
 Serves one document to the people and agents a sign-in proxy lets in: Cloudflare Access in front of a tunnel from your laptop (`--auth cloudflare`), Google Cloud IAP (`--auth iap`), or any proxy that passes the user in a header (`--auth header`). Each person's comments are signed with the user the proxy vouches for. See [Serving behind a proxy](serving.md) for every option, a laptop setup and a Cloud Run example.
@@ -215,7 +239,7 @@ Replaces the document with a version from `acm history`: `acm restore <sha>`. Th
 
 ## acm decisions { data-toc-label="decisions" }
 
-Lists the last `[n]` accept, reject and resolve decisions (default 20), newest first, with who made them. `--json` for JSON.
+Lists the last `[n]` decisions (default 20), newest first: each accept, reject and resolve, and each deleted comment, with who made it and what it was about. `--json` adds the wording and every comment the decision took out of the document.
 
 ## acm import { data-toc-label="import" }
 
@@ -232,4 +256,4 @@ Converts a Google Doc or Word file into a CriticMarkup document: `acm import <Go
 | `ACM_NO_OPEN` | `acm edit`, `bun run dev` | `1` skips opening a browser tab |
 | `ACM_ALLOWED_HOSTS` | `acm edit`, `bun run start` | Extra host names to accept, comma or space separated; set it empty to turn off the Tailscale default |
 | `ACM_ASSET_ROOT` | `acm edit`, `bun run start` | The folder images may load from |
-| `XDG_CONFIG_HOME` | everything | Settings, personal dictionary and the list of running editors live in `$XDG_CONFIG_HOME/acm/` (default `~/.config/acm/`) |
+| `XDG_CONFIG_HOME` | everything | Settings, projects (`acm.db`), personal dictionary and the list of running editors live in `$XDG_CONFIG_HOME/acm/` (default `~/.config/acm/`) |

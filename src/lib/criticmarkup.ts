@@ -1729,6 +1729,17 @@ export function applySuggestionToken(
 // comments means different anchors → different threads.
 const THREAD_GAP = /^(?:\s*(?:\{==|==\})\s*)*$/;
 
+/** The text as it reads with every inline suggestion accepted and every comment and
+ *  highlight mark dropped. Markdown stays. */
+export function acceptedProse(text: string): string {
+  return text
+    .replace(/\{>>[\s\S]*?<<\}/g, " ") // comments: not prose
+    .replace(/\{--[\s\S]*?--\}/g, " ") // deletions: removed
+    .replace(/\{~~([\s\S]*?)~>([\s\S]*?)~~\}/g, "$2") // substitution → new side
+    .replace(/\{\+\+([\s\S]*?)\+\+\}/g, "$1") // insertion → kept
+    .replace(/\{==|==\}/g, ""); // highlight delimiters (handles nesting)
+}
+
 /**
  * Group comments into threads by shared anchor span. Comments separated only by
  * THREAD_GAP noise (nothing but whitespace + highlight delimiters) are stacked on
@@ -1744,13 +1755,7 @@ const THREAD_GAP = /^(?:\s*(?:\{==|==\})\s*)*$/;
  * etc. don't count as words. A rough count by design — not a billing figure.
  */
 export function countWords(text: string): number {
-  let s = text;
-  // ── CriticMarkup → accepted prose ──
-  s = s.replace(/\{>>[\s\S]*?<<\}/g, " "); // comments: not prose
-  s = s.replace(/\{--[\s\S]*?--\}/g, " "); // deletions: removed
-  s = s.replace(/\{~~([\s\S]*?)~>([\s\S]*?)~~\}/g, "$2"); // substitution → new side
-  s = s.replace(/\{\+\+([\s\S]*?)\+\+\}/g, "$1"); // insertion → kept
-  s = s.replace(/\{==|==\}/g, ""); // highlight delimiters (handles nesting)
+  let s = acceptedProse(text);
   // ── Markdown markers (so they aren't counted as words) ──
   s = s.replace(/`([^`]*)`/g, "$1"); // inline code → content
   s = s.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1"); // [text](url) → text
