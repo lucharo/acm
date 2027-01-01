@@ -1725,9 +1725,10 @@ function Workspace({
       }
 
       // Plain ↓/↑ with a card selected step through the rail's cards (#43). Not
-      // inside a dialog, menu or group list, where the arrows scroll or choose.
+      // inside a dialog, menu or group list, where the arrows scroll or choose, nor after
+      // the table of contents has used the key itself.
       if (
-        (e.key === "ArrowDown" || e.key === "ArrowUp") &&
+        (e.key === "ArrowDown" || e.key === "ArrowUp") && !e.defaultPrevented &&
         !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey &&
         !el?.closest("[role=dialog], [role=menu], [data-group-ui]")
       ) {
