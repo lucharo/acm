@@ -109,11 +109,14 @@ export function ItemCard({ stops, at, kind, onGo, onLeave, onSkip, onApply, onRe
     setOwn(false);
     setDraft((replyKey && unpostedFor(documentPath, replyKey)?.text) ?? "");
   };
+  const lastKey = useRef(replyKey);
+  if (replyKey) lastKey.current = replyKey;
   const letGo = () => {
     if (draft === null || own) return;
     if (!settled && replyKey) dropUnposted(documentPath, replyKey);
     // (with its comment gone, what was typed is kept apart, under another key)
-    if (settled) for (const { key, text } of readUnposted(documentPath)) if (text === draft) dropUnposted(documentPath, key);
+    const mine = (key: string) => key === lastKey.current || key.endsWith(`:${lastKey.current}`);
+    if (settled) for (const { key, text } of readUnposted(documentPath)) if (mine(key) && text === draft) dropUnposted(documentPath, key);
   };
   const back = besideStop(stops, at, -1);
   const on = besideStop(stops, at, 1);

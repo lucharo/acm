@@ -123,10 +123,11 @@ describe("the box of a guided review", () => {
     expect(host.textContent).toContain("settled while you were writing");
     expect(buttons()).toEqual(["Cancel"]);
     expect(readUnposted("/docs/draft.md").map((u) => u.text)).toEqual(["Not yet"]);
+    keepUnposted("/docs/draft.md", { key: "another", text: "Not yet", mode: "reply", quote: "", spot: null });
     window.confirm = () => true;
     act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === "Cancel")!.click());
     window.confirm = asked;
-    expect(readUnposted("/docs/draft.md")).toEqual([]);
+    expect(readUnposted("/docs/draft.md").map((u) => u.key)).toEqual(["another"]);
   });
 
   test("with a reply begun in the item's own card, Reply opens no second box, until that one is done", () => {
