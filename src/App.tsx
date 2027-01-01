@@ -97,6 +97,7 @@ import {
   resolveAnchorEdit,
   healDocument,
   inLiteral,
+  suggestionGroupId,
   healOneNestedComment,
   nestedCommentIssues,
   validateMarkup,
@@ -1499,6 +1500,24 @@ function Workspace({
     [editor.viewRef, settings.author, pushToast],
   );
 
+  /** Resolve the threads of these cards in one step. */
+  const resolveCards = useCallback(
+    (ones: readonly SidebarCard[]) => {
+      const v = editor.viewRef.current;
+      if (!v) return;
+      const content = v.state.doc.toString();
+      const threads = ones.flatMap((card) => (card.kind === "comment" ? [card] : []));
+      const edits = threads.map((thread) => resolveAnchorEdit(content, thread.from, thread.to));
+      const apart = threads.filter((_, i) => i === 0 || edits[i].from >= edits[i - 1].to);
+      const [kept] = keepGroupTalk(content, [{
+        edits: apart.map((thread) => edits[threads.indexOf(thread)]),
+        events: apart.map((thread) => threadResolveDecision(content, thread, settings.author, "gui")),
+      }]);
+      v.dispatch({ changes: kept.edits, annotations: decisionAnnotations(kept.events) });
+    },
+    [editor.viewRef, settings.author],
+  );
+
   // Delete a SINGLE comment (distinct from Resolve, which clears the whole anchor).
   // For a wrongly-inserted comment / one reply in a thread. If it's the only comment
   // on its anchor, also strip the highlight so no orphan is left.
@@ -2027,7 +2046,9 @@ function Workspace({
       onApply: decide("accept"),
       onReject: decide("reject"),
       onDone: () => {
-        if (step.group) resolveNoteGroup(step.group);
+        // Edits that can't be applied are settled with their threads, as notes are.
+        if (step.group && mine.some((c) => c.comments.some((one) => suggestionGroupId(one.body) === step.group))) resolveCards(mine);
+        else if (step.group) resolveNoteGroup(step.group);
         else if (card?.kind === "comment") resolveThread(card, true);
         goOnFrom(at, false);
       },

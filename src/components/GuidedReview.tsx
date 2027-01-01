@@ -189,7 +189,8 @@ export function ItemCard({ stops, at, kind, onGo, onLeave, onSkip, onApply, onRe
  *  as most are out of sight. */
 function Said({ stop, kind }: { stop: GuideStop; kind: "edit" | "comment" }) {
   const { step } = stop;
-  const loose = kind === "comment" && !step.group ? stop.cards[0].comments.filter((c) => stop.ids.includes(c.id)).map((c) => suggestionReplacement(c.body)).find((text) => text !== null) : undefined;
+  // The last one proposed there, which is then not the item itself.
+  const loose = kind === "comment" && !step.group ? stop.cards[0].comments.map((c) => suggestionReplacement(c.body)).findLast((text) => text !== null) : undefined;
   const talk = step.group ? stop.talk : stop.cards[0].comments.filter((c) => suggestionReplacement(c.body) === null);
   // A single edit is in the text; a single note is nowhere else.
   const members = stop.cards.flatMap((card) => card.comments.filter((c) => stop.ids.includes(c.id)));
