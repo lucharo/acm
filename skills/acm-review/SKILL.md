@@ -123,6 +123,10 @@ you proposed shows as a suggestion, not as plain text.
 - **Replace or delete existing text:** `acm suggest "<span>" "<new>"`; an empty `<new>` deletes. On a span that already
   has a comment, reply in its thread instead: `acm reply "<phrase>" "SUGGEST: <new>"`, or just
   `"SUGGEST:"` to delete. A comment with no span has nothing to replace.
+- **A swap is one card, never two.** When new words take the place of old ones, write `{~~old~>new~~}` (or `acm suggest`),
+  not `{--old--}` beside `{++new++}`: that pair shows as a Delete card and an Add card, and the person can accept one
+  without the other. Before you hand back, run
+  `rg -U -e '[-]-\}[ \t]*\n?[ \t]*\{\+\+' -e '\+\+\}[ \t]*\n?[ \t]*\{--' <file>`: it must find nothing.
 - **Add text:** `{++new text++}` in the file, one insertion per line or list item.
 - **A `SUGGEST:` comment holds only the new wording.** Put the reason in a separate comment first. A
   comment touching the card is deleted with it when it is applied, so a note that should stay needs prose in between.
@@ -164,7 +168,7 @@ Add `--group <id>` (any short id without spaces) to each `acm suggest`, and the 
   part they are rewriting now.
 - **Don't reopen threads you have answered.**
 - **Many threads without `[seen]` before you start** mean they haven't caught up: answer rather than add. Identical comments share
-  their seen mark across documents, and a thread on a tracked change has none.
+  their seen mark across documents, and a thread on a tracked change has none until they comment there.
 - **End with every thread they sent answered**, so they can resolve them in one go. Point out errors they
   didn't comment on, too.
 - **Before it ships,** have a fresh read-only subagent copy-edit it. Tell it which choices are deliberate (dialect,

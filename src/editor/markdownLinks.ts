@@ -6,6 +6,7 @@
 // like `**[run C]**` stay ordinary text, while real links render with a hover
 // hint and open in a new tab on Cmd/Ctrl-click.
 
+import { normalizeLinkLabel } from "../lib/markdownLiteralRanges";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { EditorState, Extension, Text } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin } from "@codemirror/view";
@@ -55,6 +56,8 @@ const IGNORED_LINK_HOST_SELECTOR =
 
 const PARSE_BUDGET_MS = 200;
 
+export { normalizeLinkLabel };
+
 interface CachedDefinitions {
   complete: boolean;
   tree: Tree;
@@ -63,19 +66,6 @@ interface CachedDefinitions {
 
 const definitionsCache = new WeakMap<Text, CachedDefinitions>();
 const EMPTY_DEFINITIONS: ReadonlyMap<string, string> = new Map();
-
-/** CommonMark §4.7 label normalisation: trim, collapse whitespace runs, and
- *  Unicode case-fold. Splitting on `ı` (U+0131) keeps Turkish dotless i distinct
- *  from ASCII `i` (the sole Unicode equivalence-class collision of
- *  lower→upper→lower) while preserving `ß`/`ẞ` → `ss` and final sigma `ς` → `σ`. */
-export function normalizeLinkLabel(label: string): string {
-  return label
-    .trim()
-    .replace(/\s+/g, " ")
-    .split("\u0131")
-    .map((part) => part.toLowerCase().toUpperCase().toLowerCase())
-    .join("\u0131");
-}
 
 /** Slice `[from, to)` excluding embedded `QuoteMark` continuation markers inside
  *  blockquotes (`> [multi\n> line]: url` or `> [multi\n> line]`). */
