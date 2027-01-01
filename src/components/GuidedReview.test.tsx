@@ -7,7 +7,7 @@ import type { Root } from "react-dom/client";
 
 import { applicableSuggestionIds, groupCards, scanTokens } from "../lib/criticmarkup";
 import { guideStep, guideStops } from "../lib/guide";
-import { readUnposted } from "../lib/unposted";
+import { keepUnposted, readUnposted } from "../lib/unposted";
 import { ItemCard, stopKind } from "./GuidedReview";
 
 const DOC =
@@ -143,6 +143,14 @@ describe("the box of a guided review", () => {
       box.dispatchEvent(new Event("input", { bubbles: true }));
     });
     expect(readUnposted("/docs/draft.md").map((u) => u.text)).toEqual(["Whole"]);
+  });
+
+  test("a suggested edit begun in the item's card is not taken for a reply", () => {
+    const id = groupCards(scanTokens(DOC), DOC)[0].id;
+    keepUnposted("/docs/draft.md", { key: id, text: "the mill", mode: "suggestion", quote: "", spot: null });
+    show(0);
+    expect(host.querySelector("textarea")).toBeNull();
+    expect(readUnposted("/docs/draft.md")[0].mode).toBe("suggestion");
   });
 
   test.each([0, 2])("a reply begun on item %d is there again after a reload, and gone once posted", (at) => {

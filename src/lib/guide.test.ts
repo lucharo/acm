@@ -185,3 +185,9 @@ test("settling a group that can't be applied leaves another group's edit in the 
   expect(applyRangedEdits(content, edits)).toBe("A {==a==}{>>@claude: SUGGEST[g:y]: c<<} end. ");
   expect(events.map(({ action, comments }) => [action, comments?.length])).toEqual([["resolve", 1], ["resolve", 1], ["resolve", 1]]);
 });
+
+test("settling a group of notes leaves another group's edit in the same thread too", () => {
+  const content = "A {==a==}{>>@claude: NOTE[g:x]: Look.<<}{>>@claude: SUGGEST[g:y]: c<<} and {==b==}{>>@claude: NOTE[g:x]: Here too.<<}.";
+  const { edits } = settleGroup(content, groupCards(scanTokens(content), content), "x", "Sam");
+  expect(applyRangedEdits(content, edits)).toBe("A {==a==}{>>@claude: SUGGEST[g:y]: c<<} and b.");
+});

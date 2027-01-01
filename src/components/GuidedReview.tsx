@@ -94,7 +94,10 @@ export function ItemCard({ stops, at, kind, onGo, onLeave, onSkip, onApply, onRe
   const replyKey = step.group ? groupReplyKey(step.group) : (stop.cards[0]?.id ?? null);
   // (not while the card's own box is open with words in it: those are that box's)
   const [own, setOwn] = useState(() => replyKey !== null && cardHasDraft(replyKey));
-  const [draft, setDraft] = useState<string | null>(() => (replyKey && !own ? (unpostedFor(documentPath, replyKey)?.text ?? null) : null));
+  const [draft, setDraft] = useState<string | null>(() => {
+    const kept = replyKey && !own ? unpostedFor(documentPath, replyKey) : null;
+    return kept?.mode === "reply" ? kept.text : null; // (a suggested edit goes on in the card)
+  });
   useKeepUnposted(
     documentPath,
     replyKey && !own && stop.cards.length > 0

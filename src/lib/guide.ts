@@ -206,7 +206,7 @@ export function guideStops(guide: Guide, content: string, cards: readonly Sideba
   });
 }
 
-/** Settle `group`, whose edits cannot be applied, on `cards`: its threads are resolved. What is
+/** Settle `group`, of notes or of edits that cannot be applied, on `cards`: its threads are resolved. What is
  *  said on a tracked change goes, and the change stays. A thread that holds another suggestion,
  *  or a note of another group, loses only what is this group's. */
 export function settleGroup(content: string, cards: readonly SidebarCard[], group: string, actor: string) {

@@ -1581,7 +1581,7 @@ function Workspace({
     [editor.viewRef, settings.author, pushToast],
   );
 
-  /** Settle a group whose edits cannot be applied, on these cards, in one step. */
+  /** Settle a group of notes, or one whose edits cannot be applied, on these cards, in one step. */
   const resolveCards = useCallback(
     (ones: readonly SidebarCard[], group: string) => {
       const v = editor.viewRef.current;
@@ -2140,14 +2140,19 @@ function Workspace({
       goOnFrom(at, false);
     };
     return {
-      onBegin: () => !beingWritten(),
+      onBegin: () => {
+        if (beingWritten()) return false;
+        // A suggested edit begun in the card is no reply: it goes on there.
+        if (step.group || !card || unpostedFor(documentPath, card.id)?.mode !== "suggestion") return true;
+        openFromText(card);
+        pushToast("You have begun a suggested edit in this comment. Send it or cancel it first.");
+        return false;
+      },
       onApply: decide("accept"),
       onReject: decide("reject"),
       onDone: () => {
         if (beingWritten()) return;
-        // Edits that can't be applied are settled with their threads, as notes are.
-        if (step.group && mine.some((c) => c.comments.some((one) => suggestionGroupId(one.body) === step.group))) resolveCards(mine, step.group);
-        else if (step.group) resolveNoteGroup(step.group);
+        if (step.group) resolveCards(mine, step.group);
         else if (card?.kind === "comment") resolveThread(card, true);
         goOnFrom(at, false);
       },
