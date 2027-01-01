@@ -837,11 +837,13 @@ async function planRound(
   }
   // The reason for a group this batch makes goes with the group's first edit.
   const joined = new Set<number>();
+  const said = new Set<string>();
   for (const [index, { newGroup }] of plans.entries()) {
     if (!newGroup) continue;
     const host = plans.flatMap((plan) => plan.edits).find((edit) => startsGroup(edit, newGroup.id));
     if (!host) errors.push(`${name(index)}: ${noSuchGroup(newGroup.id)}`);
-    else {
+    else if (!said.has(`${newGroup.id} ${newGroup.marker}`)) {
+      said.add(`${newGroup.id} ${newGroup.marker}`);
       host.insert += newGroup.marker;
       joined.add(index);
     }

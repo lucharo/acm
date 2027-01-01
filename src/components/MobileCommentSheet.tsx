@@ -28,8 +28,8 @@ import ReviewTextEditor, { closeReviewEditorAfterSuccessfulSave } from "./Review
 interface MobileCommentSheetProps {
   /** The active card (thread or suggestion), or null when nothing is focused. */
   active: SidebarCard | null;
-  /** The review group the active card belongs to, and what is said about all of it (#97). */
-  group: { info: ReviewGroupInfo; talk: CommentToken[] } | null;
+  /** The review groups the active card belongs to, and what is said about all of each (#97). */
+  groups: readonly { info: ReviewGroupInfo; talk: CommentToken[] }[];
   onGroupEdit: (groupId: string, mode: "accept" | "reject") => void;
   onGroupResolveNotes: (groupId: string) => void;
   onReplyToGroup: (groupId: string, text: string, seen: boolean) => void;
@@ -80,7 +80,7 @@ export function mobileReviewEntryLabel(
 export default function MobileCommentSheet(props: MobileCommentSheetProps) {
   const {
     active,
-    group,
+    groups,
     onGroupEdit,
     onGroupResolveNotes,
     onReplyToGroup,
@@ -108,12 +108,13 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
   } = props;
 
   const [draft, setDraft] = useState("");
-  const [composeMode, setComposeMode] = useState<"reply" | "suggestion" | "group">("reply");
+  const [composeMode, setComposeMode] = useState<"reply" | "suggestion" | { group: string }>("reply");
+  const replyGroup = typeof composeMode === "object" ? groups.find(({ info }) => info.id === composeMode.group) : undefined;
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
 
   const open = active != null;
-  const talk = new Set(active && group ? groupTalk([active], group.info.id).map((c) => c.id) : []);
+  const talk = new Set(active ? groups.flatMap(({ info }) => groupTalk([active], info.id).map((c) => c.id)) : []);
   const headAuthor = active?.comments[0]?.author ?? null;
   const activeSuggestionProposal =
     active?.kind !== "suggestion"
@@ -138,7 +139,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
   function submit(markSeen: boolean) {
     const text = draft;
     if (text.trim() && active) {
-      if (composeMode === "group" && group) onReplyToGroup(group.info.id, text, markSeen);
+      if (replyGroup) onReplyToGroup(replyGroup.info.id, text, markSeen);
       else if (composeMode === "suggestion") onSuggestEdit(active, text);
       else (markSeen ? onReplyAndSeen : onReply)(active, text);
     }
@@ -192,8 +193,8 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
 
         {/* Body: full thread / suggestion (scrolls if long) */}
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-1">
-          {group ? (
-            <section aria-label="The whole group" className="mb-3 rounded-lg bg-[var(--bg)] px-3 py-2.5 text-[14px] leading-relaxed">
+          {groups.map((group) => (
+            <section key={group.info.id} aria-label={`The whole group ${groupTitle(group.info.id)}`} className="mb-3 rounded-lg bg-[var(--bg)] px-3 py-2.5 text-[14px] leading-relaxed">
               <p>
                 <span className="font-semibold">{groupTitle(group.info.id)}</span>{" "}
                 <span className="text-[var(--muted)]">{groupCountLabel(group.info)}</span>
@@ -222,15 +223,15 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
                 ) : null}
                 <button
                   type="button"
-                  aria-pressed={composeMode === "group"}
-                  onClick={() => setComposeMode(composeMode === "group" ? "reply" : "group")}
-                  className={`${sheetBtn} border text-[var(--ink)] ${composeMode === "group" ? "border-[var(--ink)]" : "border-[var(--line-strong)]"}`}
+                  aria-pressed={replyGroup?.info.id === group.info.id}
+                  onClick={() => setComposeMode(replyGroup?.info.id === group.info.id ? "reply" : { group: group.info.id })}
+                  className={`${sheetBtn} border text-[var(--ink)] ${replyGroup?.info.id === group.info.id ? "border-[var(--ink)]" : "border-[var(--line-strong)]"}`}
                 >
                   Reply to all
                 </button>
               </div>
             </section>
-          ) : null}
+          ))}
           {active?.kind === "suggestion" ? (
             editingId === active.suggestion.id ? (
               <ReviewTextEditor
@@ -322,7 +323,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
               onText={setDraft}
               onKeyDown={(e) => handleCommentKey(e, () => submit(false), () => submit(true), onClose)}
               aria-label={composeMode === "suggestion" ? "Suggested replacement" : "Reply"}
-              placeholder={composeMode === "suggestion" ? "Write the replacement text…" : composeMode === "group" && group ? `Reply about all ${groupCountLabel(group.info)}…` : "Reply…"}
+              placeholder={composeMode === "suggestion" ? "Write the replacement text…" : replyGroup ? `Reply about all ${groupCountLabel(replyGroup.info)}…` : "Reply…"}
               className="block max-h-40 w-full resize-none overflow-y-auto rounded-lg border border-[var(--line-strong)] bg-[var(--bg)] px-3 py-2 text-base leading-relaxed text-[var(--ink)] outline-none [field-sizing:content] focus:border-[var(--accent)]"
             />
           </div>

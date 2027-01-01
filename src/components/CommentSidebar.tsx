@@ -667,10 +667,11 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   const recomputeRef = useRef(recompute);
   recomputeRef.current = recompute;
 
+  const [unfolded, setUnfolded] = useState<string | null>(null); // the group card being read, in full
   useLayoutEffect(() => {
     recompute();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, structureKey, repositionKey, replyingId, activeId, showSeen, openedSeenIds, seenIds, composerOpen, composerDraft]);
+  }, [view, structureKey, repositionKey, replyingId, activeId, showSeen, openedSeenIds, seenIds, composerOpen, composerDraft, unfolded]);
 
   // Wheel over the comment column scrolls the DOCUMENT. The column is a sibling
   // panel with no scrollable content of its own (cards are absolutely positioned
@@ -724,7 +725,6 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view]);
 
-  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(NO_IDS); // group cards with all their talk on show
   const isActiveCard = (c: RailCard) =>
     !c.group && (c.id === activeId || c.comments.some((cc) => cc.id === activeId));
   const active = ordered.find(isActiveCard) ?? null;
@@ -910,6 +910,9 @@ export default function CommentSidebar(props: CommentSidebarProps) {
               {ordered.map((card) => {
                 const l = layout.get(card.id);
                 const isActive = isActiveCard(card);
+                // A group's card never is the active one: a click on it opens its first
+                // edit, and shows all that was said until another card is opened.
+                const inFull = isActive || (unfolded === card.id && card.group !== undefined && card.group.members.some(isActiveCard));
                 const isSeen = card.group ? card.group.members.every((m) => seenIds.has(m.id)) : seenIds.has(card.id);
                 const isExiting = exiting.has(card.id);
                 // The suggestion group this card belongs to (if any) — drives a
@@ -928,7 +931,10 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                     if (el) cardRefs.current.set(card.id, el);
                     else cardRefs.current.delete(card.id);
                   },
-                  onClick: () => onFocusThread(card.group ? headed.get(card.group.info.id)! : card),
+                  onClick: () => {
+                    setUnfolded(card.group ? card.id : null);
+                    onFocusThread(card.group ? headed.get(card.group.info.id)! : card);
+                  },
                   onContextMenu: card.kind === "comment" && !card.group ? (e: ReactMouseEvent) => onCardContextMenu?.(card, e) : undefined,
                   className: [
                     `group absolute cursor-pointer rounded-[10px] px-3.5 text-left transition-shadow ${asLine ? "py-1.5" : "py-3"}`,
@@ -1127,18 +1133,13 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                     {said.map((c, i) => {
                       // A long thread at rest shows its first and last comment and
                       // a count of the rest (#79); focusing the card shows them all.
-                      const collapsed = !isActive && !unfolded.has(card.id) && said.length > 3;
+                      const collapsed = !inFull && said.length > 3;
                       const hidden = said.length - 2;
                       if (collapsed && i > 0 && i < said.length - 1) {
                         return i === 1 ? (
                           <button
                             key={`${card.id}-more`}
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (card.group) setUnfolded((ids) => new Set([...ids, card.id]));
-                              else onFocusThread(card);
-                            }}
                             className="mt-2.5 flex w-full items-center gap-2 border-t border-[var(--line)] pt-2.5 text-[12px] font-medium text-[var(--accent-doc)] hover:underline"
                           >
                             {hidden} more {hidden === 1 ? "reply" : "replies"}
@@ -1224,7 +1225,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                             // of thousands of px past the prose and the doc tail becomes a
                             // huge empty scroll. Focusing a card shows the full text.
                             return (
-                              <p className={`whitespace-pre-wrap text-[13px] leading-relaxed text-[var(--ink)] [overflow-wrap:anywhere] ${isActive || replyingId === card.id ? "" : "line-clamp-5"}`}>
+                              <p className={`whitespace-pre-wrap text-[13px] leading-relaxed text-[var(--ink)] [overflow-wrap:anywhere] ${inFull || replyingId === card.id ? "" : "line-clamp-5"}`}>
                                 <CommentText body={noteText(c.body)} />
                               </p>
                             );
