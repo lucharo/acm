@@ -9,7 +9,7 @@ import { at } from "./address";
 /** Nothing here waits on a key press: the list follows once the typing stops. */
 const SETTLE_MS = 400;
 
-export function usePastThreads(content: string, saved: boolean, connected: boolean): PastThreadEvent[] {
+export function usePastThreads(content: string, saved: boolean, connected: boolean): { past: PastThreadEvent[]; decided: DecisionEvent[] } {
   // An object, as a comment made and resolved in that time leaves the same text and a new record.
   const [settled, setSettled] = useState({ content });
   useEffect(() => {
@@ -39,5 +39,6 @@ export function usePastThreads(content: string, saved: boolean, connected: boole
     };
   }, [saved, connected, settled]);
 
-  return useMemo(() => pastThreadEvents(events, settled.content), [events, settled.content]);
+  const past = useMemo(() => pastThreadEvents(events, settled.content), [events, settled.content]);
+  return { past, decided: events };
 }

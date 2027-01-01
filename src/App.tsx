@@ -532,7 +532,7 @@ function Workspace({
 
   // The comment column's two lists: the open comments, and those no longer in the text (#108).
   const [reviewTab, setReviewTab] = useState<"open" | "resolved">("open");
-  const past = usePastThreads(doc, saveState === "saved", connected);
+  const { past, decided } = usePastThreads(doc, saveState === "saved", connected);
 
   // Bottom-right toasts — feedback for actions with an off-screen side effect
   // (an image drop writes a file: "Saved assets/…"). Auto-dismiss after 4s.
@@ -1426,6 +1426,8 @@ function Workspace({
   const [reviewOpen, setReviewOpen] = useState(false);
 
   /** Put past threads back in the text (#108), and show the last one there. */
+  const decidedRef = useRef(decided); // the toast of an earlier one puts back too
+  decidedRef.current = decided;
   const putBack = useCallback(
     (events: readonly DecisionEvent[]) => {
       const v = editor.viewRef.current;
@@ -1433,7 +1435,7 @@ function Workspace({
       setToasts((ts) => ts.filter((t) => !t.action)); // an Undo from before is settled by this
       let last: { at: number; atEnd: boolean } | null = null;
       for (const event of events) {
-        const edit = putBackEdit(v.state.doc.toString(), event);
+        const edit = putBackEdit(v.state.doc.toString(), event, [...decidedRef.current, ...events]);
         if (!edit) continue;
         v.dispatch({ changes: edit });
         last = edit;
@@ -2323,7 +2325,7 @@ function Workspace({
         </>
       ) : null}
 
-      {!commentRailWideEnough && showResolved ? (
+      {!commentRailWideEnough && showResolved && settings.commentRail !== "hide" ? (
         <ResolvedSheet
           past={past}
           content={doc}

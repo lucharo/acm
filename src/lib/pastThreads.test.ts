@@ -66,6 +66,25 @@ describe("past threads (#108)", () => {
     expect(now.slice(0, edit.from) + edit.insert + now.slice(edit.to)).toBe(`The {==windmill==}${ask}${other} closed.`);
   });
 
+  test("comments of a thread taken one by one go back in their order, whichever goes first", () => {
+    const [suggest, ask, note] = ["{>>@claude: SUGGEST: windmill<<}", "{>>@Luis: please suggest an edit<<}", "{>>@Sam: Later?<<}"];
+    const text = (...comments: string[]) => `The {==mill==}${comments.join("")} closed.`;
+    const take = (from: string, to: string) => undecidedRemovals(from, to, [], "External edit", "cli");
+    for (const [first, second, left] of [[suggest, ask, note], [ask, suggest, note], [ask, note, suggest]]) {
+      const all = [suggest, ask, note];
+      const between = text(...all.filter((c) => c !== first));
+      const gone = [...take(text(...all), between), ...take(between, text(left))];
+      expect(gone).toHaveLength(2);
+      for (const events of [gone, [gone[1], gone[0]]]) {
+        const now = events.reduce((content, event) => {
+          const edit = putBackEdit(content, event, gone)!;
+          return content.slice(0, edit.from) + edit.insert + content.slice(edit.to);
+        }, text(left));
+        expect(now).toBe(text(...all));
+      }
+    }
+  });
+
   test("a rejected suggestion goes back before what was asked after it", () => {
     const [suggest, ask] = ["{>>@claude: SUGGEST: windmill<<}", "{>>@Luis: please suggest an edit<<}"];
     const text = `The {==mill==}${suggest}${ask} closed.`;
