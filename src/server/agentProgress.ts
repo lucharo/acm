@@ -15,6 +15,8 @@ export const STATUS_NOTE_MAX = 80;
 export interface RoundThread {
   id: string;
   anchor: string | null;
+  /** Where it starts: on no words, that is what tells a reworded comment from a new one. */
+  from: number;
   contentKey: string;
 }
 
@@ -65,8 +67,9 @@ export class ProgressTracker {
     const written = without(unsent, this.unsent);
     let takenBack = 0;
     for (const thread of gone) {
-      // On no words, only its first comment tells it, which is what the id comes from.
-      const at = written.findIndex((t) => t.anchor === thread.anchor && (t.anchor !== null || t.id === thread.id));
+      const at = written.findIndex(
+        (t) => t.anchor === thread.anchor && (t.anchor !== null || t.id === thread.id || t.from === thread.from),
+      );
       if (at < 0) continue;
       written.splice(at, 1);
       takenBack += 1;

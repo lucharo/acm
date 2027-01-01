@@ -13,7 +13,7 @@ function tracker() {
 }
 
 /** Sent threads by letter, each on words of its own. */
-const threads = (...ids: string[]) => ids.map((id) => ({ id, anchor: `words ${id}`, contentKey: `says ${id}` }));
+const threads = (...ids: string[]) => ids.map((id) => ({ id, anchor: `words ${id}`, from: 0, contentKey: `says ${id}` }));
 
 describe("how far the agent is (#119)", () => {
   test("counts the answers from the document, and is ready at the last", () => {
@@ -86,23 +86,30 @@ describe("how far the agent is (#119)", () => {
   test("nor is rewording a sent comment, which gives its thread a new id", () => {
     const { progress, shown } = tracker();
     progress.handedOver(threads("a", "b"));
-    progress.look(threads("b"), [{ id: "a, reworded", anchor: "words a", contentKey: "says a, reworded" }]);
+    progress.look(threads("b"), [{ id: "a, reworded", anchor: "words a", from: 0, contentKey: "says a, reworded" }]);
     expect(shown()).toEqual(["working", "0 of 1", null]);
     // A comment written since, somewhere else, is not that one: b was answered.
-    progress.look([], [{ id: "a, reworded", anchor: "words a", contentKey: "says a, reworded" }, { id: "c", anchor: "words c", contentKey: "says c" }]);
+    progress.look([], [{ id: "a, reworded", anchor: "words a", from: 0, contentKey: "says a, reworded" }, { id: "c", anchor: "words c", from: 0, contentKey: "says c" }]);
     expect(shown()).toEqual(["ready", "1 of 1", null]);
   });
 
   test("an answer counts although a comment on no words is written at the same moment", () => {
     const { progress, shown } = tracker();
-    progress.handedOver([{ id: "a", anchor: null, contentKey: "says a" }]);
-    progress.look([], [{ id: "b", anchor: null, contentKey: "says b" }]);
+    progress.handedOver([{ id: "a", anchor: null, from: 0, contentKey: "says a" }]);
+    progress.look([], [{ id: "b", anchor: null, from: 40, contentKey: "says b" }]);
     expect(shown()).toEqual(["ready", "1 of 1", null]);
+  });
+
+  test("a sent comment on no words that is reworded in its place is not answered", () => {
+    const { progress, shown } = tracker();
+    progress.handedOver([{ id: "a", anchor: null, from: 12, contentKey: "says a" }]);
+    progress.look([], [{ id: "a, reworded", anchor: null, from: 12, contentKey: "says a better" }]);
+    expect(shown()).toBeNull();
   });
 
   test("an answer counts beside an older comment on the same words that was never sent", () => {
     const { progress, shown } = tracker();
-    const older = { id: "older", anchor: "words a", contentKey: "says older" };
+    const older = { id: "older", anchor: "words a", from: 0, contentKey: "says older" };
     progress.look([], [older]);
     progress.handedOver(threads("a"));
     progress.look([], [older]);
