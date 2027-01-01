@@ -1,6 +1,7 @@
 import { GFM, parser as baseMarkdownParser } from "@lezer/markdown";
 
 import { findDetailsBlocks } from "./detailsBlocks";
+import { blankRanges, footnoteDefinitions } from "./footnoteDefinitions";
 import { markdownLiteralRanges, positionInRanges } from "./markdownLiteralRanges";
 import type { PrintStyle } from "./viewSettings";
 
@@ -26,12 +27,6 @@ export interface PrintDocumentModel {
   endnotes: PrintReference[];
 }
 
-interface SourceLine {
-  from: number;
-  to: number;
-  text: string;
-}
-
 interface FootnoteDefinition {
   id: string;
   markdown: string;
@@ -54,19 +49,6 @@ interface InternalRow extends PrintRow {
 const markdownParser = baseMarkdownParser.configure(GFM);
 const SHORT_QUOTE_LIMIT = 140;
 
-function sourceLines(source: string): SourceLine[] {
-  const chunks = source.match(/[^\n]*(?:\n|$)/g) ?? [];
-  const lines: SourceLine[] = [];
-  let from = 0;
-  for (const chunk of chunks) {
-    if (!chunk) continue;
-    const rawText = chunk.endsWith("\n") ? chunk.slice(0, -1) : chunk;
-    lines.push({ from, to: from + chunk.length, text: rawText.replace(/\r$/, "") });
-    from += chunk.length;
-  }
-  return lines;
-}
-
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -88,65 +70,15 @@ function extractFootnotes(source: string): {
   body: string;
   definitions: Omit<FootnoteDefinition, "firstReference" | "label">[];
 } {
-  const lines = sourceLines(source);
-  const protectedRanges = markdownLiteralRanges(source);
-  const definitions: Omit<FootnoteDefinition, "firstReference" | "label">[] = [];
+  const notes = footnoteDefinitions(source);
+  const definitions = notes.map(({ id, from, to, lines }) => ({
+    id,
+    markdown: lines.map((line) => line.text).join("\n").trimEnd(),
+    from,
+    to,
+  }));
 
-  for (let i = 0; i < lines.length; ) {
-    const match = /^ {0,3}\[\^([^\]\s]+)\]:[ \t]*(.*)$/.exec(lines[i].text);
-    if (!match || positionInRanges(lines[i].from, protectedRanges)) {
-      i += 1;
-      continue;
-    }
-
-    const markdown = [match[2]];
-    const from = lines[i].from;
-    let to = lines[i].to;
-    let next = i + 1;
-    while (next < lines.length) {
-      const continuation = /^(?: {4}|\t)(.*)$/.exec(lines[next].text);
-      if (continuation) {
-        markdown.push(continuation[1]);
-        to = lines[next].to;
-        next += 1;
-        continue;
-      }
-      if (lines[next].text.trim() === "") {
-        let lookahead = next + 1;
-        while (lookahead < lines.length && lines[lookahead].text.trim() === "") {
-          lookahead += 1;
-        }
-        if (lookahead < lines.length && /^(?: {4}|\t)/.test(lines[lookahead].text)) {
-          markdown.push("");
-          to = lines[next].to;
-          next += 1;
-          continue;
-        }
-      }
-      break;
-    }
-
-    definitions.push({
-      id: match[1],
-      markdown: markdown.join("\n").trimEnd(),
-      from,
-      to,
-    });
-    i = next;
-  }
-
-  // Keep every offset stable for the Markdown parse and reference attachment.
-  // Only definition bytes are blanked; line breaks remain where they were.
-  // Lezer and String#slice use UTF-16 code-unit offsets. split("") preserves
-  // those offsets; spreading would collapse surrogate pairs and shift every
-  // range after an emoji or other non-BMP character.
-  const body = source.split("");
-  for (const definition of definitions) {
-    for (let i = definition.from; i < definition.to; i += 1) {
-      if (body[i] !== "\n" && body[i] !== "\r") body[i] = " ";
-    }
-  }
-  return { body: body.join(""), definitions };
+  return { body: blankRanges(source, notes), definitions };
 }
 
 function stripQuoteMarkers(markdown: string): string {

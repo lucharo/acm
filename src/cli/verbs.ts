@@ -67,6 +67,7 @@ import {
 } from "../lib/decision";
 import { merge3 } from "../lib/merge";
 import { recordProvenanceWrite } from "../server/provenance";
+import { agentAuthor } from "./agentListen";
 import { applySendState, wakeSettings } from "../server/agentWake";
 
 const VERBS = new Set(["reply", "apply", "comment", "suggest", "accept", "reject", "resolve", "threads", "wrap", "import", "heal", "history", "decisions", "restore", "spell"]);
@@ -472,7 +473,7 @@ export async function writeDirectWithAudit(
 
 export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
   const f = parseFlags(argv);
-  const author = f.author ?? process.env.ACM_AUTHOR ?? "claude";
+  const author = f.author ?? agentAuthor();
 
   if (f.mode && cmd !== "suggest") {
     console.error(`acm ${cmd}: --${f.mode} goes with acm suggest only`);
@@ -532,7 +533,8 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
     }
     for (const event of events) {
       const target = `${event.target.kind}:${event.target.id}`;
-      const anchor = event.anchor ? ` — ${event.anchor.slice(0, 60)}` : "";
+      const about = event.anchor || event.paragraph;
+      const anchor = about ? ` — ${about.slice(0, 60)}` : "";
       console.log(`${event.timestamp}  ${event.actor}  ${event.action}  ${target}${anchor}`);
     }
     return;
@@ -581,13 +583,13 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
     }
     for (const t of listed) {
       const anchor = t.anchor ? `⟦${t.anchor.slice(0, 40)}⟧ ` : "";
-      // seen: true → [seen]; null (suggestion-attached, no seen state) → [suggestion],
-      // so an unmarked line always means genuinely unseen and matches the count below.
-      const marks = `${t.applicable ? " [SUGGEST]" : ""}${t.seen === true ? " [seen]" : t.seen === null ? " [suggestion]" : ""}${t.editRequested ? " [edit requested]" : ""}${t.awaitingAgent ? " [your turn]" : ""}${t.awaitingSend ? " [not sent yet]" : ""}`;
+      // A thread on an inline suggestion says so, and can be [seen] as well once the
+      // person has commented there.
+      const marks = `${t.applicable ? " [SUGGEST]" : ""}${t.onSuggestion ? " [suggestion]" : ""}${t.seen ? " [seen]" : ""}${t.editRequested ? " [edit requested]" : ""}${t.awaitingAgent ? " [your turn]" : ""}${t.awaitingSend ? " [not sent yet]" : ""}`;
       console.log(`#${t.id} (${t.count}) @${t.authors.join(" @")}${marks}  ${anchor}${t.preview}`);
     }
-    // seen === null (suggestion-attached, no GUI seen state) stays out of the count,
-    // matching the GUI's inbox counter.
+    // seen === null (a suggestion the person has not commented on) stays out of the
+    // count, matching the GUI's inbox counter.
     const unseen = summary.filter((t) => t.seen === false).length;
     const yourTurn = summary.filter((t) => t.awaitingAgent).length;
     // Threads the person is still writing are counted apart, never as your turn:
@@ -815,6 +817,16 @@ function outsideMarkup(text: string, fn: (prose: string) => string): string {
   return out + fn(text.slice(at));
 }
 
+/** How long a write the caret blocks is tried again: longer than the editor guards a
+ *  caret that has stopped moving (PRESENCE_TTL_MS in server.ts). */
+const CARET_WAIT_MS = 6_000;
+
+async function refusedByCaret(res: Response): Promise<boolean> {
+  if (res.status !== 409) return false;
+  const body = (await res.clone().json().catch(() => null)) as { conflict?: unknown } | null;
+  return body?.conflict === "cursor";
+}
+
 /** Snapshot → write (through a live editor's 3-way merge if one's open, else direct)
  *  → re-parse + report. The single write authority for every mutating verb (#38), so
  *  the generic verbs and `spell replace` share one battle-tested path. No-op (with a
@@ -902,8 +914,8 @@ async function commitWrite(
     let res: Response | null = null;
     let refused = false;
     let failure: unknown;
-    try {
-      res = await fetch(`http://127.0.0.1:${live.port}/api/agent-write`, {
+    const send = () =>
+      fetch(`http://127.0.0.1:${live.port}/api/agent-write`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -919,6 +931,17 @@ async function commitWrite(
         // cost 10 real seconds); users never set it.
         signal: AbortSignal.timeout(Number(process.env.ACM_AGENT_WRITE_TIMEOUT_MS) || 10_000),
       });
+    try {
+      res = await send();
+      // Right after Send the person's caret is often still in the text they commented
+      // on. Nothing was written, so ask again until they have been still long enough for
+      // the editor to stop guarding it, rather than leave every agent to do so (#82).
+      const giveUp = Date.now() + CARET_WAIT_MS;
+      while (Date.now() < giveUp && (await refusedByCaret(res))) {
+        await Bun.sleep(500);
+        res = null; // the refusal says nothing about how this next attempt ends
+        res = await send();
+      }
     } catch (err) {
       refused = isConnectionRefused(err);
       failure = err;

@@ -132,7 +132,7 @@ acm suggest: NOT applied — the human's cursor is in that span in the open edit
 acm suggest: NOT applied — the document changed under this edit in the open editor. Retry in a moment.
 ```
 
-The write overlapped your cursor, or text that changed on disk while the command ran. Nothing was written. Move the cursor or finish typing, then let the agent retry.
+The write overlapped your cursor for the 6 seconds `acm` waited, or text that changed on disk while the command ran. Nothing was written. Move the cursor or finish typing, then let the agent retry.
 
 ## Editor
 

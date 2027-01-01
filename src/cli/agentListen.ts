@@ -10,6 +10,11 @@ import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { liveInstances, probeInstanceState, type InstanceEntry } from "../server/instances";
 
+/** The name an agent comments under when no --author is given. */
+export function agentAuthor(): string {
+  return process.env.ACM_AUTHOR ?? "claude";
+}
+
 function samePath(a: string, b: string): boolean {
   try {
     return realpathSync(a) === realpathSync(b);
@@ -61,7 +66,7 @@ export async function listenToEditor(
   try {
     // A listener waits hours: the editor sends a blank line every 30 s, so fetch's
     // own idle timeout (about 5 minutes in Bun) never reads a quiet stream as dead.
-    const res = await fetch(url, { headers: { "X-ACM-Agent": "1" } });
+    const res = await fetch(url, { headers: { "X-ACM-Agent": "1", "X-ACM-Agent-Name": encodeURIComponent(agentAuthor()) } });
     if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
     if (!res.headers.get("content-type")?.startsWith("text/plain")) {
       // An editor from before #31 answers this path with the page's HTML.

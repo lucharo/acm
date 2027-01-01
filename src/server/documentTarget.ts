@@ -7,7 +7,7 @@ export type DocumentTargetResult =
   | { ok: true; path: string; created: boolean }
   | { ok: false; status: 400 | 404 | 409; message: string };
 
-function isMarkdownPath(path: string): boolean {
+export function isMarkdownPath(path: string): boolean {
   return [".md", ".markdown"].includes(extname(path).toLowerCase());
 }
 

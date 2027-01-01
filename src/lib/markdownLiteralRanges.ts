@@ -43,15 +43,44 @@ function parseMarkdown(source: string): Tree {
   return tree;
 }
 
+/** CommonMark §4.7 label normalisation: trim, collapse whitespace runs, and
+ *  Unicode case-fold. Splitting on `ı` (U+0131) keeps Turkish dotless i distinct
+ *  from ASCII `i` (the sole Unicode equivalence-class collision of
+ *  lower→upper→lower) while preserving `ß`/`ẞ` → `ss` and final sigma `ς` → `σ`. */
+export function normalizeLinkLabel(label: string): string {
+  return label
+    .trim()
+    .replace(/\s+/g, " ")
+    .split("\u0131")
+    .map((part) => part.toLowerCase().toUpperCase().toLowerCase())
+    .join("\u0131");
+}
+
 /** Markdown regions whose bytes are examples/transport rather than review prose.
  * CriticMarkup-shaped text inside these ranges must stay literal for export and
  * reference discovery. */
 export function markdownLiteralRanges(
   source: string,
-  options: { wholeLinks?: boolean } = {},
+  /** `linkTargets` adds everything after a link's text, `](url "title")` or `][ref]`,
+   *  with the link's start as its `widenFrom`. For `[text]` that a definition makes a
+   *  link, that is its `]`. */
+  options: { wholeLinks?: boolean; linkTargets?: boolean } = {},
 ): SourceRange[] {
   const ranges: SourceRange[] = [];
-  parseMarkdown(source).iterate({
+  const tree = parseMarkdown(source);
+  const defined = new Set<string>();
+  // A label over several lines of a quote has their `>` in it.
+  const label = (from: number, to: number) =>
+    normalizeLinkLabel(source.slice(from, to).replace(/\n(?:[ \t]*>)+/g, "\n"));
+  if (options.linkTargets) {
+    tree.iterate({
+      enter({ node }) {
+        const name = node.name === "LinkReference" && node.getChild("LinkLabel");
+        if (name) defined.add(label(name.from + 1, name.to - 1));
+      },
+    });
+  }
+  tree.iterate({
     enter(node) {
       // For annotation placement a link's destination is not a span of its own:
       // wrapping or splitting `](url)`, `]()` or `][ref]` breaks the link, so a
@@ -65,9 +94,18 @@ export function markdownLiteralRanges(
       }
       // A reference definition (`[ref]: url`) is a block for annotation: any
       // text after its URL stops it parsing, so nothing may be placed inside (#114).
-      if (options.wholeLinks && node.name === "LinkReference") {
+      if ((options.wholeLinks || options.linkTargets) && node.name === "LinkReference") {
         ranges.push({ from: node.from, to: node.to, block: true });
         return false;
+      }
+      if (options.linkTargets && (node.name === "Link" || node.name === "Image")) {
+        const textEnd = node.node.getChildren("LinkMark")[1];
+        // `[^1][^2]` parses as a reference link and is two footnote marks.
+        if (textEnd && node.to > textEnd.to && !source.startsWith("[^", textEnd.to)) {
+          ranges.push({ from: textEnd.from, to: node.to, widenFrom: node.from });
+        } else if (textEnd && node.to === textEnd.to && !source.startsWith("[^", node.from)) {
+          if (defined.has(label(source.indexOf("[", node.from) + 1, textEnd.from))) ranges.push({ from: textEnd.from, to: node.to, widenFrom: node.from });
+        }
       }
       if (!LITERAL_NODES.has(node.name)) return;
       let to = node.to;
@@ -95,7 +133,9 @@ export function markdownLiteralRanges(
   const merged: SourceRange[] = [];
   for (const range of ranges) {
     const previous = merged.at(-1);
-    if (previous && range.from <= previous.to) {
+    // Code right beside a link is not part of it: the link's own end says where a mark goes.
+    const ownEnd = options.linkTargets && (previous?.widenFrom ?? range.widenFrom) !== undefined;
+    if (previous && (ownEnd ? range.from < previous.to : range.from <= previous.to)) {
       previous.to = Math.max(previous.to, range.to);
       if (range.widenFrom !== undefined) {
         previous.widenFrom = Math.min(previous.widenFrom ?? previous.from, range.widenFrom);
