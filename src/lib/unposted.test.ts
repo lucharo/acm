@@ -135,4 +135,15 @@ describe("words not posted yet", () => {
     keep(rewordingKey("s"), null);
     expect(unpostedFor(PATH, rewordingKey("s"), store)).toBeNull();
   });
+
+  test("two threads that became one: its own reply stays in the box, the other is set aside", () => {
+    const before = "{==a==}{>>@Sam: why?<<} and {==b==}{>>@Ann: hm<<}";
+    const after = "{==a==}{>>@Sam: why?<<}{>>@Ann: hm<<}";
+    const [sam, ann] = scanTokens(before).filter((t) => t.type === "comment");
+    keep(sam.id, "to Sam", 1);
+    keep(ann.id, "to Ann", 2);
+    followUnposted(PATH, before, after, store);
+    expect(unpostedFor(PATH, sam.id, store)?.text).toBe("to Sam");
+    expect(strandedUnposted(readUnposted(PATH, store), new Set([sam.id, ann.id])).map((u) => u.text)).toEqual(["to Ann"]);
+  });
 });

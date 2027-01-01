@@ -660,18 +660,18 @@ function Workspace({
   // an undo, and a stray Alt+Y must never accept the wrong suggestion: the open card stays
   // open only where it is certainly the same one, and what is typed in its box goes with it.
   const [discards, setDiscards] = useState(0);
-  const drawn = useRef({ doc, tokens, activeId });
+  const drawn = useRef({ doc, cards, activeId });
   useLayoutEffect(() => {
     const before = drawn.current;
-    drawn.current = { doc, tokens, activeId };
-    if (before.doc === doc || !mayMove(before.tokens, tokens)) return;
+    drawn.current = { doc, cards, activeId };
+    if (before.doc === doc || !mayMove(before.cards, cards)) return;
     followUnposted(documentPath, before.doc, doc);
     const card = (id: string | null) => id && followCard(before.doc, doc, id);
     followOpenBoxes.current?.({ card, comment: (id) => id && followToken(before.doc, doc, id) });
     // (a decision made here has opened the next card in the document as it is now)
     if (before.activeId === activeId && openedIn.current !== editor.viewRef.current?.state.doc) setActiveId(card(activeId));
     setDiscards((n) => n + 1);
-  }, [doc, tokens, activeId, documentPath, editor.viewRef, setActiveId]);
+  }, [doc, cards, activeId, documentPath, editor.viewRef, setActiveId]);
   // Words whose comment has gone: read again whenever the document's comments change.
   const stranded = useMemo(
     () => strandedUnposted(readUnposted(documentPath), new Set(tokens.map((t) => t.id))),
