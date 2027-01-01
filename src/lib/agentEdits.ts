@@ -7,6 +7,7 @@
 
 import {
   scanTokens,
+  writtenParts,
   groupThreads,
   groupCards,
   formatComment,
@@ -292,9 +293,12 @@ export function guardedSpans(base: string, content: string): { from: number; to:
     ...scanTokens(content).map((token) => ({ token, ranges: places.map((p) => p.now) })),
   ].flatMap(({ token, ranges }) => {
     const touching = (from: number, to: number) => ranges.findIndex((x) => x.from <= to && from <= x.to);
-    const first = touching(token.from, token.from + DELIMITER);
-    const last = touching(token.to - DELIMITER, token.to);
-    return first >= 0 && last > first ? [{ from: places[first].from, to: places[last].to }] : [];
+    // A replacement written as two halves is one card, and each half has ends of its own.
+    return [token, ...writtenParts(token)].flatMap(({ from, to }) => {
+      const first = touching(from, from + DELIMITER);
+      const last = touching(to - DELIMITER, to);
+      return first >= 0 && last > first ? [{ from: places[first].from, to: places[last].to }] : [];
+    });
   });
   return [...places, ...joins];
 }

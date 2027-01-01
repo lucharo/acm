@@ -263,6 +263,14 @@ function writeReplacement(token: SubstituteToken, newText: string): string {
   }
 }
 
+/** The constructs a token is written as: itself, or the two halves of a touching pair. */
+export function writtenParts(token: CritToken): { from: number; to: number }[] {
+  const { from, to } = token;
+  if (token.type !== "substitute" || replacementForm(token) === "substitution") return [{ from, to }];
+  const middle = from + Math.max(replacedTextOffset(token), proposedTextOffset(token)) - 3;
+  return [{ from, to: middle }, { from: middle, to }];
+}
+
 /** Offset of the wording to be replaced inside a replacement's own markup. */
 export function replacedTextOffset(token: SubstituteToken): number {
   return replacementForm(token) === "insertion-first" ? 3 + token.newText.length + 6 : 3;

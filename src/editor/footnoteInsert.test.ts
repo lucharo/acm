@@ -146,6 +146,20 @@ describe("insert footnote", () => {
     );
   });
 
+  test.each([
+    // The caret in the marks where the halves meet: the mark goes to the new wording.
+    ["{--old-|-}{++new++}", "{--old--}{++[^1]<new++}\n\n[^1]: |"],
+    ["{--old--}|{++new++}", "{--old--}{++[^1]<new++}\n\n[^1]: |"],
+    ["{--old--}{+|+new++}", "{--old--}{++[^1]<new++}\n\n[^1]: |"],
+    ["{++new+|+}{--old--}", "{++new[^1]<++}{--old--}\n\n[^1]: |"],
+    ["{++new++}{-|-old--}", "{++new[^1]<++}{--old--}\n\n[^1]: |"],
+    // In either wording it stays where it is.
+    ["{--ol|d--}{++new++}", "{--ol[^1]<d--}{++new++}\n\n[^1]: |"],
+    ["{--old--}{++ne|w++}", "{--old--}{++ne[^1]<w++}\n\n[^1]: |"],
+  ])("a replacement written as two halves stays whole: %s", (before, after) => {
+    expect(insertAt(before)).toBe(after);
+  });
+
   test("the arrow of a replacement stays whole", () => {
     expect(insertAt("{~~old~|>new~~}")).toBe("{~~old[^1]<~>new~~}\n\n[^1]: |");
   });

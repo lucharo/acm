@@ -8,7 +8,7 @@ import { ChangeSet, Prec, StateEffect, StateField } from "@codemirror/state";
 import type { EditorState, Extension, Text } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, keymap } from "@codemirror/view";
 import type { DecorationSet } from "@codemirror/view";
-import { anchorHighlightFor, criticAwareLiteralRanges, groupCards, scanTokens } from "../lib/criticmarkup";
+import { anchorHighlightFor, criticAwareLiteralRanges, groupCards, scanTokens, writtenParts } from "../lib/criticmarkup";
 import { blankRanges, footnoteDefinitions, type FootnoteSource } from "../lib/footnoteDefinitions";
 import { positionInRanges, type SourceRange } from "../lib/markdownLiteralRanges";
 import { isComment, type CritToken } from "../lib/types";
@@ -100,6 +100,9 @@ function markPosition(state: EditorState, { notes, literals, maths, tokens }: Re
     if (pos < t.from + 3) pos = t.from;
     else if (pos > t.to - 3) pos = t.to;
     else if (t.type === "substitute" && content.slice(pos - 1, pos + 1) === "~>") pos -= 1; // in its arrow
+    const [, second] = writtenParts(t);
+    // Between the halves of a replacement: into its new wording, which accepting it keeps.
+    if (second && Math.abs(pos - second.from) < 3) pos = second.from + (content.startsWith("{++", t.from) ? -3 : 3);
   }
   for (const t of tokens) {
     if (!isComment(t) || t.from < pos) continue;

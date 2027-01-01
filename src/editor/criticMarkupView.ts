@@ -39,6 +39,7 @@ import {
   ANCHOR_GAP,
   groupThreads,
   replacementForm,
+  writtenParts,
   scanTokens,
   suggestCards,
   threadAnchorHighlightFor,
@@ -656,8 +657,7 @@ function replacePairs(content: string): Map<number, ReplacePair> {
     if (form === "substitution") continue;
     const deletionFirst = form === "deletion-first";
     const pair = { from: token.from, to: token.to, deletionFirst };
-    pairs.set(token.from, pair);
-    pairs.set(token.from + (deletionFirst ? token.oldText : token.newText).length + 6, pair);
+    for (const half of writtenParts(token)) pairs.set(half.from, pair);
   }
   return pairs;
 }
