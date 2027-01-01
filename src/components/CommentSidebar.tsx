@@ -42,7 +42,7 @@ import type { GroupNoteMember, ReviewGroupInfo } from "../lib/commentGroups";
 import { canMarkSeen } from "../lib/seenState";
 import { visibleReviewCards } from "../lib/visibleReviewCards";
 import type { FollowIds } from "../lib/activeCard";
-import { keepUnposted, cardWords, dropUnposted, readUnposted, rewordable, rewordingKey, unpostedFor, useKeepUnposted } from "../lib/unposted";
+import { keepUnposted, cardWords, dropUnposted, lastReworded, readUnposted, rewordable, rewordingKey, unpostedFor, useKeepUnposted } from "../lib/unposted";
 import { authorColor, groupColor } from "./authorColor";
 import { SuggestionDiff } from "./SuggestionDiff";
 import CommentComposer from "./CommentComposer";
@@ -446,7 +446,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   useEffect(() => {
     const replied = readUnposted(documentPath).find((u) => cards.some((card) => card.id === u.key));
     if (replied) openReply(replied.key, replied.mode);
-    const reworded = cards.flatMap(rewordable).find((t) => unpostedFor(documentPath, rewordingKey(t.id)));
+    const reworded = lastReworded(documentPath, cards);
     if (reworded) openEdit(reworded.id, null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

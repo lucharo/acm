@@ -166,6 +166,23 @@ describe("words not posted yet", () => {
     expect(readUnposted(PATH, other).map((u) => u.text)).toEqual(["here too", "there"]);
   });
 
+  test("words whose comment goes while the store is full are still there after a reload", () => {
+    const before = "x {==a==}{>>@Sam: why?<<} y";
+    const [sam] = scanTokens(before).filter((t) => t.type === "comment");
+    keep(sam.id, "because", 1, spotOf(before, scanTokens(before), sam.id));
+    const size = () => Array.from({ length: store.length }, (_, i) => store.key(i)!).reduce((n, k) => n + k.length + store.getItem(k)!.length, 0);
+    const full = size();
+    const put = store.setItem;
+    store.setItem = (k, v) => {
+      if (size() - (store.getItem(k) ? k.length + store.getItem(k)!.length : 0) + k.length + v.length > full) throw new DOMException("full", "QuotaExceededError");
+      put(k, v);
+    };
+    followUnposted(PATH, before, "x a y", store);
+    expect(readUnposted(PATH, store).map((u) => u.text)).toEqual(["because"]);
+    const reloaded = Object.create(store); // (a page that holds nothing of its own yet)
+    expect(strandedUnposted(readUnposted(PATH, reloaded), new Set()).map((u) => u.text)).toEqual(["because"]);
+  });
+
   test("a second tab that hears of a change later leaves words alone that are in their new place already", () => {
     const before = "x {==a==}{>>@Sam: why?<<} y";
     const after = before.replace("{>>@Sam", "{>>@Priya: first<<}{>>@Sam");

@@ -114,17 +114,36 @@ function write(documentPath: string, was: readonly Unposted[], all: readonly Unp
     before.delete(u.key);
   }
   for (const key of before.keys()) held.set(key, null);
-  // (what is dropped goes first, and makes room)
-  for (const [key, words] of [...held].sort(([, a], [, b]) => Number(a !== null) - Number(b !== null))) {
+  if (!store) return;
+  const put = ([key, words]: [string, Unposted | null]): boolean => {
     try {
-      if (!store) break;
-      const name = unpostedStorageKey(store, documentPath, key);
-      if (words) store.setItem(name, JSON.stringify(words));
-      else store.removeItem(name);
+      store.setItem(unpostedStorageKey(store, documentPath, key), JSON.stringify(words));
       held.delete(key);
+      return true;
+    } catch {
+      return false; // (kept in `unsaved`)
+    }
+  };
+  const changes = [...held];
+  const refused = changes.filter((change) => change[1] && !put(change));
+  const dropped: Unposted[] = [];
+  for (const [key, words] of changes) {
+    if (words) continue;
+    try {
+      const name = unpostedStorageKey(store, documentPath, key);
+      const old = parsed(store.getItem(name));
+      store.removeItem(name);
+      held.delete(key);
+      if (old) dropped.push(old);
     } catch {
       // (kept in `unsaved`)
     }
+  }
+  // What was dropped has made room. Words still refused that only moved stay in their old
+  // place as well, or a reload would lose them.
+  for (const change of refused) {
+    const old = put(change) ? undefined : dropped.find((u) => u.text === change[1]?.text);
+    if (old && put([old.key, old])) held.set(old.key, null);
   }
 }
 
@@ -155,6 +174,12 @@ export function dropUnposted(documentPath: string, key: string, store = browserS
 /** The tokens of a card that can be reworded, in the order the card shows them. */
 export function rewordable(card: SidebarCard): { id: string }[] {
   return card.kind === "suggestion" ? [card.suggestion, ...card.comments] : card.comments;
+}
+
+/** Of the comments and suggestions in these cards, the one whose rewording was typed last. */
+export function lastReworded(documentPath: string, cards: readonly SidebarCard[]): { id: string } | undefined {
+  const tokens = new Map(cards.flatMap(rewordable).map((t) => [rewordingKey(t.id), t]));
+  return readUnposted(documentPath).map((u) => tokens.get(u.key)).find(Boolean);
 }
 
 /** Document text on one line, short enough to recognise it by. */
