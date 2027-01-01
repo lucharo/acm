@@ -5,7 +5,7 @@
 
 import { acceptedMarkdown, commentKey, type CommentToken, formatComment, inLiteral, scanTokens, spanCommentEdit, wrappableSpan } from "./criticmarkup";
 import type { CommentThread } from "./types";
-import { inThread, eventPlace, isApplied, isElsewhere, likeKey, OUTSIDE_EDIT, talkOf, openLike, standsIn, threadPlaces, threadsLike, timesIn, without, type DecisionAction, type DecisionComment, type DecisionEvent } from "./decision";
+import { threadOrder, eventPlace, isApplied, isElsewhere, likeKey, OUTSIDE_EDIT, talkOf, openLike, standsIn, threadPlaces, threadsLike, timesIn, without, type DecisionAction, type DecisionComment, type DecisionEvent } from "./decision";
 
 export interface PastThread {
   id: string;
@@ -98,11 +98,14 @@ export function putBackEdit(
   const add = (at: number) => put({ from: at, to: at, insert: marker });
   // One comment of a thread goes back in its turn: a request that was answered stays before its answer.
   // Any decision on that thread that names both says which of two came first.
-  const orders = [event, ...decided].flatMap(({ thread }) => (thread?.includes(inThread(talk[0])) ? [thread] : []));
+  const name = (event.turn === undefined ? undefined : event.thread?.[event.turn]) ?? threadOrder(talk)[0];
+  const orders = [event, ...decided].flatMap(({ thread }) => (thread?.includes(name) ? [thread] : []));
   const join = (thread: CommentThread) => {
+    const names = threadOrder(thread.comments);
     const order = (comment: CommentToken) => {
-      const both = orders.find((one) => one.includes(inThread(comment)));
-      return both ? both.indexOf(inThread(comment)) - both.indexOf(inThread(talk[0])) : 0;
+      const other = names[thread.comments.indexOf(comment)];
+      const both = orders.find((one) => one.includes(other));
+      return both ? both.indexOf(other) - both.indexOf(name) : 0;
     };
     const before = thread.comments.findLast((comment) => order(comment) < 0);
     const after = thread.comments.find((comment) => order(comment) > 0);
@@ -126,8 +129,8 @@ export function putBackEdit(
       if (inLiteral(content, at)) continue; // an example in code
       if (!content.startsWith("{==", at - 3) || !content.startsWith("==}", end)) continue;
       const there = open.find(({ thread }) => thread.from >= end + 3); // on that very text
-      if (!there || content.slice(end + 3, there.thread.from).trim()) continue;
-      return join(there.thread);
+      if (there && !content.slice(end + 3, there.thread.from).trim()) return join(there.thread);
+      if (!content.startsWith("==}", end + 3)) return add(end + 3); // its highlight is there without it
     }
   }
   if (!event.anchor && event.paragraph) {

@@ -71,8 +71,10 @@ export interface DecisionEvent {
   comments?: DecisionComment[];
   /** For a comment on no highlighted text (`anchor` is ""): the paragraph it stood in. */
   paragraph?: string;
-  /** For a comment of a thread that stays: all that were in it, in order, as `inThread` names them. */
+  /** For a comment of a thread that stays: all that were in it, as `threadOrder` names them,
+   *  and how many of them stood before it. */
   thread?: string[];
+  turn?: number;
   /** How many other threads like it were open after it: with these comments on the same
    *  words, or with what is left of them where it would be put back. Set when the write is committed, from the text that is on disk then. */
   alike?: number;
@@ -161,6 +163,7 @@ export function isDecisionEvent(value: unknown): value is DecisionEvent {
       (typeof event.proposer === "string" && event.proposer.trim().length > 0)) &&
     (event.comments === undefined || (Array.isArray(event.comments) && event.comments.every(isDecisionComment))) &&
     optionalString(event.paragraph) &&
+    (event.turn === undefined || typeof event.turn === "number") &&
     (event.thread === undefined || (Array.isArray(event.thread) && event.thread.every((one) => typeof one === "string"))) &&
     (event.alike === undefined || typeof event.alike === "number")
   );
@@ -445,7 +448,7 @@ export function structuredSuggestionDecision(
     resultingText,
     proposer: comment.author,
     ...taken,
-    ...(taken.comments && taken.comments.length < thread.comments.length ? { thread: thread.comments.map(inThread) } : {}),
+    ...(taken.comments && taken.comments.length < thread.comments.length ? { thread: threadOrder(thread.comments), turn: thread.comments.findIndex((item) => commentKey(item) === commentKey(taken.comments![0])) } : {}),
   });
 }
 
@@ -602,15 +605,18 @@ function singleCommentDecision(
       beforeTo: edit.to,
     },
     ...removalRecord(content, highlight?.type === "highlight" ? highlight.inner : "", edit),
-    ...(thread && thread.comments.length > 1 ? { thread: thread.comments.map(inThread) } : {}),
+    ...(thread && thread.comments.length > 1 ? { thread: threadOrder(thread.comments), turn: thread.comments.findIndex((item) => item.id === comment.id) } : {}),
   });
 }
 
 /** Who an edit made outside ACM is recorded as. */
 export const OUTSIDE_EDIT = "External edit";
 
-/** How a decision names a comment of a thread, to keep its order without its words. */
-export const inThread = (comment: { author: string | null; body: string }): string => hashId(commentKey(comment));
+/** The comments of a thread by name, to keep their order without their words. */
+export function threadOrder(comments: readonly { author: string | null; body: string }[]): string[] {
+  const names = comments.map((comment) => hashId(commentKey(comment)));
+  return names.map((name, i) => `${name}.${names.slice(0, i).filter((one) => one === name).length}`);
+}
 
 /** What is left of `items` once one of each `taken` key is taken away. */
 export function without<T>(items: readonly T[], key: (item: T) => string, taken: readonly string[]): T[] {
@@ -809,7 +815,7 @@ export function undecidedRemovals(
         source,
         target: { kind: "thread", id: thread.id, threadId: thread.id, beforeFrom: thread.from, beforeTo: thread.to },
         ...record,
-        ...(comments.length < thread.comments.length ? { thread: thread.comments.map(inThread) } : {}),
+        ...(comments.length < thread.comments.length ? { thread: threadOrder(thread.comments), turn: thread.comments.findIndex((comment) => lost.has(comment.id)) } : {}),
       }),
     ];
   });

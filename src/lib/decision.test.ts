@@ -372,6 +372,7 @@ describe("what is kept of a comment that leaves the document (#108)", () => {
       proposedText: null,
       resultingText: "",
       thread: [expect.any(String), expect.any(String)],
+      turn: 1,
       comments: [{ author: null, body: "By the river." }],
     });
     expect(isDecisionEvent(event)).toBe(true);

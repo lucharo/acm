@@ -85,6 +85,23 @@ describe("past threads (#108)", () => {
     }
   });
 
+  test("the second of two that say the same goes back last", () => {
+    const [ask, suggest] = ["{>>@Luis: please suggest an edit<<}", "{>>@claude: SUGGEST: windmill<<}"];
+    const text = `The {==mill==}${ask}${suggest}${ask} closed.`;
+    const last = scanTokens(text).filter((t): t is CommentToken => t.type === "comment")[2];
+    const { edit, event } = commentDeletion(text, last, "Luis", "gui");
+    const now = text.slice(0, edit.from) + edit.insert + text.slice(edit.to);
+    const back = putBackEdit(now, event)!;
+    expect(now.slice(0, back.from) + back.insert + now.slice(back.to)).toBe(text);
+  });
+
+  test("a comment whose highlight is still there goes back on it", () => {
+    const text = "The {==mill==}{>>@Luis: Cut?<<} closed.";
+    const now = "The {==mill==} closed.";
+    const edit = putBackEdit(now, undecidedRemovals(text, now, [], "External edit", "cli")[0])!;
+    expect(now.slice(0, edit.from) + edit.insert + now.slice(edit.to)).toBe(text);
+  });
+
   test("a rejected suggestion goes back before what was asked after it", () => {
     const [suggest, ask] = ["{>>@claude: SUGGEST: windmill<<}", "{>>@Luis: please suggest an edit<<}"];
     const text = `The {==mill==}${suggest}${ask} closed.`;
