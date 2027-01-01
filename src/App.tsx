@@ -39,6 +39,8 @@ import {
   cardAnchorRanges,
   commentEdgeVisible,
   commentRailExpanded,
+  RAIL_TRACK_WIDTH,
+  railTrackWidth,
   readingGridColumns,
   reviewAnchorPos,
   stepReviewCard,
@@ -68,7 +70,7 @@ import ToastStack from "./components/Toast";
 import type { ToastItem } from "./components/Toast";
 import PrintDocument, { waitForPrintImages } from "./components/PrintDocument";
 import Launcher from "./components/Launcher";
-import { isHostKey, useHostReport } from "./host/host";
+import { isHosted, isHostKey, useHostReport } from "./host/host";
 import UnpostedStrip from "./components/UnpostedStrip";
 import { followCard, followToken, mayMove } from "./lib/activeCard";
 import type { FollowIds } from "./lib/activeCard";
@@ -343,18 +345,18 @@ function Workspace({
   const [scrollReach, setScrollReach] = useState(0);
 
   // Hide the right-margin comment column when the reading area is too narrow to
-  // fit both the prose and the ~320px comments — below this the editor is
-  // unreadably cramped. The inline comment dots and mobile comments sheet keep
-  // comments reachable. Driven by the reading area's actual width.
+  // fit both the prose and the comments (`railTrackWidth`). The inline comment dots
+  // and mobile comments sheet keep comments reachable. Driven by the reading area's
+  // actual width.
   const readingRef = useRef<HTMLDivElement | null>(null);
-  const [commentRailWideEnough, setCommentRailWideEnough] = useState(true);
+  const [railTrack, setRailTrack] = useState(RAIL_TRACK_WIDTH);
+  const commentRailWideEnough = railTrack > 0;
   useEffect(() => {
     const el = readingRef.current;
     if (!el) return;
-    const COMMENTS_MIN_WIDTH = 800;
     const ro = new ResizeObserver((entries) => {
       const w = entries[entries.length - 1].contentRect.width;
-      setCommentRailWideEnough(w >= COMMENTS_MIN_WIDTH);
+      setRailTrack(railTrackWidth(w, isHosted));
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -1976,7 +1978,7 @@ function Workspace({
           <div
             className="grid min-w-0 w-full transition-[grid-template-columns] duration-200 ease-out"
             style={{
-              gridTemplateColumns: readingGridColumns(railExpanded),
+              gridTemplateColumns: readingGridColumns(railExpanded, railTrack),
             }}
           >
             <main className="relative col-start-2 min-w-0 overflow-hidden">
@@ -2011,14 +2013,15 @@ function Workspace({
             </main>
             {railSurfaceMounted ? (
               <aside
-                className={`col-start-3 w-full max-w-80 min-w-0 justify-self-start transition-opacity duration-200 ${
+                className={`col-start-3 w-full min-w-0 justify-self-start transition-opacity duration-200 ${
                   railExpanded
                     ? "overflow-x-visible overflow-y-clip opacity-100"
                     : "pointer-events-none overflow-hidden opacity-0"
                 }`}
+                style={{ maxWidth: railTrack }}
                 aria-hidden={!railExpanded}
               >
-                <div className="h-full w-80">
+                <div className="h-full" style={{ width: railTrack }}>
                   <CommentSidebar
                     documentPath={documentPath}
                     followOpenBoxes={followOpenBoxes}
