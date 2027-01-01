@@ -65,3 +65,4 @@ The history tests run real git. A document's history is a bare git repository at
 | [0007](adr/0007-proxy-verified-authors.md) | Behind an identity-aware proxy, the proxy's user is the author |
 | [0008](adr/0008-projects-are-a-grouping.md) | Projects are a grouping |
 | [0009](adr/0009-one-address-many-servers.md) | One address for every document, a server for each |
+| [0010](adr/0010-one-acm-in-the-background.md) | One ACM stays running, and it belongs to nobody |
