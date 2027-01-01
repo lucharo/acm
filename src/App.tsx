@@ -109,7 +109,7 @@ import {
   type SuggestionDiscussion,
 } from "./lib/criticmarkup";
 import { isComment, isSuggestion } from "./lib/types";
-import { EDIT_REQUEST_TEXT, groupThread, keepGroupTalk, noteGroupResolveEdits, withNoteGroup } from "./lib/commentGroups";
+import { EDIT_REQUEST_TEXT, groupIdsOf, groupThread, keepGroupTalk, noteGroupResolveEdits, withNoteGroup } from "./lib/commentGroups";
 import {
   activeVisibleReviewCard,
   mobileReviewScrollOptions,
@@ -2208,6 +2208,7 @@ function Workspace({
             }
             onGroupResolveNotes={resolveNoteGroup}
             onReplyToGroup={replyToGroup}
+            groupMember={(id) => mobileCards.find((c) => groupIdsOf(c.comments).includes(id) && !inLiteral(doc, c.from)) ?? null}
             activeSeen={activeCard !== null && seenThreadIds.has(activeCard.id)}
             unseenCount={unseenCount}
             author={settings.author}

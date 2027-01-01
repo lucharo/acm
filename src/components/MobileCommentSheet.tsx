@@ -20,7 +20,7 @@ import { SuggestionDiff } from "./SuggestionDiff";
 import { useOpenDraft } from "../lib/openDrafts";
 import { handleCommentKey } from "./commentKeys";
 import MentionTextarea, { CommentText } from "./Mentions";
-import { groupTalk, groupTitle, noteGroupId, noteText, withNoteGroup } from "../lib/commentGroups";
+import { groupIdsOf, groupTalk, groupTitle, noteGroupId, noteText, withNoteGroup } from "../lib/commentGroups";
 import type { ReviewGroupInfo } from "../lib/commentGroups";
 import { groupCountLabel, standaloneAdditionTitle } from "./CommentSidebar";
 import ReviewTextEditor, { closeReviewEditorAfterSuccessfulSave } from "./ReviewTextEditor";
@@ -33,6 +33,8 @@ interface MobileCommentSheetProps {
   onGroupEdit: (groupId: string, mode: "accept" | "reject") => void;
   onGroupResolveNotes: (groupId: string) => void;
   onReplyToGroup: (groupId: string, text: string, seen: boolean) => void;
+  /** A card that still holds an edit or note of the group, or null. */
+  groupMember: (groupId: string) => SidebarCard | null;
   /** Whether the active card is marked seen. */
   activeSeen: boolean;
   /** Open (unseen) comment count — shown in the header, mirrors the desktop pill. */
@@ -84,6 +86,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
     onGroupEdit,
     onGroupResolveNotes,
     onReplyToGroup,
+    groupMember,
     activeSeen,
     unseenCount,
     author,
@@ -109,6 +112,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
 
   const [draft, setDraft] = useState("");
   const [composeMode, setComposeMode] = useState<"reply" | "suggestion" | { group: string }>("reply");
+  const replying = typeof composeMode === "object" ? composeMode.group : null;
   const replyGroup = typeof composeMode === "object" ? groups.find(({ info }) => info.id === composeMode.group) : undefined;
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
@@ -129,12 +133,28 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
   // half-typed reply never bleeds onto a different thread. Keyed on the thread id,
   // not the card object — `active` is rebuilt on unrelated doc edits, and resetting
   // on those would wipe a reply mid-type.
+  // A reply to a whole group is kept while the group is there, also when the edit it was
+  // begun from is decided, which closes the card: the sheet goes to another of its edits.
   useEffect(() => {
-    setDraft("");
-    setComposeMode("reply");
     setEditingId(null);
     setEditDraft("");
+    if (replying && draft.trim()) {
+      const member = groupMember(replying);
+      if (!active && member) return onGoTo(member);
+      if (active && member && groupIdsOf(active.comments).includes(replying)) {
+        // Down to one edit it is no group any more, and the reply is to that one.
+        if (!replyGroup) setComposeMode("reply");
+        return;
+      }
+    }
+    setDraft("");
+    setComposeMode("reply");
   }, [active?.id]);
+
+  function close() {
+    setComposeMode("reply"); // what is written is let go of
+    onClose();
+  }
 
   function submit(markSeen: boolean) {
     const text = draft;
@@ -204,7 +224,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
           ) : null}
           <button
             type="button"
-            onClick={onClose}
+            onClick={close}
             aria-label="Close comment"
             className="ml-auto mt-1 flex h-11 w-11 items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--line)]"
           >
@@ -335,7 +355,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
               rows={2}
               value={draft}
               onText={setDraft}
-              onKeyDown={(e) => handleCommentKey(e, () => submit(false), () => submit(true), onClose)}
+              onKeyDown={(e) => handleCommentKey(e, () => submit(false), () => submit(true), close)}
               aria-label={composeMode === "suggestion" ? "Suggested replacement" : "Reply"}
               placeholder={composeMode === "suggestion" ? "Write the replacement text…" : replyGroup ? `Reply about all ${groupCountLabel(replyGroup.info)}…` : "Reply…"}
               className="block max-h-40 w-full resize-none overflow-y-auto rounded-lg border border-[var(--line-strong)] bg-[var(--bg)] px-3 py-2 text-base leading-relaxed text-[var(--ink)] outline-none [field-sizing:content] focus:border-[var(--accent)]"
