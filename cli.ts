@@ -273,6 +273,7 @@ try {
     let lastPort = 0; // each document opened stays up, so the next one looks for a port above it
     // The shared list of editors is written a moment after one starts, so this page keeps its own.
     const opened = new Map<string, ReturnType<typeof startServer>>();
+    const started: ReturnType<typeof startServer>[] = []; // also one whose link leads to another file now
     const roots = new Map<string, string | undefined>(); // the image folder each was given
     const opening = new Set<Promise<number>>();
     let ending = false;
@@ -307,6 +308,7 @@ try {
       );
       lastPort = acm.port;
       opened.set(file, acm);
+      started.push(acm);
       roots.set(file, assetRoot);
       await rememberRecentDocument(documentPath, assetRoot);
       return acm.port;
@@ -316,7 +318,7 @@ try {
       process.on("SIGTERM", async () => {
         ending = true;
         await Promise.allSettled(opening);
-        await Promise.all([...opened.values()].map((acm) => acm.finishWrites()));
+        await Promise.all(started.map((acm) => acm.finishWrites()));
         process.exit(0);
       });
     }
