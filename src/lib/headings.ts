@@ -85,3 +85,28 @@ export function documentHeadings(doc: string, tokens: readonly CritToken[]): Hea
   const proposed = headingsIn(runs).filter((heading) => heading.added);
   return [...there, ...proposed].sort((a, b) => a.from - b.from);
 }
+
+/** The heading whose section holds `pos`: the last one at or before it. */
+export function headingAt(headings: readonly Heading[], pos: number): number | null {
+  let low = 0;
+  let high = headings.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (headings[middle].from <= pos) low = middle + 1;
+    else high = middle;
+  }
+  return low > 0 ? headings[low - 1].from : null;
+}
+
+/** The headings there is room for a bar each: in a very long document the deepest levels
+ *  go first, and the top level stays however many it has. */
+export function railHeadings(headings: readonly Heading[], room: number): readonly Heading[] {
+  let shown = headings;
+  while (shown.length > room) {
+    const deepest = Math.max(...shown.map((h) => h.level));
+    const fewer = shown.filter((h) => h.level < deepest);
+    if (fewer.length === 0) break;
+    shown = fewer;
+  }
+  return shown;
+}

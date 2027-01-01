@@ -328,7 +328,6 @@ function Workspace({
   const [repositionKey, setRepositionKey] = useState(0);
   const [view, setView] = useState<EditorView | null>(null);
   const [tocOpen, setTocOpen] = useState(false);
-  const [tocActiveFrom, setTocActiveFrom] = useState<number | null>(null);
   // Extra scroll reach (px of scroller bottom padding) so cards stacked below the
   // last line stay reachable — reported by the sidebar as overflow past the last
   // text line. 0 = no overflow. Padding, not content min-height: the page sheet
@@ -1367,25 +1366,6 @@ function Workspace({
     });
   }, [editor.viewRef]);
 
-  // Highlight the heading the reader is currently under: the last one at/above the
-  // top of the viewport. Cheap — reads view.viewport.from on scroll (only while open).
-  useEffect(() => {
-    if (!view || !tocOpen || headings.length === 0) return;
-    const update = () => {
-      const top = view.viewport.from;
-      let active: number | null = null;
-      for (const h of headings) {
-        if (h.from <= top) active = h.from;
-        else break;
-      }
-      setTocActiveFrom(active);
-    };
-    update();
-    const el = view.scrollDOM;
-    el.addEventListener("scroll", update, { passive: true });
-    return () => el.removeEventListener("scroll", update);
-  }, [view, tocOpen, headings]);
-
   const [reviewOpen, setReviewOpen] = useState(false);
 
   const resolveThread = useCallback(
@@ -1973,6 +1953,13 @@ function Workspace({
               gridTemplateColumns: readingGridColumns(railExpanded),
             }}
           >
+            <Toc
+              view={view}
+              headings={headings}
+              pinned={tocOpen}
+              onClose={() => setTocOpen(false)}
+              onJump={jumpToHeading}
+            />
             <main className="relative col-start-2 min-w-0 overflow-hidden">
               <div
                 ref={editor.containerRef}
@@ -2093,14 +2080,6 @@ function Workspace({
         </div>
       </div>
 
-      {tocOpen ? (
-        <Toc
-          headings={headings}
-          activeFrom={tocActiveFrom}
-          onJump={jumpToHeading}
-          onClose={() => setTocOpen(false)}
-        />
-      ) : null}
 
       {reviewOpen ? (
         <HealReview

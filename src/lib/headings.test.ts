@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { scanTokens } from "./criticmarkup";
-import { documentHeadings } from "./headings";
+import { documentHeadings, headingAt, railHeadings } from "./headings";
 
 const read = (doc: string) => documentHeadings(doc, scanTokens(doc));
 /** `level text`, with a `+` for a heading that is only proposed. */
@@ -60,5 +60,20 @@ describe("the table of contents shows each heading as it reads now (#134)", () =
       ["# {~~a~>b~~}", "a"],
       ["## c++}", "c"],
     ]);
+  });
+});
+
+describe("the bars beside the page (#135)", () => {
+  const headings = documentHeadings("# A\n\n## B\n\n### C\n\n## D\n\n# E\n", []);
+
+  test("the section being read is the last heading at or before the place", () => {
+    const at = (pos: number) => headings.find((h) => h.from === headingAt(headings, pos))?.text ?? null;
+    expect([-1, 0, 4, 5, 12, Infinity].map(at)).toEqual([null, "A", "A", "B", "C", "E"]);
+    expect(headingAt([], 3)).toBeNull();
+  });
+
+  test("with too little room the deepest levels go first, never the top one", () => {
+    const shown = (room: number) => railHeadings(headings, room).map((h) => h.text).join("");
+    expect([5, 4, 3, 1].map(shown)).toEqual(["ABCDE", "ABDE", "AE", "AE"]);
   });
 });

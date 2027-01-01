@@ -1,63 +1,204 @@
-// Floating table of contents. Lists the
-// markdown headings, indented by level; click one to jump to it. Purely
-// presentational: App extracts the headings (with doc offsets) and owns the jump.
+// The table of contents (#135): a bar for each heading, always at the left of the page,
+// that opens into the whole list when the pointer is on it. Without room beside the page
+// the bars stay away, and the header's button opens the same list. App extracts the
+// headings (with document offsets) and owns the jump.
 
-import type { Heading } from "../lib/headings";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { KeyboardEvent } from "react";
+import type { EditorView } from "@codemirror/view";
+import { headingAt, railHeadings, type Heading } from "../lib/headings";
 
-interface TocProps {
-  headings: Heading[];
-  activeFrom: number | null; // heading nearest the viewport top (highlighted)
-  onJump: (from: number) => void;
-  onClose: () => void;
+/** The bars at their widest, with the space around them. */
+const RAIL_WIDTH = 76;
+/** How far below the top of the window a heading counts as the one being read. */
+const READING_LINE = 60;
+const BAR_PITCH = 15;
+const LEAST_PITCH = 6;
+
+/** The heading of the section on screen. */
+function useActiveHeading(view: EditorView | null, headings: readonly Heading[]): number | null {
+  const [active, setActive] = useState<number | null>(null);
+  useEffect(() => {
+    if (!view) return;
+    const el = view.scrollDOM;
+    // With the editor's own measuring, so that a key press never waits on a layout.
+    const request = {
+      key: headings,
+      read: () => {
+        // The last sections may be too short to ever reach the top of the window.
+        const atEnd = el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 2;
+        const line = el.getBoundingClientRect().top - view.documentTop + READING_LINE;
+        return headingAt(headings, atEnd ? Infinity : view.lineBlockAtHeight(line).from);
+      },
+      write: setActive,
+    };
+    const update = () => view.requestMeasure(request);
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    return () => el.removeEventListener("scroll", update);
+  }, [view, headings]);
+
+  return active;
 }
 
-export default function Toc({ headings, activeFrom, onJump, onClose }: TocProps) {
-  const minLevel = headings.reduce((m, h) => Math.min(m, h.level), 6);
+interface TocProps {
+  view: EditorView | null;
+  headings: Heading[];
+  /** Opened by the header's button: it stays until that button or Escape closes it. */
+  pinned: boolean;
+  onClose: () => void;
+  onJump: (from: number) => void;
+}
+
+export default function Toc({ view, headings, pinned, onClose, onJump }: TocProps) {
+  const active = useActiveHeading(view, headings);
+  // The empty column at the left of the page: whether the bars fit in it, and its height.
+  const column = useRef<HTMLDivElement>(null);
+  const [{ room, height }, setColumn] = useState({ room: false, height: 0 });
+  useEffect(() => {
+    const el = column.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => {
+      const next = { room: el.clientWidth >= RAIL_WIDTH, height: Math.max(0, el.clientHeight - 32) };
+      setColumn((now) => (now.room === next.room && now.height === next.height ? now : next));
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const [hovered, setHovered] = useState(false);
+  const [pressed, setPressed] = useState(false);
+  const list = useRef<HTMLDivElement>(null);
+  const rail = useRef<HTMLButtonElement>(null);
+  const open = pinned || hovered || pressed;
+
+  const rows = () => [...(list.current?.querySelectorAll<HTMLButtonElement>("button[data-heading]") ?? [])];
+  // It opens at the section being read; opened by a press, with that one in focus.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const all = rows();
+    const row = all.find((button) => button.getAttribute("aria-current")) ?? all[0];
+    row?.scrollIntoView({ block: "nearest" });
+    if (pressed) row?.focus({ preventScroll: true });
+  }, [open, pressed]);
+
+  // A tap elsewhere closes it: on a touch screen nothing loses focus or hover then.
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!pressed) return;
+    const away = (event: PointerEvent) => {
+      if (!nav.current?.contains(event.target as Node)) setPressed(false);
+    };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [pressed]);
+
+  const shown = open || (room && headings.length > 1);
+
+  const close = () => {
+    setHovered(false);
+    setPressed(false);
+    if (pinned) onClose();
+  };
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      const back = pressed;
+      close();
+      if (back) requestAnimationFrame(() => rail.current?.focus());
+      return;
+    }
+    const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    const all = rows();
+    const at = all.indexOf(document.activeElement as HTMLButtonElement) + step;
+    all[Math.max(0, Math.min(all.length - 1, at))]?.focus();
+  };
+
+  const least = headings.reduce((min, h) => Math.min(min, h.level), 6);
+  const depth = (h: Heading) => Math.min(h.level - least, 3);
+  const bars = railHeadings(headings, Math.floor(height / LEAST_PITCH));
+  const pitch = Math.min(BAR_PITCH, height / bars.length);
+  const activeBar = headingAt(bars, active ?? -1);
 
   return (
-    <div className="fixed left-2 top-16 z-30 flex max-h-[calc(100vh-5rem)] w-60 flex-col rounded-xl border border-[var(--line)] bg-[var(--panel)] shadow-2xl">
-      <div className="flex items-center gap-2 border-b border-[var(--line)] px-3 py-2">
-        <span className="text-[11px] font-semibold text-[var(--muted)]">Table of contents</span>
-        <button
-          type="button"
-          onClick={onClose}
-          className="ml-auto rounded p-0.5 text-[var(--faint)] hover:bg-[var(--line)] hover:text-[var(--ink)]"
-          aria-label="Close table of contents"
+    <div ref={column} className="relative z-30 col-start-1 min-w-0">
+      {shown ? (
+        <nav
+          ref={nav}
+          aria-label="Table of contents"
+          onClick={(event) => event.stopPropagation()} // not a click on the page, which lets go of the open card
+          className="absolute left-0 top-4"
+          onPointerEnter={(event) => event.pointerType === "mouse" && setHovered(true)}
+          onPointerLeave={() => setHovered(false)}
+          onKeyDown={onKeyDown}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPressed(false);
+          }}
         >
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
-        </button>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto py-1">
-        {headings.length === 0 ? (
-          <p className="px-3 py-2 text-xs italic text-[var(--faint)]">No headings yet.</p>
-        ) : (
-          <ul>
-            {headings.map((h) => {
-              const isActive = h.from === activeFrom;
-              return (
-                <li key={h.from}>
-                  <button
-                    type="button"
-                    onClick={() => onJump(h.from)}
-                    title={h.added ? `${h.text} (new)` : h.text}
-                    style={{ paddingLeft: `${(h.level - minLevel) * 12 + 12}px` }}
-                    className={[
-                      "block w-full truncate py-1 pr-2 text-left text-[12px] leading-snug transition-colors",
-                      h.level === minLevel ? "font-medium" : "",
-                      isActive
-                        ? "bg-[var(--line)] text-[var(--ink)]"
-                        : "text-[var(--muted)] hover:bg-[var(--bg)] hover:text-[var(--ink)]",
-                    ].join(" ")}
-                  >
-                    {h.text || "(untitled)"}
-                    {h.added ? <span className="ml-1.5 text-[11px] italic text-[var(--faint)]">new</span> : null}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
+          {open ? (
+            <div
+              ref={list}
+              className="ml-3 w-[400px] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-xl border border-[var(--line)] bg-[var(--panel)] py-2 shadow-2xl"
+              style={{ maxHeight: height }}
+            >
+              {headings.length === 0 ? <p className="px-4 py-2 text-[15px] text-[var(--muted)]">No headings yet.</p> : null}
+              <ul>
+                {headings.map((h) => {
+                  const on = h.from === active;
+                  return (
+                    <li key={h.from}>
+                      <button
+                        type="button"
+                        data-heading
+                        aria-current={on || undefined}
+                        onClick={() => {
+                          onJump(h.from);
+                          // Where the list covers the text, or no pointer can leave it, it goes away.
+                          if (!room || !window.matchMedia("(hover: hover)").matches) close();
+                        }}
+                        className={`flex w-full gap-3 py-[7px] pr-5 text-left leading-snug text-[var(--ink)] hover:bg-[var(--bg)] ${on ? "font-semibold" : ""}`}
+                        style={{ paddingLeft: 12 + depth(h) * 20, fontSize: [17, 16, 15, 15][depth(h)] }}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`w-1 shrink-0 self-stretch rounded-full ${on ? "bg-[var(--ink)]" : ""}`}
+                        />
+                        <span className="min-w-0 break-words">
+                          {h.text}
+                          {h.added ? <span className="ml-2 text-[13px] font-normal italic text-[var(--muted)]">new</span> : null}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ) : (
+            <button
+              ref={rail}
+              type="button"
+              aria-label="Open the table of contents"
+              aria-expanded={false}
+              onClick={() => setPressed(true)}
+              className="block rounded pl-4 pr-3 text-left"
+              style={{ width: RAIL_WIDTH }}
+            >
+              {bars.map((h) => {
+                const on = h.from === activeBar;
+                return (
+                  <span key={h.from} aria-hidden="true" className="flex items-center" style={{ height: pitch, paddingLeft: depth(h) * 9 }}>
+                    <span
+                      className={`block rounded-full ${on ? "bg-[var(--ink)]" : "bg-[var(--muted)]"}`}
+                      style={{ width: (on ? 28 : 22) - depth(h) * 3, height: on ? 4 : 2 }}
+                    />
+                  </span>
+                );
+              })}
+            </button>
+          )}
+        </nav>
+      ) : null}
     </div>
   );
 }
