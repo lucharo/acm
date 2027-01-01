@@ -1,13 +1,19 @@
 import { existsSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { readConfig, updateConfig } from "./config";
+import { liveInstances } from "./instances";
 
 const FILE = "recent-documents.json";
-const MAX_STORED = 20;
+/** More than is shown: a page left open finds its document again by this list. One that an
+ *  editor has open is kept beyond it. After a restart the oldest pages of more than this
+ *  many have no address any more: they say so, and open again from their file. */
+const MAX_STORED = 500;
 
 interface StoredRecentDocument {
   path: string;
   openedAt: string;
+  /** The image folder its last editor was given: the next one gets it too. */
+  assetRoot?: string;
 }
 
 interface RecentDocumentStore {
@@ -32,15 +38,17 @@ function validDocuments(value: unknown): StoredRecentDocument[] {
 export async function recordRecentDocument(
   documentPath: string,
   openedAt = new Date().toISOString(),
+  { assetRoot, max = MAX_STORED }: { assetRoot?: string; max?: number } = {},
 ): Promise<boolean> {
   try {
     const path = resolve(documentPath);
+    const open = new Set((await liveInstances()).map((entry) => resolve(entry.doc)));
     await updateConfig<RecentDocumentStore>(FILE, {}, (current) => {
       const documents = validDocuments(current.documents).filter(
         (entry) => resolve(entry.path) !== path,
       );
-      documents.unshift({ path, openedAt });
-      return { documents: documents.slice(0, MAX_STORED) };
+      documents.unshift({ path, openedAt, ...(assetRoot ? { assetRoot } : {}) });
+      return { documents: documents.filter((entry, at) => at < max || open.has(resolve(entry.path))) };
     });
     return true;
   } catch {

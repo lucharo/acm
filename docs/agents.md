@@ -64,7 +64,7 @@ acm: pending #115bygy Luis "in the way it builds"
 - `comment` is a comment or reply of yours, sent only when **Notify agent on each comment** is on (off by default).
 - `review` is **Send to agent** in the header: one line for the waiting threads not sent yet, sent when you finish a round. With the setting off, this is the only line you get: nothing reaches the agent until you press it.
 - `pending` opens a new listener with the work you already sent that the agent has not answered, so work sent while no agent listened still arrives. The editor keeps this in memory: after it restarts, press **Send** again.
-- `closed` means the editor stopped; the command exits 1.
+- `closed` means the editor stopped; the command exits 1. When ACM runs in the background and is replaced by a newer one, the command carries on with that instead.
 
 A thread is the agent's turn when your name (the **Author** setting) wrote its latest comment **and** you have sent it. `acm threads` marks those threads `[your turn]`, so the agent's loop is one rule: on each line, run `acm threads`, answer the `[your turn]` threads, and wait for the next line. Every `[your turn]` thread needs a reply (or a resolve); one left unanswered keeps `--wait` returning at once.
 
@@ -79,6 +79,8 @@ Monitor (persistent: true): acm edit essay.md --no-open
 ```
 
 In Pi, run the same command as a background process that wakes the agent on lines starting `acm: `. If the command stops, the editor it started stops with it: run it again.
+
+When ACM runs in the background (after `acm edit` with no file), the document is open there and the command only listens to it, so it can end and start again without closing the page.
 
 For a harness that wakes only when a command finishes, use `acm edit <file.md> --wait`: it exits with the first line, or at once when work you sent is still unanswered, and leaves the editor running (it starts one in the background if none is open). Act on the work, then run `--wait` again.
 

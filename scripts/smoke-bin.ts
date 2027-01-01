@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { strToU8, zipSync } from "fflate";
@@ -233,8 +233,22 @@ try {
     await stop(launcher);
   }
 
+  // The binary starts itself again as the ACM in the background, which outlives the command.
+  mkdirSync(join(isolatedEnv.XDG_CONFIG_HOME, "acm"), { recursive: true });
+  writeFileSync(join(isolatedEnv.XDG_CONFIG_HOME, "acm", "home.json"), JSON.stringify({ port: 0, pid: 0, version: "0.0.0" }));
+  const started = Bun.spawnSync([binary, "edit", "--no-open"], { cwd: dir, env: isolatedEnv });
+  try {
+    const url = started.stdout.toString().match(/ACM ready → (\S+)/)?.[1];
+    if (!url || !(await (await fetch(url)).text()).includes("<script")) {
+      throw new Error(`compiled acm edit left nothing running:\n${started.stdout.toString()}${started.stderr.toString()}`);
+    }
+  } finally {
+    const stopped = Bun.spawnSync([binary, "stop"], { cwd: dir, env: isolatedEnv });
+    if (!stopped.stdout.toString().startsWith("Stopped ACM")) throw new Error("compiled acm stop did not stop it");
+  }
+
   console.log(
-    "compiled binary smoke: overview + no alias + import + spell suggest + direct edit + agent listen + launcher handoff passed outside node_modules",
+    "compiled binary smoke: overview + no alias + import + spell suggest + direct edit + agent listen + launcher handoff + background passed outside node_modules",
   );
 } finally {
   rmSync(dir, { recursive: true, force: true });
