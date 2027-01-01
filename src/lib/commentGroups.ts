@@ -105,9 +105,13 @@ export function keepGroupTalk<P extends { edits: RangedEdit[]; events: DecisionE
         const outside = t.comments.some((c) => isMember(c) && (c.to <= e.old.from || c.from >= e.old.to));
         return e !== taken && (outside || holdsMember(e.edit.insert)) ? [e] : [];
       })[0];
-      // Else an edit the same write adds to the group.
+      // Else an edit or a note the same write adds to the group. A reply is no new note.
       const added = (e: (typeof edits)[number]) =>
-        e !== taken && e.old.insert.endsWith("<<}") && scanTokens(e.old.insert).some((c) => isComment(c) && suggestionGroupId(c.body) === group);
+        e !== taken && e.old.insert.endsWith("<<}") && scanTokens(e.old.insert).some(
+          (c) =>
+            isComment(c) &&
+            (suggestionGroupId(c.body) === group || (noteGroupId(c.body) === group && !content.slice(0, e.old.from).endsWith("<<}"))),
+        );
       const last = partly ?? (heir ? undefined : edits.find(added));
       if (!heir && !last) continue;
       for (const { raw } of talk) taken.edit.insert = taken.edit.insert.replace(raw, () => "");

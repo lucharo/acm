@@ -3,7 +3,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { groupCards, scanTokens } from "../lib/criticmarkup";
-import { groupTalk } from "../lib/commentGroups";
+import { groupIdsOf, groupTalk } from "../lib/commentGroups";
 import MobileCommentSheet from "./MobileCommentSheet";
 
 // The phone's sheet for a comment that belongs to two groups (#97).
@@ -12,6 +12,8 @@ let registeredDom = false;
 let root: Root;
 let host: HTMLElement;
 let done: unknown[][];
+/** The sheet over `content`, on its card number `at`, in the groups `ids`. */
+let show: (content: string, at: number | null, ids: string[]) => void;
 const text = "One {==a==}{>>@claude: SUGGEST[g:names]: b<<}{>>@claude: SUGGEST[g:dates]: c<<}{>>@claude: NOTE[g:dates]: both calendars<<}.";
 
 beforeAll(async () => {
@@ -29,24 +31,27 @@ beforeEach(async () => {
   done = [];
   const say = (what: string) => (...args: unknown[]) => void done.push([what, ...args]);
   const noop = () => {};
-  const active = groupCards(scanTokens(text), text)[0];
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
-  act(() =>
-    root.render(
+  show = (content, at, ids) => {
+    const cards = groupCards(scanTokens(content), content);
+    const active = at === null ? null : cards[at];
+    act(() =>
+      root.render(
       <MobileCommentSheet
         active={active}
-        groups={["names", "dates"].map((id) => ({ info: { id, edits: 2, notes: 0 }, talk: groupTalk([active], id) }))}
+        groups={active ? ids.map((id) => ({ info: { id, edits: 2, notes: 0 }, talk: groupTalk([active], id) })) : []}
         onGroupEdit={say("edit")}
         onGroupResolveNotes={noop}
         onReplyToGroup={say("reply to group")}
+        groupMember={(id) => cards.find((c) => groupIdsOf(c.comments).includes(id)) ?? null}
         activeSeen={false}
         unseenCount={1}
         author="Sam"
         richPreview
         nextOpen={null}
         onClose={noop}
-        onGoTo={noop}
+        onGoTo={(card) => say("go to")(card.id)}
         onReply={say("reply")}
         onReplyAndSeen={noop}
         onResolveThread={noop}
@@ -61,8 +66,10 @@ beforeEach(async () => {
         onAcceptSuggestion={noop}
         onRejectSuggestion={noop}
       />,
-    ),
-  );
+      ),
+    );
+  };
+  show(text, 0, ["names", "dates"]);
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -81,7 +88,7 @@ test("shows each group with what is said about it, and its buttons decide that o
   expect(done).toEqual([["edit", "names", "accept"], ["edit", "dates", "reject"]]);
 });
 
-test("a reply goes to the group it was opened from", () => {
+function writeToDates() {
   const reply = [...group("Dates").querySelectorAll("button")].find((button) => button.textContent!.startsWith("Reply"))!;
   act(() => reply.click());
   const box = host.querySelector("textarea")!;
@@ -89,6 +96,39 @@ test("a reply goes to the group it was opened from", () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "Yes to both");
     box.dispatchEvent(new Event("input", { bubbles: true }));
   });
+}
+
+test("a reply to a group outlives the edit it was begun from", () => {
+  const more = `${text} Then {==d==}{>>@claude: SUGGEST[g:dates]: e<<} and {==f==}{>>@claude: SUGGEST[g:dates]: g<<}.`;
+  show(more, 0, ["names", "dates"]);
+  writeToDates();
+  const left = more.slice(more.indexOf("Then"));
+  show(left, null, []); // deciding an edit closes its card
+  const member = groupCards(scanTokens(left), left)[0].id;
+  expect(done).toEqual([["go to", member]]);
+  show(left, 0, ["dates"]);
+  press(host, "Reply");
+  expect(done.slice(1)).toEqual([["reply to group", "dates", "Yes to both", false]]);
+});
+
+test("down to one edit, it is a reply to that one; and another card does not get it", () => {
+  writeToDates();
+  const one = "One {==d==}{>>@claude: SUGGEST[g:dates]: e<<}.";
+  show(one, null, []);
+  show(one, 0, []);
+  press(host, "Reply");
+  expect(done.at(-1)!.slice(0, 1)).toEqual(["reply"]);
+  expect(done.at(-1)![2]).toBe("Yes to both");
+
+  show(text, 0, ["names", "dates"]);
+  writeToDates();
+  const other = `${text}\n\nFar {==away==}{>>@claude: plain<<}.`;
+  show(other, 1, []);
+  expect(host.querySelector("textarea")!.value).toBe("");
+});
+
+test("a reply goes to the group it was opened from", () => {
+  writeToDates();
   press(host, "Reply");
   expect(done).toEqual([["reply to group", "dates", "Yes to both", false]]);
 });
