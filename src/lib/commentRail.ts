@@ -171,16 +171,18 @@ export const ADDED_CARD_INSET = 10;
 interface MeasuredBlock {
   readonly top: number;
   readonly height: number;
+  readonly length: number;
   readonly widget?: unknown;
   readonly type?: unknown;
 }
 
 /** The "Added" card inside the editor's line at an added block. CodeMirror measures that
  *  line as the card plus an empty line above and below it, so the line's own top is in the
- *  gap over the card. Falls back to the line where no card is drawn (raw mode). */
+ *  gap over the card. The card stands in for the added text, unlike a page break above it,
+ *  which stands in for nothing. Falls back to the line where no card is drawn (raw mode). */
 export function addedCardBlock(line: MeasuredBlock): MeasuredBlock {
   const parts: readonly MeasuredBlock[] = Array.isArray(line.type) ? line.type : [];
-  return parts.find((part) => part.widget) ?? line;
+  return parts.find((part) => part.widget && part.length > 0) ?? line;
 }
 
 /** The status pill is a viewport control, while review cards track document
