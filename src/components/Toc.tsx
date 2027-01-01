@@ -69,12 +69,17 @@ export default function Toc({ view, headings, pinned, onClose, onJump }: TocProp
   const [pressed, setPressed] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const rail = useRef<HTMLButtonElement>(null);
+  const giveBack = useRef(false); // the list had the focus when Escape closed it
   const open = pinned || hovered || pressed;
 
   const rows = () => [...(list.current?.querySelectorAll<HTMLButtonElement>("button[data-heading]") ?? [])];
   // It opens at the section being read; opened by a press, with that one in focus.
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open) {
+      if (giveBack.current) rail.current?.focus();
+      giveBack.current = false;
+      return;
+    }
     const all = rows();
     const row = all.find((button) => button.getAttribute("aria-current")) ?? all[0];
     row?.scrollIntoView({ block: "nearest" });
@@ -99,14 +104,19 @@ export default function Toc({ view, headings, pinned, onClose, onJump }: TocProp
     setPressed(false);
     if (pinned) onClose();
   };
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "Escape") {
-      event.stopPropagation();
-      const back = pressed;
+  // Escape closes it wherever the cursor is, except in a box of its own (a reply, the settings).
+  useEffect(() => {
+    if (!open) return;
+    const onEscape = (event: globalThis.KeyboardEvent) => {
+      const at = event.target as HTMLElement | null;
+      if (event.key !== "Escape" || event.defaultPrevented || at?.closest("input, textarea, select, [role=dialog]")) return;
+      giveBack.current = nav.current?.contains(at) ?? false;
       close();
-      if (back) requestAnimationFrame(() => rail.current?.focus());
-      return;
-    }
+    };
+    document.addEventListener("keydown", onEscape);
+    return () => document.removeEventListener("keydown", onEscape);
+  });
+  const onKeyDown = (event: KeyboardEvent) => {
     const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     if (!step) return;
     event.preventDefault();
