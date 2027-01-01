@@ -139,14 +139,17 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
   // A reply to a whole group is kept while the group is there, also when the edit it was
   // begun from is decided, which closes the card: the sheet goes to another of its edits.
   const wasOn = useRef<string | null>(null);
+  const markedSeen = useRef(false); // which goes on to the next card by itself
   useEffect(() => {
     const left = wasOn.current;
     wasOn.current = active?.id ?? null;
     setEditingId(null);
     setEditDraft("");
+    const passedOn = markedSeen.current;
+    markedSeen.current = false;
     if (replying && draft.trim()) {
       const member = groupMember(replying);
-      const decided = left !== null && !isThere(left); // not left by the person
+      const decided = left !== null && (passedOn || !isThere(left)); // not left by the person
       if (member && (!active || (decided && !groupIdsOf(active.comments).includes(replying)))) return onGoTo(member);
       if (active && member && groupIdsOf(active.comments).includes(replying)) {
         // Down to one edit it is no group any more, and the reply is to that one.
@@ -389,7 +392,10 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
           {active && canMarkSeen(active, author) ? (
             <button
               type="button"
-              onClick={() => onToggleSeen(active)}
+              onClick={() => {
+                markedSeen.current = !activeSeen;
+                onToggleSeen(active);
+              }}
               aria-pressed={activeSeen}
               className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--ink)]`}
             >

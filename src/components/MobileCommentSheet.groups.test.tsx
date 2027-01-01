@@ -145,3 +145,17 @@ test("a reply goes to the group it was opened from", () => {
   press(host, "Reply");
   expect(done).toEqual([["reply to group", "dates", "Yes to both", false]]);
 });
+
+test("marking that edit seen, which goes on to another card, keeps it; going on yourself lets go of it", () => {
+  const more = `${text} Then {==x==}{>>@claude: plain<<} and {==d==}{>>@claude: SUGGEST[g:dates]: e<<}.`;
+  show(more, 0, ["names", "dates"]);
+  writeToDates();
+  press(host, "Mark done");
+  show(more, 1, []);
+  expect(done).toEqual([["go to", groupCards(scanTokens(more), more)[0].id]]);
+  show(more, 0, ["names", "dates"]);
+  expect(host.querySelector("textarea")!.value).toBe("Yes to both");
+  show(more, 1, []);
+  show(more, 0, ["names", "dates"]);
+  expect(host.querySelector("textarea")?.value ?? "").toBe("");
+});
