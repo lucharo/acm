@@ -17,3 +17,4 @@ html[data-host] .acm-workspace > header .absolute button { white-space: normal; 
 html[data-host] { --editor-font: var(--host-font, ui-sans-serif, system-ui, sans-serif) !important; }
 html[data-host] body { font-family: var(--host-ui, var(--editor-font)); }
 html[data-host] .cm-editor { font-size: var(--host-size, 16px) !important; }
+html[data-host] { scrollbar-color: var(--line-strong) transparent; }
