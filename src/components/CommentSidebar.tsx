@@ -40,6 +40,7 @@ import { foldedDetailsBlockAt } from "../editor/detailsFold";
 import { EDIT_REQUEST_TEXT, noteGroupId, noteText, threadEditRequested, withNoteGroup } from "../lib/commentGroups";
 import type { GroupNoteMember, ReviewGroupInfo } from "../lib/commentGroups";
 import { commentSegments } from "../lib/commentLinks";
+import { canMarkSeen } from "../lib/seenState";
 import { visibleReviewCards } from "../lib/visibleReviewCards";
 import type { FollowIds } from "../lib/activeCard";
 import { keepUnposted, cardWords, dropUnposted, readUnposted, rewordable, rewordingKey, unpostedFor, useKeepUnposted } from "../lib/unposted";
@@ -48,6 +49,8 @@ import { SuggestionDiff } from "./SuggestionDiff";
 import CommentComposer from "./CommentComposer";
 import { handleCommentKey, mayDiscardDraft } from "./commentKeys";
 import ReviewTextEditor, { closeReviewEditorAfterSuccessfulSave } from "./ReviewTextEditor";
+
+const NO_IDS: ReadonlySet<string> = new Set();
 
 interface CommentSidebarProps {
   /** Set here, called when the document changed from outside: the open reply and
@@ -63,12 +66,18 @@ interface CommentSidebarProps {
   /** Whether standalone additions are already rendered as rich document blocks. */
   richPreview: boolean;
   activeId: string | null;
-  /** Comment-card ids whose every comment is marked "seen" (suggestions never here). */
+  /** Ids of the cards marked "seen". */
   seenIds: Set<string>;
   /** Reveal seen threads (dimmed). When false, seen threads are hidden entirely. */
   showSeen: boolean;
-  /** Unseen comment threads remaining — drives the zero-inbox counter. */
+  /** Seen cards opened from their text while the others stay hidden. */
+  openedSeenIds?: ReadonlySet<string>;
+  /** A reply box closed, its text posted or dropped. */
+  onReplyClosed?: () => void;
+  /** Unseen cards remaining — drives the zero-inbox counter. */
   unseenCount: number;
+  /** The person's name: a suggestion they have commented on can be marked seen. */
+  author: string;
   onToggleSeen: (card: SidebarCard) => void;
   repositionKey: number;
   /** Nonce-tagged request (from a right-click "Reply") to open a card's reply box. */
@@ -250,7 +259,10 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     activeId,
     seenIds,
     showSeen,
+    openedSeenIds = NO_IDS,
+    onReplyClosed,
     unseenCount,
+    author,
     onToggleSeen,
     repositionKey,
     replyTarget,
@@ -318,7 +330,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   // Threads actually shown: seen ones are HIDDEN by default (zero-inbox), revealed
   // (dimmed) only when "Show seen" is on. Cards mid-exit-animation stay rendered so
   // they can fade. Used for BOTH layout and render so hidden cards take no space.
-  const visibleCards = visibleReviewCards(cards, seenIds, showSeen, exiting);
+  const visibleCards = visibleReviewCards(cards, seenIds, showSeen, new Set([...exiting, ...openedSeenIds]));
 
   const composerRange = composerOpen ? readComposerRange(view) : { from: 0, to: 0 };
   const layoutItems = [
@@ -367,6 +379,9 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   const [pageEdgeX, setPageEdgeX] = useState(0);
 
   const [replyingId, setReplyingId] = useState<string | null>(null);
+  useEffect(() => {
+    if (replyingId === null) onReplyClosed?.();
+  }, [replyingId, onReplyClosed]);
   const [replyDraft, setReplyDraft] = useState("");
   const [replyMode, setReplyMode] = useState<"reply" | "suggestion">("reply");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -690,7 +705,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     // openControl: opening a group popover can change a card's height, so the
     // greedy stack must re-measure or following cards overlap.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, structureKey, repositionKey, replyingId, activeId, showSeen, seenIds, openControl, composerOpen, composerDraft]);
+  }, [view, structureKey, repositionKey, replyingId, activeId, showSeen, openedSeenIds, seenIds, openControl, composerOpen, composerDraft]);
 
   // Wheel over the comment column scrolls the DOCUMENT. The column is a sibling
   // panel with no scrollable content of its own (cards are absolutely positioned
@@ -821,7 +836,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
             <button
               type="button"
               onClick={() => {
-                const first = ordered.find((t) => t.kind === "comment" && !seenIds.has(t.id));
+                const first = ordered.find((t) => canMarkSeen(t, author) && !seenIds.has(t.id));
                 if (first) onFocusThread(first);
               }}
               className={`flex h-6 items-center tabular-nums transition-transform hover:scale-105 ${ordered.length > 0 ? "px-1" : "px-2.5"}`}
@@ -938,6 +953,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                 return (
                   <div
                     key={card.id}
+                    data-review-card={card.id}
                     ref={(el) => {
                       if (el) cardRefs.current.set(card.id, el);
                       else cardRefs.current.delete(card.id);
@@ -989,6 +1005,22 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                         return (
                           <>
                             <div className="absolute right-2 top-2.5 flex gap-1">
+                              {canMarkSeen(card, author) ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); onToggleSeen(card); }}
+                                  title={isSeen ? "Mark unseen" : "Mark seen"}
+                                  aria-label={isSeen ? "Mark unseen" : "Mark seen"}
+                                  aria-pressed={isSeen}
+                                  className={`flex h-6 w-6 items-center justify-center rounded-full border hover:bg-[var(--line)] ${
+                                    isSeen
+                                      ? "border-[var(--accent)] text-[var(--accent)]"
+                                      : "border-[var(--line-strong)] text-[var(--muted)] hover:text-[var(--ink)]"
+                                  }`}
+                                >
+                                  <SeenIcon />
+                                </button>
+                              ) : null}
                               {s.type !== "delete" ? (
                                 <button
                                   type="button"
@@ -1085,10 +1117,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                           }`}
                           aria-label={isSeen ? "Mark unseen" : "Mark seen"}
                         >
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" />
-                            <circle cx="12" cy="12" r="3" />
-                          </svg>
+                          <SeenIcon />
                         </button>
                         <button
                           type="button"
@@ -1278,7 +1307,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                           rows={1}
                           value={replyDraft}
                           onChange={(e) => setReplyDraft(e.target.value)}
-                          onKeyDown={(e) => handleCommentKey(e, () => submitReply(card, false), () => submitReply(card, card.kind === "comment"), cancelReply)}
+                          onKeyDown={(e) => handleCommentKey(e, () => submitReply(card, false), () => submitReply(card, true), cancelReply)}
                           aria-label={replyMode === "suggestion" ? "Suggested replacement" : "Reply"}
                           placeholder={replyMode === "suggestion" ? "Write the replacement text…" : "Reply…  (⇧↵ for a new line)"}
                           className="block max-h-40 w-full resize-none overflow-y-auto rounded-md border border-[var(--line-strong)] bg-[var(--bg)] px-2 py-1.5 text-[13px] leading-relaxed text-[var(--ink)] outline-none [field-sizing:content] focus:border-[var(--accent)]"
@@ -1291,11 +1320,11 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                           >
                             {replyMode === "suggestion" ? "Create suggestion" : "Reply"} <span className="text-[10px] font-normal opacity-70">{MOD}↵</span>
                           </button>
-                          {card.kind === "comment" && replyMode === "reply" ? (
+                          {replyMode === "reply" ? (
                             <button
                               type="button"
                               onClick={() => submitReply(card, true)}
-                              title="Reply and mark this thread seen"
+                              title={`Reply and mark this ${card.kind === "comment" ? "thread" : "suggestion"} seen`}
                               className="flex items-center gap-1.5 rounded-md border border-[var(--line-strong)] px-2.5 py-1 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--line)]"
                             >
                               Reply &amp; seen <span className="text-[10px] font-normal text-[var(--faint)]">{MOD}⇧↵</span>
@@ -1378,6 +1407,16 @@ export default function CommentSidebar(props: CommentSidebarProps) {
         </>
       )}
     </div>
+  );
+}
+
+/** The eye of the Mark seen buttons. */
+function SeenIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
   );
 }
 

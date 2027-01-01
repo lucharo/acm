@@ -5,6 +5,7 @@ import MobileCommentSheet, {
   mobileReviewEntryLabel,
   seenToggleLabel,
 } from "./MobileCommentSheet";
+import { groupCards, scanTokens } from "../lib/criticmarkup";
 import type { SidebarCard } from "../lib/types";
 
 describe("mobile review state labels", () => {
@@ -45,6 +46,7 @@ describe("mobile review state labels", () => {
         documentPath: "/docs/draft.md",
         activeSeen: false,
         unseenCount: 0,
+        author: "You",
         richPreview: true,
         nextOpen: null,
         onClose: noop,
@@ -97,6 +99,7 @@ describe("mobile review state labels", () => {
         documentPath: "/docs/draft.md",
         activeSeen: false,
         unseenCount: 1,
+        author: "You",
         richPreview: true,
         nextOpen: null,
         onClose: noop,
@@ -149,6 +152,7 @@ describe("mobile review state labels", () => {
         documentPath: "/docs/draft.md",
         activeSeen: false,
         unseenCount: 1,
+        author: "You",
         richPreview: false,
         nextOpen: null,
         onClose: noop,
@@ -171,5 +175,42 @@ describe("mobile review state labels", () => {
 
     expect(html).toContain("**First** proposed item");
     expect(html).not.toContain("Rendered in document");
+  });
+
+  test("a suggestion offers Mark done once the person has commented on it, and Mark unseen after", () => {
+    const sheet = (text: string, activeSeen = false) => {
+      const noop = () => {};
+      return renderToStaticMarkup(
+        createElement(MobileCommentSheet, {
+          active: groupCards(scanTokens(text), text)[0],
+          activeSeen,
+          unseenCount: 0,
+          author: "Sam",
+          richPreview: true,
+          nextOpen: null,
+          onClose: noop,
+          onGoTo: noop,
+          onReply: noop,
+          onReplyAndSeen: noop,
+          onResolveThread: noop,
+          onEditComment: () => true,
+          onEditSuggestion: () => true,
+          onSuggestEdit: noop,
+          onToggleSeen: noop,
+          onApplySuggestion: noop,
+          onApplyAndResolveSuggestion: noop,
+          onRejectSuggestionEdit: noop,
+          applicableSuggestionIds: new Set<string>(),
+          onAcceptSuggestion: noop,
+          onRejectSuggestion: noop,
+        }),
+      );
+    };
+
+    expect(sheet("{++at dawn++}{>>@claude: earlier?<<}")).not.toContain("Mark done");
+    const replied = "{++at dawn++}{>>@claude: earlier?<<}{>>@Sam: yes<<}";
+    expect(sheet(replied)).toContain("Mark done");
+    expect(sheet(replied, true)).toContain("Mark unseen");
+    expect(sheet(replied, true)).toContain("Accept");
   });
 });
