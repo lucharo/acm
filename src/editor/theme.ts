@@ -1089,6 +1089,57 @@ export const acmTheme: Extension = EditorView.theme(
       content: '"Note"',
     },
 
+    // An image and the comments on it, as one box: the dots sit in the image's bottom
+    // right corner (the pencil has the top right) and take no room, so a comment never
+    // moves the page. The panel disc keeps a dot clear on light and dark pictures.
+    ".cm-crit-image-box": {
+      display: "inline-block",
+      position: "relative",
+      maxWidth: "100%",
+      verticalAlign: "baseline",
+    },
+    ".cm-crit-image-box .cm-crit-hl": {
+      backgroundColor: "transparent",
+      boxShadow: "none",
+      padding: "0",
+    },
+    ".cm-crit-image-box .cm-crit-hl--active img": {
+      boxShadow: "0 0 0 2px var(--crit-comment)",
+    },
+    ".cm-crit-image-box > .cm-crit-comment-anchor": {
+      position: "absolute",
+      bottom: "8px",
+      right: "calc(8px + var(--dots-after, 0) * 20px)",
+      width: "18px",
+      height: "18px",
+      margin: "0",
+      boxSizing: "border-box",
+      border: "4px solid var(--panel)",
+      backgroundColor: "var(--crit-comment)",
+      boxShadow: "0 1px 4px rgba(0, 0, 0, 0.25), 0 0 0 1px var(--line-strong)",
+      opacity: "1",
+      zIndex: "2",
+    },
+    ".cm-crit-image-box > .cm-crit-comment-anchor.cm-crit-comment-anchor--count": {
+      width: "auto",
+      height: "auto",
+      border: "0",
+    },
+    // A comment written right after an image is on the image: a dot, not a "Note" pill.
+    ".cm-crit-image-box > .cm-crit-comment-anchor.cm-crit-comment-anchor--point": {
+      width: "18px",
+      height: "18px",
+      padding: "0",
+    },
+    ".cm-crit-image-box > .cm-crit-comment-anchor--point::before": {
+      content: "none",
+    },
+    // A file that did not load is a line of text: its dot follows it, as in text.
+    ".cm-crit-image-box:has(.cm-md-image-missing) > .cm-crit-comment-anchor": {
+      position: "static",
+      marginLeft: "4px",
+    },
+
     // ── Inline SUGGEST: pair (renders like a native substitution) ───────────────
     // The struck "old" half reuses .cm-crit-sub-old (on the anchor highlight); this
     // widget supplies the green "new" half (.cm-crit-sub-new) + ✓/✗ + an optional
