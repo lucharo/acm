@@ -23,6 +23,16 @@ export type WakeEvent =
   | { event: "comment" | "ask" | "pending"; threadId: string; author: string; anchor: string | null }
   | ({ event: "review" } & WaitingCounts);
 
+/** The name a listener sent for itself, as one short line; "" when it sent none
+ *  (an older acm) or it does not decode. */
+export function listenerName(header: string | null): string {
+  try {
+    return decodeURIComponent(header ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+  } catch {
+    return "";
+  }
+}
+
 const ANCHOR_MAX = 60;
 
 function plural(n: number, word: string): string {
@@ -83,6 +93,16 @@ export function applySendState(
 
 function threadEvent(event: "comment" | "ask" | "pending", t: ThreadSummary): WakeEvent {
   return { event, threadId: t.id, author: t.lastAuthor, anchor: t.anchor };
+}
+
+/** Read what `content()` holds, again if a write lands meanwhile. A look at an older
+ *  document that finishes after a newer Send would take that Send for answered. */
+export async function readLatest<T>(content: () => string, read: (content: string) => Promise<T>): Promise<T> {
+  for (;;) {
+    const before = content();
+    const result = await read(before);
+    if (content() === before) return result;
+  }
 }
 
 export class AgentWake {

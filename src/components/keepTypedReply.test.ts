@@ -17,12 +17,14 @@ const DOC = "We go {==no-dig==}{>>@Sam: is it?<<} in March. {==Plot 9==}{>>@Priy
 let createRoot: typeof import("react-dom/client").createRoot;
 let Sheet: typeof import("./MobileCommentSheet").default;
 let Sidebar: typeof import("./CommentSidebar").default;
+let postOpenDrafts: typeof import("../lib/openDrafts").postOpenDrafts;
 beforeAll(async () => {
   GlobalRegistrator.register();
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   ({ createRoot } = await import("react-dom/client"));
   Sheet = (await import("./MobileCommentSheet")).default;
   Sidebar = (await import("./CommentSidebar")).default;
+  ({ postOpenDrafts } = await import("../lib/openDrafts"));
 });
 afterAll(() => GlobalRegistrator.unregister());
 
@@ -50,6 +52,7 @@ const sheet = (active: SidebarCard | null, more: Partial<Parameters<typeof Sheet
         active,
         activeSeen: false,
         unseenCount: 2,
+        author: "You",
         richPreview: true,
         nextOpen: null,
         onClose: nothing,
@@ -73,7 +76,7 @@ const sheet = (active: SidebarCard | null, more: Partial<Parameters<typeof Sheet
         onRejectSuggestion: nothing,
         ...more,
       });
-const show = (active: SidebarCard | null) => act(() => root.render(sheet(active)));
+const show = (active: SidebarCard | null, more: Parameters<typeof sheet>[1] = {}) => act(() => root.render(sheet(active, more)));
 const sidebarProps = {
   view: null,
   richPreview: false,
@@ -265,6 +268,20 @@ test("a comment being reworded in the sheet keeps its words when its editor is o
   press("Edit comment");
   expect(editor().value).toBe("is it, really?");
   expect(unpostedFor(PATH, rewordingKey(sam.comments[0].id))?.text).toBe("is it, really?");
+});
+
+test("Send posts a rewording that came back after a reload, and leaves an untouched comment alone", () => {
+  const [sam, priya] = cardsOf(DOC);
+  keepUnposted(PATH, { key: rewordingKey(sam.comments[0].id), text: "is it, really?", mode: "reply", quote: "", spot: null });
+  const edits: string[] = [];
+  const onEditComment = (_comment: unknown, text: string) => edits.push(text) > 0;
+  show(sam, { onEditComment });
+  act(() => void postOpenDrafts());
+  expect(edits).toEqual(["is it, really?"]);
+  show(priya, { onEditComment });
+  press("Edit comment");
+  act(() => void postOpenDrafts());
+  expect(edits).toHaveLength(1);
 });
 
 test("of two comments being reworded in a thread, the one whose editor is open stays open when the document changes", () => {

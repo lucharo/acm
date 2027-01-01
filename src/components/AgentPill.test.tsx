@@ -16,6 +16,7 @@ import type { AgentStatus } from "../lib/types";
 const status = (listening: number, comments: number, editRequests: number): AgentStatus => ({
   listening,
   toSend: { comments, editRequests },
+  names: [],
 });
 
 describe("agentPillLabels", () => {
