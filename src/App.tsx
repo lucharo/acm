@@ -68,6 +68,20 @@ import ToastStack from "./components/Toast";
 import type { ToastItem } from "./components/Toast";
 import PrintDocument, { waitForPrintImages } from "./components/PrintDocument";
 import Launcher from "./components/Launcher";
+import { useHostReport } from "./host/host";
+import UnpostedStrip from "./components/UnpostedStrip";
+import { followToken } from "./lib/activeCard";
+import {
+  NEW_COMMENT,
+  dropUnposted,
+  followUnposted,
+  lastTypedInto,
+  readUnposted,
+  setAsideNewComment,
+  shortWords,
+  strandedUnposted,
+  useKeepUnposted,
+} from "./lib/unposted";
 import { pendingFormatField, toggleStrong, toggleEmphasis } from "./editor/formatting";
 import { insertLink } from "./editor/blockFormat";
 import { editableLinkAtPos } from "./editor/inlineEditModels";
@@ -131,20 +145,6 @@ import type {
 } from "./lib/types";
 import AgentPill, { agentAvailable, askFeedback, saveStatusOf } from "./components/AgentPill";
 import { composerKeyOutsideBox } from "./components/commentKeys";
-import { useHostReport } from "./host/host";
-import UnpostedStrip from "./components/UnpostedStrip";
-import { followToken } from "./lib/activeCard";
-import {
-  NEW_COMMENT,
-  dropUnposted,
-  followUnposted,
-  lastTypedInto,
-  readUnposted,
-  setAsideNewComment,
-  shortWords,
-  strandedUnposted,
-  useKeepUnposted,
-} from "./lib/unposted";
 
 
 
@@ -322,11 +322,7 @@ function Workspace({
 }: WorkspaceProps) {
   // `doc` mirrors the editor buffer so review surfaces can scan tokens.
   const [doc, setDoc] = useState(initialDoc);
-  // A reload comes back to the card a reply was being typed on.
-  const [activeId, setActiveId] = useState<string | null>(() => {
-    setAsideNewComment(documentPath);
-    return lastTypedInto(readUnposted(documentPath), new Set(scanTokens(initialDoc).map((t) => t.id)));
-  });
+  const [activeId, setActiveId] = useState<string | null>(null);
   const [repositionKey, setRepositionKey] = useState(0);
   const [view, setView] = useState<EditorView | null>(null);
   const [tocOpen, setTocOpen] = useState(false);
@@ -882,12 +878,24 @@ function Workspace({
     if (!v || threads.length === 0) return;
     const ordered = [...threads].sort((a, b) => a.from - b.from);
     const unseen = ordered.filter((t) => !t.comments.every((c) => seen.has(commentKey(c))));
-    const typing = ordered.find((t) => t.comments.some((c) => c.id === activeId));
-    const target = typing ?? (unseen.length ? unseen : ordered).at(-1)!;
+    const target = (unseen.length ? unseen : ordered).at(-1)!;
     const targetPos = tokenAnchorPos(target, cards, anchorRangeByCardId);
     requestAnimationFrame(() => {
       v.dispatch({ effects: EditorView.scrollIntoView(targetPos, { y: "center" }) });
     });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // A reload comes back to the card a reply was being typed on, over the landing above.
+  useEffect(() => {
+    setAsideNewComment(documentPath);
+    setDiscards((n) => n + 1);
+    const typedInto = lastTypedInto(readUnposted(documentPath), new Set(tokens.map((t) => t.id)));
+    const card = typedInto && cards.find((c) => c.id === typedInto || c.comments.some((t) => t.id === typedInto));
+    if (!card) return;
+    setActiveId(card.id);
+    const at = tokenAnchorPos(card, cards, anchorRangeByCardId);
+    requestAnimationFrame(() => editor.viewRef.current?.dispatch({ effects: EditorView.scrollIntoView(at, { y: "center" }) }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

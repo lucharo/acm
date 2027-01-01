@@ -14,11 +14,11 @@
 import { useState } from "react";
 import type { SidebarCard, CommentToken, SuggestionToken } from "../lib/types";
 import { suggestionReplacement } from "../lib/criticmarkup";
-import { cardWords, dropUnposted, rewordable, rewordingKey, unpostedFor, useKeepUnposted } from "../lib/unposted";
 import { authorColor } from "./authorColor";
 import { SuggestionDiff } from "./SuggestionDiff";
 import { handleCommentKey } from "./commentKeys";
 import { standaloneAdditionTitle } from "./CommentSidebar";
+import { cardWords, dropUnposted, rewordable, rewordingKey, unpostedFor, useKeepUnposted } from "../lib/unposted";
 import ReviewTextEditor, { closeReviewEditorAfterSuccessfulSave } from "./ReviewTextEditor";
 
 interface MobileCommentSheetProps {
@@ -295,7 +295,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
           {active?.kind === "comment" ? (
             <>
               {composeMode === "suggestion" ? (
-                <button type="button" onClick={() => { setComposeMode("reply"); }} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--muted)]`}>
+                <button type="button" onClick={() => { setComposeMode("reply"); setDraft(""); }} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--muted)]`}>
                   Cancel suggestion
                 </button>
               ) : (

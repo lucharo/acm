@@ -358,21 +358,11 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   // outside the page sheet. Negative when the page sits left of this column.
   const [pageEdgeX, setPageEdgeX] = useState(0);
 
-  // A box with words in it is open again after a reload, and words typed on another
-  // card come back with its Reply.
-  const [replyingId, setReplyingId] = useState<string | null>(
-    () => readUnposted(documentPath).find((u) => cards.some((card) => card.id === u.key))?.key ?? null,
-  );
-  const [replyDraft, setReplyDraft] = useState(() => (replyingId && unpostedFor(documentPath, replyingId)?.text) || "");
-  const [replyMode, setReplyMode] = useState<"reply" | "suggestion">(
-    () => (replyingId && unpostedFor(documentPath, replyingId)?.mode) || "reply",
-  );
-  const [editingId, setEditingId] = useState<string | null>(
-    () => cards.flatMap(rewordable).find((t) => unpostedFor(documentPath, rewordingKey(t.id)))?.id ?? null,
-  );
-  const [editDraft, setEditDraft] = useState(
-    () => (editingId && unpostedFor(documentPath, rewordingKey(editingId))?.text) || "",
-  );
+  const [replyingId, setReplyingId] = useState<string | null>(null);
+  const [replyDraft, setReplyDraft] = useState("");
+  const [replyMode, setReplyMode] = useState<"reply" | "suggestion">("reply");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState("");
   const [editOriginal, setEditOriginal] = useState("");
   const wordsOf = (tokenId: string) => {
     const card = cards.find((c) => c.id === tokenId || rewordable(c).some((t) => t.id === tokenId));
@@ -406,6 +396,15 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     if (editingId) dropUnposted(documentPath, rewordingKey(editingId));
     setEditingId(null);
   }
+  // A box with words in it is open again after a reload; words typed on any other
+  // card come back with its Reply.
+  useEffect(() => {
+    const replied = readUnposted(documentPath).find((u) => cards.some((card) => card.id === u.key));
+    if (replied) openReply(replied.key, replied.mode);
+    const reworded = cards.flatMap(rewordable).find((t) => unpostedFor(documentPath, rewordingKey(t.id)));
+    if (reworded) openEdit(reworded.id, "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // Which group CONTROL's "see the whole set" surface is open (popover / inline
   // expand), keyed by the member comment whose chip was clicked — so opening it on
   // one member card doesn't fan the popover out across every sibling card. One at a

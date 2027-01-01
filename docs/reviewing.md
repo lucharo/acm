@@ -42,7 +42,6 @@ Comments can share a group too (an agent writes them with `acm comment --group <
 
 - **Select text** to reveal **Add comment** and **Make suggestion** beside the selection, or press `Cmd+Option+M` / `Cmd+Option+S` (`Ctrl+Alt+M` / `Ctrl+Alt+S` on Windows and Linux). The comment box takes the cursor, so you can type straight away.
 - **Reply** adds a comment to the thread. **Suggest edit** on a thread proposes new wording for its span.
-- **What you type and have not posted is kept** in this browser: it is still there when the document changes, when you open another card and after a reload. If its comment goes away first, your words show at the top of the page until you discard them.
 - **Mark seen** records that you have read a thread. Agents see the same seen state in `acm threads`.
 - **Resolve** removes the whole thread, comments and anchor markup, keeps the prose and moves to the next card. A resolved thread is gone from the file; [history](#undo-and-history) still has it.
 - **Ask agent to edit** on a comment thread with a highlighted span replies "please suggest an edit" and marks the thread seen. An agent running `acm threads` sees it marked `[edit requested]` and answers with a SUGGEST card. Like a comment, it waits for **Send**, and is counted in it; with **Notify agent on each comment** on, a listening agent is woken at once. The button is on only while an agent is listening. With none, it is greyed out and its tooltip says how to start one. To leave a request for an agent that reads `acm threads` later, reply "please suggest an edit" yourself.
@@ -88,6 +87,8 @@ The review keys work only when the focus is outside the text (click the card, or
 - `Cmd+Z` undoes in the editor, including a group applied in one step.
 - While ACM edits a document it records a history of versions. Every agent write through `acm` also takes a snapshot first. See `acm history` and `acm restore` in the [CLI reference](cli.md#acm-history).
 - Every accept, reject and resolve is logged; `acm decisions` lists them.
+
+**What you type and have not posted is kept** in this browser: it is still there when the document changes, when you open another card and after a reload. If its comment goes away first, your words show at the top of the page until you discard them.
 
 ## Narrow screens
 
