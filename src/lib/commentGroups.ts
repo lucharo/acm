@@ -78,7 +78,7 @@ export function keepGroupTalk<P extends { edits: RangedEdit[]; events: DecisionE
   const threads = groupThreads(scanTokens(content).filter(isComment), content);
   const edits = plans.flatMap((plan, index) => plan.edits.map((old) => ({ index, old, edit: { ...old }, unwrapped: false, talk: [] as CommentToken[] })));
   const covering = (thread: CommentThread) => edits.find(({ old }) => old.from <= thread.from && thread.to <= old.to);
-  const moved: { index: number; edit: RangedEdit }[] = [];
+  const moved: { index: number; edit: RangedEdit | null }[] = []; // null: it went in an edit that is there
   for (const thread of threads) {
     const taken = covering(thread);
     if (!taken) continue;
@@ -87,7 +87,11 @@ export function keepGroupTalk<P extends { edits: RangedEdit[]; events: DecisionE
       const member = thread.comments.filter((c) => !talk.includes(c) && groupIdsOf([c])[0] === group);
       if (talk.length === 0 || member.some((c) => taken.edit.insert.includes(c.raw))) continue;
       const heir = threads.find((t) => !covering(t) && groupIdsOf(t.comments).includes(group));
-      if (!heir) continue;
+      // Else one that is decided too, and keeps another of the group's edits.
+      const partly = heir ? undefined : edits.find((e) =>
+        e !== taken && threads.some((t) => covering(t) === e &&
+          t.comments.some((c) => groupIdsOf([c])[0] === group && !groupTalk([t], group).includes(c) && e.edit.insert.includes(c.raw))));
+      if (!heir && !partly) continue;
       for (const { raw } of talk) taken.edit.insert = taken.edit.insert.replace(raw, () => "");
       // Nothing else was said there: the words need no highlight any more.
       const bare = /^\{==([\s\S]*)==\}$/.exec(taken.edit.insert);
@@ -96,13 +100,15 @@ export function keepGroupTalk<P extends { edits: RangedEdit[]; events: DecisionE
         taken.unwrapped = true;
       }
       taken.talk.push(...talk);
-      moved.push({ index: taken.index, edit: { from: heir.to, to: heir.to, insert: talk.map((c) => c.raw).join("") } });
+      const said = talk.map((c) => c.raw).join("");
+      if (partly) partly.edit.insert += said;
+      moved.push({ index: taken.index, edit: heir ? { from: heir.to, to: heir.to, insert: said } : null });
     }
   }
   if (moved.length === 0) return [...plans];
   return plans.map((plan, index) => {
     const mine = edits.filter((e) => e.index === index);
-    const added = moved.filter((m) => m.index === index).map((m) => m.edit);
+    const added = moved.flatMap((m) => (m.index === index && m.edit ? [m.edit] : []));
     return {
       ...plan,
       edits: [...mine.map((e) => e.edit), ...added].sort((a, b) => a.from - b.from),

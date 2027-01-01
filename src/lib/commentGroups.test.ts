@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { applyRangedEdits, groupThreads, scanTokens, suggestionThreadEdit } from "./criticmarkup";
+import { applyRangedEdits, groupThreads, scanTokens, suggestionGroupEdits, suggestionThreadEdit } from "./criticmarkup";
 import {
   keepGroupTalk,
   groupTalk,
@@ -16,7 +16,7 @@ import {
 import { isComment } from "./types";
 import { addAnchoredComment } from "./agentEdits";
 import { combinePlans } from "./agentRound";
-import { structuredSuggestionDecision, threadResolveDecision } from "./decision";
+import { structuredSuggestionDecision, structuredSuggestionGroupDecisions, threadResolveDecision } from "./decision";
 
 const FACTS =
   "Some {==fact one==}{>>@claude: NOTE[g:facts]: Source A.<<} and " +
@@ -120,6 +120,16 @@ describe("keepGroupTalk (#97)", () => {
     expect(three.events.map(({ target }) => three.content.slice(target.afterFrom, target.afterTo))).toEqual(["new a", "new b"]);
     const two = both(`${EDIT("a")}${WHY} ${EDIT("b")}.`);
     expect([two.conflicts, two.content]).toEqual([[], `{==new a==}${WHY} new b.`]);
+  });
+
+  test("a thread that keeps another of the group's edits takes it, though one there is decided", () => {
+    const content = `One ${EDIT("a")}${WHY} and {==b==}{>>@claude: SUGGEST[g:x]: c<<}{>>@claude: SUGGEST[g:x]: d<<}.`;
+    const edits = suggestionGroupEdits(content, "x", "accept", "keep-discussion").edits;
+    const events = structuredSuggestionGroupDecisions(content, "x", "accept", "accept", "Luis", "gui");
+    const [kept] = keepGroupTalk(content, [{ edits, events }]);
+    const after = applyRangedEdits(content, kept.edits);
+    expect(after).toBe(`One new a and {==c==}{>>@claude: SUGGEST[g:x]: d<<}${WHY}.`);
+    expect(kept.events.map(({ target }) => after.slice(target.afterFrom, target.afterTo))).toEqual(["new a", "c"]);
   });
 
   test("resolving a group's first note leaves the answers with the next one", () => {

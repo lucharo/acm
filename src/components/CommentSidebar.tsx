@@ -630,10 +630,11 @@ export default function CommentSidebar(props: CommentSidebarProps) {
           ? visibleCards.find((t) => t.id === activeId || t.comments.some((c) => c.id === activeId))
           : null;
         const activeItemId = composerOpen ? COMPOSER_ID : (activeThread?.id ?? null);
-        const activeGroup = activeThread ? groupIdOfCard(activeThread) : null;
         const next = layoutSidebarCards(measured, activeItemId, {
           bubbleGap: BUBBLE_GAP,
-          headerId: !composerOpen && activeGroup && headed.get(activeGroup) === activeThread ? groupCardId(activeGroup) : null,
+          headerIds: composerOpen || !activeThread
+            ? []
+            : groupIdsOfCard(activeThread).filter((id) => headed.get(id) === activeThread).map(groupCardId),
         });
 
         let maxBottom = 0;
