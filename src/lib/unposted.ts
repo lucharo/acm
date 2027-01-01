@@ -27,7 +27,7 @@ export interface Unposted {
   at: number;
 }
 
-type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+type Store = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
 
 function browserStore(): Store | null {
   try {
@@ -37,16 +37,17 @@ function browserStore(): Store | null {
   }
 }
 
-/** Two people can share one browser behind a sign-in (`acm serve`): each one's words are
- *  under their own address, and never move when the other signs in. */
-export function unpostedStorageKey(store: Store | null, documentPath: string): string {
+/** Each box has an entry of its own, so a tab never rewrites what another one keeps. Two
+ *  people can share one browser behind a sign-in (`acm serve`): each one's words are under
+ *  their own address, and never move when the other signs in. */
+export function unpostedStorageKey(store: Store | null, documentPath: string, key = ""): string {
   let owner = "";
   try {
     owner = store?.getItem(PROXY_USER_KEY) ?? "";
   } catch {
     // (a store that can't be read keeps nothing either)
   }
-  return `${UNPOSTED_PREFIX}${encodeURIComponent(owner)}:${encodeURIComponent(documentPath)}`;
+  return `${UNPOSTED_PREFIX}${[owner, documentPath, key].map(encodeURIComponent).join(":")}`;
 }
 
 function isUnposted(value: unknown): value is Unposted {
@@ -69,11 +70,26 @@ const unsaved = new WeakMap<object, Map<string, Map<string, Unposted | null>>>()
 
 /** What the store holds for this document. */
 function stored(documentPath: string, store: Store | null): Unposted[] {
+  const all: Unposted[] = [];
   try {
-    const all: unknown = JSON.parse(store?.getItem(unpostedStorageKey(store, documentPath)) ?? "[]");
-    return Array.isArray(all) ? all.filter(isUnposted) : [];
+    const prefix = unpostedStorageKey(store, documentPath);
+    for (let i = 0; store && i < store.length; i += 1) {
+      const name = store.key(i);
+      const words = name?.startsWith(prefix) ? parsed(store.getItem(name)) : null;
+      if (words && name === unpostedStorageKey(store, documentPath, words.key)) all.push(words);
+    }
   } catch {
-    return [];
+    // (a store that can't be read holds nothing)
+  }
+  return all;
+}
+
+function parsed(text: string | null): Unposted | null {
+  try {
+    const words: unknown = JSON.parse(text ?? "null");
+    return isUnposted(words) ? words : null;
+  } catch {
+    return null;
   }
 }
 
@@ -93,21 +109,30 @@ export function onUnpostedChange(listener: () => void): () => void {
   return () => void listeners.delete(listener);
 }
 
-function write(documentPath: string, all: Unposted[], store: Store | null): void {
+/** Keep `all` where `was` was read: only the boxes that differ are written, and one the
+ *  store refuses waits in `unsaved` for the next write. */
+function write(documentPath: string, was: readonly Unposted[], all: readonly Unposted[], store: Store | null): void {
   const byDocument = unsaved.get(store ?? NO_STORE) ?? new Map<string, Map<string, Unposted | null>>();
   unsaved.set(store ?? NO_STORE, byDocument);
-  const was = stored(documentPath, store);
-  const keys = new Set(all.map((u) => u.key));
-  const held = new Map<string, Unposted | null>();
-  for (const u of was) if (!keys.has(u.key)) held.set(u.key, null);
-  for (const u of all) if (!was.some((w) => JSON.stringify(w) === JSON.stringify(u))) held.set(u.key, u);
+  const held = byDocument.get(documentPath) ?? new Map<string, Unposted | null>();
   byDocument.set(documentPath, held);
-  try {
-    if (all.length === 0) store?.removeItem(unpostedStorageKey(store, documentPath));
-    else store?.setItem(unpostedStorageKey(store, documentPath), JSON.stringify(all));
-    if (store) byDocument.delete(documentPath);
-  } catch {
-    // (kept in `unsaved`)
+  const before = new Map(was.map((u) => [u.key, JSON.stringify(u)]));
+  for (const u of all) {
+    if (before.get(u.key) !== JSON.stringify(u)) held.set(u.key, u);
+    before.delete(u.key);
+  }
+  for (const key of before.keys()) held.set(key, null);
+  // (what is dropped goes first, and makes room)
+  for (const [key, words] of [...held].sort(([, a], [, b]) => Number(a !== null) - Number(b !== null))) {
+    try {
+      if (!store) break;
+      const name = unpostedStorageKey(store, documentPath, key);
+      if (words) store.setItem(name, JSON.stringify(words));
+      else store.removeItem(name);
+      held.delete(key);
+    } catch {
+      // (kept in `unsaved`)
+    }
   }
   for (const listener of listeners) listener();
 }
@@ -128,12 +153,12 @@ export function keepUnposted(
   at = Date.now(),
   store = browserStore(),
 ): void {
-  const others = readUnposted(documentPath, store).filter((u) => u.key !== words.key);
-  write(documentPath, isBlank(words) ? others : [{ ...words, text: words.text ?? "", at }, ...others], store);
+  const was = readUnposted(documentPath, store).filter((u) => u.key === words.key);
+  write(documentPath, was, isBlank(words) ? [] : [{ ...words, text: words.text ?? "", at }], store);
 }
 
 export function dropUnposted(documentPath: string, key: string, store = browserStore()): void {
-  write(documentPath, readUnposted(documentPath, store).filter((u) => u.key !== key), store);
+  write(documentPath, readUnposted(documentPath, store).filter((u) => u.key === key), [], store);
 }
 
 /** The tokens of a card that can be reworded, in the order the card shows them. */
@@ -194,7 +219,7 @@ export function openUnposted(documentPath: string, text: string, store = browser
   if (all.length === 0) return;
   const tokens = scanTokens(text);
   const sure = (u: Unposted, id: string) => (u.spot !== null && u.spot === spotOf(text, tokens, id) ? id : null);
-  write(documentPath, moved(all, text, tokens, sure).map((u) => (u.key === NEW_COMMENT ? setAside(u) : u)), store);
+  write(documentPath, all, moved(all, text, tokens, sure).map((u) => (u.key === NEW_COMMENT ? setAside(u) : u)), store);
 }
 
 /** The kept words, each under the key its token has in `text`, as `follow` says it. A
@@ -233,7 +258,12 @@ export const wasNewComment = (words: Unposted) => words.key.startsWith(LEFT) && 
 export function followUnposted(documentPath: string, before: string, after: string, store = browserStore()): void {
   const all = readUnposted(documentPath, store);
   if (all.length === 0) return;
-  write(documentPath, moved(all, after, scanTokens(after), (_words, id) => followToken(before, after, id)), store);
+  const tokens = scanTokens(after);
+  const ids = (list: readonly CritToken[]) => new Set(list.map((t) => t.id));
+  const [old, now] = [ids(scanTokens(before)), ids(tokens)];
+  // (words another tab keeps may be at their place in the new text already)
+  const follow = (_words: Unposted, id: string) => (old.has(id) ? followToken(before, after, id) : now.has(id) ? id : null);
+  write(documentPath, all, moved(all, after, tokens, follow), store);
 }
 
 /** The text around the comments changed and no comment did: what each stands after, as it is now. */
@@ -243,7 +273,7 @@ export function respotUnposted(documentPath: string, text: string, tokens: reado
     const id = tokenOf(u.key);
     return id === null || !tokens.some((t) => t.id === id) ? u : { ...u, spot: spotOf(text, tokens, id) };
   });
-  if (now.some((u, i) => u.spot !== all[i].spot)) write(documentPath, now, store);
+  if (now.some((u, i) => u.spot !== all[i].spot)) write(documentPath, all, now, store);
 }
 
 /** Kept words that no box will show again: their comment has gone, or a reload
