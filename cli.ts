@@ -17,6 +17,7 @@ import { ACM_BUILD, ACM_VERSION } from "./src/version";
 import { formatBuild } from "./src/buildInfo";
 import { currentBuildInfo } from "./scripts/build-info";
 import { prepareDocumentTarget } from "./src/server/documentTarget";
+import type { LastEditor } from "./src/server/frontDoor";
 import { startLauncherServer } from "./src/server/launcher";
 import { recordRecentDocument } from "./src/server/recent";
 import { findUserReviewSkill, NO_REVIEW_PREFERENCES } from "./src/server/reviewSkill";
@@ -281,14 +282,15 @@ try {
         port,
         cwd: process.cwd(),
         ...assets,
-        openDocument: (documentPath, assetRoot) => {
-          const port = openHere(documentPath, assetRoot).finally(() => opening.delete(port));
+        openDocument: (documentPath, last) => {
+          const port = openHere(documentPath, last).finally(() => opening.delete(port));
           opening.add(port);
           return port;
         },
       }),
     );
-    async function openHere(documentPath: string, assetRoot = assetRootArg): Promise<number> {
+    async function openHere(documentPath: string, last?: LastEditor): Promise<number> {
+      const assetRoot = last ? last.assetRoot : assetRootArg;
       const served = await servedOwnerOf(documentPath);
       if (served) throw new Error(servedDocumentMessage("acm edit", documentPath, served.port));
       const file = realpathSync(documentPath);

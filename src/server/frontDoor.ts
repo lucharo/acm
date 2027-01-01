@@ -12,9 +12,14 @@ import { isConnectionRefused, liveInstances } from "./instances";
 import { projectPaths } from "./projects";
 import { listRecentDocuments } from "./recent";
 
-/** Serve a document, or find the editor that already has it: the server's port. `assetRoot`
- *  is the image folder of the editor it had before, if that was given one. */
-export type OpenDocument = (path: string, assetRoot?: string) => Promise<number>;
+/** Serve a document, or find the editor that already has it: the server's port. `last`
+ *  is the editor it had before, to go on as that did: with no `assetRoot` it had the default
+ *  image folder, whatever this ACM was given. Without `last`, this ACM's own folder is used. */
+export type OpenDocument = (path: string, last?: LastEditor) => Promise<number>;
+
+export interface LastEditor {
+  assetRoot?: string;
+}
 
 interface Relay {
   upstream: WebSocket;
@@ -44,15 +49,15 @@ export const sameDocument = (one: string, other: string) => one.slice(-8) === ot
 
 export function createFrontDoor(openDocument: OpenDocument) {
   const known = new Map<string, string>(); // id → path
-  const assetRoots = new Map<string, { root?: string; seen: string }>(); // id → the image folder its editor was given, when last seen
+  const lastEditors = new Map<string, LastEditor & { seen: string }>(); // id → its editor, when last seen
   const opening = new Map<string, Promise<number>>();
 
   /** One request opens a document; others for it meanwhile wait for the same answer. */
-  function openOnce(path: string, assetRoot?: string): Promise<number> {
+  function openOnce(path: string, last?: LastEditor): Promise<number> {
     const file = realPath(path);
     const already = opening.get(file);
     if (already) return already;
-    const started = openDocument(path, assetRoot).finally(() => opening.delete(file));
+    const started = openDocument(path, last).finally(() => opening.delete(file));
     opening.set(file, started);
     return started;
   }
@@ -77,17 +82,17 @@ export function createFrontDoor(openDocument: OpenDocument) {
     return path;
   }
 
-  /** The image folder of the last editor a document had: one seen here, or one that only
-   *  left its record, whichever was later. */
-  async function assetRootOf(id: string): Promise<string | undefined> {
-    const here = assetRoots.get(id);
+  /** The last editor a document had: one seen here, or one that only left its record,
+   *  whichever was later. */
+  async function lastEditorOf(id: string): Promise<LastEditor | undefined> {
+    const here = lastEditors.get(id);
     const kept = (await listRecentDocuments(Number.POSITIVE_INFINITY)).find((document) => sameDocument(documentId(document.path), id));
-    return here && !(kept && kept.openedAt > here.seen) ? here.root : kept?.assetRoot;
+    return here && !(kept && kept.openedAt > here.seen) ? here : kept;
   }
 
   function remember(id: string, editor: { doc: string; assetRoot?: string }) {
     known.set(id, editor.doc);
-    assetRoots.set(id, { root: editor.assetRoot, seen: new Date().toISOString() });
+    lastEditors.set(id, { assetRoot: editor.assetRoot, seen: new Date().toISOString() });
   }
 
   async function editorOf(path: string) {
@@ -103,7 +108,7 @@ export function createFrontDoor(openDocument: OpenDocument) {
    *  reloaded: images and the link itself can lead elsewhere from there. */
   async function portOf(id: string, path: string): Promise<number> {
     const editor = await editorOf(path);
-    if (!editor) return openOnce(path, await assetRootOf(id));
+    if (!editor) return openOnce(path, await lastEditorOf(id));
     remember(id, editor);
     return editor.port;
   }
@@ -126,8 +131,10 @@ export function createFrontDoor(openDocument: OpenDocument) {
     async open(path: string): Promise<{ url: string; port: number; wasOpen: boolean }> {
       const editor = await editorOf(path);
       const id = documentId(path);
-      const port = await openOnce(path, await assetRootOf(id));
-      remember(id, editor ?? { doc: path, assetRoot: await assetRootOf(id) });
+      const last = await lastEditorOf(id);
+      // Opened anew, so the default of an earlier editor gives way to what this ACM was given.
+      const port = await openOnce(path, last?.assetRoot ? last : undefined);
+      remember(id, editor ?? { doc: path, ...(await lastEditorOf(id)) });
       return { url: `/d/${id}/`, port, wasOpen: !!editor };
     },
 
@@ -157,7 +164,7 @@ export function createFrontDoor(openDocument: OpenDocument) {
         return await send();
       } catch (error) {
         if (!isConnectionRefused(error)) return new Response("The editor did not answer.", { status: 502 });
-        port = await openOnce(known.get(id) ?? path, await assetRootOf(id)); // listed as running, but gone: nothing was sent
+        port = await openOnce(known.get(id) ?? path, await lastEditorOf(id)); // listed as running, but gone: nothing was sent
         return send();
       }
     },

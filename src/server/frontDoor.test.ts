@@ -13,6 +13,7 @@ let root: string;
 let home: AcmLauncherServer;
 let origin: string;
 let started: AcmServer[];
+let homeFolder: string | undefined; // the image folder the home was given
 let own: Map<string, AcmServer>; // what the home page opened itself: it asks for one again and gets the same
 const savedConfig = process.env.XDG_CONFIG_HOME;
 
@@ -23,7 +24,8 @@ beforeEach(() => {
   writeFileSync(join(root, "dist", "index.html"), "the page");
   started = [];
   own = new Map();
-  home = startLauncherServer({ cwd: root, port: 0, staticDir: join(root, "dist"), openDocument: async (path, assetRoot) => (own.get(path) ?? start(path, true, assetRoot)).port });
+  homeFolder = undefined;
+  home = startLauncherServer({ cwd: root, port: 0, staticDir: join(root, "dist"), openDocument: async (path, last) => (own.get(path) ?? start(path, true, last ? last.assetRoot : homeFolder)).port });
   origin = `http://127.0.0.1:${home.port}`;
 });
 afterEach(async () => {
@@ -148,6 +150,23 @@ describe("every document at the home page's address", () => {
     end(agents);
     await recordRecentDocument(path, new Date(Date.now() + 1000).toISOString()); // one with no folder of its own
     expect(await image()).toBe(403);
+  });
+
+  test("an editor with the default folder is taken over with it, and a new one gets this ACM's", async () => {
+    mkdirSync(join(root, "draft"));
+    write("plot.png", "pixels");
+    homeFolder = root;
+    const image = async (path: string) => (await fetch(`${origin}/d/${documentId(path)}/api/asset?path=../plot.png`)).status;
+    const path = write("draft/one.md", "![](../plot.png)");
+    const agents = start(path);
+    await listed(agents);
+    expect(await image(path)).toBe(403);
+    end(agents);
+    expect(await image(path)).toBe(403);
+
+    const other = write("draft/two.md", "![](../plot.png)");
+    await open(other);
+    expect(await image(other)).toBe(200);
   });
 
   test("a long document is saved, and one reached by a link keeps the path its editor used", async () => {
