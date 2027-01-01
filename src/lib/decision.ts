@@ -444,7 +444,10 @@ export function structuredSuggestionDecision(
     resultingText,
     proposer: comment.author,
     ...taken,
-    ...(taken.comments?.length === 1 && thread.comments.length > 1 ? { turn: thread.comments.findIndex((item) => item.id === comment.id) } : {}),
+    // With a request that Apply takes along, it is the first of the two that goes back.
+    ...(taken.comments && taken.comments.length < thread.comments.length
+      ? { turn: thread.comments.findIndex((item) => commentKey(item) === commentKey(taken.comments![0])) }
+      : {}),
   });
 }
 

@@ -57,6 +57,15 @@ describe("past threads (#108)", () => {
     expect(pastThreads(gone, "The mill closed.\n\n{>>@Luis: Cut?<<}\n")).toEqual([]);
   });
 
+  test("a request that Apply took along goes back before the other suggestion", () => {
+    const [ask, one, other] = ["{>>@Luis: please suggest an edit<<}", "{>>@claude: SUGGEST: windmill<<}", "{>>@claude: SUGGEST: watermill<<}"];
+    const text = `The {==mill==}${ask}${one}${other} closed.`;
+    const comment = scanTokens(text).filter((t): t is CommentToken => t.type === "comment")[1];
+    const now = `The {==windmill==}${other} closed.`;
+    const edit = putBackEdit(now, structuredSuggestionDecision(text, comment, "accept", "apply", "Luis", "gui")!)!;
+    expect(now.slice(0, edit.from) + edit.insert + now.slice(edit.to)).toBe(`The {==windmill==}${ask}${other} closed.`);
+  });
+
   test("a rejected suggestion goes back before what was asked after it", () => {
     const [suggest, ask] = ["{>>@claude: SUGGEST: windmill<<}", "{>>@Luis: please suggest an edit<<}"];
     const text = `The {==mill==}${suggest}${ask} closed.`;
