@@ -129,12 +129,15 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
   const [boxFor, setBoxFor] = useState<string | null>(null);
   if (boxFor !== (active?.id ?? null)) {
     const reply = active && unpostedFor(documentPath, active.id);
-    const reworded = active ? rewordable(active).find((t) => unpostedFor(documentPath, rewordingKey(t.id))) : undefined;
+    const kept = active ? rewordable(active).find((t) => unpostedFor(documentPath, rewordingKey(t.id))) : undefined;
     setBoxFor(active?.id ?? null);
     setDraft(reply?.text ?? "");
     setComposeMode(reply?.mode ?? "reply");
-    // (a card can take another id under an open editor: that stays while its comment is in the card)
+    // In a card that only moved or took another first comment, the open editor stays while its
+    // comment is there, and closes with it: never another comment's in its place.
+    const sameCard = boxFor === MOVED || active?.comments.some((t) => t.id === boxFor);
     if (!active || !rewordable(active).some((t) => t.id === editingId)) {
+      const reworded = sameCard ? undefined : kept;
       setEditingId(reworded?.id ?? null);
       setEditDraft(reworded ? unpostedFor(documentPath, rewordingKey(reworded.id))!.text : "");
       setEditOriginal(null);
