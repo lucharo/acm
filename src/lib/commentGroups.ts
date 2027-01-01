@@ -9,6 +9,7 @@ import {
   anchorHighlightFor,
   commentKey,
   groupThreads,
+  inLiteral,
   isEditRequestBody,
   resolveAnchorEdit,
   scanTokens,
@@ -62,6 +63,10 @@ export function groupThread<T extends Pick<CommentThread, "comments">>(threads: 
   );
 }
 
+/** The comments of a document, without those an example in code shows. */
+export const liveComments = (content: string): CommentToken[] =>
+  scanTokens(content).filter((token): token is CommentToken => isComment(token) && !inLiteral(content, token.from));
+
 type RangedEdit = { from: number; to: number; insert: string };
 
 /** The groups a comment's thread stands for, by the edits and notes in it. */
@@ -75,22 +80,30 @@ export function groupIdsOf(comments: readonly Pick<CommentToken, "body">[]): str
  *  when there is none, the discussion goes as the edits say. Each plan's decisions are told
  *  where their result now is, and no longer say that the moved comments went. */
 export function keepGroupTalk<P extends { edits: RangedEdit[]; events: DecisionEvent[] }>(content: string, plans: readonly P[]): P[] {
-  const threads = groupThreads(scanTokens(content).filter(isComment), content);
+  const threads = groupThreads(liveComments(content), content);
   const edits = plans.flatMap((plan, index) => plan.edits.map((old) => ({ index, old, edit: { ...old }, unwrapped: false, talk: [] as CommentToken[] })));
   const covering = (thread: CommentThread) => edits.find(({ old }) => old.from <= thread.from && thread.to <= old.to);
+  /** The edit that covers a thread, or ends with it: nothing can be added after that one. */
+  const changing = (thread: CommentThread) =>
+    covering(thread) ?? edits.find(({ old }) => old.from < old.to && old.to === thread.to);
   const moved: { index: number; edit: RangedEdit | null }[] = []; // null: it went in an edit that is there
   for (const thread of threads) {
     const taken = covering(thread);
     if (!taken) continue;
     for (const group of groupIdsOf(thread.comments)) {
       const talk = groupTalk([thread], group);
-      const member = thread.comments.filter((c) => !talk.includes(c) && groupIdsOf([c])[0] === group);
-      if (talk.length === 0 || member.some((c) => taken.edit.insert.includes(c.raw))) continue;
-      const heir = threads.find((t) => !covering(t) && groupIdsOf(t.comments).includes(group));
-      // Else one that is decided too, and keeps another of the group's edits.
-      const partly = heir ? undefined : edits.find((e) =>
-        e !== taken && threads.some((t) => covering(t) === e &&
-          t.comments.some((c) => groupIdsOf([c])[0] === group && !groupTalk([t], group).includes(c) && e.edit.insert.includes(c.raw))));
+      const about = new Set(groupTalk(threads, group).map((c) => c.raw));
+      const isMember = (c: CommentToken) => groupIdsOf([c])[0] === group && !about.has(c.raw);
+      const holdsMember = (text: string) => scanTokens(text).some((c) => isComment(c) && isMember(c));
+      if (talk.length === 0 || holdsMember(taken.edit.insert)) continue;
+      // Else one that is changed too, and still holds one of the group's edits after that.
+      const others = threads.filter((t) => t !== thread && groupIdsOf(t.comments).includes(group));
+      const heir = others.find((t) => !changing(t));
+      const partly = heir ? undefined : others.flatMap((t) => {
+        const e = changing(t)!;
+        const outside = t.comments.some((c) => isMember(c) && (c.to <= e.old.from || c.from >= e.old.to));
+        return e !== taken && (outside || holdsMember(e.edit.insert)) ? [e] : [];
+      })[0];
       if (!heir && !partly) continue;
       for (const { raw } of talk) taken.edit.insert = taken.edit.insert.replace(raw, () => "");
       // Nothing else was said there: the words need no highlight any more.

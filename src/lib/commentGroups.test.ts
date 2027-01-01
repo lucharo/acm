@@ -132,6 +132,20 @@ describe("keepGroupTalk (#97)", () => {
     expect(kept.events.map(({ target }) => after.slice(target.afterFrom, target.afterTo))).toEqual(["new a", "c"]);
   });
 
+  test("one whose edit is reworded in the same write takes it, and an example in code never does", () => {
+    const content = `One ${EDIT("a")}${WHY} and ${EDIT("b")}.`;
+    const [first, second] = groupThreads(scanTokens(content).filter(isComment), content);
+    const reworded = "{>>@claude: SUGGEST[g:x]: newer b<<}";
+    const plan = (edit: { from: number; to: number; insert: string }) => ({ edits: [edit], events: [] });
+    const resolved = plan({ from: first.from - "{==a==}".length, to: first.to, insert: "a" });
+    const kept = keepGroupTalk(content, [resolved, plan({ from: second.from, to: second.to, insert: reworded })]);
+    const all = kept.flatMap(({ edits }) => edits).sort((a, b) => a.from - b.from);
+    expect(applyRangedEdits(content, all)).toBe(`One a and {==b==}${reworded}${WHY}.`);
+
+    const example = `\n\n\`\`\`\n${EDIT("c")}\n\`\`\`\n`;
+    expect(decide(`One ${EDIT("a")}${WHY}.${example}`, "new a", "resolve-thread")).toBe(`One new a.${example}`);
+  });
+
   test("resolving a group's first note leaves the answers with the next one", () => {
     const content = "First {==a==}{>>@claude: NOTE[g:x]: one<<}{>>@Luis: NOTE[g:x]: to all<<} {==b==}{>>@claude: NOTE[g:x]: two<<}";
     const second = scanTokens(content).filter(isComment)[2].id;
