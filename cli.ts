@@ -271,7 +271,7 @@ try {
         port,
         cwd: process.cwd(),
         ...assets,
-        openDocument: async (documentPath) => {
+        openDocument: async (documentPath, assetRoot = assetRootArg) => {
           const served = await servedOwnerOf(documentPath);
           if (served) throw new Error(servedDocumentMessage("acm edit", documentPath, served.port));
           const file = realpathSync(documentPath);
@@ -285,7 +285,7 @@ try {
           lastPort ||= launcher.port;
           const documentStartPort = lastPort < 65_535 ? lastPort + 1 : 0;
           const acm = startOnFreePort(documentStartPort, (documentPort) =>
-            startServer({ docPath: documentPath, port: documentPort, assetRoot: assetRootArg, allowedHosts, ...assets }),
+            startServer({ docPath: documentPath, port: documentPort, assetRoot, allowedHosts, ...assets }),
           );
           lastPort = acm.port;
           opened.set(file, acm);

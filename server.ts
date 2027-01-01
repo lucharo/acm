@@ -1123,7 +1123,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
   // Register in ~/.config/acm/instances.json so `acm` verbs can resolve "the doc
   // open in the editor" without --doc/ACM_DOC. Fire-and-forget; liveness (pid
   // probing) is the authority, so no unregister-on-exit bookkeeping is needed.
-  void registerInstance(boundPort, docPath, opts.auxiliary, !!opts.proxyIdentity).catch(() => {
+  void registerInstance(boundPort, docPath, opts.auxiliary, !!opts.proxyIdentity, opts.assetRoot).catch(() => {
     console.error(
       "ACM warning: could not update the optional running-instance registry.",
     );

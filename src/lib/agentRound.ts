@@ -44,7 +44,7 @@ export function combinePlans(
 } {
   const rank = (e: RangedEdit) => (e.from < e.to ? 2 : isReply(e) ? 0 : 1);
   const replies = new Set<string>();
-  const all = plans
+  const kept = plans
     .flatMap((plan, index) => plan.edits.map((edit) => ({ edit, index })))
     .sort((a, b) => a.edit.from - b.edit.from || rank(a.edit) - rank(b.edit) || a.index - b.index)
     .filter(({ edit }) => {
@@ -56,8 +56,20 @@ export function combinePlans(
       return false;
     });
   const repeated = plans.flatMap((plan, index) =>
-    plan.edits.length > 0 && !all.some((kept) => kept.index === index) ? [index] : [],
+    plan.edits.length > 0 && !kept.some((one) => one.index === index) ? [index] : [],
   );
+
+  // A reply to a thread that a new comment moves goes along with it.
+  const all: typeof kept = [];
+  for (const one of kept) {
+    const moving = all.find(({ edit }) => edit.threadEnd !== undefined && isReply(one.edit) && one.edit.from === edit.to)?.edit;
+    if (moving?.threadEnd === undefined) {
+      all.push({ ...one, edit: { ...one.edit } });
+      continue;
+    }
+    moving.insert = moving.insert.slice(0, moving.threadEnd) + one.edit.insert + moving.insert.slice(moving.threadEnd);
+    moving.threadEnd += one.edit.insert.length;
+  }
 
   const conflicts: [number, number][] = [];
   let last: (typeof all)[number] | null = null; // the replaced range that reaches furthest

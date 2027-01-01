@@ -22,7 +22,7 @@ beforeEach(() => {
   writeFileSync(join(root, "dist", "index.html"), "the page");
   started = [];
   own = new Map();
-  home = startLauncherServer({ cwd: root, port: 0, staticDir: join(root, "dist"), openDocument: async (path) => (own.get(path) ?? start(path, true)).port });
+  home = startLauncherServer({ cwd: root, port: 0, staticDir: join(root, "dist"), openDocument: async (path, assetRoot) => (own.get(path) ?? start(path, true, assetRoot)).port });
   origin = `http://127.0.0.1:${home.port}`;
 });
 afterEach(async () => {
@@ -41,8 +41,8 @@ afterEach(async () => {
   }
 });
 
-function start(docPath: string, byHome = false): AcmServer {
-  const server = startServer({ docPath, port: 0, staticDir: join(root, "dist"), log: () => {} });
+function start(docPath: string, byHome = false, assetRoot?: string): AcmServer {
+  const server = startServer({ docPath, assetRoot, port: 0, staticDir: join(root, "dist"), log: () => {} });
   started.push(server);
   if (byHome) own.set(docPath, server);
   return server;
@@ -118,6 +118,21 @@ describe("every document at the home page's address", () => {
     end(agents);
     const after = await read(address); // still listed as running: this process is
     expect([after.content, after.serverEpoch === agents.serverEpoch]).toEqual(["One.", false]);
+    expect(started).toHaveLength(2);
+  });
+
+  test("images an editor was given a folder for still show after it ends", async () => {
+    mkdirSync(join(root, "draft"));
+    const path = write("draft/one.md", "![](../plot.png)");
+    write("plot.png", "pixels");
+    const agents = start(path, false, root);
+    await listed(agents);
+    const address = `${origin}/d/${documentId(path)}/`;
+    const image = async () => (await fetch(`${address}api/asset?path=../plot.png`)).status;
+
+    expect(await image()).toBe(200);
+    end(agents);
+    expect(await image()).toBe(200);
     expect(started).toHaveLength(2);
   });
 
