@@ -120,7 +120,7 @@ Quote a longer span that occurs exactly once. "0 times" means the text is not in
 ### Unknown option
 
 ```text
-acm: unknown option "--verbose" (options: --doc --author --group --batch --json --reply --your-turn; put `--` before text that starts with --)
+acm: unknown option "--verbose" (options: --doc --author --group --batch --json --reply --your-turn --after --edit --direct --check; put `--` before text that starts with --)
 ```
 
 A mistyped option is refused rather than taken as text. If your text really starts with `--`, put `--` before it: `acm suggest -- "--verbose" "--quiet"`.

@@ -3,7 +3,7 @@
 // The marks are taken out first and the headings read from the plain text that is left, so
 // a mark can never be mistaken for part of a heading or of a code block.
 
-import { scanTokens } from "./criticmarkup";
+import { replacedTextOffset, scanTokens } from "./criticmarkup";
 import type { CritToken } from "./types";
 
 export interface Heading {
@@ -36,7 +36,7 @@ function runsOf(source: string, tokens: readonly CritToken[], offset: number): R
     const inner = token.from + 3;
     if (token.type === "delete") add(token.inner, inner);
     else if (token.type === "insert") add(token.inner, inner, true);
-    else if (token.type === "substitute") add(token.oldText, inner);
+    else if (token.type === "substitute") add(token.oldText, token.from + replacedTextOffset(token));
     else if (token.type === "highlight") runs.push(...runsOf(token.inner, scanTokens(token.inner), offset + inner));
     at = token.to;
   }
