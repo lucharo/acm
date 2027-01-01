@@ -95,6 +95,16 @@ function threadEvent(event: "comment" | "ask" | "pending", t: ThreadSummary): Wa
   return { event, threadId: t.id, author: t.lastAuthor, anchor: t.anchor };
 }
 
+/** Read what `content()` holds, again if a write lands meanwhile. A look at an older
+ *  document that finishes after a newer Send would take that Send for answered. */
+export async function readLatest<T>(content: () => string, read: (content: string) => Promise<T>): Promise<T> {
+  for (;;) {
+    const before = content();
+    const result = await read(before);
+    if (content() === before) return result;
+  }
+}
+
 export class AgentWake {
   /** How many threads wait in each state, at the last look. */
   private waiting = new Map<string, number>();

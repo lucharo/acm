@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer, type AcmServer } from "../../server";
+import { readRounds, type RoundEntry } from "./reviewRounds";
 
 /** The header the acm CLI sends; a stream without it is refused. */
 const AGENT = { "X-ACM-Agent": "1" };
@@ -363,4 +364,61 @@ describe("the wait read acm edit --wait makes", () => {
     const lines = (await body).split("\n").filter(Boolean); // blank lines are keep-alives
     expect(lines).toEqual(["acm: review 1 thread waiting (1 comment, 0 edit requests) - run acm threads"]);
   });
+});
+
+describe("the review rounds the editor records (#109)", () => {
+  async function rounds(docPath: string, count: number): Promise<RoundEntry["event"][]> {
+    const deadline = Date.now() + 8000;
+    let events: RoundEntry["event"][] = [];
+    while (events.length < count && Date.now() < deadline) {
+      await Bun.sleep(50);
+      events = (await readRounds(docPath)).map((entry) => entry.event);
+    }
+    return events;
+  }
+
+  test("Send starts a round and the agent's answer ends it; an empty Send is none", async () => {
+    settings({ author: "Luis" });
+    const { base, docPath, comment, sendReview } = await boot();
+    await sendReview();
+    await comment("Luis", "Too wordy?");
+    await sendReview();
+    expect(await rounds(docPath, 1)).toEqual(["sent"]);
+
+    const asked = await Bun.file(docPath).text();
+    const answered = asked.replace("Too wordy?<<}", "Too wordy?<<}{>>@claude: Shorter now.<<}");
+    const { version, serverEpoch } = await (await fetch(`${base}/api/doc`)).json();
+    const saved = await fetch(`${base}/api/doc`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ documentPath: docPath, content: answered, baseVersion: version, serverEpoch }),
+    });
+    expect(saved.status).toBe(200);
+
+    expect(await rounds(docPath, 2)).toEqual(["sent", "answered"]);
+  }, 20_000);
+
+  test("an answer and the next Send in the same moment still end the round before", async () => {
+    settings({ author: "Luis" });
+    const { base, docPath, comment, sendReview } = await boot();
+    await comment("Luis", "Too wordy?");
+    await sendReview();
+    const { content, version, serverEpoch } = await (await fetch(`${base}/api/doc`)).json();
+    const next = content.replace("{==conference hall==}{>>@Luis: Too wordy?<<}", "hall") + "\n{>>@Luis: How loud?<<}\n";
+    await fetch(`${base}/api/doc`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ documentPath: docPath, content: next, baseVersion: version, serverEpoch }),
+    });
+    await sendReview();
+
+    expect(await rounds(docPath, 3)).toEqual(["sent", "answered", "sent"]);
+  }, 20_000);
+
+  test("with notify-each on, a comment is a hand-over of its own", async () => {
+    settings({ author: "Luis", notifyEachComment: true });
+    const { docPath, comment } = await boot();
+    await comment("Luis", "Too wordy?");
+    expect(await rounds(docPath, 1)).toEqual(["sent"]);
+  }, 20_000);
 });
