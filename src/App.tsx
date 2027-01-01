@@ -114,7 +114,6 @@ import {
   anchorHighlightFor,
   formatComment,
   groupCards,
-  groupThreads,
   countWords,
   resolveAnchorEdit,
   healDocument,
@@ -165,7 +164,7 @@ import { SEND_KEYS } from "./lib/shortcuts";
 import AgentPill, { type AgentPillHandle, agentAvailable, askFeedback, saveStatusOf } from "./components/AgentPill";
 import { MentionContext } from "./components/Mentions";
 import { GuidedItem, GuidedOffer, stopKind } from "./components/GuidedReview";
-import { type Guide, guideStops, nextOpenStop } from "./lib/guide";
+import { type Guide, guideStops, nextOpenStop, settleGroup } from "./lib/guide";
 import { composerKeyOutsideBox } from "./components/commentKeys";
 import { at } from "./client/address";
 
@@ -1582,21 +1581,14 @@ function Workspace({
     [editor.viewRef, settings.author, pushToast],
   );
 
-  /** Resolve the threads of these cards in one step. */
+  /** Settle a group whose edits cannot be applied, on these cards, in one step. */
   const resolveCards = useCallback(
-    (ones: readonly SidebarCard[]) => {
+    (ones: readonly SidebarCard[], group: string) => {
       const v = editor.viewRef.current;
       if (!v) return;
       const content = v.state.doc.toString();
-      // What is said on a tracked change goes, and the change stays.
-      const threads = ones.flatMap((card) => (card.kind === "comment" ? [card] : groupThreads(card.comments, content)));
-      const edits = threads.map((thread) => resolveAnchorEdit(content, thread.from, thread.to));
-      const apart = threads.filter((_, i) => i === 0 || edits[i].from >= edits[i - 1].to);
-      const [kept] = keepGroupTalk(content, [{
-        edits: apart.map((thread) => edits[threads.indexOf(thread)]),
-        events: apart.map((thread) => threadResolveDecision(content, thread, settings.author, "gui")),
-      }]);
-      v.dispatch({ changes: kept.edits, annotations: decisionAnnotations(kept.events) });
+      const { edits, events } = settleGroup(content, ones, group, settings.author);
+      v.dispatch({ changes: edits, annotations: decisionAnnotations(events) });
     },
     [editor.viewRef, settings.author],
   );
@@ -2154,7 +2146,7 @@ function Workspace({
       onDone: () => {
         if (beingWritten()) return;
         // Edits that can't be applied are settled with their threads, as notes are.
-        if (step.group && mine.some((c) => c.comments.some((one) => suggestionGroupId(one.body) === step.group))) resolveCards(mine);
+        if (step.group && mine.some((c) => c.comments.some((one) => suggestionGroupId(one.body) === step.group))) resolveCards(mine, step.group);
         else if (step.group) resolveNoteGroup(step.group);
         else if (card?.kind === "comment") resolveThread(card, true);
         goOnFrom(at, false);

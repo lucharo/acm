@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { groupCards, scanTokens } from "./criticmarkup";
-import { besideStop, type Guide, guideStep, guideStops, nextOpenStop, parseGuide } from "./guide";
+import { applyRangedEdits, groupCards, scanTokens } from "./criticmarkup";
+import { besideStop, type Guide, guideStep, guideStops, nextOpenStop, parseGuide, settleGroup } from "./guide";
 
 const DOC =
   "The {==mill==}{>>@claude: Which one?<<} closed {==in May==}{>>@claude: SUGGEST: in June<<}{>>@claude: The sign says June.<<}.\n\n" +
@@ -177,4 +177,11 @@ describe("guided review (#96)", () => {
     expect(parseGuide(JSON.parse(JSON.stringify(guide)))).toEqual(guide);
     for (const bad of [null, {}, { ...guide, steps: [] }, { ...guide, steps: [{ ask: "x" }] }]) expect(parseGuide(bad)).toBeNull();
   });
+});
+
+test("settling a group that can't be applied leaves another group's edit in the same thread", () => {
+  const content = "A {==a==}{>>@claude: SUGGEST[g:x]: b<<}{>>@claude: NOTE[g:x]: Why.<<}{>>@claude: SUGGEST[g:y]: c<<} end. {>>@claude: SUGGEST[g:x]: d<<}";
+  const { edits, events } = settleGroup(content, groupCards(scanTokens(content), content), "x", "Sam");
+  expect(applyRangedEdits(content, edits)).toBe("A {==a==}{>>@claude: SUGGEST[g:y]: c<<} end. ");
+  expect(events.map(({ action, comments }) => [action, comments?.length])).toEqual([["resolve", 1], ["resolve", 1], ["resolve", 1]]);
 });

@@ -4,8 +4,9 @@
 // at them by id, and how far the person is follows from the document, never from a record.
 
 import { groupIdsOf, noteGroupId, groupTalk, groupThread } from "./commentGroups";
-import { anchorHighlightFor, applicableSuggestionIds, groupCards, groupThreads, inLiteral, scanTokens, suggestionGroupId, suggestionReplacement } from "./criticmarkup";
+import { anchorHighlightFor, applicableSuggestionIds, groupCards, groupThreads, inLiteral, resolveAnchorEdit, scanTokens, suggestionGroupId, suggestionReplacement } from "./criticmarkup";
 import { findThread } from "./agentEdits";
+import { commentDeletion, type DecisionEvent, threadResolveDecision } from "./decision";
 import { type CommentToken, isComment, type SidebarCard } from "./types";
 
 /** A comment or suggestion as it was when the guide was made. Its id comes from its words,
@@ -203,6 +204,30 @@ export function guideStops(guide: Guide, content: string, cards: readonly Sideba
     const last = said.at(-1);
     return { step, ids, talk: step.group ? groupTalk(inGroup, step.group) : [], cards: mine, state: last && (last.author ?? "") === person.trim() ? "answered" : "open" };
   });
+}
+
+/** Settle `group`, whose edits cannot be applied, on `cards`: its threads are resolved. What is
+ *  said on a tracked change goes, and the change stays. A thread that holds another suggestion,
+ *  or a note of another group, loses only what is this group's. */
+export function settleGroup(content: string, cards: readonly SidebarCard[], group: string, actor: string) {
+  const edits: { from: number; to: number; insert: string }[] = [];
+  const events: DecisionEvent[] = [];
+  const add = (edit: (typeof edits)[number], event: DecisionEvent) => {
+    if (edit.from < (edits.at(-1)?.to ?? 0)) return;
+    edits.push(edit);
+    events.push(event);
+  };
+  for (const thread of cards.flatMap((card) => (card.kind === "comment" ? [card] : groupThreads(card.comments, content)))) {
+    const ofGroup = (c: CommentToken) => (suggestionGroupId(c.body) ?? noteGroupId(c.body)) === group;
+    const others = thread.comments.some((c) => !ofGroup(c) && (suggestionReplacement(c.body) !== null || noteGroupId(c.body) !== null));
+    if (!others) add(resolveAnchorEdit(content, thread.from, thread.to), threadResolveDecision(content, thread, actor, "gui"));
+    else
+      for (const c of thread.comments.filter(ofGroup)) {
+        const { edit, event } = commentDeletion(content, c, actor, "gui");
+        add(edit, { ...event, action: "resolve" });
+      }
+  }
+  return { edits, events };
 }
 
 /** The next step to take after `at`, or null when none is open after it. */
