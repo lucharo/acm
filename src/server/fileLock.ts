@@ -11,10 +11,14 @@ import {
 } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 
+import { ownStart, processStart } from "./processStart";
+
 interface FileLockOwner {
   version: 1;
   token: string;
   pid: number;
+  /** When that process started: a pid alone may belong to another program by now. */
+  start?: string;
   createdAt: number;
 }
 
@@ -56,6 +60,21 @@ function processIsAlive(pid: number): boolean {
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EPERM";
   }
+}
+
+/** Whether the process that wrote `owner` is still running. After a crash another program
+ *  may have its number (#128), and that one has another start. An owner without a start (an
+ *  older ACM's), or one whose start cannot be read, counts as running. Only an old lock is
+ *  looked at that closely, so waiting on a busy one stays cheap. */
+async function ownerIsAlive(
+  owner: FileLockOwner,
+  staleMs: number,
+  isProcessAlive: (pid: number) => boolean,
+): Promise<boolean> {
+  if (!isProcessAlive(owner.pid)) return false;
+  if (typeof owner.start !== "string" || Date.now() - owner.createdAt <= staleMs) return true;
+  const start = await processStart(owner.pid);
+  return start === null || start === owner.start;
 }
 
 function parseOwner(value: unknown): FileLockOwner | null {
@@ -157,7 +176,7 @@ async function claimIsAbandoned(
   isProcessAlive: (pid: number) => boolean,
 ): Promise<boolean> {
   const claim = await readOwner(lockPath, file);
-  if (claim) return !isProcessAlive(claim.pid);
+  if (claim) return !(await ownerIsAlive(claim, staleMs, isProcessAlive));
   // Unparseable: the claimer died between creating the file and writing it, or is
   // about to write it, so only age can tell.
   const identity = await lockIdentity(join(lockPath, file));
@@ -215,6 +234,7 @@ async function tryTakeOverDeadLock(
     version: 1,
     token,
     pid: process.pid,
+    start: (await ownStart()) ?? undefined,
     createdAt: Date.now(),
   };
   let claimFile = TAKEOVER_FILE;
@@ -260,7 +280,7 @@ async function tryTakeOverDeadLock(
     const currentOwner = await readOwner(lockPath);
     if (currentOwner?.token !== observedOwner?.token) return false;
     const reclaimable = currentOwner
-      ? !isProcessAlive(currentOwner.pid)
+      ? !(await ownerIsAlive(currentOwner, staleMs, isProcessAlive))
       : Date.now() - observedIdentity.mtimeMs > staleMs;
     if (!reclaimable) return false;
 
@@ -355,6 +375,7 @@ export async function withFileUpdateLock<T>(
     version: 1,
     token,
     pid: process.pid,
+    start: (await ownStart()) ?? undefined,
     createdAt: Date.now(),
   };
   await mkdir(dirname(lockPath), { recursive: true });
@@ -388,7 +409,7 @@ export async function withFileUpdateLock<T>(
       if (observedIdentity?.directory) {
         const observedOwner = await readOwner(lockPath);
         const reclaimable = observedOwner
-          ? !isProcessAlive(observedOwner.pid)
+          ? !(await ownerIsAlive(observedOwner, staleMs, isProcessAlive))
           : Date.now() - observedIdentity.mtimeMs > staleMs;
         if (
           reclaimable &&
