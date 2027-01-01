@@ -9,7 +9,6 @@ import {
   scanTokens,
   groupThreads,
   groupCards,
-  commentKey,
   formatComment,
   canonicalizeCommentMarker,
   suggestionThreadEdit,
@@ -27,7 +26,8 @@ import {
   validateMarkup,
   inLiteral,
 } from "./criticmarkup";
-import { textChangeHunks } from "./merge";
+import { changedSpans, textChangeHunks } from "./merge";
+import { canMarkSeen, isCardSeen } from "./seenState";
 import type { CommentToken, CommentThread, MarkupDiagnosticKind, SuggestionToken } from "./criticmarkup";
 import { isComment, isSuggestion } from "./types";
 import { threadEditRequested } from "./commentGroups";
@@ -389,6 +389,25 @@ export function resolveThread(content: string, phrase: string): string {
   return applyEdit(content, resolveAnchorEdit(content, th.from, th.to));
 }
 
+/** The ranges of `base` a write to `content` is guarded for while the person types. Each
+ *  changed place is its own, but the two ends of one card wrapped around several lines, or
+ *  taken off them, are one: the lines between are the text that card is about. */
+export function guardedSpans(base: string, content: string): { from: number; to: number }[] {
+  const places = changedSpans(base, content);
+  if (places.length < 2) return places;
+  const DELIMITER = 3; // `{==`, `==}` and every other pair
+  const joins = [
+    ...scanTokens(base).map((token) => ({ token, ranges: places as { from: number; to: number }[] })),
+    ...scanTokens(content).map((token) => ({ token, ranges: places.map((p) => p.now) })),
+  ].flatMap(({ token, ranges }) => {
+    const touching = (from: number, to: number) => ranges.findIndex((x) => x.from <= to && from <= x.to);
+    const first = touching(token.from, token.from + DELIMITER);
+    const last = touching(token.to - DELIMITER, token.to);
+    return first >= 0 && last > first ? [{ from: places[first].from, to: places[last].to }] : [];
+  });
+  return [...places, ...joins];
+}
+
 export interface ThreadSummary {
   id: string;
   from: number;
@@ -397,7 +416,8 @@ export interface ThreadSummary {
   authors: string[];
   count: number; // messages in the thread
   applicable: boolean; // has an applyable SUGGEST
-  seen: boolean | null; // human read every comment (GUI "seen"); null = no seen state (suggestion-attached)
+  seen: boolean | null; // marked seen in the GUI; null = no seen state (a suggestion the person has not commented on)
+  onSuggestion: boolean; // the thread sits on an inline `{++/--/~~}` suggestion
   editRequested: boolean; // the human asked for an edit ("please suggest an edit") with no SUGGEST since
   lastAuthor: string; // who wrote the thread's latest comment ("" when it has no author name)
   lastCommentId: string; // the latest comment's id: changes when it is edited or a reply lands
@@ -412,10 +432,10 @@ export interface ThreadSummary {
  *  whether it carries an applyable suggestion. Drives `acm threads [--json]`.
  *  `seenKeys` is the human's persisted per-document seen-set (content keys via
  *  commentKey, from ~/.config/acm/settings.json); a thread counts as seen only when EVERY
- *  comment in it is — the same rule the GUI uses. Threads whose comments ride a
- *  raw `{++/--/~~}` suggestion card have NO seen affordance in the GUI (they're
- *  accept/reject, not inbox items) → `seen: null`, so the unseen count can't
- *  drift from the GUI's counter. `humanAuthor` is the person's name (the editor's
+ *  comment in it is — the same rule the GUI uses. A thread on a raw `{++/--/~~}`
+ *  suggestion has a seen state only once the person has commented there; until then
+ *  the GUI offers no Mark seen → `seen: null`, so the unseen count can't drift from
+ *  the GUI's counter. `humanAuthor` is the person's name (the editor's
  *  `author` setting): a thread whose latest comment is theirs is the agent's turn. */
 export function threadsSummary(
   content: string,
@@ -425,12 +445,11 @@ export function threadsSummary(
   const tokens = scanTokens(content);
   const comments = tokens.filter((t): t is CommentToken => t.type === "comment");
   const applicable = applicableSuggestionIds(content, tokens);
-  // Comments claimed by a raw-suggestion card (adjacent to a `{++/--/~~}` token) —
-  // the GUI gives these no Mark-seen toggle and keeps them out of the inbox count.
-  const suggestionComments = new Set(
-    groupCards(tokens, content)
-      .filter((c) => c.kind === "suggestion")
-      .flatMap((c) => c.comments.map((cm) => cm.id)),
+  // The GUI's card for each comment (a suggestion's card claims the comments next to
+  // it), so both read the same seen state. A thread here can hold comments of two cards
+  // there, across an empty `{====}` anchor: it is seen only when both are.
+  const cardOf = new Map(
+    groupCards(tokens, content).flatMap((card) => card.comments.map((c) => [c.id, card] as const)),
   );
   return groupThreads(comments, content).map((th) => {
     // Same gap-tolerant adjacency rule as the sidebar/apply path — a stray space
@@ -439,6 +458,8 @@ export function threadsSummary(
     const hl = anchorHighlightFor(content, th.comments[0], tokens);
     const last = th.comments[th.comments.length - 1];
     const lastAuthor = last?.author ?? "";
+    const cards = [...new Set(th.comments.flatMap((c) => cardOf.get(c.id) ?? []))];
+    const markable = cards.filter((card) => canMarkSeen(card, humanAuthor));
     return {
       id: th.id,
       from: th.from,
@@ -447,9 +468,8 @@ export function threadsSummary(
       authors: [...new Set(th.comments.map((c) => c.author ?? "?"))],
       count: th.comments.length,
       applicable: th.comments.some((c) => applicable.has(c.id)),
-      seen: th.comments.some((c) => suggestionComments.has(c.id))
-        ? null
-        : th.comments.every((c) => seenKeys.has(commentKey(c))),
+      seen: markable.length ? markable.every((card) => isCardSeen(card, seenKeys, humanAuthor)) : null,
+      onSuggestion: cards[0]?.kind === "suggestion",
       editRequested: threadEditRequested(th),
       lastAuthor,
       lastCommentId: last?.id ?? th.id,

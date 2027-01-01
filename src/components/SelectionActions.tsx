@@ -38,6 +38,7 @@ interface ToolbarPosition {
 
 const TOOLBAR_EDGE = 132;
 const TOOLBAR_GAP = 10;
+const TOOLBAR_HEIGHT = 36;
 
 const SOURCE_LABELS: Record<ProvenanceSource, string> = {
   baseline: "existing text",
@@ -93,7 +94,9 @@ export function selectionToolbarPosition(
   const left = Math.min(maxLeft, Math.max(TOOLBAR_EDGE, centre));
   const above = selectionTop - TOOLBAR_GAP;
   if (above > viewport.top + 8) return { left, top: above, placement: "above" };
-  return { left, top: selectionBottom + TOOLBAR_GAP, placement: "below" };
+  // An image taller than the window has neither edge in view: stay inside its end.
+  const top = Math.min(selectionBottom + TOOLBAR_GAP, viewport.bottom - TOOLBAR_HEIGHT - TOOLBAR_GAP);
+  return { left, top, placement: "below" };
 }
 
 export default function SelectionActions({

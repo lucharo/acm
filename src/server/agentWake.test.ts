@@ -2,7 +2,7 @@
 // wake line, and what `--wait` counts as already pending.
 import { describe, expect, test } from "bun:test";
 import { threadsSummary } from "../lib/agentEdits";
-import { AgentWake, applySendState, formatWakeLine, waitingCounts, wakeSettings } from "./agentWake";
+import { AgentWake, applySendState, formatWakeLine, readLatest, waitingCounts, wakeSettings } from "./agentWake";
 
 const BASE = "Intro. The {==quick fox==}{>>@claude: too vivid?<<} jumps. A {==lazy dog==} sleeps.\n";
 const summary = (doc: string) => threadsSummary(doc, new Set(), "Luis");
@@ -401,5 +401,24 @@ describe("sentKeys and applySendState (acm threads through a live editor)", () =
     const marked = applySendState(summary(asked), new Set(wake.sentKeys(summary(asked))));
     expect(marked.map((t) => t.awaitingSend ?? false)).toEqual([true, true]);
     expect(wake.toSend(summary(asked))).toEqual({ comments: 0, editRequests: 2 });
+  });
+});
+
+describe("readLatest", () => {
+  test("a read that a write overtakes is done again, on the newer document", async () => {
+    let content = "asked";
+    const reads: string[] = [];
+    const result = await readLatest(
+      () => content,
+      async (text) => {
+        reads.push(text);
+        await Promise.resolve();
+        content = "asked, then answered";
+        return `read ${text}`;
+      },
+    );
+
+    expect(reads).toEqual(["asked", "asked, then answered"]);
+    expect(result).toBe("read asked, then answered");
   });
 });
