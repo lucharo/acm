@@ -498,6 +498,9 @@ describe("comments that leave without a decision (#108)", () => {
   test("nothing is lost when a comment is reworded to what a later one says", () => {
     const text = (first: string) => `The {==mill==}{>>@Luis: ${first}<<} closed.\n\nIt opened in {==May==}{>>@Luis: Why?<<}.`;
     expect(undecidedRemovals(text("Cut?"), text("Why?"), [], "External edit", "cli")).toEqual([]);
+    // That one goes in the same write: it alone is lost.
+    const later = text("Why?").replace("{==May==}{>>@Luis: Why?<<}", "May");
+    expect(undecidedRemovals(text("Cut?"), later, [], "External edit", "cli").map((event) => event.anchor)).toEqual(["May"]);
   });
 
   test("nothing is lost when a comment is moved, reworded in place, or its text is edited", () => {
