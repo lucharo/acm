@@ -143,9 +143,9 @@ you proposed shows as a suggestion, not as plain text.
   has a comment, reply in its thread instead: `acm reply "<phrase>" "SUGGEST: <new>"`, or just
   `"SUGGEST:"` to delete. A comment with no span has nothing to replace.
 - **A swap is one card, never two.** When new words take the place of old ones, write `{~~old~>new~~}` (or `acm suggest`),
-  not `{--old--}` beside `{++new++}`: that pair shows as a Delete card and an Add card, and the person can accept one
-  without the other. Before you hand back, run
-  `rg -U -e '[-]-\}[ \t]*\n?[ \t]*\{\+\+' -e '\+\+\}[ \t]*\n?[ \t]*\{--' <file>`: it must find nothing.
+  not `{--old--}` and `{++new++}` with a space or line break between them: those show as a Delete card and an Add card,
+  and the person can accept one without the other. Before you hand back, run
+  `rg -U -e '[-]-\}[ \t\n]+\{\+\+' -e '\+\+\}[ \t\n]+\{--' <file>`: it must find nothing.
 - **Add text:** `acm suggest --after "<span>" "<text>"`. Text that starts with no line break joins the sentence (put
   the space in), with one it is a new line or list item, with two a new paragraph or section.
 - **Change your own pending suggestion:** `acm suggest --edit`, then reply to say what changed. Don't add a second one.
