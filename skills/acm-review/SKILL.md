@@ -31,6 +31,10 @@ It prints the address it opened on. If it stops, run it again; stop it yourself 
 the document. The header shows the person whether an agent is listening; without one
 they can't press **Send**.
 
+If the person has ACM running in the background (they ran `acm edit` with no file), this command opens the
+document there and only listens, so ending it leaves their page open. Leave out `--port` then, which
+starts a separate editor, and never run `acm stop`: it closes every document they have open.
+
 ### When a line arrives
 
 1. Run `acm threads --your-turn --json` and read each thread's `comments` in full. Go by what it lists, not by the
@@ -91,6 +95,7 @@ Use only the sections they have said something about:
 ```
 acm threads [--your-turn]         # every thread: #id, span, [SUGGEST] [seen] [edit requested] [your turn] [not sent yet]
 acm threads --json                # the same, with every comment in full
+acm threads --resolved [words…]   # past threads in full: resolved, applied, rejected or deleted; words search them
 acm comment "<span>" "<text>"     # new comment on a unique span of prose
 acm reply "<phrase>" "<text>"     # reply to the thread whose comment contains <phrase>
 acm suggest "<span>" "<new>"      # suggest replacing a unique span
@@ -142,9 +147,9 @@ you proposed shows as a suggestion, not as plain text.
   has a comment, reply in its thread instead: `acm reply "<phrase>" "SUGGEST: <new>"`, or just
   `"SUGGEST:"` to delete. A comment with no span has nothing to replace.
 - **A swap is one card, never two.** When new words take the place of old ones, write `{~~old~>new~~}` (or `acm suggest`),
-  not `{--old--}` beside `{++new++}`: that pair shows as a Delete card and an Add card, and the person can accept one
-  without the other. Before you hand back, run
-  `rg -U -e '[-]-\}[ \t]*\n?[ \t]*\{\+\+' -e '\+\+\}[ \t]*\n?[ \t]*\{--' <file>`: it must find nothing.
+  not `{--old--}` and `{++new++}` with a space or line break between them: those show as a Delete card and an Add card,
+  and the person can accept one without the other. Before you hand back, run
+  `rg -U -e '[-]-\}[ \t\n]+\{\+\+' -e '\+\+\}[ \t\n]+\{--' <file>`: it must find nothing.
 - **Add text:** `acm suggest --after "<span>" "<text>"`. Text that starts with no line break joins the sentence (put
   the space in), with one it is a new line or list item, with two a new paragraph or section.
 - **Change your own pending suggestion:** `acm suggest --edit`, then reply to say what changed. Don't add a second one.
@@ -180,6 +185,7 @@ Add `--group <id>` (any short id without spaces) to each `acm suggest`, `--after
 
 ## Working through a review
 
+- **Before you raise something again,** search what was already settled: `acm threads --resolved <words>`.
 - **Coming back to a review:** run `acm threads` and `acm history`, say where it stands, and finish the
   open threads before starting anything else.
 - **Read the document again before each pass.** The person edits while you work, and old spans no longer match.

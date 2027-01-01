@@ -61,6 +61,7 @@ describe("document launcher server", () => {
     expect(await response.json()).toEqual({
       mode: "launcher",
       cwd,
+      pid: process.pid,
       recent: [{ path: recentPath, name: "recent.md", openedAt: "2026-08-06T12:00:00.000Z" }],
     });
   });
@@ -79,6 +80,8 @@ describe("document launcher server", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
       url: `/d/${documentId(join(cwd, "named.md"))}/`,
+      port: expect.any(Number),
+      wasOpen: false,
       path: join(cwd, "named.md"),
       created: true,
     });

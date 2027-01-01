@@ -3,8 +3,11 @@ acm — Agent CriticMarkup editor
 
 Usage:
   acm                         Explain ACM and list the main commands
-  acm edit                    Open the home page: your projects and recent files
+  acm edit                    Open the home page: your projects and recent files.
+                              ACM stays running in the background, and documents
+                              open in it from then on
   acm edit <file.md>          Open the file, creating it if missing
+  acm stop                    Stop the ACM in the background
   acm skill                   Open your acm-user-preferences skill
   acm project                 List your projects
   acm project new <name>      Start a project: a folder of documents, sources and
@@ -35,6 +38,8 @@ running ACM editor; snapshot before every write):
   acm threads [--your-turn] [--json]
                                     List threads: #id, anchor, authors, count, flags;
                                     --json has each whole conversation
+  acm threads --resolved [words…]   Past threads in full, newest first; words search
+                                     the text, comments, names and dates
   acm comment "<span>" "<text>"     New comment anchored on the unique prose <span>
   acm reply "<phrase>" "<text>"     Reply to the thread matching <phrase> (= comment -r)
   acm suggest "<span>" "<new>"      Anchor a SUGGEST: on the unique prose <span>
@@ -67,7 +72,8 @@ running ACM editor; snapshot before every write):
      a <phrase> can be a thread's "#id")
 
 Edit options:
-  --port <n>         Port to serve on (default 12000; auto-increments if busy)
+  --port <n>         Run a separate ACM in this terminal, on this port (the next free
+                     one if busy). --allow-host and --asset-root also run a separate one
   --allow-host <name> Also accept this remote host, e.g. a Tailscale name (repeatable;
                      default: ACM_ALLOWED_HOSTS, else this Mac's Tailscale name if up)
   --asset-root <dir> Folder images may load from (default: the doc's git repo, else its folder)

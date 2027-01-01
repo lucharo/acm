@@ -1248,6 +1248,46 @@ describe("acm write lint (#27)", () => {
   });
 });
 
+test("a direct write keeps the comments it drops, and a log that fails never undoes it (#108)", async () => {
+  const before = "The {==old mill==}{>>@Luis: Which one?<<} closed.\n";
+  const proposed = "The mill closed.\n";
+  const kept: DecisionEvent[] = [];
+  writeFileSync(doc, before);
+  expect(
+    await writeDirectWithAudit(doc, before, proposed, [], async (_doc, events) => {
+      kept.push(...events);
+      return { appended: events.length };
+    }),
+  ).toEqual({ status: "written", content: proposed });
+  expect(kept.map((event) => [event.action, event.anchor, event.comments])).toEqual([
+    ["delete", "old mill", [{ author: "Luis", body: "Which one?" }]],
+  ]);
+
+  writeFileSync(doc, before);
+  expect(
+    await writeDirectWithAudit(doc, before, proposed, [], async () => {
+      throw new Error("log blocked");
+    }),
+  ).toEqual({ status: "written", content: proposed });
+  expect(readFileSync(doc, "utf8")).toBe(proposed);
+});
+
+test("a direct write that stays although its decision could not be recorded still keeps the comments it drops (#108)", async () => {
+  const before = "The {==old mill==}{>>@Luis: Which one?<<} closed.\n";
+  const kept: DecisionEvent[] = [];
+  writeFileSync(doc, before);
+  const result = await writeDirectWithAudit(doc, before, "The mill closed.\n", [DECISION], async (_doc, events) => {
+    if (events.some((event) => event.id === DECISION.id)) {
+      writeFileSync(doc, "The mill closed for good.\n"); // so the write cannot be taken back
+      throw new Error("audit blocked");
+    }
+    kept.push(...events);
+    return { appended: events.length };
+  });
+  expect(result).toMatchObject({ status: "audit-failed", restored: false });
+  expect(kept.map((event) => event.anchor)).toEqual(["old mill"]);
+});
+
 describe("acm suggest --after, --edit, --direct", () => {
   test("adds, rewords, then withdraws an addition, and records only the withdrawal as a decision", async () => {
     writeFileSync(doc, "The bed drains.\n");
