@@ -197,13 +197,14 @@ describe("acm <verb> --help (#117)", () => {
     const text = [
       "Usage:",
       '  acm reply "<phrase>" "<text>"     Reply to the thread matching <phrase> (= comment -r)',
-      "  acm reply --batch <edits.json>    Batch reply-append (idempotent); [{id,match,insert}]",
+      "  acm reply --batch <round.json>    A whole round in one write, or none of it:",
+      '                                    [["reply","<phrase>","<text>"],["resolve","…"],…]',
       "",
       "Options:",
       "  --doc <file.md>    The document (else $ACM_DOC, else the doc open in the running ACM editor)",
       "  --author <name>    Who the comment or decision is from (default: $ACM_AUTHOR, else claude)",
       "  --group <id>       comment, suggest: tag a set; accept, reject: act on the whole set",
-      "  --json             threads, spell list, decisions: machine-readable output",
+      "  --json             threads, spell list, decisions, heal --check: machine-readable output",
       "  --                 End of options: text after it may start with --",
       "  (--doc, --author and --group also take --flag=value; every write snapshots the doc first)",
     ].join("\n");

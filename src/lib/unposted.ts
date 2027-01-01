@@ -65,8 +65,10 @@ function isUnposted(value: unknown): value is Unposted {
 // What a full or switched-off store would not take, by store and document: kept here
 // while the page is open, since the boxes show what is kept when their card moves.
 const NO_STORE = {};
-// Only what differs from the store, by box (null: dropped): another tab may keep words there meanwhile.
-const unsaved = new WeakMap<object, Map<string, Map<string, Unposted | null>>>();
+// Only what differs from the store, by box: another tab may keep words there meanwhile.
+// "moved": its words are kept under another box now, and its entry goes once they are stored there.
+type Change = Unposted | "dropped" | "moved";
+const unsaved = new WeakMap<object, Map<string, Map<string, Change>>>();
 
 /** What the store holds for this document. */
 function stored(documentPath: string, store: Store | null): Unposted[] {
@@ -97,7 +99,7 @@ function parsed(text: string | null): Unposted | null {
 export function readUnposted(documentPath: string, store = browserStore()): Unposted[] {
   const held = unsaved.get(store ?? NO_STORE)?.get(documentPath);
   const all = stored(documentPath, store).filter((u) => !held?.has(u.key));
-  for (const u of held?.values() ?? []) if (u) all.push(u);
+  for (const u of held?.values() ?? []) if (typeof u === "object") all.push(u);
   return all.sort((a, b) => b.at - a.at);
 }
 
@@ -112,48 +114,34 @@ export function onUnpostedChange(listener: () => void): () => void {
 /** Keep `all` where `was` was read: only the boxes that differ are written, and one the
  *  store refuses waits in `unsaved` for the next write. */
 function write(documentPath: string, was: readonly Unposted[], all: readonly Unposted[], store: Store | null): void {
-  const byDocument = unsaved.get(store ?? NO_STORE) ?? new Map<string, Map<string, Unposted | null>>();
+  const byDocument = unsaved.get(store ?? NO_STORE) ?? new Map<string, Map<string, Change>>();
   unsaved.set(store ?? NO_STORE, byDocument);
-  const held = byDocument.get(documentPath) ?? new Map<string, Unposted | null>();
+  const held = byDocument.get(documentPath) ?? new Map<string, Change>();
   byDocument.set(documentPath, held);
   const before = new Map(was.map((u) => [u.key, JSON.stringify(u)]));
   for (const u of all) {
     if (before.get(u.key) !== JSON.stringify(u)) held.set(u.key, u);
     before.delete(u.key);
   }
-  for (const key of before.keys()) held.set(key, null);
+  for (const key of before.keys()) held.set(key, all.length < was.length ? "dropped" : "moved");
   for (const listener of listeners) listener(); // (what is kept reads the same from here on)
   if (!store) return;
-  const put = ([key, words]: [string, Unposted | null]): boolean => {
-    try {
-      store.setItem(unpostedStorageKey(store, documentPath, key), JSON.stringify(words));
-      held.delete(key);
-      return true;
-    } catch {
-      return false; // (kept in `unsaved`)
+  const save = (go: (change: Change) => boolean) => {
+    for (const [key, change] of [...held]) {
+      if (!go(change)) continue;
+      try {
+        const name = unpostedStorageKey(store, documentPath, key);
+        if (typeof change === "object") store.setItem(name, JSON.stringify(change));
+        else store.removeItem(name);
+        held.delete(key);
+      } catch {
+        // (kept in `unsaved`)
+      }
     }
   };
-  const changes = [...held];
-  const refused = changes.filter((change) => change[1] && !put(change));
-  const dropped: Unposted[] = [];
-  for (const [key, words] of changes) {
-    if (words) continue;
-    try {
-      const name = unpostedStorageKey(store, documentPath, key);
-      const old = parsed(store.getItem(name));
-      store.removeItem(name);
-      held.delete(key);
-      if (old) dropped.push(old);
-    } catch {
-      // (kept in `unsaved`)
-    }
-  }
-  // What was dropped has made room. Words still refused that only moved stay in their old
-  // place as well, or a reload would lose them.
-  for (const change of refused) {
-    const old = put(change) ? undefined : dropped.find((u) => u.text === change[1]?.text);
-    if (old && put([old.key, old])) held.set(old.key, null);
-  }
+  save((change) => change === "dropped"); // (first, as it makes room)
+  save((change) => typeof change === "object");
+  if (![...held.values()].some((change) => typeof change === "object")) save((change) => change === "moved");
 }
 
 /** What a box holds now; `text` is null while a comment being reworded reads as posted. */
