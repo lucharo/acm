@@ -722,9 +722,10 @@ function Workspace({
       isAway.current.set(passage.id, away);
       moves.current.set(passage.id, (moves.current.get(passage.id) ?? 0) + 1);
       unkept.current[away ? "add" : "delete"](passage.id);
+      const now = new Date().toISOString(); // also for a redo
       for (let told = false; away && isAway.current.get(passage.id); ) {
         try {
-          await keepPassage({ ...passage, at: new Date().toISOString() }); // now, also for a redo
+          await keepPassage({ ...passage, at: now });
           unkept.current.delete(passage.id);
           return;
         } catch (error) {

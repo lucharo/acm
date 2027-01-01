@@ -37,10 +37,15 @@ export async function readAway(docPath: string): Promise<Passage[]> {
   return readAwayFile(await read(docPath)).map(({ passage }) => passage).reverse();
 }
 
+/** Put away again before the file let go of it, it stays as it is there, from now on. */
 export function addAway(docPath: string, passage: Passage): Promise<void> {
   return alone(docPath, async () => {
     const file = await read(docPath);
-    if (readAwayFile(file).some((one) => one.passage.id === passage.id)) return;
+    const there = readAwayFile(file).find((one) => one.passage.id === passage.id);
+    if (there) {
+      const entry = file.slice(there.from, there.to).replace(JSON.stringify(there.passage.at), () => JSON.stringify(passage.at));
+      return write(docPath, file.slice(0, there.from) + entry + file.slice(there.to));
+    }
     const start = file.trim() ? file.replace(/\n*$/, "\n") : awayFileStart(basename(docPath));
     await write(docPath, start + awayEntry(passage));
   });

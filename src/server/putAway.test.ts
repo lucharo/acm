@@ -193,6 +193,18 @@ describe("passages put away from a document (#98)", () => {
     expect((await readDecisionHistory(docPath)).decisionEvents).toHaveLength(1);
   });
 
+  test("put away again before the file let go of it, it is there from now on, as it was written there", async () => {
+    const dir = folder();
+    const { send } = await open(join(dir, "draft.md"));
+    const { passage } = cut("One.");
+    await send("POST", "/api/away", { passage });
+    const file = join(dir, "draft.put-away.md");
+    writeFileSync(file, readFileSync(file, "utf8").replace("One.", "One, and more."));
+    const at = new Date(Date.parse(passage.at) + 1000).toISOString();
+    const { passages } = await (await send("POST", "/api/away", { passage: { ...passage, at } })).json() as { passages: { at: string; text: string }[] };
+    expect(passages.map((one) => [one.at, one.text])).toEqual([[at, "One, and more."]]);
+  });
+
   test("its comments are not logged as removed, and others that go at the same time are", async () => {
     const dir = folder();
     const docPath = join(dir, "draft.md");

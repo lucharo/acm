@@ -171,10 +171,11 @@ function outside(content: string, pos: number): number {
 /** `text` as a paragraph of its own: where `pos` is, or after the paragraph it is in. */
 function asParagraph(content: string, pos: number, text: string): Insertion {
   const lineStart = content.lastIndexOf("\n", pos - 1) + 1;
-  const free = !content.slice(lineStart, pos).trim() && (lineStart === 0 || /\n[ \t]*\n$/.test(content.slice(0, lineStart)));
+  const rest = content.slice(lineStart);
+  const apart = lineStart === 0 || /\n[ \t]*\n$/.test(content.slice(0, lineStart));
+  const free = !content.slice(lineStart, pos).trim() && (apart || /^[ \t]*(?:\n|$)/.test(rest));
   if (free && outside(content, lineStart) === lineStart && !(lineStart > 0 && inLiteral(content, lineStart) && inLiteral(content, lineStart - 1))) {
-    const rest = content.slice(lineStart);
-    return inserted(lineStart, "", text, !rest.trim() ? "" : /^[ \t]*\n/.test(rest) ? "\n" : "\n\n");
+    return inserted(lineStart, apart ? "" : "\n", text, !rest.trim() ? "" : /^[ \t]*\n/.test(rest) ? "\n" : "\n\n");
   }
   let end = outside(content, pos);
   for (;;) {
@@ -200,13 +201,17 @@ export function atCursor(content: string, pos: number, passage: Passage): Insert
   const at = outside(content, pos);
   const lineStart = content.lastIndexOf("\n", at - 1) + 1;
   const beforeFence = !content.slice(lineStart, at).trim() && /^[ \t]*(?:`{3}|~{3})/.test(content.slice(at));
-  const inCodeBlock = beforeFence || (at > 0 && inLiteral(content, at) && inLiteral(content, at - 1));
+  const onFence = /^[ \t]*(?:`{3}|~{3})/.test(content.slice(lineStart));
+  const inCodeBlock = beforeFence || (at > 0 && (inLiteral(content, at) || onFence) && inLiteral(content, at - 1));
   return (passage.block || inCodeBlock ? asParagraph : within)(content, pos, passage.text);
 }
 
 /** Every position in `content` that has `before` just before it and `after` just after. */
 function places(content: string, before: string, after: string): number[] {
-  const around = before + after;
+  // The numbers of a list change when one of its items leaves.
+  const numberless = (text: string) => text.replace(/^[ \t]*\d+(?=[.)][ \t])/gm, (label) => label.replace(/\d/g, "0"));
+  content = numberless(content);
+  const around = numberless(before + after);
   const found: number[] = [];
   for (let at = content.indexOf(around); at >= 0; at = content.indexOf(around, at + 1)) found.push(at + before.length);
   return found;
@@ -224,7 +229,12 @@ export function whereItWas(content: string, passage: Passage): Insertion & { fou
   for (const length of [AROUND, 40, 20]) {
     for (const [left, right] of [[before.slice(-length), ""], ["", after.slice(0, length)]]) {
       const all = (left + right).trim().length >= 10 ? places(content, left, right) : [];
-      if (all.length > 0) return { ...atCursor(content, nearest(all), passage), found: "place" };
+      if (all.length === 0) continue;
+      const at = nearest(all);
+      // Whole lines go back as such, also between the items of a list, which were numbered anew.
+      const apart = (tail.match(/\n/g)?.length ?? 0) < 2 || /(?:^|\n[ \t]*\n)$/.test(content.slice(0, at));
+      const asLines = tail.endsWith("\n") && apart && (at === 0 || content[at - 1] === "\n") && outside(content, at) === at;
+      return { ...(asLines ? inserted(at, lead, text, tail) : atCursor(content, at, passage)), found: "place" };
     }
   }
   const headings = documentHeadings(content, scanTokens(content));

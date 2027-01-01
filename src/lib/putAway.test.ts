@@ -129,6 +129,31 @@ describe("where it goes back", () => {
     expect([content.slice(0, from) + content.slice(to), passage.text]).toEqual([left, text]);
   });
 
+  test("at the cursor: on the empty line between two paragraphs, and after a code block's last line", () => {
+    const at = (content: string, pos: number, block: boolean) => {
+      const { from, insert } = atCursor(content, pos, { ...takeOut("New.", 0, 4)!.passage, block, id: "a1", at: "2027-01-01T10:00:00.000Z" });
+      return content.slice(0, from) + insert + content.slice(from);
+    };
+    expect(at("One.\n\nTwo.\n", 5, true)).toBe("One.\n\nNew.\n\nTwo.\n");
+    expect(at("```\nlet a;\n```\n\nTwo.\n", 14, false)).toBe("```\nlet a;\n```\n\nNew.\n\nTwo.\n");
+  });
+
+  test("the middle item of a numbered list goes back between the two that were numbered anew", () => {
+    const content = "1. One\n2. Two\n3. Three\n4. Four\n\nAfter.\n";
+    const { from, to, passage } = takeOut(content, content.indexOf("Two"), content.indexOf("Two") + 3)!;
+    const left = (content.slice(0, from) + content.slice(to)).replace("3. Three\n4.", "2. Three\n3.");
+    const back = whereItWas(left, { ...passage, id: "a1", at: "2027-01-01T10:00:00.000Z" });
+    expect(left.slice(0, back.from) + back.insert + left.slice(back.from)).toBe("1. One\n2. Two\n2. Three\n3. Four\n\nAfter.\n");
+  });
+
+  test("and by its neighbour alone when the other was written anew", () => {
+    const content = "1. The first of them\n2. Two\n3. Three\n\nAfter.\n";
+    const { from, to, passage } = takeOut(content, content.indexOf("Two"), content.indexOf("Two") + 3)!;
+    const left = (content.slice(0, from) + content.slice(to)).replace("3. Three", "2. Other");
+    const back = whereItWas(left, { ...passage, id: "a1", at: "2027-01-01T10:00:00.000Z" });
+    expect(left.slice(0, back.from) + back.insert + left.slice(back.from)).toBe("1. The first of them\n2. Two\n2. Other\n\nAfter.\n");
+  });
+
   test("before a code block it goes back as a paragraph of its own", () => {
     const content = "```js\nlet a;\n```\n";
     const { from, insert } = atCursor(content, 0, { ...takeOut("One two.", 0, 3)!.passage, id: "a1", at: "2027-01-01T10:00:00.000Z" });
