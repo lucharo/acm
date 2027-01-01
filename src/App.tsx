@@ -96,6 +96,7 @@ import {
   countWords,
   resolveAnchorEdit,
   healDocument,
+  inLiteral,
   healOneNestedComment,
   nestedCommentIssues,
   validateMarkup,
@@ -108,7 +109,7 @@ import {
   type SuggestionDiscussion,
 } from "./lib/criticmarkup";
 import { isComment, isSuggestion } from "./lib/types";
-import { EDIT_REQUEST_TEXT, groupTalk, groupThread, keepGroupTalk, noteGroupResolveEdits, withNoteGroup } from "./lib/commentGroups";
+import { EDIT_REQUEST_TEXT, groupThread, keepGroupTalk, noteGroupResolveEdits, withNoteGroup } from "./lib/commentGroups";
 import {
   activeVisibleReviewCard,
   mobileReviewScrollOptions,
@@ -377,6 +378,7 @@ function Workspace({
     diagnostics,
     fixableCount,
     groupOf,
+    groupTalkOf,
     groupMembersOf,
     groupNotesOf,
     anchoredCardIds,
@@ -454,8 +456,8 @@ function Workspace({
   );
   const activeGroups = useMemo(() => {
     const infos = new Map((activeCard?.comments ?? []).flatMap((c) => groupOf.get(c.id) ?? []).map((info) => [info.id, info]));
-    return [...infos.values()].map((info) => ({ info, talk: groupTalk(cards, info.id) }));
-  }, [activeCard, cards, groupOf]);
+    return [...infos.values()].map((info) => ({ info, talk: groupTalkOf.get(info.id) ?? [] }));
+  }, [activeCard, groupTalkOf, groupOf]);
   const hasVisibleCards = visibleCards.length > 0;
   // Mutation callbacks invoked by editor widgets. They need the live view, which
   // useCodeMirror returns below — so widgets call through a stable proxy that
@@ -1617,13 +1619,13 @@ function Workspace({
   // One reply about a whole review group (#97), in the thread that holds its talk.
   const replyToGroup = useCallback(
     (groupId: string, text: string, markSeen: boolean) => {
-      const card = groupThread(cards, groupId);
+      const card = groupThread(cards.filter((c) => !inLiteral(doc, c.from)), groupId); // not an example in code
       if (!card) return;
       const note = withNoteGroup(groupId, text);
       if (markSeen) replyAndSeen(card, note, cards.filter((c) => c.comments.some((cc) => groupOf.get(cc.id)?.id === groupId)));
       else replyToThread(card, note);
     },
-    [cards, groupOf, replyAndSeen, replyToThread],
+    [cards, doc, groupOf, replyAndSeen, replyToThread],
   );
 
   // ── Guided review (#96) ─────────────────────────────────────────────────────
@@ -2212,6 +2214,7 @@ function Workspace({
                     applicableSuggestionIds={applicableSuggestionIds}
                     suggestionAnchorTextById={suggestionAnchorTextById}
                     groupOf={groupOf}
+                    groupTalkOf={groupTalkOf}
                     groupMembersOf={groupMembersOf}
                     groupNotesOf={groupNotesOf}
                     onGroupResolveNotes={resolveNoteGroup}

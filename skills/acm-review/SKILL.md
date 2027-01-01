@@ -91,6 +91,7 @@ Use only the sections they have said something about:
 ```
 acm threads [--your-turn]         # every thread: #id, span, [SUGGEST] [seen] [edit requested] [your turn] [not sent yet]
 acm threads --json                # the same, with every comment in full
+acm threads --resolved [words…]   # past threads in full: resolved, applied, rejected or deleted; words search them
 acm comment "<span>" "<text>"     # new comment on a unique span of prose
 acm reply "<phrase>" "<text>"     # reply to the thread whose comment contains <phrase>
 acm reply --group <id> "<text>"   # one reply for a whole group: its reason, or an answer
@@ -145,9 +146,9 @@ you proposed shows as a suggestion, not as plain text.
   has a comment, reply in its thread instead: `acm reply "<phrase>" "SUGGEST: <new>"`, or just
   `"SUGGEST:"` to delete. A comment with no span has nothing to replace.
 - **A swap is one card, never two.** When new words take the place of old ones, write `{~~old~>new~~}` (or `acm suggest`),
-  not `{--old--}` beside `{++new++}`: that pair shows as a Delete card and an Add card, and the person can accept one
-  without the other. Before you hand back, run
-  `rg -U -e '[-]-\}[ \t]*\n?[ \t]*\{\+\+' -e '\+\+\}[ \t]*\n?[ \t]*\{--' <file>`: it must find nothing.
+  not `{--old--}` and `{++new++}` with a space or line break between them: those show as a Delete card and an Add card,
+  and the person can accept one without the other. Before you hand back, run
+  `rg -U -e '[-]-\}[ \t\n]+\{\+\+' -e '\+\+\}[ \t\n]+\{--' <file>`: it must find nothing.
 - **Add text:** `acm suggest --after "<span>" "<text>"`. Text that starts with no line break joins the sentence (put
   the space in), with one it is a new line or list item, with two a new paragraph or section.
 - **Change your own pending suggestion:** `acm suggest --edit`, then reply to say what changed. Don't add a second one.
@@ -200,6 +201,7 @@ on first, wording last. They then go through them one at a time, in the page, wh
 
 ## Working through a review
 
+- **Before you raise something again,** search what was already settled: `acm threads --resolved <words>`.
 - **Coming back to a review:** run `acm threads` and `acm history`, say where it stands, and finish the
   open threads before starting anything else.
 - **Read the document again before each pass.** The person edits while you work, and old spans no longer match.

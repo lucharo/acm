@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { applyRangedEdits, groupThreads, scanTokens, suggestionGroupEdits, suggestionThreadEdit } from "./criticmarkup";
+import { applyRangedEdits, groupThreads, scanTokens, spanCommentEdit, suggestionGroupEdits, suggestionThreadEdit } from "./criticmarkup";
 import {
   keepGroupTalk,
   groupTalk,
@@ -130,6 +130,48 @@ describe("keepGroupTalk (#97)", () => {
     const after = applyRangedEdits(content, kept.edits);
     expect(after).toBe(`One new a and {==c==}{>>@claude: SUGGEST[g:x]: d<<}${WHY}.`);
     expect(kept.events.map(({ target }) => after.slice(target.afterFrom, target.afterTo))).toEqual(["new a", "c"]);
+  });
+
+  test("one whose edit is reworded in the same write takes it, and an example in code never does", () => {
+    const content = `One ${EDIT("a")}${WHY} and ${EDIT("b")}.`;
+    const [first, second] = groupThreads(scanTokens(content).filter(isComment), content);
+    const reworded = "{>>@claude: SUGGEST[g:x]: newer b<<}";
+    const plan = (edit: { from: number; to: number; insert: string }) => ({ edits: [edit], events: [] });
+    const resolved = plan({ from: first.from - "{==a==}".length, to: first.to, insert: "a" });
+    const kept = keepGroupTalk(content, [resolved, plan({ from: second.from, to: second.to, insert: reworded })]);
+    const all = kept.flatMap(({ edits }) => edits).sort((a, b) => a.from - b.from);
+    expect(applyRangedEdits(content, all)).toBe(`One a and {==b==}${reworded}${WHY}.`);
+
+    const example = `\n\n\`\`\`\n${EDIT("c")}\n\`\`\`\n`;
+    expect(decide(`One ${EDIT("a")}${WHY}.${example}`, "new a", "resolve-thread")).toBe(`One new a.${example}`);
+  });
+
+  test("an edit the same write adds to the group takes it when the old ones all go", () => {
+    const content = `One ${EDIT("a")}${WHY} and b.`;
+    const [first] = groupThreads(scanTokens(content).filter(isComment), content);
+    const at = content.lastIndexOf("b.");
+    const plan = (edit: { from: number; to: number; insert: string }) => ({ edits: [edit], events: [] });
+    const added = `${EDIT("b")}`;
+    const kept = keepGroupTalk(content, [plan({ from: first.from - "{==a==}".length, to: first.to, insert: "a" }), plan({ from: at, to: at + 1, insert: added })]);
+    const all = kept.flatMap(({ edits }) => edits).sort((a, b) => a.from - b.from);
+    expect(applyRangedEdits(content, all)).toBe(`One a and ${added}${WHY}.`);
+  });
+
+  test("one a new comment moves along takes it, and the new comment stays apart", () => {
+    const note = "{>>@claude: NOTE[g:x]: too<<}";
+    const content = `One ${EDIT("a")}${WHY} and b${note}.`;
+    const [first] = groupThreads(scanTokens(content).filter(isComment), content);
+    const at = content.indexOf(`b${note}`);
+    const plan = (edit: { from: number; to: number; insert: string; threadEnd?: number }) => ({ edits: [edit], events: [] });
+    const comment = spanCommentEdit(content, at, at + 1, "{>>@claude: new<<}");
+    const kept = keepGroupTalk(content, [plan({ from: first.from - "{==a==}".length, to: first.to, insert: "a" }), plan(comment)]);
+    const all = kept.flatMap(({ edits }) => edits).sort((a, b) => a.from - b.from);
+    expect(applyRangedEdits(content, all)).toBe(`One a and ${note}${WHY}{==b==}{>>@claude: new<<}.`);
+  });
+
+  test("a note in an example in code is no member", () => {
+    const note = "{==a==}{>>@claude: NOTE[g:x]: why<<}";
+    expect(noteGroupMembers(`One ${note}.\n\n\`\`\`\n${note}\n\`\`\`\n`).get("x")).toHaveLength(1);
   });
 
   test("resolving a group's first note leaves the answers with the next one", () => {

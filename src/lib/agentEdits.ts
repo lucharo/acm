@@ -32,7 +32,7 @@ import { changedSpans, textChangeHunks } from "./merge";
 import { canMarkSeen, isCardSeen } from "./seenState";
 import type { CommentToken, CommentThread, MarkupDiagnosticKind, SuggestionToken } from "./criticmarkup";
 import { isComment, isSuggestion } from "./types";
-import { groupTalk, groupThread, noteGroupId, threadEditRequested, withNoteGroup } from "./commentGroups";
+import { groupTalk, groupThread, liveComments, noteGroupId, threadEditRequested, withNoteGroup } from "./commentGroups";
 
 /** Raised when a phrase/span matches zero or more than one target — the caller
  *  must resolve the ambiguity rather than guess. */
@@ -164,11 +164,11 @@ export function appendToThread(content: string, phrase: string, marker: string):
 
 /** A reply to what was said about a whole group (#97) is about the group too: it takes
  *  the same `NOTE[g:id]` tag, so the editor shows it on the group's card and not on the
- *  one edit whose thread holds it. A suggestion or a tagged reply stays as written. */
+ *  one edit whose thread holds it. A suggestion, a tagged reply or anything that is not just one comment stays as written. */
 function forWholeGroup(thread: CommentThread, marker: string): string {
   const group = repliesToGroup(thread);
   const said = commentsOf(marker)[0];
-  if (!group || !said || noteGroupId(said.body) || suggestionReplacement(said.body) !== null) return marker;
+  if (!group || said?.raw !== marker || noteGroupId(said.body) || suggestionReplacement(said.body) !== null) return marker;
   return formatComment(said.author ?? "", withNoteGroup(group, said.body));
 }
 
@@ -248,7 +248,7 @@ export function groupReplyMarker(group: string, author: string, text: string): s
 /** Put `marker`, a reply to the whole group, in the thread that holds what was said about
  *  it; null when it is there already. Undefined when the document has no such group. */
 export function groupReplyEdit(content: string, group: string, marker: string): RangedEdit | null | undefined {
-  const thread = groupThread(groupThreads(commentsOf(content), content), group);
+  const thread = groupThread(groupThreads(liveComments(content), content), group);
   if (!thread) return undefined;
   if (thread.comments.some((c) => c.raw === marker)) return null;
   return { from: thread.to, to: thread.to, insert: marker };
@@ -523,7 +523,7 @@ export function threadsSummary(
       contentKey: JSON.stringify(th.comments.map((c) => [c.author ?? "", c.body])),
       awaitingAgent: lastAuthor === humanAuthor,
       preview: (th.comments[0]?.body ?? "").replace(/\s+/g, " ").trim().slice(0, 80),
-      group: th.comments.map((c) => suggestionGroupId(c.body) ?? noteGroupId(c.body)).find(Boolean) ?? null,
+      group: repliesToGroup(th) ?? th.comments.map((c) => suggestionGroupId(c.body) ?? noteGroupId(c.body)).find(Boolean) ?? null,
       aboutGroup: repliesToGroup(th) !== null,
       comments: th.comments.map((c) => ({ author: c.author, body: c.body })),
     };

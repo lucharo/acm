@@ -121,6 +121,8 @@ interface CommentSidebarProps {
   /** commentId → its review group (id + edit and note counts), for SUGGEST[g:id]
    *  edits (#21) and NOTE[g:id] notes (#77). Only real groups (≥2 members) appear. */
   groupOf: Map<string, ReviewGroupInfo>;
+  /** What is said about a whole group (#97), by its id. */
+  groupTalkOf: ReadonlyMap<string, CommentToken[]>;
   /** groupId → its edits ({old span, new wording}, in document order) — the data
    *  the group surface lists so the whole set is reviewable before an Apply-all. */
   groupMembersOf: Map<string, SuggestionGroupMember[]>;
@@ -292,6 +294,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     onApplySuggestion,
     onApplyAndResolveSuggestion,
     groupOf,
+    groupTalkOf,
     groupMembersOf,
     groupNotesOf,
     onGroupResolveNotes,
@@ -355,7 +358,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
       headed.set(id, card);
       const members = cards.filter((c) => groupIdsOfCard(c).includes(id));
       const info = card.comments.map((c) => groupOf.get(c.id)).find((g) => g?.id === id)!;
-      ordered.push({ ...card, kind: "comment", id: groupCardId(id), comments: groupTalk(cards, id), group: { info, members } });
+      ordered.push({ ...card, kind: "comment", id: groupCardId(id), comments: groupTalkOf.get(id) ?? [], group: { info, members } });
     }
     ordered.push(card);
   }

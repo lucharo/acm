@@ -39,6 +39,8 @@ running ACM editor; snapshot before every write):
                                     Put threads in the order to take them: the page offers
                                      to go through them one by one. No words: where
                                      it stands; --clear: none
+  acm threads --resolved [words…]   Past threads in full, newest first; words search
+                                     the text, comments, names and dates
   acm comment "<span>" "<text>"     New comment anchored on the unique prose <span>
   acm reply "<phrase>" "<text>"     Reply to the thread matching <phrase> (= comment -r)
   acm suggest "<span>" "<new>"      Anchor a SUGGEST: on the unique prose <span>
