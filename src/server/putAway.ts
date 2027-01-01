@@ -6,10 +6,11 @@ import { awayEntry, awayFileStart, readAwayFile, type Passage } from "../lib/put
 import { realpathOr } from "./asset";
 import { documentUpdateLockPath, withFileUpdateLock } from "./fileLock";
 
-/** Beside the file itself, so a link to it leads to the same passages. */
+/** Beside the file itself, so a link to it leads to the same passages. `draft.markdown` keeps
+ *  its ending in the name: `draft.md` may be there too. */
 export function awayPath(docPath: string): string {
   const file = realpathOr(docPath);
-  return join(dirname(file), `${basename(file).replace(/\.(?:md|markdown)$/i, "")}.put-away.md`);
+  return join(dirname(file), `${basename(file).replace(/\.md$/i, "")}.put-away.md`);
 }
 
 async function read(docPath: string): Promise<string> {

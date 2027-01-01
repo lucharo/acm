@@ -77,6 +77,29 @@ describe("passages put away from a document (#98)", () => {
     expect(existsSync(join(dir, "draft.put-away.md"))).toBe(true);
   });
 
+  test("draft.markdown beside draft.md has passages of its own", async () => {
+    const dir = folder();
+    writeFileSync(join(dir, "draft.markdown"), DOC);
+    const [one, other] = [await open(join(dir, "draft.md")), await open(join(dir, "draft.markdown"))];
+    await one.send("POST", "/api/away", { passage: cut("One.").passage });
+    expect(await other.ids(fetch(`${other.url}/api/away`))).toEqual([]);
+  });
+
+  test("a thread on the same words as one put away just now is logged when it goes", async () => {
+    const dir = folder();
+    const docPath = join(dir, "draft.md");
+    const same = DOC.replace("{==words==}{>>@Ana: Cut?<<}", "{==mill==}{>>@Ana: Which one?<<}");
+    writeFileSync(docPath, same);
+    const { send, serverEpoch, version } = await open(docPath);
+    const { passage, left } = cut("The {==mill==}{>>@Ana: Which one?<<} closed.");
+    await send("POST", "/api/away", { passage });
+    const first = left.replace("{==words==}{>>@Ana: Cut?<<}", "{==mill==}{>>@Ana: Which one?<<}");
+    const saved = (await (await send("PUT", "/api/doc", { serverEpoch, baseVersion: version, content: first })).json()) as { version: number };
+    expect((await readDecisionHistory(docPath)).decisionEvents).toEqual([]);
+    await send("PUT", "/api/doc", { serverEpoch, baseVersion: saved.version, content: first.replace("{==mill==}{>>@Ana: Which one?<<}", "mill") });
+    expect((await readDecisionHistory(docPath)).decisionEvents).toHaveLength(1);
+  });
+
   test("a wrong request writes nothing, and a file that can't be written says why", async () => {
     const dir = folder();
     const { send } = await open(join(dir, "draft.md"));

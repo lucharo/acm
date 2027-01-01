@@ -702,14 +702,28 @@ function Workspace({
 
   /** Whether a passage is to be in the drawer, for what an undo changes while one waits. */
   const isAway = useRef(new Map<string, boolean>());
+  /** Those whose text has left, and that no file has yet. */
+  const unkept = useRef(new Set<string>());
+  useEffect(() => {
+    const ask = (event: BeforeUnloadEvent) => {
+      if (unkept.current.size === 0) return;
+      event.preventDefault(); // the browser's "Leave site?" prompt
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, []);
   /** Keep a passage that left the text, or let go of one that is back once the file has it:
    *  its words are always in one of the two. */
   const follow = useCallback(
     async (passage: Passage, away: boolean) => {
       isAway.current.set(passage.id, away);
+      unkept.current[away ? "add" : "delete"](passage.id);
       for (let told = false; away && isAway.current.get(passage.id); ) {
         try {
-          return await keepPassage({ ...passage, at: new Date().toISOString() }); // now, also for a redo
+          await keepPassage({ ...passage, at: new Date().toISOString() }); // now, also for a redo
+          unkept.current.delete(passage.id);
+          return;
         } catch (error) {
           if (!told) awayFailed(error); // the text has it no more: tried until the file does
           told = true;

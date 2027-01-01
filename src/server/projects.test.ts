@@ -245,6 +245,7 @@ describe("what a project holds", () => {
     write("p/deeper/inside.md", "x");
     write("p/sources/links.md", "# Links\n\n- [Calm](https://calmtech.com): where the idea comes from\n");
     const pdf = write("p/sources/paper.pdf", "%PDF");
+    write("p/notes/ending.put-away.md", "what was put away from the note");
     const note = write("p/notes/ending.md", "# Ending ideas\n\nCome back to the pencil?\n");
 
     expect(await readProject("P")).toEqual({

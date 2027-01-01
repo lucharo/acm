@@ -345,12 +345,14 @@ export function startServer(opts: StartServerOptions): AcmServer {
 
   /** `removed` without the comments that went along with a passage put away just now, which
    *  keeps them (#98). Read from the file, since another editor on this document sees the
-   *  same write from outside. Each passage accounts for its own, on its own words: another
-   *  thread may say the same. */
-  async function withoutPutAway(removed: readonly DecisionEvent[]): Promise<DecisionEvent[]> {
+   *  same write from outside. Each passage accounts for its own, on its own words and in the
+   *  write that takes it out: another thread may say the same. */
+  async function withoutPutAway(removed: readonly DecisionEvent[], before: string, after: string): Promise<DecisionEvent[]> {
+    const words = (text: string) => text.replace(/\{==|==\}|\{--|--\}/g, ""); // a suggested cut is kept without its marks
     let rest = [...removed];
     for (const passage of await readAway(docPath).catch(() => [])) {
       if (Date.now() - Date.parse(passage.at) > JUST_PUT_AWAY_MS) continue;
+      if (!words(before).includes(words(passage.text)) || words(after).includes(words(passage.text))) continue;
       const said = scanTokens(passage.text).flatMap((token) => (token.type === "comment" ? [commentKey(token)] : []));
       rest = rest.filter((event) => {
         if (event.anchor && !passage.text.includes(event.anchor)) return true;
@@ -379,7 +381,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
     try {
       const removed = undecidedRemovals(before, after, decided, actor, source);
       if (removed.length === 0) return;
-      await appendDecisionEvents(docPath, await withoutPutAway(removed));
+      await appendDecisionEvents(docPath, await withoutPutAway(removed, before, after));
     } catch (error) {
       console.error(`ACM warning: removed comments could not be recorded: ${(error as Error).message}`);
     }
