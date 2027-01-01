@@ -1,0 +1,55 @@
+import { describe, expect, test } from "bun:test";
+import { applyHost, hostFragment, lineOfFragment, readHost } from "./host";
+
+describe("the window around the page", () => {
+  test("a page of its own has none", () => {
+    expect(readHost("?scheme=dark&c.bg=101010")).toBeNull();
+  });
+
+  test("its colours, font and text size are taken from the address", () => {
+    const host = readHost("?host=fluide&scheme=dark&c.bg=1f1f1e&c.cm-selection=6fcf8a22&font=Inter%2C%20sans-serif&size=15")!;
+    expect(host.scheme).toBe("dark");
+    expect(host.vars).toEqual({
+      "--bg": "#1f1f1e",
+      "--cm-selection": "#6fcf8a22",
+      "--host-font": "Inter, sans-serif",
+      "--host-size": "15px",
+    });
+  });
+
+  test.each([
+    ["a colour that is a url", "c.bg=url(http%3A%2F%2Fexample.com)"],
+    ["a name that is not one of the page's colours", "c.spacing=101010"],
+    ["a font that closes the rule", "font=x%3B%7D%20body%7Bdisplay%3Anone"],
+    ["a font that loads something", "font=url(http%3A%2F%2Fexample.com)"],
+    ["a text size nobody can read", "size=2"],
+    ["a scheme that is neither", "scheme=sepia"],
+  ])("%s is left out", (_name, query) => {
+    expect(readHost(`?host=fluide&${query}`)).toEqual({ name: "fluide", scheme: null, vars: {} });
+  });
+
+  test("a page with no host is left as it is", () => {
+    const touched: string[] = [];
+    const root = { dataset: {}, style: { setProperty: (name: string) => touched.push(name) } };
+    applyHost(root as unknown as HTMLElement, null);
+    expect(root.dataset).toEqual({});
+    expect(touched).toEqual([]);
+  });
+});
+
+describe("what the page tells it", () => {
+  test.each([
+    ["saved", true, "saved"],
+    ["saving", true, "saving"],
+    ["saved", false, "disconnected"],
+    ["unsaved", false, "offline"],
+  ] as const)("%s with the server %s reads %s", (state, connected, said) => {
+    expect(hostFragment(state, connected, false, 1)).toBe(`#acm=${said}&typing=0&line=1`);
+  });
+
+  test("the line it was at is read back from it", () => {
+    expect(lineOfFragment(hostFragment("saved", true, true, 42))).toBe(42);
+    expect(lineOfFragment("#a-heading")).toBeNull();
+    expect(lineOfFragment("")).toBeNull();
+  });
+});

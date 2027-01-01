@@ -4,6 +4,10 @@ import App, { SessionError } from "./App";
 import { fetchAcmSession, isolateBrowserStateForUser } from "./client/session";
 import "katex/dist/katex.min.css";
 import "./index.css";
+import "./host/host.css";
+import { applyHost } from "./host/host";
+
+applyHost(document.documentElement);
 
 // No StrictMode: the editor + WebSocket are imperative resources whose
 // double-mount under StrictMode causes connect/destroy churn with no benefit

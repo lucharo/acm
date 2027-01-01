@@ -1,0 +1,19 @@
+/* The page inside another program's window (host.ts). One header row: the window
+   around the page names the document and has its own menus. */
+html[data-host] .acm-workspace > header {
+  min-height: 0;
+  flex-wrap: nowrap;
+  padding: 4px 8px;
+}
+html[data-host] .acm-workspace > header > span { display: none; }
+html[data-host] .acm-workspace > header > div:last-child {
+  flex-wrap: nowrap;
+  gap: 4px;
+  min-width: 0;
+}
+html[data-host] .acm-workspace > header button { white-space: nowrap; }
+
+/* Over the page's own font setting, which the settings write on the same element. */
+html[data-host] { --editor-font: var(--host-font, ui-sans-serif, system-ui, sans-serif) !important; }
+html[data-host] body { font-family: var(--editor-font); }
+html[data-host] .cm-editor { font-size: var(--host-size, 16px) !important; }

@@ -56,6 +56,14 @@ export function readUnposted(documentPath: string, store = browserStore()): Unpo
   }
 }
 
+const listeners = new Set<() => void>();
+
+/** Hear every change to what is kept; returns how to stop. */
+export function onUnpostedChange(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
 function write(documentPath: string, all: Unposted[], store: Store | null): void {
   try {
     if (all.length === 0) store?.removeItem(unpostedStorageKey(documentPath));
@@ -63,6 +71,7 @@ function write(documentPath: string, all: Unposted[], store: Store | null): void
   } catch {
     // A full or switched-off store: the box still holds the words on screen.
   }
+  for (const listener of listeners) listener();
 }
 
 /** Keep `words` under its key, or drop that key when the box is empty. */

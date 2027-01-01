@@ -131,6 +131,7 @@ import type {
 } from "./lib/types";
 import AgentPill, { agentAvailable, askFeedback, saveStatusOf } from "./components/AgentPill";
 import { composerKeyOutsideBox } from "./components/commentKeys";
+import { useHostReport } from "./host/host";
 import UnpostedStrip from "./components/UnpostedStrip";
 import { followToken } from "./lib/activeCard";
 import {
@@ -645,6 +646,7 @@ function Workspace({
     mode: composerKind === "suggestion" ? "suggestion" : "reply",
     quote: selected ? shortWords(editor.viewRef.current!.state.sliceDoc(selected.from, selected.to)) : "",
   });
+  useHostReport(view, documentPath, saveState, connected);
   // Words whose comment has gone: read again whenever the document's comments change.
   const [discards, setDiscards] = useState(0);
   const stranded = useMemo(

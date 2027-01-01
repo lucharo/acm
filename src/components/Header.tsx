@@ -13,6 +13,7 @@ import { documentFileName } from "../lib/documentTitle";
 import { canOpenReviewSkill, openReviewSkill, reviewSkillExists } from "../client/reviewSkill";
 import { ACM_BUILD, ACM_VERSION } from "../version";
 import { formatBuild } from "../buildInfo";
+import { isHosted } from "../host/host";
 import type { BuildInfo } from "../buildInfo";
 
 export interface HeaderProps {
@@ -266,6 +267,7 @@ export default function Header(props: HeaderProps) {
               ) : null}
               {settingsTab === "display" ? (
               <>
+              {isHosted ? null : <>
               <FontPicker value={settings.font} onChange={(font) => onChangeSettings({ font })} />
               <Segmented<Theme>
                 label="Theme"
@@ -277,6 +279,7 @@ export default function Header(props: HeaderProps) {
                 ]}
                 onChange={(theme) => onChangeSettings({ theme })}
               />
+              </>}
               <div className="my-1 border-t border-[var(--line)]" />
               <div className="px-2 py-1.5">
                 <div className="mb-1 text-[10px] font-medium text-[var(--faint)]">
