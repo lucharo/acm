@@ -1,6 +1,7 @@
 import type { StateEffect } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 
+import { keepGroupTalk } from "../lib/commentGroups";
 import { suggestionThreadEdit } from "../lib/criticmarkup";
 import type { SuggestionDiscussion } from "../lib/criticmarkup";
 import { structuredSuggestionDecision } from "../lib/decision";
@@ -32,6 +33,7 @@ export function runSuggestionDecision(
     mode === "reject" ? "reject" : effectiveDiscussion === "resolve-thread" ? "apply-resolve" : "apply";
   const event = structuredSuggestionDecision(content, comment, mode, action, actor, "gui");
   if (!event) return false;
-  view.dispatch({ changes: edit, effects, annotations: decisionAnnotations([event]) });
+  const [{ edits, events }] = keepGroupTalk(content, [{ edits: [edit], events: [event] }]);
+  view.dispatch({ changes: edits, effects, annotations: decisionAnnotations(events) });
   return true;
 }

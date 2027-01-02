@@ -14,6 +14,7 @@ The [installer](getting-started.md#install) adds the `acm-review` skill for Clau
 
 - which markup to write where: inline suggestions in free prose, SUGGEST cards on text that already has a comment on it;
 - to sign every comment with `@name:` so you can tell voices apart;
+- to put a long review in the order you should take it, so you can go through it item by item;
 - to group edits that belong together, so you accept them with one **Apply all**;
 - to write through the `acm` commands rather than editing the file blindly.
 
@@ -70,7 +71,7 @@ A thread is the agent's turn when your name (the **Author** setting) wrote its l
 
 A thread you have written in but not sent is marked `[not sent yet]` instead, and counted on its own line, so the agent leaves it alone while you are still writing. The editor keeps that sent state in memory and `acm threads` asks it for it, so with no editor open on the file every waiting thread reads as `[your turn]`, and after the editor restarts you press **Send** again.
 
-The header pill shows whether an agent is listening and how many threads **Send** would hand over; it counts only threads not sent yet, so it reads **Nothing to send** once the agent has them. **Send** and **Ask agent to edit** are on only while an agent listens, and greyed out otherwise. Click the pill's status for the **Notify agent on each comment** toggle: while no agent listens it is greyed out too (your setting is kept), and the popover shows the command to give your agent, `acm edit <this file> --notify`, with the open document's path filled in. A `--wait` agent stops listening while it works on what it received, so an agent that the person drives from the page should use `--notify`. If the editor is already open on the file, `--notify` attaches to it instead of starting a second editor, so your clicks in that page reach the agent.
+The header pill shows whether an agent is listening and how many threads **Send** would hand over; it counts only threads not sent yet, so it reads **Nothing to send** once the agent has them. **Send** and **Ask agent to edit** are on only while an agent listens, and greyed out otherwise. While the agent has what you sent, the pill shows how far it is, **claude is working · 5 of 13**, and after ten minutes without news since when. Once everything is answered it reads **Ready for you · 13 answered**: click it to go to the first open comment. Click the pill's status, or open **Settings > Review** while it reads Ready for you, for the **Notify agent on each comment** toggle: while no agent listens it is greyed out too (your setting is kept), and the popover shows the command to give your agent, `acm edit <this file> --notify`, with the open document's path filled in. A `--wait` agent stops listening while it works on what it received, so an agent that the person drives from the page should use `--notify`. If the editor is already open on the file, `--notify` attaches to it instead of starting a second editor, so your clicks in that page reach the agent.
 
 In Claude Code, run it under the Monitor tool with `persistent: true`, which wakes the agent on each stdout line for as long as the session lasts:
 

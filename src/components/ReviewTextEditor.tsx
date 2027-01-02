@@ -49,7 +49,7 @@ export default function ReviewTextEditor({
   mobile = false,
   mentions = false,
 }: ReviewTextEditorProps) {
-  useOpenDraft(() => value === original || onSave());
+  useOpenDraft(() => value === original || onSave(), value !== original);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   useEffect(() => {
     const frame = requestAnimationFrame(() => {

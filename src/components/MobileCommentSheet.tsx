@@ -11,7 +11,7 @@
 // full comment text (no clamp), one thread at a time with prev/next-open nav so
 // review still flows like the desktop inbox.
 
-import { useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MutableRefObject } from "react";
 import type { SidebarCard, CommentToken, SuggestionToken } from "../lib/types";
 import { suggestionReplacement } from "../lib/criticmarkup";
@@ -21,9 +21,11 @@ import { SuggestionDiff } from "./SuggestionDiff";
 import { useOpenDraft } from "../lib/openDrafts";
 import { handleCommentKey } from "./commentKeys";
 import MentionTextarea, { CommentText } from "./Mentions";
-import { standaloneAdditionTitle } from "./CommentSidebar";
+import { groupIdsOf, groupTalk, groupTitle, noteGroupId, noteText, withNoteGroup } from "../lib/commentGroups";
+import type { ReviewGroupInfo } from "../lib/commentGroups";
+import { groupCountLabel, standaloneAdditionTitle } from "./CommentSidebar";
 import type { FollowIds } from "../lib/activeCard";
-import { cardWords, dropUnposted, lastReworded, rewordable, rewordingKey, unpostedFor, useKeepUnposted } from "../lib/unposted";
+import { cardWords, dropUnposted, groupReplyKey, keepUnposted, lastReworded, passGroupReply, rewordable, rewordingKey, unpostedFor, useKeepUnposted } from "../lib/unposted";
 import ReviewTextEditor, { closeReviewEditorAfterSuccessfulSave } from "./ReviewTextEditor";
 
 /** The box was for a card that may go by another id now. */
@@ -39,10 +41,22 @@ interface MobileCommentSheetProps {
   spotOfToken?: (tokenId: string) => string | null;
   /** The active card (thread or suggestion), or null when nothing is focused. */
   active: SidebarCard | null;
+  /** The review groups the active card belongs to, and what is said about all of each (#97). */
+  groups: readonly { info: ReviewGroupInfo; talk: CommentToken[] }[];
+  onGroupEdit: (groupId: string, mode: "accept" | "reject") => void;
+  onGroupResolveNotes: (groupId: string) => void;
+  onReplyToGroup: (groupId: string, text: string, seen: boolean) => void;
+  /** A card that still holds an edit or note of the group, or null. */
+  groupMember: (groupId: string) => SidebarCard | null;
+  /** Whether the card with this id is still in the document. */
+  isThere: (cardId: string) => boolean;
   /** Whether the active card is marked seen. */
   activeSeen: boolean;
   /** Open (unseen) comment count — shown in the header, mirrors the desktop pill. */
   unseenCount: number;
+  /** How many comments are no longer in the text (#108), and their list. */
+  resolvedCount: number;
+  onShowResolved: () => void;
   /** The person's name: a suggestion they have commented on can be marked seen. */
   author: string;
   richPreview: boolean;
@@ -90,8 +104,16 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
     followOpenBoxes,
     spotOfToken = () => null,
     active,
+    groups,
+    onGroupEdit,
+    onGroupResolveNotes,
+    onReplyToGroup,
+    groupMember,
+    isThere,
     activeSeen,
     unseenCount,
+    resolvedCount,
+    onShowResolved,
     author,
     richPreview,
     nextOpen,
@@ -115,12 +137,15 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
   } = props;
 
   const [draft, setDraft] = useState("");
-  const [composeMode, setComposeMode] = useState<"reply" | "suggestion">("reply");
+  const [composeMode, setComposeMode] = useState<"reply" | "suggestion" | { group: string }>("reply");
+  const replying = typeof composeMode === "object" ? composeMode.group : null;
+  const replyGroup = typeof composeMode === "object" ? groups.find(({ info }) => info.id === composeMode.group) : undefined;
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
   const [editOriginal, setEditOriginal] = useState<string | null>(null);
 
   const open = active != null;
+  const talk = new Set(active ? groups.flatMap(({ info }) => groupTalk([active], info.id).map((c) => c.id)) : []);
   const headAuthor = active?.comments[0]?.author ?? null;
   const activeSuggestionProposal =
     active?.kind !== "suggestion"
@@ -134,14 +159,26 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
   // Each card has its own words: opening another one shows what was typed there
   // before, and never a reply meant for a different thread. Keyed on the card's id,
   // not the card object, which is rebuilt on every edit of the document.
+  // A reply to a whole group stays in the box while the group is there, also when the edit
+  // it was begun from is decided, which closes the card: the sheet goes to another of its edits.
   const [boxFor, setBoxFor] = useState<string | null>(null);
-  if (boxFor !== (active?.id ?? null)) {
+  const markedSeen = useRef(false); // which goes on to the next card by itself
+  const toGroup = replying && draft.trim() ? groupMember(replying) : null;
+  const inGroup = toGroup !== null && active !== null && groupIdsOf(active.comments).includes(replying!);
+  const decided = boxFor !== null && (markedSeen.current || !isThere(boxFor)); // not left by the person
+  const goOn = boxFor !== (active?.id ?? null) && toGroup && !inGroup && (!active || decided) ? toGroup : null;
+  if (boxFor !== (active?.id ?? null) && !goOn) {
     const reply = active && unpostedFor(documentPath, active.id);
+    const ofGroup = active && !reply ? groups.find(({ info }) => unpostedFor(documentPath, groupReplyKey(info.id))) : undefined;
     const kept = active ? lastReworded(documentPath, [active]) : undefined;
     const sameCard = boxFor === MOVED || active?.comments.some((t) => t.id === boxFor);
     setBoxFor(active?.id ?? null);
-    setDraft(reply?.text ?? "");
-    setComposeMode(reply?.mode ?? (sameCard ? composeMode : "reply")); // (Suggest edit picked, nothing typed yet)
+    if (!inGroup) {
+      setDraft(reply?.text ?? (ofGroup ? unpostedFor(documentPath, groupReplyKey(ofGroup.info.id))!.text : ""));
+      // (Suggest edit or Reply to all picked, nothing typed yet)
+      const picked = sameCard && (!replying || replyGroup) ? composeMode : "reply";
+      setComposeMode(reply?.mode ?? (ofGroup ? { group: ofGroup.info.id } : picked));
+    }
     // In a card that only moved or took another first comment, the open editor stays while its
     // comment is there, and closes with it: never another comment's in its place.
     if (!active || !rewordable(active).some((t) => t.id === editingId)) {
@@ -151,9 +188,25 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
       setEditOriginal(null);
     }
   }
+  useEffect(() => {
+    markedSeen.current = false;
+    if (goOn) onGoTo(goOn);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active?.id, goOn?.id]);
+  // Down to one edit it is no group any more, and the reply is to that one.
+  const single = inGroup && !replyGroup ? replying : null;
+  useEffect(() => {
+    if (!single || !active) return;
+    const passed = passGroupReply(documentPath, groupReplyKey(single), { key: active.id, quote: cardWords(active), spot: spotOfToken(active.id) });
+    setComposeMode(passed?.mode ?? "reply");
+    if (passed) setDraft(passed.text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [single, active?.id]);
   const sameBox = active !== null && boxFor === active.id;
   const quote = active ? cardWords(active) : "";
-  useKeepUnposted(documentPath, sameBox ? { key: active.id, text: draft, mode: composeMode, quote, spot: spotOfToken(active.id) } : null);
+  const boxKey = !sameBox || single ? null : replyGroup ? groupReplyKey(replyGroup.info.id) : active.id;
+  const mode = composeMode === "suggestion" ? composeMode : "reply";
+  useKeepUnposted(documentPath, boxKey ? { key: boxKey, text: draft, mode, quote: replyGroup ? groupTitle(replyGroup.info.id) : quote, spot: spotOfToken(boxKey) } : null);
   useKeepUnposted(
     documentPath,
     sameBox && editingId
@@ -182,14 +235,38 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
     if (editingId) dropUnposted(documentPath, rewordingKey(editingId));
     setEditingId(null);
   }
+  // What is typed goes along to the group or back to the card, unless something waits there.
+  function replyTo(group: string | null, as: "reply" | "suggestion" = "reply") {
+    const key = group === null ? active!.id : groupReplyKey(group);
+    const waiting = unpostedFor(documentPath, key);
+    const mode = as === "suggestion" ? as : (waiting?.mode ?? as);
+    if (waiting) {
+      setDraft(waiting.text);
+      keepUnposted(documentPath, { ...waiting, mode }, waiting.at);
+    } else if (boxKey) {
+      const quoted = group === null ? quote : groupTitle(group);
+      keepUnposted(documentPath, { key, text: draft, mode, quote: quoted, spot: spotOfToken(key) });
+      dropUnposted(documentPath, boxKey);
+    }
+    setComposeMode(group === null ? mode : { group });
+  }
+
+  function close() {
+    setComposeMode("reply"); // a reply to a group is not followed to another of its edits
+    onClose();
+  }
+
+  // Not while something is being written: it would be gone with the sheet.
+  const canSwitch = resolvedCount > 0 && !draft.trim() && editingId === null;
 
   function submit(markSeen: boolean) {
     const text = draft;
     if (text.trim() && active) {
-      if (composeMode === "suggestion") onSuggestEdit(active, text);
+      if (replyGroup) onReplyToGroup(replyGroup.info.id, text, markSeen);
+      else if (composeMode === "suggestion") onSuggestEdit(active, text);
       else (markSeen ? onReplyAndSeen : onReply)(active, text);
       // (posting can open the next card at once, so this box never draws empty)
-      dropUnposted(documentPath, active.id);
+      dropUnposted(documentPath, boxKey ?? active.id);
     }
     setDraft("");
     setComposeMode("reply");
@@ -197,7 +274,26 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
   useOpenDraft(() => {
     if (draft.trim()) submit(false);
     return true;
-  });
+  }, draft.trim() !== "");
+
+  const edit = (c: CommentToken) => openEdit(c.id, suggestionReplacement(c.body) ?? noteText(c.body));
+  const commentEditor = (c: CommentToken) => (
+    <ReviewTextEditor
+      value={editDraft}
+      original={editOriginal}
+      label={suggestionReplacement(c.body) === null ? "Edit comment" : "Edit suggestion"}
+      mentions={suggestionReplacement(c.body) === null}
+      onChange={setEditDraft}
+      onSave={() => closeReviewEditorAfterSuccessfulSave(
+        () => suggestionReplacement(c.body) === null
+          ? onEditComment(c, withNoteGroup(editDraft.trim() ? noteGroupId(c.body) : null, editDraft))
+          : onEditSuggestion(c, editDraft),
+        closeEdit,
+      )}
+      onCancel={closeEdit}
+      mobile
+    />
+  );
 
   return (
     <div
@@ -229,11 +325,20 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
               {unseenCount} open
             </span>
           ) : null}
+          {canSwitch ? (
+            <button
+              type="button"
+              onClick={onShowResolved}
+              className="ml-auto mt-1 min-h-11 shrink-0 rounded-lg px-2 text-[13px] font-medium tabular-nums text-[var(--muted)] hover:bg-[var(--line)] hover:text-[var(--ink)]"
+            >
+              Resolved {resolvedCount}
+            </button>
+          ) : null}
           <button
             type="button"
-            onClick={onClose}
+            onClick={close}
             aria-label="Close comment"
-            className="ml-auto mt-1 flex h-11 w-11 items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--line)]"
+            className={`${canSwitch ? "" : "ml-auto"} mt-1 flex h-11 w-11 items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--line)]`}
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
           </button>
@@ -241,6 +346,55 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
 
         {/* Body: full thread / suggestion (scrolls if long) */}
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-1">
+          {groups.map((group) => (
+            <section key={group.info.id} aria-label={`The whole group ${groupTitle(group.info.id)}`} className="mb-3 rounded-lg bg-[var(--bg)] px-3 py-2.5 text-[14px] leading-relaxed">
+              <p>
+                <span className="font-semibold">{groupTitle(group.info.id)}</span>{" "}
+                <span className="text-[var(--muted)]">{groupCountLabel(group.info)}</span>
+              </p>
+              {group.talk.map((c, i) => editingId === c.id ? <div key={c.id}>{commentEditor(c)}</div> : (
+                <div key={c.id} className="flex items-start gap-2">
+                  <p className="min-w-0 flex-1 whitespace-pre-wrap py-1 [overflow-wrap:anywhere]">
+                    {i > 0 ? <span className="font-medium">{c.author ?? "anonymous"}: </span> : null}
+                    <CommentText body={noteText(c.body)} />
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => edit(c)}
+                    aria-label="Edit comment"
+                    className="-my-1 min-h-11 shrink-0 rounded-lg px-2 text-[13px] font-medium text-[var(--muted)] hover:bg-[var(--line)] hover:text-[var(--ink)]"
+                  >
+                    Edit
+                  </button>
+                </div>
+              ))}
+              <div className="mt-2 flex flex-wrap gap-2">
+                {group.info.edits > 0 ? (
+                  <>
+                    <button type="button" onClick={() => onGroupEdit(group.info.id, "accept")} className={`${sheetBtn} bg-[var(--accent)] text-[var(--panel)]`}>
+                      {group.info.edits === 1 ? "Apply" : `Apply all ${group.info.edits}`}
+                    </button>
+                    <button type="button" onClick={() => onGroupEdit(group.info.id, "reject")} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--ink)]`}>
+                      {group.info.edits === 1 ? "Reject" : "Reject all"}
+                    </button>
+                  </>
+                ) : null}
+                {group.info.notes > 0 ? (
+                  <button type="button" onClick={() => onGroupResolveNotes(group.info.id)} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--ink)]`}>
+                    {group.info.notes === 1 ? "Resolve 1 note" : `Resolve all ${group.info.notes} notes`}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  aria-pressed={replyGroup?.info.id === group.info.id}
+                  onClick={() => replyTo(replyGroup?.info.id === group.info.id ? null : group.info.id)}
+                  className={`${sheetBtn} border text-[var(--ink)] ${replyGroup?.info.id === group.info.id ? "border-[var(--ink)]" : "border-[var(--line-strong)]"}`}
+                >
+                  Reply to all
+                </button>
+              </div>
+            </section>
+          ))}
           {active?.kind === "suggestion" ? (
             editingId === active.suggestion.id ? (
               <ReviewTextEditor
@@ -271,7 +425,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
             )
           ) : null}
 
-          {active?.comments.map((c, i) => (
+          {active?.comments.filter((c) => !talk.has(c.id)).map((c, i) => (
             <div key={c.id} className={i > 0 || active.kind === "suggestion" ? "mt-3 border-t border-[var(--line)] pt-3" : ""}>
               {/* Reply rows (and suggestion-thread comments) get an author chip */}
               {active.kind === "suggestion" || i > 0 ? (
@@ -283,31 +437,14 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
               <div className="mb-1 flex justify-end">
                 <button
                   type="button"
-                  onClick={() => {
-                    const replacement = suggestionReplacement(c.body);
-                    openEdit(c.id, replacement ?? c.body);
-                  }}
+                  onClick={() => edit(c)}
                   className="min-h-11 rounded-lg px-3 text-[13px] font-medium text-[var(--muted)] hover:bg-[var(--line)] hover:text-[var(--ink)]"
                 >
                   {suggestionReplacement(c.body) === null ? "Edit comment" : "Edit suggestion"}
                 </button>
               </div>
               {editingId === c.id ? (
-                <ReviewTextEditor
-                  value={editDraft}
-                  original={editOriginal}
-                  label={suggestionReplacement(c.body) === null ? "Edit comment" : "Edit suggestion"}
-                  mentions={suggestionReplacement(c.body) === null}
-                  onChange={setEditDraft}
-                  onSave={() => closeReviewEditorAfterSuccessfulSave(
-                    () => suggestionReplacement(c.body) === null
-                      ? onEditComment(c, editDraft)
-                      : onEditSuggestion(c, editDraft),
-                    closeEdit,
-                  )}
-                  onCancel={closeEdit}
-                  mobile
-                />
+                commentEditor(c)
               ) : (
                 <CommentBody
                   comment={c}
@@ -326,13 +463,13 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
           <div className="mt-3">
             <MentionTextarea
               mobile
-              mentions={composeMode === "reply"}
+              mentions={composeMode !== "suggestion"}
               rows={2}
               value={draft}
               onText={setDraft}
-              onKeyDown={(e) => handleCommentKey(e, () => submit(false), () => submit(true), onClose)}
+              onKeyDown={(e) => handleCommentKey(e, () => submit(false), () => submit(true), close)}
               aria-label={composeMode === "suggestion" ? "Suggested replacement" : "Reply"}
-              placeholder={composeMode === "suggestion" ? "Write the replacement text…" : "Reply…"}
+              placeholder={composeMode === "suggestion" ? "Write the replacement text…" : replyGroup ? `Reply about all ${groupCountLabel(replyGroup.info)}…` : "Reply…"}
               className="block max-h-40 w-full resize-none overflow-y-auto rounded-lg border border-[var(--line-strong)] bg-[var(--bg)] px-3 py-2 text-base leading-relaxed text-[var(--ink)] outline-none [field-sizing:content] focus:border-[var(--accent)]"
             />
           </div>
@@ -349,7 +486,7 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
                 Cancel suggestion
               </button>
             ) : (
-              <button type="button" onClick={() => setComposeMode("suggestion")} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--crit-comment)]`}>
+              <button type="button" onClick={() => (replying ? replyTo(null, "suggestion") : setComposeMode("suggestion"))} className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--crit-comment)]`}>
                 Suggest edit
               </button>
             )
@@ -357,7 +494,10 @@ export default function MobileCommentSheet(props: MobileCommentSheetProps) {
           {active && canMarkSeen(active, author) ? (
             <button
               type="button"
-              onClick={() => onToggleSeen(active)}
+              onClick={() => {
+                markedSeen.current = !activeSeen;
+                onToggleSeen(active);
+              }}
               aria-pressed={activeSeen}
               className={`${sheetBtn} border border-[var(--line-strong)] text-[var(--ink)]`}
             >
@@ -476,7 +616,7 @@ function CommentBody({
 }) {
   const repl = suggestionReplacement(comment.body);
   if (repl === null) {
-    return <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-[var(--ink)]"><CommentText body={comment.body} /></p>;
+    return <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-[var(--ink)]"><CommentText body={noteText(comment.body)} /></p>;
   }
   return (
     <div>

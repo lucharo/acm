@@ -3,6 +3,8 @@
 // This file is the single source of truth for the data shapes that cross module
 // boundaries. Do not redefine these types elsewhere.
 
+import type { Guide } from "./guide";
+
 /** The five CriticMarkup constructs ACM understands. */
 export type CritType = "insert" | "delete" | "substitute" | "highlight" | "comment";
 
@@ -127,6 +129,19 @@ export interface DocState {
   path: string;
 }
 
+/** How far the agent is with what was sent to it (#119). */
+export interface AgentProgress {
+  state: "working" | "ready";
+  /** Threads handed over in this round, and how many of them the agent has answered. */
+  sent: number;
+  answered: number;
+  /** Who said so with `acm status`, and what they are doing; null until they do. */
+  by: string | null;
+  note: string | null;
+  /** When anything last moved: a Send, an answer, or word from the agent. */
+  since: string;
+}
+
 /** Agent wake status (#31): listeners attached, and the threads waiting on the
  *  agent that have not been sent to it yet (what Send would hand over). */
 export interface AgentStatus {
@@ -134,6 +149,22 @@ export interface AgentStatus {
   toSend: { comments: number; editRequests: number };
   /** The names the listening agents comment under. */
   names: string[];
+  /** How far the agent is with what was sent (#119); null when nothing is under way. */
+  progress: AgentProgress | null;
+  /** How many times work was handed over since the editor started: one more means another round (#109). */
+  rounds: number;
+}
+
+/** Where the review stood at a Send, or stands now (#109). */
+export interface RoundPoint {
+  /** Which Send it was, from 1; null for now. */
+  round: number | null;
+  time: string;
+  open: number;
+  words: number;
+  /** Comments that came and went since the point before. */
+  opened: number;
+  closed: number;
 }
 
 /** Messages pushed from the Bun server to the browser over the WebSocket.
@@ -145,7 +176,8 @@ export type ServerMessage =
       version: number;
       serverEpoch: string;
     }
-  | ({ type: "agent" } & AgentStatus);
+  | ({ type: "agent" } & AgentStatus)
+  | { type: "guide"; guide: Guide | null };
 
 /** Severity of a bottom-right toast (Toast.tsx / imageInsert.ts / App). */
 export type ToastKind = "info" | "error";

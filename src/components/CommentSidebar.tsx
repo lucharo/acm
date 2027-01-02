@@ -18,11 +18,11 @@
 import { Archive } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { MouseEvent as ReactMouseEvent, MutableRefObject } from "react";
+import type { CSSProperties, MouseEvent as ReactMouseEvent, MutableRefObject, ReactNode } from "react";
 import type { EditorView } from "@codemirror/view";
 import { MOD } from "../lib/platform";
 import type { SidebarCard, CommentToken, SuggestionToken } from "../lib/types";
-import { suggestionReplacement } from "../lib/criticmarkup";
+import { inLiteral, suggestionGroupId, suggestionReplacement } from "../lib/criticmarkup";
 import type { SuggestionGroupMember } from "../lib/criticmarkup";
 import {
   ADDED_CARD_INSET,
@@ -40,12 +40,12 @@ import {
 import type { CardLayout, VisualLineRect, WheelBox } from "../lib/commentRail";
 import { composerAnchorField } from "../editor/composerAnchor";
 import { foldedDetailsBlockAt } from "../editor/detailsFold";
-import { EDIT_REQUEST_TEXT, noteGroupId, noteText, threadEditRequested, withNoteGroup } from "../lib/commentGroups";
+import { EDIT_REQUEST_TEXT, groupIdsOf, groupTalk, groupTitle, noteGroupId, noteText, threadEditRequested, withNoteGroup } from "../lib/commentGroups";
 import type { GroupNoteMember, ReviewGroupInfo } from "../lib/commentGroups";
 import { canMarkSeen } from "../lib/seenState";
 import { visibleReviewCards } from "../lib/visibleReviewCards";
 import type { FollowIds } from "../lib/activeCard";
-import { keepUnposted, cardWords, dropUnposted, lastReworded, readUnposted, rewordable, rewordingKey, unpostedFor, useKeepUnposted } from "../lib/unposted";
+import { keepUnposted, cardWords, dropUnposted, groupReplyKey, isGroupReply, lastReworded, passGroupReply, readUnposted, rewordable, rewordingKey, unpostedFor, useKeepUnposted } from "../lib/unposted";
 import { authorColor, groupColor } from "./authorColor";
 import { SuggestionDiff } from "./SuggestionDiff";
 import CommentComposer from "./CommentComposer";
@@ -76,13 +76,18 @@ interface CommentSidebarProps {
   showSeen: boolean;
   /** Seen cards opened from their text while the others stay hidden. */
   openedSeenIds?: ReadonlySet<string>;
+  /** Told whether a reply with text in it is open, whose card stays though it is seen. */
+  onAnswering?: (answering: boolean) => void;
+  /** The reply being written in the page, in a guided review: its card opens no box for it too. */
+  replyInPage?: string | null;
   /** A reply box closed, its text posted or dropped. */
   onReplyClosed?: () => void;
   /** Unseen cards remaining — drives the zero-inbox counter. */
   unseenCount: number;
   /** The person's name: a suggestion they have commented on can be marked seen. */
   author: string;
-  onToggleSeen: (card: SidebarCard) => void;
+  /** `members`: the cards marked with it, when it speaks for a whole group (#97). */
+  onToggleSeen: (card: SidebarCard, members?: readonly SidebarCard[]) => void;
   repositionKey: number;
   /** Nonce-tagged request (from a right-click "Reply") to open a card's reply box. */
   replyTarget?: { id: string; n: number } | null;
@@ -96,6 +101,8 @@ interface CommentSidebarProps {
   onReply: (card: SidebarCard, text: string) => void;
   /** Reply AND mark the whole thread seen (dismiss it + advance) — ⌘⇧↵. */
   onReplyAndSeen: (card: SidebarCard, text: string) => void;
+  /** One reply about a whole group (#97); with `seen`, every card of it is marked seen. */
+  onReplyToGroup: (groupId: string, text: string, seen: boolean) => void;
   /** Post a structured replacement proposal on this anchored discussion. */
   onSuggestEdit: (card: SidebarCard, proposal: string) => void;
   /** One click: append an edit request for the agent at the end of the thread and
@@ -130,6 +137,8 @@ interface CommentSidebarProps {
   /** commentId → its review group (id + edit and note counts), for SUGGEST[g:id]
    *  edits (#21) and NOTE[g:id] notes (#77). Only real groups (≥2 members) appear. */
   groupOf: Map<string, ReviewGroupInfo>;
+  /** What is said about a whole group (#97), by its id. */
+  groupTalkOf: ReadonlyMap<string, CommentToken[]>;
   /** groupId → its edits ({old span, new wording}, in document order) — the data
    *  the group surface lists so the whole set is reviewable before an Apply-all. */
   groupMembersOf: Map<string, SuggestionGroupMember[]>;
@@ -166,6 +175,22 @@ interface CommentSidebarProps {
 }
 
 const BUBBLE_GAP = 16;
+
+/** A card of the rail: a review card, or the one that speaks for a whole group (#97),
+ *  which holds what is said about it and sits above the group's first card. */
+type RailCard = SidebarCard & { group?: { info: ReviewGroupInfo; members: SidebarCard[] } };
+const groupCardId = groupReplyKey; // what is typed to a group is kept under its card
+
+/** What an edit or a note of a group is, in one line: the card of a group says the rest. */
+function memberLine(card: SidebarCard, groupId: string, anchorText?: ReadonlyMap<string, string>): ReactNode {
+  const member = card.comments.find((c) => suggestionGroupId(c.body) === groupId) ??
+    card.comments.find((c) => noteGroupId(c.body) === groupId);
+  if (!member) return null;
+  const wording = suggestionReplacement(member.body);
+  if (wording === null) return noteText(member.body);
+  if (wording.trim()) return wording;
+  return <>Cut: <span className="line-through">{anchorText?.get(member.id)}</span></>;
+}
 const COMPOSER_ID = "__acm-comment-composer__";
 
 // Re-exported so existing `import { MOD } from "./CommentSidebar"` callers keep
@@ -266,6 +291,8 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     seenIds,
     showSeen,
     openedSeenIds = NO_IDS,
+    onAnswering,
+    replyInPage = null,
     onReplyClosed,
     unseenCount,
     author,
@@ -278,6 +305,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     onEditSuggestion,
     onReply,
     onReplyAndSeen,
+    onReplyToGroup,
     onSuggestEdit,
     onAskAgent,
     agentAvailable = false,
@@ -287,6 +315,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     onApplySuggestion,
     onApplyAndResolveSuggestion,
     groupOf,
+    groupTalkOf,
     groupMembersOf,
     groupNotesOf,
     onGroupResolveNotes,
@@ -311,6 +340,17 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     onCancelComposer,
     onContentExtent,
   } = props;
+
+  const [replyingId, setReplyingId] = useState<string | null>(null);
+  useEffect(() => {
+    if (replyingId === null) onReplyClosed?.();
+  }, [replyingId, onReplyClosed]);
+  const [replyDraft, setReplyDraft] = useState("");
+  useLayoutEffect(() => {
+    if (replyingId === null || replyingId !== replyInPage) return;
+    setReplyingId(null);
+    setReplyDraft("");
+  }, [replyingId, replyInPage]);
 
   // Smooth the "mark seen" hide: keep a just-seen card mounted for a short fade
   // (≈220ms) instead of yanking it from the DOM (which blinks). `exiting` holds the
@@ -337,12 +377,57 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   // Threads actually shown: seen ones are HIDDEN by default (zero-inbox), revealed
   // (dimmed) only when "Show seen" is on. Cards mid-exit-animation stay rendered so
   // they can fade. Used for BOTH layout and render so hidden cards take no space.
-  const visibleCards = visibleReviewCards(cards, seenIds, showSeen, new Set([...exiting, ...openedSeenIds]));
+  const groupIdsOfCard = (card: SidebarCard) => [...new Set(card.comments.flatMap((c) => groupOf.get(c.id)?.id ?? []))];
+  // One with a reply being written stays too, or the words would go with it: for a reply to a
+  // group, that is the group's first.
+  const answering = replyDraft.trim()
+    ? cards.find((card) => card.id === replyingId || groupIdsOfCard(card).some((id) => groupCardId(id) === replyingId))
+    : undefined;
+  const visibleCards = visibleReviewCards(cards, seenIds, showSeen, new Set([...exiting, ...openedSeenIds, ...(answering ? [answering.id] : [])]));
+
+  const isAnswering = answering !== undefined;
+  useEffect(() => {
+    if (!isAnswering) return;
+    onAnswering?.(true);
+    return () => onAnswering?.(false);
+  }, [isAnswering, onAnswering]);
+
+  // A group's card goes right above the first of its cards on show (#97). A thread can
+  // hold edits or notes of several groups: it has the colour of the first.
+  const groupIdOfCard = (card: SidebarCard) => groupIdsOfCard(card)[0] ?? null;
+  const ordered: RailCard[] = [];
+  const headed = new Map<string, SidebarCard>(); // group id → that first card
+  for (const card of [...visibleCards].sort((a, b) => a.from - b.from)) {
+    for (const id of groupIdsOfCard(card)) {
+      if (headed.has(id)) continue;
+      headed.set(id, card);
+      const members = cards.filter((c) => groupIdsOfCard(c).includes(id));
+      const info = card.comments.map((c) => groupOf.get(c.id)).find((g) => g?.id === id)!;
+      ordered.push({ ...card, kind: "comment", id: groupCardId(id), comments: groupTalkOf.get(id) ?? [], group: { info, members } });
+    }
+    ordered.push(card);
+  }
+
+  // Decided down to one edit, a group is no group any more: a reply being written to it goes
+  // on as one to the edit that is left.
+  const lastOfGroup = replyingId?.startsWith(groupCardId("")) && !ordered.some((card) => card.id === replyingId)
+    ? cards.find((card) => groupIdsOf(card.comments).some((id) => groupCardId(id) === replyingId) && !inLiteral(view?.state.doc.toString() ?? "", card.from))?.id
+    : undefined;
+  useEffect(() => {
+    const card = cards.find(({ id }) => id === lastOfGroup);
+    if (!card || !replyingId) return;
+    const passed = passGroupReply(documentPath, replyingId, { key: card.id, quote: cardWords(card), spot: spotOfToken(card.id) });
+    setReplyingId(card.id);
+    if (!passed) return;
+    setReplyDraft(passed.text);
+    setReplyMode(passed.mode);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastOfGroup]);
 
   const composerRange = composerOpen ? readComposerRange(view) : { from: 0, to: 0 };
   const layoutItems = [
-    ...visibleCards.map((card) => {
-      const span = anchorRangeByCardId?.get(card.id);
+    ...ordered.map((card) => {
+      const span = anchorRangeByCardId?.get(card.group ? headed.get(card.group.info.id)!.id : card.id);
       return {
         id: card.id,
         from: card.from,
@@ -385,11 +470,6 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   // outside the page sheet. Negative when the page sits left of this column.
   const [pageEdgeX, setPageEdgeX] = useState(0);
 
-  const [replyingId, setReplyingId] = useState<string | null>(null);
-  useEffect(() => {
-    if (replyingId === null) onReplyClosed?.();
-  }, [replyingId, onReplyClosed]);
-  const [replyDraft, setReplyDraft] = useState("");
   const [replyMode, setReplyMode] = useState<"reply" | "suggestion">("reply");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
@@ -399,11 +479,14 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     followOpenBoxes.current = (follow) => {
       // What is kept has moved already, and is what a moved box shows: its card may have
       // become one with another that has a reply of its own.
-      const card = follow.card(replyingId);
-      const reply = card ? unpostedFor(documentPath, card) : null;
-      setReplyingId(card);
-      setReplyDraft(reply?.text ?? "");
-      if (reply) setReplyMode(reply.mode);
+      // (a reply to a whole group belongs to no one card)
+      if (!replyingId || !isGroupReply(replyingId)) {
+        const card = follow.card(replyingId);
+        const reply = card ? unpostedFor(documentPath, card) : null;
+        setReplyingId(card);
+        setReplyDraft(reply?.text ?? "");
+        if (reply) setReplyMode(reply.mode);
+      }
       const comment = follow.comment(editingId);
       const reworded = comment ? unpostedFor(documentPath, rewordingKey(comment)) : null;
       setEditingId(comment);
@@ -413,7 +496,10 @@ export default function CommentSidebar(props: CommentSidebarProps) {
       followOpenBoxes.current = null;
     };
   }, [followOpenBoxes, documentPath, replyingId, editingId]);
+  const groupOfReply = (key: string) => [...groupOf.values()].find((g) => groupCardId(g.id) === key);
   const wordsOf = (tokenId: string) => {
+    const group = groupOfReply(tokenId);
+    if (group) return groupTitle(group.id);
     const card = cards.find((c) => c.id === tokenId || rewordable(c).some((t) => t.id === tokenId));
     return card ? cardWords(card) : null;
   };
@@ -450,28 +536,24 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   // A box with words in it is open again after a reload; words typed on any other
   // card come back with its Reply.
   useEffect(() => {
-    const replied = readUnposted(documentPath).find((u) => cards.some((card) => card.id === u.key));
+    const replied = readUnposted(documentPath).find((u) => cards.some((card) => card.id === u.key) || groupOfReply(u.key));
     if (replied) openReply(replied.key, replied.mode);
     const reworded = lastReworded(documentPath, cards);
     if (reworded) openEdit(reworded.id, null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  // Which group CONTROL's "see the whole set" surface is open (popover / inline
-  // expand), keyed by the member comment whose chip was clicked — so opening it on
-  // one member card doesn't fan the popover out across every sibling card. One at a
-  // time — opening another closes the last.
-  // A large group opens as a side panel instead of the popover (#67).
-  const [openControl, setOpenControl] = useState<{ key: string; mode: GroupSurfaceMode } | null>(null);
-  // Click anywhere outside a group surface closes it (popover feel). The toggle +
-  // popover carry data-group-ui so a click on them doesn't self-close.
+  // The group whose list of members is open. One at a time: opening another closes it.
+  const [openGroup, setOpenGroup] = useState<string | null>(null);
+  // Click anywhere outside the list closes it. The button that opens it and the list
+  // carry data-group-ui so a click on them doesn't.
   useEffect(() => {
-    if (!openControl) return;
+    if (!openGroup) return;
     const onDown = (e: globalThis.MouseEvent) => {
-      if (!(e.target as HTMLElement | null)?.closest("[data-group-ui]")) setOpenControl(null);
+      if (!(e.target as HTMLElement | null)?.closest("[data-group-ui]")) setOpenGroup(null);
     };
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
-  }, [openControl]);
+  }, [openGroup]);
 
   // A right-click "Reply" elsewhere opens this thread's reply box (nonce re-fires
   // the effect even for the same thread).
@@ -490,7 +572,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     if (cardsTrackRef.current) cardsTrackRef.current.style.transform = t;
     if (connTrackRef.current) connTrackRef.current.style.transform = t;
     if (statusRef.current) {
-      const bounds = visibleCards.flatMap((card) => {
+      const bounds = ordered.flatMap((card) => {
         const position = layoutRef.current.get(card.id);
         const element = cardRefs.current.get(card.id);
         if (!position || !element) return [];
@@ -674,7 +756,12 @@ export default function CommentSidebar(props: CommentSidebarProps) {
           ? visibleCards.find((t) => t.id === activeId || t.comments.some((c) => c.id === activeId))
           : null;
         const activeItemId = composerOpen ? COMPOSER_ID : (activeThread?.id ?? null);
-        const next = layoutSidebarCards(measured, activeItemId, { bubbleGap: BUBBLE_GAP });
+        const next = layoutSidebarCards(measured, activeItemId, {
+          bubbleGap: BUBBLE_GAP,
+          headerIds: composerOpen || !activeThread
+            ? []
+            : groupIdsOfCard(activeThread).filter((id) => headed.get(id) === activeThread).map(groupCardId),
+        });
 
         let maxBottom = 0;
         for (const m of measured) {
@@ -707,12 +794,11 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   const recomputeRef = useRef(recompute);
   recomputeRef.current = recompute;
 
+  const [unfolded, setUnfolded] = useState<string | null>(null); // the group card being read, in full
   useLayoutEffect(() => {
     recompute();
-    // openControl: opening a group popover can change a card's height, so the
-    // greedy stack must re-measure or following cards overlap.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, structureKey, repositionKey, replyingId, activeId, showSeen, openedSeenIds, seenIds, openControl, composerOpen, composerDraft]);
+  }, [view, structureKey, repositionKey, replyingId, activeId, showSeen, openedSeenIds, seenIds, composerOpen, composerDraft, unfolded]);
 
   // Wheel over the comment column scrolls the DOCUMENT. The column is a sibling
   // panel with no scrollable content of its own (cards are absolutely positioned
@@ -766,9 +852,8 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view]);
 
-  const ordered = [...visibleCards].sort((a, b) => a.from - b.from);
-  const isActiveCard = (c: SidebarCard) =>
-    c.id === activeId || c.comments.some((cc) => cc.id === activeId);
+  const isActiveCard = (c: RailCard) =>
+    !c.group && (c.id === activeId || c.comments.some((cc) => cc.id === activeId));
   const active = ordered.find(isActiveCard) ?? null;
   const activeLayout = composerOpen
     ? layout.get(COMPOSER_ID) ?? null
@@ -779,26 +864,22 @@ export default function CommentSidebar(props: CommentSidebarProps) {
   // The pill's arrows travel the rail like ↑/↓ (#43): from the selected card, or
   // from the first/last when none is.
   function stepCard(direction: 1 | -1) {
-    const next = stepReviewCard(ordered, activeId, direction);
+    const next = stepReviewCard(ordered.filter((card) => !card.group), activeId, direction);
     if (next) onFocusThread(next);
   }
 
-  // The group controls under a member comment (an edit or a note), keyed by that
-  // comment so only the clicked card's surface opens.
-  function renderGroupSurface(commentId: string) {
-    const g = groupOf.get(commentId);
-    if (!g) return null;
-    const mode = openControl?.key === commentId ? openControl.mode : null;
+  // The list of a group's edits and notes, opened from its card.
+  function renderGroupSurface(g: ReviewGroupInfo) {
     // A decision closes the surface: what is left of the group (the unticked rows)
     // stays as open cards to comment on or decide later (#25).
-    const close = () => setOpenControl(null);
+    const close = () => setOpenGroup(null);
     return (
       <GroupSurface
         group={g}
         members={groupMembersOf.get(g.id) ?? []}
         notes={groupNotesOf.get(g.id) ?? []}
-        mode={mode}
-        onMode={(next) => setOpenControl(next ? { key: commentId, mode: next } : null)}
+        open={openGroup === g.id}
+        onOpen={(open) => setOpenGroup(open ? g.id : null)}
         onGroupEdit={(id, m, unticked) => { close(); onGroupEdit(id, m, unticked); }}
         onGroupApplyAndResolve={(id, unticked) => { close(); onGroupApplyAndResolve(id, unticked); }}
         onGroupResolveNotes={(id, unticked) => { close(); onGroupResolveNotes(id, unticked); }}
@@ -819,25 +900,26 @@ export default function CommentSidebar(props: CommentSidebarProps) {
     if (mayDiscardDraft(replyDraft, (message) => window.confirm(message))) closeReply();
   }
 
-  function submitReply(card: SidebarCard, markSeen: boolean) {
+  function submitReply(card: RailCard, markSeen: boolean) {
     const text = replyDraft;
     if (text.trim()) {
-      if (replyMode === "suggestion") onSuggestEdit(card, text);
+      if (card.group) onReplyToGroup(card.group.info.id, text, markSeen);
+      else if (replyMode === "suggestion") onSuggestEdit(card, text);
       else (markSeen ? onReplyAndSeen : onReply)(card, text);
     }
     closeReply();
   }
   useOpenDraft(() => {
-    const card = replyDraft.trim() ? cards.find((c) => c.id === replyingId) : undefined;
+    const card = replyDraft.trim() ? [...ordered, ...cards].find((c) => c.id === replyingId) : undefined;
     if (card) submitReply(card, false);
     return true;
-  });
+  }, replyDraft.trim() !== "");
 
   return (
     <div ref={containerRef} className="relative h-full w-full">
       {/* Zero-inbox counter: open (unseen) comments remaining (top-right, always shown).
           Click it to jump to the first open comment. */}
-      {!composerOpen ? <div ref={statusRef} className="absolute right-3 top-3 z-20 select-none transition-opacity duration-150">
+      {!composerOpen ? <div ref={statusRef} className="absolute right-3 top-[var(--status-top,0.75rem)] z-20 select-none transition-opacity duration-150">
         <div
           className={`flex h-6 items-center rounded-full text-[11px] font-medium text-[var(--panel)] shadow-sm ${unseenCount > 0 ? "bg-[var(--accent)]" : "bg-[var(--crit-ins)]"}`}
         >
@@ -848,7 +930,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
             <button
               type="button"
               onClick={() => {
-                const first = ordered.find((t) => canMarkSeen(t, author) && !seenIds.has(t.id));
+                const first = ordered.find((t) => !t.group && canMarkSeen(t, author) && !seenIds.has(t.id));
                 if (first) onFocusThread(first);
               }}
               className={`flex h-6 items-center tabular-nums transition-transform hover:scale-105 ${ordered.length > 0 ? "px-1" : "px-2.5"}`}
@@ -956,57 +1038,77 @@ export default function CommentSidebar(props: CommentSidebarProps) {
               {ordered.map((card) => {
                 const l = layout.get(card.id);
                 const isActive = isActiveCard(card);
-                const isSeen = seenIds.has(card.id);
+                // A group's card never is the active one: a click on it opens its first
+                // edit, and shows all that was said until another card is opened.
+                const inFull = isActive || (unfolded === card.id && card.group !== undefined && card.group.members.some(isActiveCard));
+                const isSeen = card.group ? card.group.members.every((m) => seenIds.has(m.id)) : seenIds.has(card.id);
                 const isExiting = exiting.has(card.id);
                 // The suggestion group this card belongs to (if any) — drives a
                 // colored spine + tag so same-group cards cluster visually.
-                const cardGroupId =
-                  card.comments.map((c) => groupOf.get(c.id)?.id).find(Boolean) ?? null;
+                const cardGroupId = card.group?.info.id ?? groupIdOfCard(card);
+                // At rest a group's edits are one line each, beside their place in the
+                // text; the one being read or answered is a full card (#97).
+                const asLine = cardGroupId !== null && !card.group && card.kind === "comment" && !isActive &&
+                  replyingId !== card.id && !card.comments.some((c) => c.id === editingId);
+                // What is said about the whole group stands on the group's card only.
+                const talk = new Set(card.group ? [] : groupIdsOfCard(card).flatMap((id) => groupTalk([card], id).map((c) => c.id)));
+                const said = card.comments.filter((c) => !talk.has(c.id));
+                const shell = {
+                  "data-review-card": card.id,
+                  ref: (el: HTMLDivElement | null) => {
+                    if (el) cardRefs.current.set(card.id, el);
+                    else cardRefs.current.delete(card.id);
+                  },
+                  onClick: () => {
+                    setUnfolded(card.group ? card.id : null);
+                    onFocusThread(card.group ? headed.get(card.group.info.id)! : card);
+                  },
+                  onContextMenu: card.kind === "comment" && !card.group ? (e: ReactMouseEvent) => onCardContextMenu?.(card, e) : undefined,
+                  className: [
+                    `group absolute cursor-pointer rounded-[10px] px-3.5 text-left transition-shadow ${asLine ? "py-1.5" : "py-3"}`,
+                    // Look C (#79): resting cards are flat grey; the active card
+                    // lifts onto the page colour with a hairline ring.
+                    isActive
+                      ? "z-10 bg-[var(--panel)] shadow-[0_0_0_1px_var(--line-strong),0_6px_18px_rgba(0,0,0,0.08)]"
+                      : "bg-[var(--bg)] hover:shadow-[0_0_0_1px_var(--line)]",
+                  ].join(" "),
+                  style: {
+                    top: l ? l.cardY : 0,
+                    left: CARD_LEFT,
+                    right: 10,
+                    // No layout entry yet → HIDDEN with no transition, so a card
+                    // never animates a "flight" up from top:0 (the visible amplifier
+                    // behind the lift). Once positioned: mid-exit fades + shrinks,
+                    // seen-but-unfocused recedes without lowering the contrast
+                    // of every nested label and action.
+                    visibility: l ? "visible" : "hidden",
+                    opacity: isExiting ? 0 : 1,
+                    backgroundColor: isSeen && !isActive ? "var(--bg)" : undefined,
+                    outline: isSeen && !isActive ? "1px solid var(--line)" : undefined,
+                    transform: isExiting ? "scale(0.96)" : undefined,
+                    transition: l ? "opacity 200ms ease, transform 200ms ease" : "none",
+                  } satisfies CSSProperties,
+                };
+                if (asLine) {
+                  const replies = said.length - 1;
+                  return (
+                    <div key={card.id} {...shell}>
+                      <GroupSpine groupId={cardGroupId} />
+                      <p className="flex items-baseline gap-1.5 text-[12.5px] leading-snug">
+                        <span className="min-w-0 flex-1 truncate">
+                          <span className="font-semibold text-[var(--ink)]">{groupTitle(cardGroupId)}</span>{" "}
+                          <span className="text-[var(--muted)]">{memberLine(card, cardGroupId, suggestionAnchorTextById)}</span>
+                        </span>
+                        {replies > 0 ? (
+                          <span className="shrink-0 text-[var(--ink)]">{replies} {replies === 1 ? "reply" : "replies"}</span>
+                        ) : null}
+                      </p>
+                    </div>
+                  );
+                }
                 return (
-                  <div
-                    key={card.id}
-                    data-review-card={card.id}
-                    ref={(el) => {
-                      if (el) cardRefs.current.set(card.id, el);
-                      else cardRefs.current.delete(card.id);
-                    }}
-                    onClick={() => onFocusThread(card)}
-                    onContextMenu={card.kind === "comment" ? (e) => onCardContextMenu?.(card, e) : undefined}
-                    className={[
-                      "group absolute cursor-pointer rounded-[10px] px-3.5 py-3 text-left transition-shadow",
-                      // Look C (#79): resting cards are flat grey; the active card
-                      // lifts onto the page colour with a hairline ring.
-                      isActive
-                        ? "z-10 bg-[var(--panel)] shadow-[0_0_0_1px_var(--line-strong),0_6px_18px_rgba(0,0,0,0.08)]"
-                        : "bg-[var(--bg)] hover:shadow-[0_0_0_1px_var(--line)]",
-                    ].join(" ")}
-                    style={{
-                      top: l ? l.cardY : 0,
-                      left: CARD_LEFT,
-                      right: 10,
-                      // No layout entry yet → HIDDEN with no transition, so a card
-                      // never animates a "flight" up from top:0 (the visible amplifier
-                      // behind the lift). Once positioned: mid-exit fades + shrinks,
-                      // seen-but-unfocused recedes without lowering the contrast
-                      // of every nested label and action.
-                      visibility: l ? "visible" : "hidden",
-                      opacity: isExiting ? 0 : 1,
-                      backgroundColor: isSeen && !isActive ? "var(--bg)" : undefined,
-                      outline: isSeen && !isActive ? "1px solid var(--line)" : undefined,
-                      transform: isExiting ? "scale(0.96)" : undefined,
-                      transition: l ? "opacity 200ms ease, transform 200ms ease" : "none",
-                    }}
-                  >
-                    {cardGroupId ? (
-                      // Colored spine — every card of one suggestion group shares this
-                      // hue, so the set reads as a cluster even when the cards aren't
-                      // adjacent. Absolute inside the (positioned) card, corners matched.
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-y-0 left-0 w-1 rounded-l-xl"
-                        style={{ background: groupColor(cardGroupId) }}
-                      />
-                    ) : null}
+                  <div key={card.id} {...shell}>
+                    {cardGroupId ? <GroupSpine groupId={cardGroupId} /> : null}
                     {card.kind === "suggestion" ? (
                       // ── Suggestion card: Accept/Reject + the change preview ──
                       (() => {
@@ -1131,10 +1233,14 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                       <>
                         <button
                           type="button"
-                          onClick={(e) => { e.stopPropagation(); onToggleSeen(card); }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (card.group) onToggleSeen(headed.get(card.group.info.id)!, card.group.members);
+                            else onToggleSeen(card);
+                          }}
                           title={isSeen ? "Mark unseen" : "Mark seen"}
                           aria-pressed={isSeen}
-                          className={`absolute right-9 top-2.5 rounded p-1 transition-opacity hover:bg-[var(--line)] ${
+                          className={`absolute ${card.group ? "right-2" : "right-9"} top-2.5 rounded p-1 transition-opacity hover:bg-[var(--line)] ${
                             isSeen
                               ? "text-[var(--accent)] opacity-100"
                               : "text-[var(--faint)] opacity-0 hover:text-[var(--ink)] group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
@@ -1143,7 +1249,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                         >
                           <SeenIcon />
                         </button>
-                        <button
+                        {card.group ? null : <button
                           type="button"
                           onClick={(e) => { e.stopPropagation(); onResolveThread(card); }}
                           title="Resolve thread"
@@ -1153,21 +1259,26 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                           <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
                             <path d="M3.5 8.5l3 3 6-7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
                           </svg>
-                        </button>
+                        </button>}
                       </>
                     )}
+                    {card.group && said.length === 0 ? (
+                      <div className="mb-1 flex items-center gap-1.5 pr-7">
+                        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[var(--ink)]">{groupTitle(card.group.info.id)}</span>
+                        {renderGroupSurface(card.group.info)}
+                      </div>
+                    ) : null}
 
-                    {card.comments.map((c, i) => {
+                    {said.map((c, i) => {
                       // A long thread at rest shows its first and last comment and
                       // a count of the rest (#79); focusing the card shows them all.
-                      const collapsed = !isActive && card.comments.length > 3;
-                      const hidden = card.comments.length - 2;
-                      if (collapsed && i > 0 && i < card.comments.length - 1) {
+                      const collapsed = !inFull && said.length > 3;
+                      const hidden = said.length - 2;
+                      if (collapsed && i > 0 && i < said.length - 1) {
                         return i === 1 ? (
                           <button
                             key={`${card.id}-more`}
                             type="button"
-                            onClick={(e) => { e.stopPropagation(); onFocusThread(card); }}
                             className="mt-2.5 flex w-full items-center gap-2 border-t border-[var(--line)] pt-2.5 text-[12px] font-medium text-[var(--accent-doc)] hover:underline"
                           >
                             {hidden} more {hidden === 1 ? "reply" : "replies"}
@@ -1181,7 +1292,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                       >
                         {/* A comment card's first row reserves space (pr-14) for the
                             seen/resolve buttons; replies + suggestion-card rows don't. */}
-                        <div className={`mb-1 flex items-center gap-1.5 ${card.kind === "comment" && i === 0 ? "pr-14" : "pr-1"}`}>
+                        <div className={`mb-1 flex items-center gap-1.5 ${card.kind === "comment" && i === 0 ? (card.group ? "pr-7" : "pr-14") : "pr-1"}`}>
                           <span
                             className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold text-white"
                             style={{ backgroundColor: authorColor(c.author) }}
@@ -1189,8 +1300,10 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                           >
                             {(c.author ?? "?").replace(/^@/, "").charAt(0).toUpperCase()}
                           </span>
-                          <span className="truncate text-[13px] font-semibold text-[var(--ink)]">
-                            {c.author ?? "anonymous"}
+                          {/* A group's card opens with what the change is; its first
+                              comment is the reason for it. */}
+                          <span className="truncate text-[13px] font-semibold text-[var(--ink)]" title={card.group && i === 0 ? `From ${c.author ?? "anonymous"}` : undefined}>
+                            {card.group && i === 0 ? groupTitle(card.group.info.id) : c.author ?? "anonymous"}
                           </span>
                           <button
                             type="button"
@@ -1223,6 +1336,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                               <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
                             </svg>
                           </button>
+                          {card.group && i === 0 ? renderGroupSurface(card.group.info) : null}
                         </div>
                         {(() => {
                           const repl = suggestionReplacement(c.body);
@@ -1250,12 +1364,9 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                             // of thousands of px past the prose and the doc tail becomes a
                             // huge empty scroll. Focusing a card shows the full text.
                             return (
-                              <>
-                                <p className={`whitespace-pre-wrap text-[13px] leading-relaxed text-[var(--ink)] [overflow-wrap:anywhere] ${isActive ? "" : "line-clamp-5"}`}>
-                                  <CommentText body={noteText(c.body)} />
-                                </p>
-                                {renderGroupSurface(c.id)}
-                              </>
+                              <p className={`whitespace-pre-wrap text-[13px] leading-relaxed text-[var(--ink)] [overflow-wrap:anywhere] ${inFull || replyingId === card.id ? "" : "line-clamp-5"}`}>
+                                <CommentText body={noteText(c.body)} />
+                              </p>
                             );
                           }
                           // A structured SUGGEST: comment — show the proposed wording as a
@@ -1326,9 +1437,6 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                                   no anchored span to apply to
                                 </p>
                               )}
-                              {/* Member of a review group (#21): surface the whole-set
-                                  controls — every member edit lands as ONE undoable apply. */}
-                              {renderGroupSurface(c.id)}
                             </div>
                           );
                         })()}
@@ -1346,7 +1454,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                           onText={setReplyDraft}
                           onKeyDown={(e) => handleCommentKey(e, () => submitReply(card, false), () => submitReply(card, true), cancelReply)}
                           aria-label={replyMode === "suggestion" ? "Suggested replacement" : "Reply"}
-                          placeholder={replyMode === "suggestion" ? "Write the replacement text…" : "Reply…  (⇧↵ for a new line)"}
+                          placeholder={replyMode === "suggestion" ? "Write the replacement text…" : card.group ? `Reply about all ${groupCountLabel(card.group.info)}…` : "Reply…  (⇧↵ for a new line)"}
                           className="block max-h-40 w-full resize-none overflow-y-auto rounded-md border border-[var(--line-strong)] bg-[var(--bg)] px-2 py-1.5 text-[13px] leading-relaxed text-[var(--ink)] outline-none [field-sizing:content] focus:border-[var(--accent)]"
                         />
                         <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -1361,7 +1469,7 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                             <button
                               type="button"
                               onClick={() => submitReply(card, true)}
-                              title={`Reply and mark this ${card.kind === "comment" ? "thread" : "suggestion"} seen`}
+                              title={`Reply and mark this ${card.group ? "whole group" : card.kind === "comment" ? "thread" : "suggestion"} seen`}
                               className="flex items-center gap-1.5 rounded-md border border-[var(--line-strong)] px-2.5 py-1 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--line)]"
                             >
                               Reply &amp; seen <span className="text-[10px] font-normal text-[var(--faint)]">{MOD}⇧↵</span>
@@ -1377,6 +1485,15 @@ export default function CommentSidebar(props: CommentSidebarProps) {
                           </button>
                         </div>
                       </div>
+                    ) : card.group ? (
+                      <GroupCardActions
+                        group={card.group.info}
+                        onGroupEdit={onGroupEdit}
+                        onGroupResolveNotes={onGroupResolveNotes}
+                        onReply={() => {
+                          openReply(card.id, "reply");
+                        }}
+                      />
                     ) : (
                       <div className="mt-2 flex items-center gap-3">
                         <button
@@ -1457,11 +1574,53 @@ function SeenIcon() {
   );
 }
 
-// ── Suggestion-group "see the whole set" surface ──────────────────────────────
-// A group member's card carries controls to review + apply the WHOLE group: the
-// ⛓ chip opens a popover listing every member (old → new, click to locate) with
-// the atomic Apply-all/Reject-all. (Three layouts were compared live — popover /
-// inline-expand / grouped panel — popover won and the others were removed.)
+/** The colour and edge every card of one group shares. */
+function GroupSpine({ groupId }: { groupId: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-y-0 left-0 w-1 rounded-l-xl"
+      style={{ background: groupColor(groupId) }}
+    />
+  );
+}
+
+/** What a group's card offers: one decision, or one answer, for all of it (#97). Some of
+ *  it only, or Apply & resolve, is in the list its "4 edits" opens. */
+function GroupCardActions({ group, onGroupEdit, onGroupResolveNotes, onReply }: {
+  group: ReviewGroupInfo;
+  onGroupEdit: (groupId: string, mode: "accept" | "reject") => void;
+  onGroupResolveNotes: (groupId: string) => void;
+  onReply: () => void;
+}) {
+  const quiet = "rounded-md border border-[var(--line-strong)] px-2.5 py-1 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--line)]";
+  const act = (run: () => void) => (e: ReactMouseEvent) => { e.stopPropagation(); run(); };
+  return (
+    <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+      {group.edits > 0 ? (
+        <>
+          <button
+            type="button"
+            onClick={act(() => onGroupEdit(group.id, "accept"))}
+            title={`Apply all ${group.edits} edits (one undo)`}
+            className="rounded-md bg-[var(--accent)] px-2.5 py-1 text-[12px] font-medium text-[var(--panel)]"
+          >
+            {group.edits === 1 ? "Apply" : `Apply all ${group.edits}`}
+          </button>
+          <button type="button" onClick={act(() => onGroupEdit(group.id, "reject"))} title={`Reject all ${group.edits} edits (one undo)`} className={quiet}>
+            {group.edits === 1 ? "Reject" : "Reject all"}
+          </button>
+        </>
+      ) : null}
+      {group.notes > 0 ? (
+        <button type="button" onClick={act(() => onGroupResolveNotes(group.id))} title={`Resolve all ${group.notes} notes (one undo)`} className={quiet}>
+          {group.notes === 1 ? "Resolve 1 note" : `Resolve all ${group.notes} notes`}
+        </button>
+      ) : null}
+      <button type="button" onClick={act(onReply)} title="One reply about the whole group" className={quiet}>Reply</button>
+    </div>
+  );
+}
 
 /** One of the status pill's step arrows. */
 function StatusStep({ direction, label, onStep }: { direction: 1 | -1; label: string; onStep: () => void }) {
@@ -1501,12 +1660,6 @@ function domWheelBox(node: EventTarget | null, rail: HTMLElement): WheelBox | nu
     get parent() { return domWheelBox(node.parentElement, rail); },
   };
 }
-
-type GroupSurfaceMode = "popover" | "panel";
-
-/** Groups with more members than this open straight into the side panel: the
- *  popover fits about six rows. */
-export const GROUP_PANEL_THRESHOLD = 6;
 
 /** "14 edits", "3 notes", "2 edits · 3 notes". */
 export function groupCountLabel(group: Pick<ReviewGroupInfo, "edits" | "notes">): string {
@@ -1554,36 +1707,28 @@ export function groupPanelPlacement(
   return { top: PANEL_MARGIN, right, width, maxHeight: viewport.height - 2 * PANEL_MARGIN };
 }
 
-/** Which rows of an open group surface are left out of its decision (#25). Every
- *  row starts ticked; the set holds the unticked comment ids. */
-interface GroupSelection {
-  unticked: ReadonlySet<string>;
-  onToggle: (commentId: string) => void;
-  onToggleAll: (tick: boolean) => void;
-}
-
 /** The members of a group, in document order: edits as old → new rows, notes as
  *  their text, each with a checkbox deciding whether the group's buttons act on it.
  *  Click a row to scroll to + flash the span it is about (onLocate). */
 export function GroupMembers({
   members,
   notes,
-  large = false,
   onLocate,
   unticked,
   onToggle,
 }: {
   members: SuggestionGroupMember[];
   notes: GroupNoteMember[];
-  large?: boolean;
   onLocate: (from: number, to: number) => void;
-} & Pick<GroupSelection, "unticked" | "onToggle">) {
+  unticked: ReadonlySet<string>;
+  onToggle: (commentId: string) => void;
+}) {
   const rows = [
     ...members.map((m) => ({ key: m.commentId, at: m.from, from: m.anchorFrom, to: m.anchorTo, edit: m, note: null })),
     ...notes.map((n) => ({ key: n.commentId, at: n.threadFrom, from: n.anchorFrom, to: n.anchorTo, edit: null, note: n })),
   ].sort((a, b) => a.at - b.at);
   return (
-    <ul className={large ? "divide-y divide-[var(--line)]" : "space-y-0.5"}>
+    <ul className="divide-y divide-[var(--line)]">
       {rows.map((row, i) => {
         const ticked = !unticked.has(row.key);
         return (
@@ -1596,13 +1741,13 @@ export function GroupMembers({
               onClick={(e) => e.stopPropagation()}
               aria-label={`Include item ${i + 1}`}
               title={ticked ? "Untick to leave this one open" : "Tick to include this one"}
-              className={`shrink-0 cursor-pointer accent-[var(--crit-ins)] ${large ? "ml-2 mt-[9px]" : "ml-1 mt-[5px]"}`}
+              className={`shrink-0 cursor-pointer accent-[var(--crit-ins)] ml-2 mt-[9px]`}
             />
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); onLocate(row.from, row.to); }}
               title="Jump to this item in the document"
-              className={`flex min-w-0 flex-1 gap-1.5 rounded text-left leading-snug hover:bg-[var(--line)] ${large ? "px-2 py-1.5 text-[13px]" : "px-1 py-0.5 text-[12px]"}`}
+              className={`flex min-w-0 flex-1 gap-1.5 rounded text-left leading-snug hover:bg-[var(--line)] px-2 py-1.5 text-[13px]`}
             >
               <span className="shrink-0 tabular-nums text-[var(--faint)]">{i + 1}</span>
               <span className="min-w-0 [overflow-wrap:anywhere]">
@@ -1610,7 +1755,7 @@ export function GroupMembers({
                   <SuggestionDiff
                     before={row.edit.anchorText}
                     after={row.edit.isDelete ? "" : row.edit.replacement}
-                    summaryClassName={large ? "text-[11.5px]" : "text-[10.5px]"}
+                    summaryClassName="text-[11.5px]"
                   />
                 ) : row.note ? (
                   <>
@@ -1650,7 +1795,6 @@ function GroupActions({
   members,
   notes,
   unticked,
-  large = false,
   onGroupEdit,
   onGroupApplyAndResolve,
   onGroupResolveNotes,
@@ -1659,7 +1803,6 @@ function GroupActions({
   members: SuggestionGroupMember[];
   notes: GroupNoteMember[];
   unticked: ReadonlySet<string>;
-  large?: boolean;
   onGroupEdit: (groupId: string, mode: "accept" | "reject", unticked?: ReadonlySet<string>) => void;
   onGroupApplyAndResolve: (groupId: string, unticked?: ReadonlySet<string>) => void;
   onGroupResolveNotes: (groupId: string, unticked?: ReadonlySet<string>) => void;
@@ -1676,10 +1819,10 @@ function GroupActions({
   // unticked the group is decided whole, as before.
   const leftOut = unticked.size ? unticked : undefined;
   const left = (n: number) => (n > 0 ? `; the ${n} unticked stay open` : "");
-  // The panel's buttons match the card-sized reply buttons; the popover's stay compact.
-  const size = `${large ? "px-2.5 py-1 text-[12px]" : "px-1.5 py-0.5 text-[10px]"} disabled:cursor-not-allowed disabled:opacity-40`;
+  // The buttons match the card's reply buttons.
+  const size = `px-2.5 py-1 text-[12px] disabled:cursor-not-allowed disabled:opacity-40`;
   return (
-    <div className={`flex flex-wrap items-center gap-1.5 ${large ? "mt-3" : "mt-2"}`}>
+    <div className={`flex flex-wrap items-center gap-1.5 mt-3`}>
       {edits > 0 ? (
         <>
           <button
@@ -1732,20 +1875,19 @@ interface GroupSurfaceProps {
   group: ReviewGroupInfo;
   members: SuggestionGroupMember[];
   notes: GroupNoteMember[];
-  mode: GroupSurfaceMode | null;
-  onMode: (mode: GroupSurfaceMode | null) => void;
+  open: boolean;
+  onOpen: (open: boolean) => void;
   onGroupEdit: (groupId: string, mode: "accept" | "reject", unticked?: ReadonlySet<string>) => void;
   onGroupApplyAndResolve: (groupId: string, unticked?: ReadonlySet<string>) => void;
   onGroupResolveNotes: (groupId: string, unticked?: ReadonlySet<string>) => void;
   onLocate: (from: number, to: number) => void;
 }
 
-type GroupPanelProps = GroupSurfaceProps &
-  GroupSelection & {
-    /** The card's group control: the panel opens beside it (#25). Without it the
-     *  panel falls back to the window's top-right corner. */
-    anchor?: { readonly current: HTMLElement | null };
-  };
+type GroupPanelProps = GroupSurfaceProps & {
+  /** The card's group control: the panel opens beside it (#25). Without it the
+   *  panel falls back to the window's top-right corner. */
+  anchor?: { readonly current: HTMLElement | null };
+};
 
 function placeBeside(anchor: GroupPanelProps["anchor"]): GroupPanelPlacement | null {
   if (!anchor?.current || typeof window === "undefined") return null;
@@ -1761,7 +1903,16 @@ function placeBeside(anchor: GroupPanelProps["anchor"]): GroupPanelPlacement | n
  *  once). Escape closes it. It stays put while the document scrolls, so a row's
  *  jump link shows the span in place. */
 export function GroupPanel(props: GroupPanelProps) {
-  const { group, members, notes, onMode, onLocate, unticked, onToggle, onToggleAll, anchor } = props;
+  const { group, members, notes, onOpen, onLocate, anchor } = props;
+  // Every row starts ticked: the set holds the comment ids left out of the decision (#25).
+  const [unticked, setUnticked] = useState<ReadonlySet<string>>(() => new Set());
+  const rowIds = [...members, ...notes].map((row) => row.commentId);
+  const onToggle = (commentId: string) =>
+    setUnticked((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(commentId)) next.add(commentId);
+      return next;
+    });
   const listRef = useRef<HTMLDivElement | null>(null);
   const [placement, setPlacement] = useState(() => placeBeside(anchor));
   useEffect(() => {
@@ -1773,7 +1924,6 @@ export function GroupPanel(props: GroupPanelProps) {
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, [anchor]);
-  const rowCount = members.length + notes.length;
   return (
     <div
       data-group-ui
@@ -1783,7 +1933,7 @@ export function GroupPanel(props: GroupPanelProps) {
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.preventDefault();
-          onMode(null);
+          onOpen(false);
         }
       }}
       style={placement ?? undefined}
@@ -1791,13 +1941,13 @@ export function GroupPanel(props: GroupPanelProps) {
     >
       <div className="mb-2 flex items-center justify-between gap-2">
         <span className="text-[13px] font-medium" style={{ color: groupColor(group.id) }}>
-          <span aria-hidden="true">⛓</span> {group.id} · {groupCountLabel(group)}
+          <span aria-hidden="true">⛓</span> {groupTitle(group.id)} · {groupCountLabel(group)}
         </span>
         <span className="flex items-center gap-1">
-          <TickAllToggle allUnticked={rowCount > 0 && unticked.size >= rowCount} onToggleAll={onToggleAll} />
+          <TickAllToggle allUnticked={rowIds.length > 0 && unticked.size >= rowIds.length} onToggleAll={(tick) => setUnticked(new Set(tick ? [] : rowIds))} />
           <button
             type="button"
-            onClick={(e) => { e.stopPropagation(); onMode(null); }}
+            onClick={(e) => { e.stopPropagation(); onOpen(false); }}
             aria-label="Close"
             title="Close (esc)"
             className="rounded p-1 text-[var(--faint)] hover:bg-[var(--line)] hover:text-[var(--ink)]"
@@ -1812,14 +1962,13 @@ export function GroupPanel(props: GroupPanelProps) {
         aria-label="Group members"
         className="min-h-0 shrink overflow-y-auto rounded-lg border border-[var(--line)] outline-none"
       >
-        <GroupMembers members={members} notes={notes} large onLocate={onLocate} unticked={unticked} onToggle={onToggle} />
+        <GroupMembers members={members} notes={notes} onLocate={onLocate} unticked={unticked} onToggle={onToggle} />
       </div>
       <GroupActions
         group={group}
         members={members}
         notes={notes}
         unticked={unticked}
-        large
         onGroupEdit={props.onGroupEdit}
         onGroupApplyAndResolve={props.onGroupApplyAndResolve}
         onGroupResolveNotes={props.onGroupResolveNotes}
@@ -1828,103 +1977,24 @@ export function GroupPanel(props: GroupPanelProps) {
   );
 }
 
+/** How many edits and notes a group holds, on its card: opens the list of them, where
+ *  some can be unticked and the rest decided together. */
 export function GroupSurface(props: GroupSurfaceProps) {
-  const { group, members, notes, mode, onMode, onLocate } = props;
+  const { group, open, onOpen } = props;
   const rootRef = useRef<HTMLDivElement | null>(null);
-  // Every row starts ticked; closing the surface forgets what was unticked.
-  const [unticked, setUnticked] = useState<ReadonlySet<string>>(() => new Set());
-  useEffect(() => {
-    if (mode === null) setUnticked((prev) => (prev.size ? new Set() : prev));
-  }, [mode]);
-  const rowIds = [...members.map((m) => m.commentId), ...notes.map((n) => n.commentId)];
-  const selection: GroupSelection = {
-    unticked,
-    onToggle: (commentId) =>
-      setUnticked((prev) => {
-        const next = new Set(prev);
-        if (!next.delete(commentId)) next.add(commentId);
-        return next;
-      }),
-    onToggleAll: (tick) => setUnticked(tick ? new Set() : new Set(rowIds)),
-  };
-  // Group tag, colour-matched to the card's spine so identity is unmistakable.
-  const color = groupColor(group.id);
-  const chip = (
-    <span style={{ color }}>
-      <span aria-hidden="true">⛓</span> {group.id} · {groupCountLabel(group)}
-    </span>
-  );
-  const large = group.edits + group.notes > GROUP_PANEL_THRESHOLD;
-
-  // Small groups open a popover off the card. It opens UPWARD (the control sits at
-  // the card's bottom) so it overlays the visible card body rather than spilling
-  // past the clipped column edge. Large groups, or ⤢, open the panel beside the card.
   return (
-    <div
-      ref={rootRef}
-      data-group-ui
-      className="relative mt-1.5 border-t border-[var(--line)] pt-1.5 text-[10px] text-[var(--muted)]"
-    >
+    <div ref={rootRef} data-group-ui className="flex shrink-0 items-center">
       <button
         type="button"
-        onClick={(e) => { e.stopPropagation(); onMode(mode ? null : large ? "panel" : "popover"); }}
-        className="flex items-center gap-1 hover:text-[var(--ink)]"
-        aria-expanded={mode !== null}
+        onClick={(e) => { e.stopPropagation(); onOpen(!open); }}
+        className="whitespace-nowrap text-[12px] tabular-nums text-[var(--muted)] hover:text-[var(--ink)]"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        title="See them all, and choose which to apply"
       >
-        {chip} <span aria-hidden="true">▾</span>
+        {groupCountLabel(group)} <span aria-hidden="true">▾</span>
       </button>
-      {mode === "popover" ? (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.preventDefault();
-              onMode(null);
-            }
-          }}
-          className="absolute bottom-full left-0 z-50 mb-1 w-72 rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-2.5 text-[var(--ink)] shadow-[0_8px_28px_rgba(0,0,0,0.18)]"
-        >
-          <div className="mb-1.5 flex items-center justify-between">
-            <span className="text-[11px] font-medium">{chip}</span>
-            <span className="flex items-center gap-0.5">
-              <TickAllToggle
-                allUnticked={rowIds.length > 0 && unticked.size >= rowIds.length}
-                onToggleAll={selection.onToggleAll}
-              />
-              <button
-                type="button"
-                onClick={(e) => { e.stopPropagation(); onMode("panel"); }}
-                aria-label="Open in a larger panel"
-                title="Open in a larger panel"
-                className="rounded p-0.5 text-[var(--faint)] hover:bg-[var(--line)] hover:text-[var(--ink)]"
-              >
-                <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" /></svg>
-              </button>
-              <button
-                type="button"
-                onClick={(e) => { e.stopPropagation(); onMode(null); }}
-                aria-label="Close"
-                className="rounded p-0.5 text-[var(--faint)] hover:bg-[var(--line)] hover:text-[var(--ink)]"
-              >
-                <svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
-              </button>
-            </span>
-          </div>
-          <div tabIndex={0} aria-label="Group members" className="max-h-60 overflow-y-auto pr-0.5 outline-none">
-            <GroupMembers members={members} notes={notes} onLocate={onLocate} {...selection} />
-          </div>
-          <GroupActions
-            group={group}
-            members={members}
-            notes={notes}
-            unticked={unticked}
-            onGroupEdit={props.onGroupEdit}
-            onGroupApplyAndResolve={props.onGroupApplyAndResolve}
-            onGroupResolveNotes={props.onGroupResolveNotes}
-          />
-        </div>
-      ) : null}
-      {mode === "panel" ? createPortal(<GroupPanel {...props} {...selection} anchor={rootRef} />, document.body) : null}
+      {open ? createPortal(<GroupPanel {...props} anchor={rootRef} />, document.body) : null}
     </div>
   );
 }

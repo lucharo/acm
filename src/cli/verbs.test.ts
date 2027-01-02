@@ -650,6 +650,8 @@ test("resolve persists the removed thread markup and retained anchor prose", asy
         id: thread.id,
         threadId: thread.id,
         commentId: comment.id,
+        beforeFrom: 7,
+        beforeTo: 45,
       },
       anchor: "wording",
       originalText: "{==wording==}{>>@maya: Discuss this<<}",
@@ -783,10 +785,37 @@ describe("acm reply dispatch", () => {
     );
   });
 
-  test("comment --reply refuses --group and writes nothing", () => {
-    const r = run("comment", "--reply", "is this clear?", "ack", "--group", "pass1");
+  test("reply --group speaks for the whole group, and so does an answer to what was said there (#97)", () => {
+    const edits = "{==plot==}{>>@claude: SUGGEST[g:one-name]: garden<<} and {==patch==}{>>@claude: SUGGEST[g:one-name]: garden<<}\n";
+    writeFileSync(doc, edits);
+
+    expect(run("reply", "--group", "one-name", "Four names for one place.").code).toBe(0);
+    const asked = readFileSync(doc, "utf8").replace("place.<<}", "place.<<}{>>@You: NOTE[g:one-name]: Why not plot?<<}");
+    writeFileSync(doc, asked);
+    expect(run("threads").out).toContain("[group one-name] [about the group]");
+    expect(run("reply", "Why not plot?", "It is not only for growing.").code).toBe(0);
+
+    expect(readFileSync(doc, "utf8")).toBe(
+      asked.replace("plot?<<}", "plot?<<}{>>@claude: NOTE[g:one-name]: It is not only for growing.<<}"),
+    );
+  });
+
+  test("a suggestion, or a reply about one edit, keeps to its thread", () => {
+    const talk = "{==plot==}{>>@claude: SUGGEST[g:g1]: garden<<}{>>@You: NOTE[g:g1]: Why?<<}";
+    writeFileSync(doc, `${talk} and {==patch==}{>>@claude: SUGGEST[g:g1]: garden<<}{>>@You: only here<<}\n`);
+
+    run("reply", "only here", "Yes.");
+    run("reply", "Why?", "SUGGEST: bed");
+
+    expect(readFileSync(doc, "utf8")).toBe(
+      `${talk}{>>@claude: SUGGEST: bed<<} and {==patch==}{>>@claude: SUGGEST[g:g1]: garden<<}{>>@You: only here<<}{>>@claude: Yes.<<}\n`,
+    );
+  });
+
+  test("a reply to a group names no thread: with a phrase as well it writes nothing", () => {
+    const r = run("reply", "is this clear?", "ack", "--group", "pass1");
     expect(r.code).toBe(1);
-    expect(r.err).toContain("--group tags a new comment");
+    expect(r.err).toContain('acm reply --group <id> "<text>"');
     expect(readFileSync(doc, "utf8")).toBe(DOC);
   });
 
@@ -1248,6 +1277,37 @@ describe("acm write lint (#27)", () => {
   });
 });
 
+describe("acm guide (#96)", () => {
+  const GUIDE_DOC = "The {==mill==}{>>@claude: Which one?<<} closed {==in May==}{>>@claude: SUGGEST: in June<<}.\n";
+  test("keeps an order beside the document, says where it stands, and takes it away", () => {
+    writeFileSync(doc, GUIDE_DOC);
+    expect(run("guide").out).toBe("no guided review\n");
+
+    expect(run("guide", "in June", "Take or leave the month", "Which one", "Say which mill").code).toBe(0);
+    expect(readFileSync(doc, "utf8")).toBe(GUIDE_DOC);
+    expect(run("accept", "in June").code).toBe(0);
+
+    const shown = run("guide").out;
+    expect(shown).toContain("1. [settled] Take or leave the month\n2. [open] Say which mill  (#");
+    expect(shown).toContain("2 steps, 1 open");
+    expect(run("guide", "--clear").code).toBe(0);
+    expect(run("guide").out).toBe("no guided review\n");
+  });
+
+  test.each([
+    [["in June"], "usage: acm guide"],
+    [["in June", "x", "--clear"], "usage: acm guide"],
+    [["nothing like it", "x"], "matched 0 threads"],
+    [["in June", "x", "SUGGEST: in June", "y"], "in the guide twice"],
+  ])("%j is refused, and an earlier guide stays", (args, message) => {
+    writeFileSync(doc, GUIDE_DOC);
+    run("guide", "Which one", "Say which mill");
+    const r = run("guide", ...args);
+    expect([r.code, r.err]).toEqual([1, expect.stringContaining(message)]);
+    expect(run("guide").out).toContain("1 step, 1 open");
+  });
+});
+
 test("a direct write keeps the comments it drops, and a log that fails never undoes it (#108)", async () => {
   const before = "The {==old mill==}{>>@Luis: Which one?<<} closed.\n";
   const proposed = "The mill closed.\n";
@@ -1348,6 +1408,27 @@ describe("acm reply --batch with a whole round", () => {
     );
     const events = (await listDecisionEvents(doc)).map((e) => e.action);
     expect(events).toEqual(["resolve"]);
+  });
+
+  test("the reason for a group made in the same batch goes with its first edit (#97)", () => {
+    const r = round([
+      ["suggest", "--after", "went", " to", "--group", "typos"],
+      ["suggest", "I", "We", "--group", "typos"],
+      ["reply", "--group", "typos", "Two slips."],
+      ["reply", "--group", "typos", "Two slips."],
+    ]);
+    expect(r.out).toContain("applied 3/4 in one write, skipped 1");
+    expect(readFileSync(doc, "utf8")).toContain(
+      "{==I==}{>>@claude: SUGGEST[g:typos]: We<<} {==went==}{>>@claude: SUGGEST[g:typos]: went to<<}{>>@claude: NOTE[g:typos]: Two slips.<<}",
+    );
+    expect(run("reply", "--group", "typos", "Two slips.").out).toContain("no change");
+    expect(round([["reply", "--group", "gone", "Why."]]).err).toContain('no edit or note is in group "gone"');
+  });
+
+  test("deciding one edit of a group leaves what was said about the group with the other (#97)", () => {
+    writeFileSync(doc, "{==a==}{>>@claude: SUGGEST[g:x]: one<<}{>>@claude: NOTE[g:x]: why<<} and {==b==}{>>@claude: SUGGEST[g:x]: two<<}.\n");
+    expect(run("accept", "one").code).toBe(0);
+    expect(readFileSync(doc, "utf8")).toBe("one and {==b==}{>>@claude: SUGGEST[g:x]: two<<}{>>@claude: NOTE[g:x]: why<<}.\n");
   });
 
   test("names every item that can't be made, and writes none of them", () => {

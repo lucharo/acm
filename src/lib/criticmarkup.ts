@@ -162,7 +162,7 @@ function withIds(tokens: UnnamedToken[]): CritToken[] {
 
 /** djb2 over the raw construct text, base36 — short, stable, non-cryptographic
  *  (the occurrence index tells collisions apart, so an id names one construct). */
-function hashId(s: string): string {
+export function hashId(s: string): string {
   let h = 5381;
   for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
   return (h >>> 0).toString(36);

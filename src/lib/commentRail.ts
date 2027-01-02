@@ -96,11 +96,12 @@ export interface CardLayout {
 /** Place cards alongside their anchored visual lines with non-destructive
  *  magnetic focus: resting cards stack downward with `bubbleGap`, while the
  *  active card floats level with its own anchor line (`cardY + connectorOffsetY === anchorY`
- *  unless clamped at `minTop`). */
+ *  unless clamped at `minTop`). The active card never covers its own `headers` (the cards
+ *  of its groups, #97): with them right above it, they float together. */
 export function layoutSidebarCards(
   measured: ReadonlyArray<MeasuredCard>,
   activeItemId: string | null,
-  opts?: { bubbleGap?: number; minTop?: number; connectorOffsetY?: number },
+  opts?: { bubbleGap?: number; minTop?: number; connectorOffsetY?: number; headerIds?: readonly string[] },
 ): Map<string, CardLayout> {
   const bubbleGap = opts?.bubbleGap ?? 16;
   const minTop = opts?.minTop ?? 8;
@@ -115,6 +116,14 @@ export function layoutSidebarCards(
     prevBottom = greedyY + (m.height || 80);
     const active = m.id === activeItemId;
     next.set(m.id, { anchorY: m.anchorY, cardY: active ? idealTop : greedyY, startX: m.startX });
+  }
+  const active = activeItemId ? next.get(activeItemId) : undefined;
+  let top = minTop;
+  for (const header of active ? sorted.filter((m) => opts?.headerIds?.includes(m.id)) : []) {
+    top = Math.max(top, header.anchorY - connectorOffsetY);
+    next.set(header.id, { ...next.get(header.id)!, cardY: top });
+    top += (header.height || 80) + bubbleGap;
+    active!.cardY = Math.max(active!.cardY, top);
   }
   return next;
 }

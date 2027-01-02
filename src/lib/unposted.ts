@@ -2,17 +2,22 @@
 // Kept in this browser as they are typed, per document, so they outlast a reload,
 // another card being opened, and the comment itself going away. Each box writes
 // under its own key: a reply under its card's id, a reworded comment under
-// rewordingKey(its id), a new comment under NEW_COMMENT.
+// rewordingKey(its id), a new comment under NEW_COMMENT, a reply to a whole group under
+// groupReplyKey(the group's id).
 import { useEffect, useRef } from "react";
 import { PROXY_USER_KEY, UNPOSTED_PREFIX } from "../client/session";
 import { cardHolding, followIds } from "./activeCard";
-import { scanTokens } from "./criticmarkup";
+import { noteText } from "./commentGroups";
+import { scanTokens, suggestionReplacement } from "./criticmarkup";
 import type { CritToken } from "./criticmarkup";
 import type { SidebarCard } from "./types";
 
 export const NEW_COMMENT = "new";
 const REWORDING = "edit:";
 const LEFT = "left:";
+const GROUP = "group:";
+export const groupReplyKey = (groupId: string) => `${GROUP}${groupId}`;
+export const isGroupReply = (key: string) => key.startsWith(GROUP);
 export const rewordingKey = (tokenId: string) => `${REWORDING}${tokenId}`;
 
 export interface Unposted {
@@ -194,7 +199,8 @@ export function shortWords(text: string): string {
 
 export function cardWords(card: SidebarCard): string {
   const s = card.kind === "suggestion" ? card.suggestion : null;
-  return shortWords(s ? (s.type === "substitute" ? s.newText : s.inner) : (card.comments[0]?.body ?? ""));
+  const said = card.comments[0]?.body ?? "";
+  return shortWords(s ? (s.type === "substitute" ? s.newText : s.inner) : (suggestionReplacement(said) ?? noteText(said)));
 }
 
 /** The words kept for one box, or null. */
@@ -202,7 +208,24 @@ export function unpostedFor(documentPath: string, key: string, store = browserSt
   return readUnposted(documentPath, store).find((u) => u.key === key) ?? null;
 }
 
-/** The token a box's words belong to; null for a new comment. */
+/** A group came down to one edit: the reply being written to it is one to that edit's card
+ *  now, `to`, after what was already begun there. What that box holds then. */
+export function passGroupReply(
+  documentPath: string,
+  key: string,
+  to: Pick<Unposted, "key" | "quote" | "spot">,
+  store = browserStore(),
+): Unposted | null {
+  const words = unpostedFor(documentPath, key, store);
+  const own = unpostedFor(documentPath, to.key, store);
+  if (!words) return own;
+  keepUnposted(documentPath, { ...to, mode: own?.mode ?? "reply", text: own ? `${own.text}\n\n${words.text}` : words.text }, words.at, store);
+  dropUnposted(documentPath, key, store);
+  return unpostedFor(documentPath, to.key, store);
+}
+
+/** The token a box's words belong to; null for a new comment. A reply to a whole group
+ *  belongs to the group, by the group's key. */
 function tokenOf(key: string): string | null {
   if (key === NEW_COMMENT || key.startsWith(LEFT)) return null;
   return key.startsWith(REWORDING) ? key.slice(REWORDING.length) : key;
@@ -263,7 +286,7 @@ function moved(
   });
   return all.map((u, i) => {
     const place = places[i];
-    if (tokenOf(u.key) === null) return u;
+    if (tokenOf(u.key) === null || isGroupReply(u.key)) return u;
     return place && taken.get(place.key) === u ? { ...u, key: place.key, spot: spotOf(text, tokens, place.now) } : setAside(u);
   });
 }
@@ -304,13 +327,14 @@ export function respotUnposted(documentPath: string, text: string, tokens: reado
   if (now.some((u, i) => u.spot !== all[i].spot)) write(documentPath, all, now, store);
 }
 
-/** Kept words that no box will show again: their comment has gone, or a reload
- *  closed the new comment they were typed in. */
-export function strandedUnposted(kept: readonly Unposted[], tokenIds: ReadonlySet<string>): Unposted[] {
+/** Kept words that no box will show again: their comment or group has gone, or a reload
+ *  closed the new comment they were typed in. `there`: the document's tokens and its
+ *  groups, these by `groupReplyKey`. */
+export function strandedUnposted(kept: readonly Unposted[], there: ReadonlySet<string>): Unposted[] {
   return kept.filter((u) => {
     if (u.text.trim() === "") return false;
     const id = tokenOf(u.key);
-    return id === null ? u.key !== NEW_COMMENT : !tokenIds.has(id);
+    return id === null ? u.key !== NEW_COMMENT : !there.has(id);
   });
 }
 

@@ -72,8 +72,15 @@ _Avoid_: bubble, item.
 **Suggestion group**:
 A set of SUGGEST cards tagged with a shared group id (`SUGGEST[g:id]:`),
 reviewed and accepted/rejected as one unit. Plain notes can join the same
-group (`NOTE[g:id]:`); the group's notes are resolved as one unit.
+group (`NOTE[g:id]:`); the group's notes are resolved as one unit. A
+`NOTE[g:id]:` beside one of its edits is no member: it is said about the whole group.
 _Avoid_: batch, changeset.
+
+**Guided review**:
+Threads an agent put in the order the person should take them, each with a line
+on what is wanted; the page goes through them one at a time. It points at
+threads and holds no text of theirs.
+_Avoid_: tour, walkthrough.
 
 **Edit request**:
 A reply asking an agent to write a SUGGEST card for a thread ("please suggest

@@ -3,6 +3,7 @@ import {
   guardedSpans,
   AmbiguityError,
   findThread,
+  appendEdit,
   appendToThread,
   addComment,
   addSuggestion,
@@ -42,6 +43,16 @@ describe("findThread — unique match or throw", () => {
     // "define" is unique, but a phrase in two threads would throw — craft one:
     const d = "x {==a==}{>>@l: shared word<<} y {==b==}{>>@m: shared word<<} z";
     expect(() => findThread(d, "shared word")).toThrow(AmbiguityError);
+  });
+});
+
+describe("a reply where a whole group is spoken of (#97)", () => {
+  const content = "One {==a==}{>>@claude: SUGGEST[g:x]: b<<}{>>@claude: NOTE[g:x]: why<<}.";
+
+  test("is about the group too, unless it is not just one comment", () => {
+    expect(appendEdit(content, "why", "{>>@claude: yes<<}")!.insert).toBe("{>>@claude: NOTE[g:x]: yes<<}");
+    const prose = " as in `{>>@claude: yes<<}` here";
+    expect(appendEdit(content, "why", prose)!.insert).toBe(prose);
   });
 });
 

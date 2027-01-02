@@ -32,7 +32,7 @@ export default function ShortcutsOverlay({ onClose }: { onClose: () => void }) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-[40rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] shadow-2xl">
+      <div role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" className="w-[40rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] shadow-2xl">
         <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
           <span className="text-[14px] font-semibold text-[var(--ink)]">Keyboard shortcuts</span>
           <button

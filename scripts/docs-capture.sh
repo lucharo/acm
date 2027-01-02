@@ -135,12 +135,10 @@ ab open "http://127.0.0.1:$port/"
 sleep 2
 ab screenshot "$assets/editor-desktop.png"
 
-# A suggestion group's card with its "Apply all" popover open, cropped from a tall view.
+# A suggestion group's card and the line of each of its edits, cropped from a tall view.
 ab set viewport 1440 1500 2
 ab reload
 sleep 2
-ab eval "[...document.querySelectorAll('button')].find(b => /· \\d+ edits/.test(b.textContent)).click()"
-sleep 1
 rect="$(agent-browser --session acm-docs-capture eval "(() => { const b = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Apply all')); const r = b.parentElement.parentElement.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(' '); })()" | tr -d '"')"
 read -r rx ry rw rh <<< "$rect"
 ab screenshot "$work/tall.png"
@@ -151,8 +149,18 @@ ab set viewport 390 844 3
 ab reload
 sleep 2
 ab screenshot "$assets/editor-mobile.png"
-# Ship WebP: the three captures fit in a few hundred KB instead of ~1 MB of PNG.
-for png in editor-desktop editor-mobile suggestion-group; do
+# A guided review at its first step.
+ACM_AUTHOR=claude acm guide "worth saying how often" "Say how often you take the road" \
+  "I walk without headphones" "Take or leave the shorter sentence" \
+  --doc "$work/shots/morning-walk.md" >/dev/null
+ab set viewport 1280 760 2
+ab reload
+sleep 2
+ab find role button click --name Start
+sleep 1
+ab screenshot "$assets/guided-review.png"
+# Ship WebP: the captures fit in a few hundred KB instead of ~1 MB of PNG.
+for png in editor-desktop editor-mobile suggestion-group guided-review; do
   cwebp -quiet -q 85 "$assets/$png.png" -o "$assets/$png.webp" || { echo "cwebp failed on $png.png" >&2; exit 1; }
   rm "$assets/$png.png"
 done

@@ -34,11 +34,29 @@ This page is for the person deciding. Every comment and suggestion becomes a car
 
 ## Accept a group in one step
 
-![A suggestion group card with its Apply all popover open](assets/suggestion-group.webp)
+![A group's card in the margin: its reason, Apply all, Reject all and Reply, and one line for each edit](assets/suggestion-group.webp)
 
-Suggestions that only make sense together (a moved clause, a spelling pass) carry a shared group tag. In the page, a ⛓2 after a suggestion marks a member of a two-card group. Each card in the group shows a chip such as **time · 2 edits**; open it to see every member, then **Apply all**, **Apply & resolve all** or **Reject all**. A large group opens in a scrollable side panel. The whole group lands as one change, so one undo reverts it.
+Suggestions that only make sense together (a moved clause, a spelling pass) carry a shared group tag. In the page, a ⛓2 after a suggestion marks a member of a two-card group. In the margin a group has one card: what the change is, the reason for it, and **Apply all**, **Reject all** and **Reply**. Each of its edits is one line beside its place in the text; click one for its full card, to decide or answer that edit alone. The whole group lands as one change, so one undo reverts it.
 
-Comments can share a group too (an agent writes them with `acm comment --group <id>`). The group then offers **Resolve all N notes** in one step.
+- **Reply** on the group's card is one answer about all of it, and agents read it that way. **Mark seen** there covers the whole group.
+- **2 edits ▾** opens the list of them. Untick the ones to leave open; there is **Apply & resolve all** too.
+- On a phone the group stands at the top of the sheet of each of its edits.
+
+Comments can share a group too (an agent writes them with `acm comment --group <id>`). The group's card then offers **Resolve all N notes** in one step.
+
+## Go through a review one item at a time
+
+An agent can put what needs you in the order to take it, which is often not the order it has in the text. ACM then offers a **Guided review** at the bottom of the page. It never starts by itself: press **Start**.
+
+![A guided review: one item under its paragraph, with what is wanted, and the rest of the text faded](assets/guided-review.webp)
+
+Each item opens in the page, right under its paragraph, with a line on what is wanted. The rest of the text fades and the margin cards step aside. Write in the page as usual, then:
+
+- **Done** resolves the comment, **Apply** or **Reject** decides the edit (or the whole group), and **Reply** answers it. Each goes on to the next item.
+- **Skip** leaves it open and goes on. `←` and `→` go back and forth.
+- **×** or `Esc` leaves. **Go on** picks it up at the first item still open, also after a reload.
+
+What you or an agent settled meanwhile is passed over. The items are ordinary comments and suggestions: you can also decide them from their cards. Put the offer away with its ×; the command palette (`Cmd+K`) still has it.
 
 ## Comment, reply and resolve
 
@@ -47,7 +65,8 @@ Comments can share a group too (an agent writes them with `acm comment --group <
 - Type `@` in a comment or reply to list everyone who has commented in the document, and any agent listening now. Type more to narrow the list, move with the arrows and pick with Enter or Tab; Esc closes the list and keeps your text. The name stands out in the comment, and the file keeps plain `@name`. It does not direct the comment to that person yet.
 - **Mark seen** records that you have read a thread, and hides its card unless **Show seen comments** is on. To read one hidden card again, click its text in the document: it shows until you click elsewhere or press Escape, still marked seen, and the others stay hidden. Agents see the same seen state in `acm threads`.
 - An inline suggestion you have replied to has **Mark seen** too. It stays in the document, still to accept or reject, and becomes unseen again when someone else comments on it or its wording changes. A suggestion you have not replied to stays visible until you decide it.
-- **Resolve** removes the whole thread, comments and anchor markup, keeps the prose and moves to the next card. A resolved thread is gone from the file; [history](#undo-and-history) still has it.
+- **Resolve** removes the whole thread, comments and anchor markup, keeps the prose and moves to the next card. It is gone from the file and kept in the **Resolved** list; **Undo** in the message takes it back.
+- **Resolved** beside **Open** at the top of the comments lists the comments that are no longer in the document, newest first: what each was about, what was said and how it ended. Suggestions you applied or rejected and comments that were deleted are there too. Search it by a word, a name or a date. **Put back** returns a comment to its text, where it was, or to the end of the document when those words are gone. A suggestion you applied is in the text already, so only what was said about it comes back.
 - **Ask agent to edit** on a comment thread with a highlighted span replies "please suggest an edit" and marks the thread seen. An agent running `acm threads` sees it marked `[edit requested]` and answers with a SUGGEST card. Like a comment, it waits for **Send**, and is counted in it; with **Notify agent on each comment** on, a listening agent is woken at once. The button is on only while an agent is listening. With none, it is greyed out and its tooltip says how to start one. To leave a request for an agent that reads `acm threads` later, reply "please suggest an edit" yourself.
 
 ## Send your comments to the agent
@@ -55,6 +74,10 @@ Comments can share a group too (an agent writes them with `acm comment --group <
 The pill in the header shows whether an agent is listening (a filled dot) and **Send N to agent**, the threads where you had the last word that the agent has not been sent yet, edit requests included. Nothing reaches the agent until you press it, so you can write as many comments as you like first. Press **Send** at the end of a review round to wake the agent once for all of them, and a message confirms it. `Cmd+Option+Enter` (`Ctrl+Alt+Enter`) presses it from anywhere on the page: text still in an open comment box is posted first, then everything is sent. **Send** is on only while an agent is listening. An agent that uses `--wait` stops listening while it works on what it received, so for these buttons prefer `--notify`.
 
 Click the status side of the pill, or open **Settings > Review**, for **Notify agent on each comment**. Off (the default), your comments and edit requests wait for **Send**; on, each one wakes the agent as it saves. An agent listens with `acm edit <file.md> --notify`; see [Agents](agents.md#waking-the-agent-from-the-editor).
+
+### See whether it is settling
+
+Once you have sent comments more than once, or some have closed since you sent them, a small line stands in the bottom right corner. Click it for the chart: how many comments were in the document each time you pressed **Send**, how many are there now, and how many closed and came since the last time. Comments sent one after another with nothing closed between them count as one round.
 
 ## Move through the review by keyboard
 
@@ -82,6 +105,7 @@ The review keys work only when the focus is outside the text (click the card, or
 - **Pasted text**: a draft copied from Google Docs, Word, a writing app or a web page keeps its headings, lists, links, tables and emphasis as Markdown. `Cmd+Shift+V` pastes the words alone.
 - **Images**: drag an image onto the page or paste a screenshot. ACM saves it in an `assets/` folder beside the document and inserts the reference. Relative image paths may point anywhere in the document's git repository (or, outside a repository, its folder); `acm edit --asset-root <dir>` names another folder.
 - **Toolbar**: the title bar holds undo, redo, the paragraph style (Normal text, Heading 1 to 3), bold, italic, underline (⌘U, written to the file as `<u>…</u>`, since Markdown has no underline of its own), link (opens the link popover in visual mode), bulleted, numbered and checklist lists, and Add comment / Suggest replacement. Each edits the Markdown, the same as the keyboard.
+- **Table of contents**: the bars at the left of the page are the headings, indented by level, and the thick one is the section you are in. Point at them to open the list, and click a heading to go there. The header's list button keeps it open; in a narrow window, where the bars don't fit, it is the way to open it.
 - **Page view** (on by default in Settings) shows the page's edges on a light grey background, marks where A4 page breaks fall and shows a page count.
 - **Unsaved changes**: refreshing or closing the tab before an edit is saved asks first.
 - **Raw Markdown**: the `</>` button in the header switches to the exact source with every marker visible.
@@ -102,13 +126,13 @@ Select a passage that doesn't belong, and choose **Put away** beside the selecti
 
 - `Cmd+Z` undoes in the editor, including a group applied in one step.
 - While ACM edits a document it records a history of versions. Every agent write through `acm` also takes a snapshot first. See `acm history` and `acm restore` in the [CLI reference](cli.md#acm-history).
-- Every accept, reject and resolve, and every deleted comment, is logged with what was said, so resolving a thread doesn't lose it. Comments that go without a decision are kept too, as when an agent rewrites a passage. `acm threads --resolved` lists them all in full, for you and your agent.
+- Every accept, reject and resolve, and every deleted comment, is logged with what was said, so resolving a thread doesn't lose it. Comments that go without a decision are kept too, as when an agent rewrites a passage. The **Resolved** list shows them, and `acm threads --resolved` gives them all in full to you or your agent.
 
 **What you type and have not posted is kept** in this browser: it is still there when the document changes, when you open another card and after a reload. If its comment goes away first, your words show at the top of the page until you discard them.
 
 ## Narrow screens
 
-On a phone the margin cards move into a bottom sheet behind the "4 open" pill, and the page uses the full width. Every decision stays available.
+On a phone the margin cards move into a bottom sheet behind the "4 open" pill, and the page uses the full width. Every decision stays available. The **Resolved** list opens from that sheet, or from its own pill when no comment is open.
 
 ![ACM on a phone-sized screen with the open-cards pill at the bottom](assets/editor-mobile.webp){ .phone }
 

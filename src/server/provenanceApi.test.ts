@@ -202,9 +202,12 @@ describe("provenance HTTP protocol", () => {
     const final = "Agent note\n" + mine;
     const finalFrom = final.indexOf("new");
 
-    const decisions = await (await fetch(`${url}/api/decisions`)).json() as {
+    const log = await fetch(`${url}/api/decisions`);
+    const decisions = await log.json() as {
       decisionEvents: DecisionEvent[];
     };
+    const again = await fetch(`${url}/api/decisions`, { headers: { "if-none-match": log.headers.get("etag")! } });
+    expect(again.status).toBe(304); // unchanged, so not sent again
     expect(decisions.decisionEvents[0].target).toMatchObject({
       afterFrom: finalFrom,
       afterTo: finalFrom + 3,
