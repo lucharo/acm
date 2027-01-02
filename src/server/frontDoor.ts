@@ -166,6 +166,7 @@ export function createFrontDoor(openDocument: OpenDocument) {
           return new Response("WebSocket upgrade failed", { status: 400 });
         }
         if (rest === "/" && !(await answersHere(port))) return Response.redirect(`http://localhost:${port}/`, 302);
+        server.timeout(req, 0); // the document's own server sets the limits: an agent's event stream is quiet for long
         return forward(req, port, `${rest}${url.search}`, body);
       };
       try {
