@@ -5,6 +5,10 @@ import { at } from "./client/address";
 import { fetchAcmSession, isolateBrowserStateForUser } from "./client/session";
 import "katex/dist/katex.min.css";
 import "./index.css";
+import "./host/host.css";
+import { applyHost, isHosted } from "./host/host";
+
+applyHost(document.documentElement);
 
 // No StrictMode: the editor + WebSocket are imperative resources whose
 // double-mount under StrictMode causes connect/destroy churn with no benefit
@@ -47,8 +51,9 @@ async function start() {
 void start();
 
 // The home page shows a document with its project beside it. That list has a root of its
-// own, so nothing in it renders when a key is pressed in the editor.
-if (at("/") !== "/" && !document.getElementById("side")) {
+// own, so nothing in it renders when a key is pressed in the editor. Another program's window has
+// its own way from one document to the next, and no way back from the home page.
+if (!isHosted && at("/") !== "/" && !document.getElementById("side")) {
   const side = document.createElement("div");
   side.id = "side";
   container.before(side);
