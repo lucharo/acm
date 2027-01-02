@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { ReactNode } from "react";
 import { ChevronLeft, FileText, Headphones, Link as LinkIcon, PanelLeft, Plus, StickyNote } from "lucide-react";
 import { SAVE_NOW } from "../client/address";
+import { offerPlace } from "../client/sideList";
 import { inProject, newDocumentPath, send } from "../client/home";
 import type { SideItem, SideList as Listed } from "../server/sideList";
 import { MOD } from "../lib/platform";
@@ -148,6 +149,9 @@ export default function SideList({ id }: { id: string }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [shown, show]);
 
+  // Where the editor shows what is put away from the document (#98).
+  const place = useCallback((element: HTMLElement | null) => offerPlace(element, () => show(true)), [show]);
+
   // Room for what the editor pins to the left edge, and for the button in its header.
   useLayoutEffect(() => {
     const root = document.documentElement.style;
@@ -234,6 +238,7 @@ export default function SideList({ id }: { id: string }) {
                   <Row key={note.path} item={note} icon={<StickyNote size={14} aria-hidden="true" />} />
                 ))}
               </Section>
+              <div ref={place} />
             </>
           ) : list === undefined ? null : (
             <p className="px-2 text-[14px] text-[var(--muted)]">This document is in no project. Add it to one from Projects.</p>

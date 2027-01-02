@@ -17,6 +17,9 @@ import { basename, dirname, join, resolve } from "node:path";
 import { acceptedProse, countWords } from "../lib/criticmarkup";
 import { configHome } from "./config";
 import { isMarkdownPath } from "./documentTarget";
+
+/** A file a person writes in, and not what was put away from one (#98), which ACM keeps beside it. */
+const isWriting = (name: string) => isMarkdownPath(name) && !/\.put-away\.md$/i.test(name);
 import { listRecentDocuments, type RecentDocument } from "./recent";
 
 export const PROJECTS_FILE = "acm.db";
@@ -318,7 +321,7 @@ async function readSources(folder: string): Promise<ProjectSource[]> {
 }
 
 async function readNotes(folder: string): Promise<ProjectNote[]> {
-  const files = await names(folder, isMarkdownPath);
+  const files = await names(folder, isWriting);
   const notes = await Promise.all(
     files.map(async (name) => {
       const path = join(folder, name);
@@ -331,7 +334,7 @@ async function readNotes(folder: string): Promise<ProjectNote[]> {
 
 /** The documents in the folder and those added from elsewhere, newest first, each file once. */
 async function readDocuments(folder: string, added: string[]): Promise<OpeningDocument[]> {
-  const own = (await names(folder, isMarkdownPath)).map((file) => join(folder, file));
+  const own = (await names(folder, isWriting)).map((file) => join(folder, file));
   const seen = new Set(own.map(realPath));
   const others = added.filter((path) => !seen.has(realPath(path)) && seen.add(realPath(path)));
   const documents = await Promise.all([
@@ -368,7 +371,7 @@ export async function projectPaths(): Promise<{ name: string; paths: string[] }[
   return Promise.all(
     projects.map(async ({ name, folder, added }) => {
       const inside = async (place: string) =>
-        (await names(place, isMarkdownPath).catch(() => [])).map((file) => join(place, file)); // one unreadable folder hides only its own
+        (await names(place, isWriting).catch(() => [])).map((file) => join(place, file)); // one unreadable folder hides only its own
       return { name, paths: [...(await inside(folder)), ...added, ...(await inside(join(folder, "notes")))] };
     }),
   );
@@ -424,7 +427,7 @@ async function readShelves(listened: string[]): Promise<Shelf[]> {
         const [documents, sources, notes] = await Promise.all([
           readDocuments(project.folder, added),
           readSources(join(project.folder, "sources")),
-          names(join(project.folder, "notes"), isMarkdownPath),
+          names(join(project.folder, "notes"), isWriting),
         ]);
         return {
           ...project,

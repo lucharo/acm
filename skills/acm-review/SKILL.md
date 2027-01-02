@@ -178,6 +178,13 @@ you proposed shows as a suggestion, not as plain text.
 - Use a source's own term exactly; don't invent a smoother one. If it is unclear, ask in the thread.
 - One space after a list marker: four or more make a code block.
 
+### Passages put away
+
+The person can take a passage out of the document and keep it: `<name>.put-away.md` beside `<name>.md` holds them, each
+with its comments. Read it before you say something is missing, or write again what they already have. Never edit it.
+When a good passage is in the wrong place, suggest the deletion and say in a comment that it is worth keeping: the card
+has **Put away** beside Apply.
+
 ### Group edits that belong together
 
 Add `--group <id>` to each `acm suggest`, `--after` ones too, and the person can apply, reject or answer the set at once,

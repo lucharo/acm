@@ -53,6 +53,7 @@ beforeEach(async () => {
         unseenCount={1}
         resolvedCount={0}
         onShowResolved={noop}
+        onPutAwayDeletion={noop}
         author="Sam"
         richPreview
         nextOpen={null}

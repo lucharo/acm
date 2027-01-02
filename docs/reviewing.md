@@ -10,7 +10,7 @@ This page is for the person deciding. Every comment and suggestion becomes a car
 | --- | --- | --- |
 | Green underlined text with ✓ ✗ | **Add**: an inline suggestion to insert text | Accept, reject, edit, reply |
 | A green **Added** card with ✓ ✗ | **Add**: a new heading, a formatted line or a whole added section | Accept, reject, edit, reply |
-| Red struck text with ✓ ✗ | **Delete**: an inline suggestion to remove text | Accept, reject, reply |
+| Red struck text with ✓ ✗ | **Delete**: an inline suggestion to remove text | Accept, reject, put away, reply |
 | Struck old → green new | **Replace**: an inline substitution | Accept, reject, edit, reply |
 | Struck span followed by green wording | **Suggested edit**: a SUGGEST card on an anchored span | Apply, Apply & resolve, Reject, edit, reply |
 | Yellow highlight with dots | A comment thread on that span | Reply, Suggest edit, Mark seen, Resolve |
@@ -112,6 +112,15 @@ The review keys work only when the focus is outside the text (click the card, or
 - **Spelling**: misspellings get a wavy underline. Fix them, add them to your personal dictionary or ignore them.
 - **HTML**: a safe subset renders (tables, lists, links, inline formatting). Scripts, styles, event handlers and custom elements are removed or left as source.
 - **Who wrote what**: select text to see who wrote it, including the proposer and reviewer of an accepted suggestion. ACM keeps this in `.acm/provenance/` beside the document.
+
+## Put a passage away
+
+Select a passage that doesn't belong, and choose **Put away** beside the selection (`Cmd+Option+X`, `Ctrl+Alt+X` on Windows and Linux). It leaves the page with its comments and waits in a drawer at the left, which the button in the header opens and closes. In a project it waits in the list at the left.
+
+- **Put back** returns it to where it was. When the text around it has changed too much to tell, it goes to the end of its section, and ACM says so. **At the cursor** puts it where you are now.
+- A suggested deletion has **Put away** beside Apply and Reject: the text leaves the page, and you keep it.
+- Undo brings a passage back too, and takes it out of the drawer.
+- The passages are kept in an ordinary file beside the document, `draft.put-away.md` for `draft.md`, which goes when the last one is back. They are not in the word count, the printout or what you share.
 
 ## Undo and history
 

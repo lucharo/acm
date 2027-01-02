@@ -12,6 +12,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { EditorView } from "@codemirror/view";
 import type { ViewUpdate } from "@codemirror/view";
+import type { StateEffect } from "@codemirror/state";
+import { isolateHistory } from "@codemirror/commands";
 
 import { canQuerySelectionProvenance, useDocSync } from "./client/useDocSync";
 import type { SaveState } from "./client/useDocSync";
@@ -177,6 +179,15 @@ import { GuidedItem, GuidedOffer, stopKind } from "./components/GuidedReview";
 import { type Guide, guideStops, nextOpenStop, settleGroup } from "./lib/guide";
 import { composerKeyOutsideBox } from "./components/commentKeys";
 import { at } from "./client/address";
+import { useAway } from "./client/useAway";
+import { openList, usePlaceInList } from "./client/sideList";
+import { bringBack, passageMoved, putAwaySpec } from "./editor/putAway";
+import { takeOut, takenByDeletion, type Passage, type Taken } from "./lib/putAway";
+import { PutAwayButton, PutAwayDrawer, PutAwayInList } from "./components/PutAway";
+
+/** Whether the drawer of passages put away is open, and where it has room beside the page. */
+const AWAY_OPEN_KEY = "acm-away-open";
+const BESIDE_PAGE = "(min-width: 1100px)";
 
 
 
@@ -593,6 +604,7 @@ function Workspace({
     [onChangeSettings, settings.notifyEachComment],
   );
 
+  const passageUndone = useRef<(passage: Passage, away: boolean) => void>(() => {});
   const editor = useCodeMirror({
     initialDoc,
     callbacks: stableCallbacks,
@@ -603,6 +615,7 @@ function Workspace({
     onUpdate,
     onShowShortcuts: () => setShortcutsOpen((o) => !o),
     onToast: pushToast,
+    onPassageUndone: (passage, away) => passageUndone.current(passage, away),
     lineNumbers: settings.lineNumbers,
     page: settings.page,
     bionic: settings.bionic,
@@ -715,6 +728,139 @@ function Workspace({
     reportComposerError,
     revealReviewAnchor,
   );
+
+  // ── Passages put away (#98) ─────────────────────────────────────────────────
+  const away = useAway(documentPath);
+  const { read: readPassages, keep: keepPassage, drop: dropPassage } = away;
+  const placeInList = usePlaceInList();
+  // null: never opened or closed, so the first passage put away shows where it went.
+  const [awayOpen, setAwayOpen] = useState<boolean | null>(() => {
+    if (!matchMedia(BESIDE_PAGE).matches) return false; // it would be over the page
+    const kept = localStorage.getItem(AWAY_OPEN_KEY);
+    return kept === null ? null : kept === "1";
+  });
+  const awayShown = awayOpen === true && !placeInList;
+  const showAway = useCallback((open: boolean) => {
+    setAwayOpen(open);
+    // Over the page it is opened for a moment, which says nothing about the next time.
+    if (matchMedia(BESIDE_PAGE).matches) localStorage.setItem(AWAY_OPEN_KEY, open ? "1" : "0");
+  }, []);
+  const toggleAway = useCallback(() => (placeInList ? openList() : showAway(!awayShown)), [placeInList, awayShown, showAway]);
+  const awayFailed = useCallback((error: unknown) => pushToast(`The file of what is put away could not be written: ${(error as Error).message}`, "error"), [pushToast]);
+
+  /** Whether a passage is to be in the drawer, for what an undo changes while one waits. */
+  const isAway = useRef(new Map<string, boolean>());
+  /** How often each has moved, for one that waits to see whether another move came first. */
+  const moves = useRef(new Map<string, number>());
+  /** Those whose text has left, and that no file has yet. */
+  const unkept = useRef(new Set<string>());
+  useEffect(() => {
+    const ask = (event: BeforeUnloadEvent) => {
+      if (unkept.current.size === 0) return;
+      event.preventDefault(); // the browser's "Leave site?" prompt
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, []);
+  /** Keep a passage that left the text, or let go of one that is back once the file has it:
+   *  its words are always in one of the two. */
+  const follow = useCallback(
+    async (passage: Passage, away: boolean) => {
+      isAway.current.set(passage.id, away);
+      const move = (moves.current.get(passage.id) ?? 0) + 1;
+      moves.current.set(passage.id, move);
+      unkept.current[away ? "add" : "delete"](passage.id);
+      const now = new Date().toISOString(); // also for a redo
+      for (let told = false; away && moves.current.get(passage.id) === move; ) {
+        try {
+          await keepPassage({ ...passage, at: now });
+          if (moves.current.get(passage.id) === move) unkept.current.delete(passage.id); // else a later one says when
+          return;
+        } catch (error) {
+          if (!told) awayFailed(error); // the text has it no more: tried until the file does
+          told = true;
+          await new Promise((done) => setTimeout(done, 2000));
+        }
+      }
+      if (away) return;
+      try {
+        await null; // an undo is told of before its change is known as one to save
+        flushNow();
+        while (hasUnsavedContent()) await new Promise((done) => setTimeout(done, 100));
+        if (moves.current.get(passage.id) === move) await dropPassage(passage.id, passage.text);
+      } catch (error) {
+        awayFailed(error);
+      } finally {
+        if (moves.current.get(passage.id) === move) isAway.current.delete(passage.id);
+      }
+    },
+    [keepPassage, dropPassage, flushNow, hasUnsavedContent, awayFailed],
+  );
+
+  /** Take `text` out with `take` once it is kept. */
+  const putAway = useCallback(
+    async (taken: Taken, take: (v: EditorView, passage: Passage) => boolean) => {
+      const v = editor.viewRef.current;
+      if (!v) return;
+      const passage = { ...taken, id: crypto.randomUUID().slice(0, 8), at: new Date().toISOString() };
+      const { doc } = v.state;
+      try {
+        await keepPassage(passage);
+      } catch (error) {
+        awayFailed(error);
+        return;
+      }
+      if (!v.state.doc.eq(doc) || !take(v, passage)) {
+        await dropPassage(passage.id).catch(awayFailed);
+        pushToast("The text changed just then, so nothing was put away. Try again.", "error");
+        return;
+      }
+      if (awayOpen === null && !placeInList) showAway(true);
+      pushToast("Put away. It is kept beside the document.");
+    },
+    [editor.viewRef, keepPassage, dropPassage, awayFailed, pushToast, awayOpen, placeInList, showAway],
+  );
+  const putSelectionAway = useCallback(() => {
+    const v = editor.viewRef.current;
+    if (!v) return;
+    const { from, to } = v.state.selection.main;
+    const taken = takeOut(v.state.doc.toString(), from, to);
+    if (!taken) return pushToast("Select the text to put away first.", "error");
+    void putAway(taken.passage, (view, passage) => {
+      view.dispatch(putAwaySpec({ from: taken.from, to: taken.to }, passage));
+      return true;
+    });
+  }, [editor.viewRef, putAway, pushToast]);
+  const putPassageBack = useCallback(
+    async ({ id }: Passage, here: boolean) => {
+      const v = editor.viewRef.current;
+      if (!v) return;
+      if (isAway.current.get(id) === false) return; // it is on its way back
+      isAway.current.set(id, false);
+      const moved = moves.current.get(id);
+      // As its file has it now: a person or an agent may have written in it since.
+      const passage = await readPassages().then((all) => all.find((one) => one.id === id), awayFailed);
+      if (moves.current.get(id) !== moved) return; // an undo or redo moved it meanwhile
+      if (!passage) return void isAway.current.delete(id);
+      const found = bringBack(v, passage, here);
+      void follow(passage, false);
+      const beside = matchMedia(BESIDE_PAGE).matches;
+      if (!beside) showAway(false);
+      if (found !== "place") {
+        pushToast(`The text around it has changed, so it is at the end of ${found === "section" ? `“${passage.under}”` : "the document"}.`);
+      }
+      if (beside) v.focus(); // elsewhere that brings up the keyboard
+    },
+    [editor.viewRef, readPassages, awayFailed, follow, showAway, pushToast],
+  );
+  const deletePassage = useCallback(
+    (passage: Passage) => {
+      if (window.confirm("Delete this passage for good? It is not in the document any more.")) void dropPassage(passage.id).catch(awayFailed);
+    },
+    [dropPassage, awayFailed],
+  );
+  passageUndone.current = (passage, away) => void follow(passage, away);
   useOpenDraft(() => !composing || !draft.trim() || postComment());
   const agentPill = useRef<AgentPillHandle>(null);
 
@@ -772,11 +918,12 @@ function Workspace({
       if (!current || !focused || current.state.selection.main.empty) return;
       event.preventDefault();
       if (action === "comment") openComposer();
-      else openSuggestionComposer();
+      else if (action === "suggestion") openSuggestionComposer();
+      else putSelectionAway();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [editor.viewRef, openComposer, openSuggestionComposer]);
+  }, [editor.viewRef, openComposer, openSuggestionComposer, putSelectionAway]);
 
   // The composer's keys keep working once focus has gone back to the document (a
   // click into the text while the box is open): without this, Mod-Shift-Enter and
@@ -1145,15 +1292,41 @@ function Workspace({
       comment: CommentToken,
       mode: "accept" | "reject",
       discussion: SuggestionDiscussion = "keep-discussion",
+      effects?: readonly StateEffect<unknown>[],
     ) => {
       const v = editor.viewRef.current;
-      if (!v) return;
-      const changed = runSuggestionDecision(v, comment, mode, discussion, settings.author, (message) =>
-        pushToast(message, "error"),
+      if (!v) return false;
+      const changed = runSuggestionDecision(
+        v,
+        comment,
+        mode,
+        discussion,
+        settings.author,
+        (message) => pushToast(message, "error"),
+        effects,
       );
       if (changed) setActiveId(null);
+      return changed;
     },
     [editor.viewRef, pushToast, settings.author],
+  );
+
+  /** A suggested deletion, applied with its text kept for later (#98). */
+  const putDeletionAway = useCallback(
+    (suggestion: CommentToken | SuggestionToken) => {
+      const taken = takenByDeletion(editor.viewRef.current?.state.doc.toString() ?? "", suggestion);
+      if (!taken) return;
+      void putAway(taken.passage, (v, passage) => {
+        // What was said there goes along, so nothing of it is to stay.
+        if (isComment(suggestion)) return runSuggestionEdit(suggestion, "accept", "resolve-thread", [passageMoved(passage, true)]);
+        v.dispatch({
+          ...putAwaySpec(taken, passage),
+          annotations: [...decisionAnnotations([inlineSuggestionDecision(suggestion, "accept", settings.author, "gui")]), isolateHistory.of("full")],
+        });
+        return true;
+      });
+    },
+    [editor.viewRef, putAway, runSuggestionEdit, settings.author],
   );
 
   // Accept / reject EVERY member of a suggestion group (#21), or all but the
@@ -1923,6 +2096,8 @@ function Workspace({
       { id: "footnote", label: "Insert footnote", hint: "/footnote ↵", run: addFootnote },
       { id: "comment", label: "Comment on selection", hint: `${MOD}${ALT}M`, disabled: !hasSelection, run: openComposer },
       { id: "suggest", label: "Suggest replacement", hint: `${MOD}${ALT}S`, disabled: !hasSelection, run: openSuggestionComposer },
+      { id: "put-away", label: "Put selection away for later", hint: `${MOD}${ALT}X`, disabled: !hasSelection, run: putSelectionAway },
+      { id: "show-away", label: awayShown ? "Hide what is put away" : "Show what is put away", hint: String(away.passages.length || ""), run: toggleAway },
       { id: "send", label: "Send to agent", hint: SEND_KEYS, disabled: !agentAvailable(agentStatus), run: () => agentPill.current?.send() },
       ...(openStops > 0 ? [{ id: "guide", label: `Guided review: ${openStops} to go`, run: startGuide }] : []),
       { id: "last-thread", label: "Go to the last comment", disabled: threads.length === 0, run: goToLastThread },
@@ -1943,7 +2118,7 @@ function Workspace({
       { id: "spell-review", label: "Review spelling", disabled: !settings.spellcheck, run: openSpellReview },
       { id: "toc", label: tocOpen ? "Hide table of contents" : "Show table of contents", run: () => setTocOpen((o) => !o) },
     ];
-  }, [editor.viewRef, threads, cards, anchorRangeByCardId, wrapDoc, formatTableSource, addFootnote, hasSelection, openComposer, openSuggestionComposer, diagnostics.length, goToFirstIssue, requestPrint, settings, onChangeSettings, tocOpen, openSpellReview, commentsEdgeVisible, toggleCommentRail, agentStatus, openStops, startGuide]);
+  }, [editor.viewRef, threads, cards, anchorRangeByCardId, wrapDoc, formatTableSource, addFootnote, hasSelection, openComposer, openSuggestionComposer, putSelectionAway, away.passages.length, awayShown, toggleAway, diagnostics.length, goToFirstIssue, requestPrint, settings, onChangeSettings, tocOpen, openSpellReview, commentsEdgeVisible, toggleCommentRail, agentStatus, openStops, startGuide]);
 
 
   // ── Right-click context menu ──────────────────────────────────────────────────
@@ -2016,6 +2191,7 @@ function Workspace({
           if (items.length) items.push({ separator: true });
           items.push({ label: "Add comment", onClick: () => openComposer() });
           items.push({ label: "Suggest replacement", onClick: () => openSuggestionComposer() });
+          items.push({ label: "Put away", onClick: putSelectionAway });
         }
       }
       if (items.length === 0) return; // nothing actionable — let the native menu show
@@ -2023,7 +2199,7 @@ function Workspace({
       e.stopPropagation(); // don't let the open-menu's window closer eat this one
       setMenu({ x: e.clientX, y: e.clientY, items });
     },
-    [editor.viewRef, tokens, threads, acceptToken, rejectToken, resolveThread, requestReply, openComposer, openSuggestionComposer, settings.spellcheck, addWord],
+    [editor.viewRef, tokens, threads, acceptToken, rejectToken, resolveThread, requestReply, openComposer, openSuggestionComposer, putSelectionAway, settings.spellcheck, addWord],
   );
 
   const openCommentMenu = useCallback(
@@ -2271,6 +2447,7 @@ function Workspace({
         onWrap={wrapDoc}
         tocOpen={tocOpen}
         onToggleToc={() => setTocOpen((v) => !v)}
+        putAway={away.passages.length > 0 || awayShown ? <PutAwayButton count={away.passages.length} open={awayShown} onToggle={toggleAway} /> : null}
         commentRailVisible={commentsEdgeVisible}
         commentsSurface={commentRailWideEnough ? "rail" : "sheet"}
         onToggleCommentRail={toggleCommentRail}
@@ -2340,6 +2517,8 @@ function Workspace({
       ) : null}
 
       <div className="flex min-h-0 flex-1">
+        {awayShown ? <PutAwayDrawer passages={away.passages} onBack={putPassageBack} onDelete={deletePassage} onClose={toggleAway} /> : null}
+        {placeInList ? <PutAwayInList place={placeInList} passages={away.passages} onBack={putPassageBack} onDelete={deletePassage} /> : null}
         {/* Reading area: full-width 3-column symmetric grid so the page stays
             dead centre on wide viewports when the comment rail opens or closes,
             and shifts only the minimum needed at intermediate widths. */}
@@ -2378,6 +2557,7 @@ function Workspace({
                   selection={selectionRange}
                   onAddComment={openComposer}
                   onMakeSuggestion={openSuggestionComposer}
+                  onPutAway={putSelectionAway}
                   provenance={selectionProvenance}
                   provenanceLoading={selectionProvenanceLoading}
                 />
@@ -2470,6 +2650,7 @@ function Workspace({
                       runSuggestionEdit(c, "accept", "resolve-thread")
                     }
                     onRejectSuggestionEdit={(c) => runSuggestionEdit(c, "reject")}
+            onPutAwayDeletion={putDeletionAway}
                     applicableSuggestionIds={applicableSuggestionIds}
                     suggestionAnchorTextById={suggestionAnchorTextById}
                     groupOf={groupOf}
@@ -2612,6 +2793,7 @@ function Workspace({
               runSuggestionEdit(c, "accept", "resolve-thread")
             }
             onRejectSuggestionEdit={(c) => runSuggestionEdit(c, "reject")}
+            onPutAwayDeletion={putDeletionAway}
             applicableSuggestionIds={applicableSuggestionIds}
             suggestionAnchorTextById={suggestionAnchorTextById}
             onAcceptSuggestion={(c) => c.kind === "suggestion" && acceptToken(c.suggestion)}

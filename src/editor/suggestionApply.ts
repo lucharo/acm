@@ -1,3 +1,4 @@
+import type { StateEffect } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 
 import { keepGroupTalk } from "../lib/commentGroups";
@@ -17,6 +18,7 @@ export function runSuggestionDecision(
   discussion: SuggestionDiscussion,
   actor: string,
   onRefused: (message: string) => void,
+  effects: readonly StateEffect<unknown>[] = [],
 ): boolean {
   const content = view.state.doc.toString();
   const effectiveDiscussion = mode === "accept" ? discussion : "keep-discussion";
@@ -32,6 +34,6 @@ export function runSuggestionDecision(
   const event = structuredSuggestionDecision(content, comment, mode, action, actor, "gui");
   if (!event) return false;
   const [{ edits, events }] = keepGroupTalk(content, [{ edits: [edit], events: [event] }]);
-  view.dispatch({ changes: edits, annotations: decisionAnnotations(events) });
+  view.dispatch({ changes: edits, effects, annotations: decisionAnnotations(events) });
   return true;
 }

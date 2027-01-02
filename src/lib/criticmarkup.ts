@@ -2379,7 +2379,7 @@ export const ANCHOR_GAP = /^(?:\s|\{==|==\})*$/;
 
 /** The outermost stacked `{==` open at/before `hl.from` — the true start of the
  *  anchor run (a stacked same-anchor thread reads `{=={==span==}…==}…`). */
-function suggestionAnchorStart(content: string, hl: CritToken): number {
+export function suggestionAnchorStart(content: string, hl: CritToken): number {
   let start = hl.from;
   let end = hl.to;
   while (start >= 3 && content.slice(start - 3, start) === "{==") {

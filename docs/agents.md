@@ -95,6 +95,10 @@ The `acm` commands pick the document in this order:
 
 With two editors running and neither of the first two set, the commands refuse and list both editors instead of guessing.
 
+## Passages put away
+
+A person can take a passage out of the document and [keep it for later](reviewing.md#put-a-passage-away). The passages are in `draft.put-away.md` beside `draft.md`, in plain Markdown, each under the heading it came from. An agent can read them there. To propose that a passage is put away rather than cut, it suggests the deletion and says so in a comment: every suggested deletion has a **Put away** button.
+
 ## HTTP endpoints
 
 A running editor also answers on its port. The skill documents the request bodies; the ones an agent uses are:

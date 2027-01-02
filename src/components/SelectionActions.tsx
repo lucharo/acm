@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
+import { Archive } from "lucide-react";
 import type { EditorView } from "@codemirror/view";
 import { ALT, MOD } from "../lib/platform";
 import type { ProvenanceSegment, ProvenanceSource } from "../lib/provenance";
@@ -14,6 +15,7 @@ interface SelectionActionsProps {
   selection: SelectionRange | null;
   onAddComment: () => void;
   onMakeSuggestion: () => void;
+  onPutAway: () => void;
   provenance: ProvenanceSegment[] | null;
   provenanceLoading?: boolean;
 }
@@ -36,7 +38,7 @@ interface ToolbarPosition {
   placement: "above" | "below";
 }
 
-const TOOLBAR_EDGE = 132;
+const TOOLBAR_EDGE = 180;
 const TOOLBAR_GAP = 10;
 const TOOLBAR_HEIGHT = 36;
 
@@ -90,8 +92,8 @@ export function selectionToolbarPosition(
   if (selectionBottom < viewport.top || selectionTop > viewport.bottom) return null;
 
   const centre = (Math.min(start.left, end.left) + Math.max(start.right, end.right)) / 2;
-  const maxLeft = Math.max(TOOLBAR_EDGE, viewportWidth - TOOLBAR_EDGE);
-  const left = Math.min(maxLeft, Math.max(TOOLBAR_EDGE, centre));
+  const edge = Math.min(TOOLBAR_EDGE, viewportWidth / 2);
+  const left = Math.min(viewportWidth - edge, Math.max(edge, centre));
   const above = selectionTop - TOOLBAR_GAP;
   if (above > viewport.top + 8) return { left, top: above, placement: "above" };
   // An image taller than the window has neither edge in view: stay inside its end.
@@ -104,6 +106,7 @@ export default function SelectionActions({
   selection,
   onAddComment,
   onMakeSuggestion,
+  onPutAway,
   provenance,
   provenanceLoading = false,
 }: SelectionActionsProps) {
@@ -160,7 +163,7 @@ export default function SelectionActions({
     <div
       role="toolbar"
       aria-label="Actions for selected text"
-      className="fixed z-50 flex w-max max-w-[calc(100vw-1rem)] items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] p-1 shadow-[0_5px_18px_rgba(0,0,0,0.16)]"
+      className="fixed z-50 flex w-max max-w-[calc(100vw-1rem)] items-center gap-1 whitespace-nowrap rounded-lg max-[480px]:flex-wrap border border-[var(--line-strong)] bg-[var(--panel)] p-1 shadow-[0_5px_18px_rgba(0,0,0,0.16)]"
       style={{
         left: position.left,
         top: position.top,
@@ -172,14 +175,14 @@ export default function SelectionActions({
         <span className="px-2 text-[11px] text-[var(--ink-muted)]">Authorship…</span>
       ) : authorship ? (
         <span
-          className="max-w-52 truncate px-2 text-[11px] text-[var(--ink-muted)]"
+          className="max-w-52 truncate px-2 text-[11px] max-[480px]:basis-full max-[480px]:pt-1 text-[var(--ink-muted)]"
           title={authorship.title}
         >
           {authorship.label}
         </span>
       ) : null}
       {provenanceLoading || authorship ? (
-        <span className="h-5 w-px bg-[var(--line)]" aria-hidden="true" />
+        <span className="h-5 w-px bg-[var(--line)] max-[480px]:hidden" aria-hidden="true" />
       ) : null}
       <button
         type="button"
@@ -206,6 +209,17 @@ export default function SelectionActions({
           <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
         </svg>
         Make suggestion
+      </button>
+      <span className="h-5 w-px bg-[var(--line)]" aria-hidden="true" />
+      <button
+        type="button"
+        onMouseDown={keepSelection}
+        onClick={onPutAway}
+        title={`Put away: take it out of the page and keep it for later (${MOD}${ALT}X)`}
+        className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--line)]"
+      >
+        <Archive size={13} strokeWidth={2} aria-hidden="true" className="text-[var(--muted)]" />
+        Put away
       </button>
     </div>
   );
