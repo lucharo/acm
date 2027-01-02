@@ -63,9 +63,15 @@ Tag SUGGEST cards with the same group id to accept or reject them as one unit. E
 {==at half past seven anyway==}{>>@claude: SUGGEST[g:time]: anyway<<}
 ```
 
-Each card shows a **time · 2 edits** chip with **Apply all**; `acm accept --group time` does the same from the shell. Members can still be accepted one at a time.
+The group has one card in the margin, headed by its id ("Time"), with **Apply all**; `acm accept --group time` does the same from the shell. Members can still be accepted one at a time.
 
-Plain comments join a group with `NOTE[g:<id>]:`, and the reviewer can resolve them together:
+A `NOTE[g:<id>]:` beside one of its edits is about the whole group: the reason for it, and the answers. It shows on the group's card.
+
+```text
+{==half past seven==}{>>@claude: SUGGEST[g:time]: seven<<}{>>@claude: NOTE[g:time]: The walk starts at seven elsewhere.<<}
+```
+
+Plain comments elsewhere join a group with `NOTE[g:<id>]:`, and the reviewer can resolve them together:
 
 ```text
 {==the 2024 figures==}{>>@claude: NOTE[g:facts]: Source: the annual report.<<}

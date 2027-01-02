@@ -34,11 +34,29 @@ This page is for the person deciding. Every comment and suggestion becomes a car
 
 ## Accept a group in one step
 
-![A suggestion group card with its Apply all popover open](assets/suggestion-group.webp)
+![A group's card in the margin: its reason, Apply all, Reject all and Reply, and one line for each edit](assets/suggestion-group.webp)
 
-Suggestions that only make sense together (a moved clause, a spelling pass) carry a shared group tag. In the page, a ⛓2 after a suggestion marks a member of a two-card group. Each card in the group shows a chip such as **time · 2 edits**; open it to see every member, then **Apply all**, **Apply & resolve all** or **Reject all**. A large group opens in a scrollable side panel. The whole group lands as one change, so one undo reverts it.
+Suggestions that only make sense together (a moved clause, a spelling pass) carry a shared group tag. In the page, a ⛓2 after a suggestion marks a member of a two-card group. In the margin a group has one card: what the change is, the reason for it, and **Apply all**, **Reject all** and **Reply**. Each of its edits is one line beside its place in the text; click one for its full card, to decide or answer that edit alone. The whole group lands as one change, so one undo reverts it.
 
-Comments can share a group too (an agent writes them with `acm comment --group <id>`). The group then offers **Resolve all N notes** in one step.
+- **Reply** on the group's card is one answer about all of it, and agents read it that way. **Mark seen** there covers the whole group.
+- **2 edits ▾** opens the list of them. Untick the ones to leave open; there is **Apply & resolve all** too.
+- On a phone the group stands at the top of the sheet of each of its edits.
+
+Comments can share a group too (an agent writes them with `acm comment --group <id>`). The group's card then offers **Resolve all N notes** in one step.
+
+## Go through a review one item at a time
+
+An agent can put what needs you in the order to take it, which is often not the order it has in the text. ACM then offers a **Guided review** at the bottom of the page. It never starts by itself: press **Start**.
+
+![A guided review: one item under its paragraph, with what is wanted, and the rest of the text faded](assets/guided-review.webp)
+
+Each item opens in the page, right under its paragraph, with a line on what is wanted. The rest of the text fades and the margin cards step aside. Write in the page as usual, then:
+
+- **Done** resolves the comment, **Apply** or **Reject** decides the edit (or the whole group), and **Reply** answers it. Each goes on to the next item.
+- **Skip** leaves it open and goes on. `←` and `→` go back and forth.
+- **×** or `Esc` leaves. **Go on** picks it up at the first item still open, also after a reload.
+
+What you or an agent settled meanwhile is passed over. The items are ordinary comments and suggestions: you can also decide them from their cards. Put the offer away with its ×; the command palette (`Cmd+K`) still has it.
 
 ## Comment, reply and resolve
 
@@ -56,6 +74,10 @@ Comments can share a group too (an agent writes them with `acm comment --group <
 The pill in the header shows whether an agent is listening (a filled dot) and **Send N to agent**, the threads where you had the last word that the agent has not been sent yet, edit requests included. Nothing reaches the agent until you press it, so you can write as many comments as you like first. Press **Send** at the end of a review round to wake the agent once for all of them, and a message confirms it. `Cmd+Option+Enter` (`Ctrl+Alt+Enter`) presses it from anywhere on the page: text still in an open comment box is posted first, then everything is sent. **Send** is on only while an agent is listening. An agent that uses `--wait` stops listening while it works on what it received, so for these buttons prefer `--notify`.
 
 Click the status side of the pill, or open **Settings > Review**, for **Notify agent on each comment**. Off (the default), your comments and edit requests wait for **Send**; on, each one wakes the agent as it saves. An agent listens with `acm edit <file.md> --notify`; see [Agents](agents.md#waking-the-agent-from-the-editor).
+
+### See whether it is settling
+
+Once you have sent comments more than once, or some have closed since you sent them, a small line stands in the bottom right corner. Click it for the chart: how many comments were in the document each time you pressed **Send**, how many are there now, and how many closed and came since the last time. Comments sent one after another with nothing closed between them count as one round.
 
 ## Move through the review by keyboard
 
@@ -83,6 +105,7 @@ The review keys work only when the focus is outside the text (click the card, or
 - **Pasted text**: a draft copied from Google Docs, Word, a writing app or a web page keeps its headings, lists, links, tables and emphasis as Markdown. `Cmd+Shift+V` pastes the words alone.
 - **Images**: drag an image onto the page or paste a screenshot. ACM saves it in an `assets/` folder beside the document and inserts the reference. Relative image paths may point anywhere in the document's git repository (or, outside a repository, its folder); `acm edit --asset-root <dir>` names another folder.
 - **Toolbar**: the title bar holds undo, redo, the paragraph style (Normal text, Heading 1 to 3), bold, italic, underline (⌘U, written to the file as `<u>…</u>`, since Markdown has no underline of its own), link (opens the link popover in visual mode), bulleted, numbered and checklist lists, and Add comment / Suggest replacement. Each edits the Markdown, the same as the keyboard.
+- **Table of contents**: the bars at the left of the page are the headings, indented by level, and the thick one is the section you are in. Point at them to open the list, and click a heading to go there. The header's list button keeps it open; in a narrow window, where the bars don't fit, it is the way to open it.
 - **Page view** (on by default in Settings) shows the page's edges on a light grey background, marks where A4 page breaks fall and shows a page count.
 - **Unsaved changes**: refreshing or closing the tab before an edit is saved asks first.
 - **Raw Markdown**: the `</>` button in the header switches to the exact source with every marker visible.

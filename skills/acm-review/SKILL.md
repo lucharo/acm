@@ -38,11 +38,13 @@ starts a separate editor, and never run `acm stop`: it closes every document the
 ### When a line arrives
 
 1. Run `acm threads --your-turn --json` and read each thread's `comments` in full. Go by what it lists, not by the
-   line's words.
+   line's words. If the answers will take more than a minute or so, say what you are doing:
+   `acm status working "redrawing the charts"`.
 2. Answer every one, `editRequested` ones first. Those take a reply with a `SUGGEST:`; the rest, even a "nice!", need
    a reply or a resolve. For more than two or three, put all of it in one `acm reply --batch` file.
 3. Run `acm heal --check` and `acm threads --your-turn`: both should come back empty. After a large round, look at
-   the page they see too, if you can open a browser.
+   the page they see too, if you can open a browser. Then, if you said you are
+   working, run `acm status ready`.
 4. Go back to listening.
 
 **Leave `[not sent yet]` threads alone**, and the text they sit on: the person is still writing.
@@ -95,15 +97,18 @@ Use only the sections they have said something about:
 ```
 acm threads [--your-turn]         # every thread: #id, span, [SUGGEST] [seen] [edit requested] [your turn] [not sent yet]
 acm threads --json                # the same, with every comment in full
+acm status working ["<what>"] | acm status ready  # tell the open page you are still at it, or that it is their turn
 acm threads --resolved [words…]   # past threads in full: resolved, applied, rejected or deleted; words search them
 acm comment "<span>" "<text>"     # new comment on a unique span of prose
 acm reply "<phrase>" "<text>"     # reply to the thread whose comment contains <phrase>
+acm reply --group <id> "<text>"   # one reply for a whole group: its reason, or an answer
 acm suggest "<span>" "<new>"      # suggest replacing a unique span
 acm suggest --after "<span>" "<text>"    # suggest adding text after it
 acm suggest --edit "<phrase>" "<new>"    # reword your own pending suggestion; acm reject withdraws it
 acm suggest --direct "<span>" "<new>"    # change text they told you to, with no suggestion
 acm accept|reject "<phrase>"      # by the proposed wording; for a deletion, by the text it removes
 acm resolve "<phrase>"            # remove the matching thread
+acm guide "<phrase>" "<wanted>" … # the order for them to take threads in, one by one
 acm accept|reject --group <id>    # a whole group at once
 acm reply --batch <round.json>    # a whole round in one write, below
 acm spell --json                  # list misspelled words
@@ -124,7 +129,8 @@ and every item at fault is named; fix those and run it again. Each item is match
  ["resolve", "#1x2y3z"]]
 ```
 
-It takes `reply`, `comment`, `suggest`, `accept`, `reject` and `resolve`.
+It takes `reply`, `comment`, `suggest`, `accept`, `reject` and `resolve`. A new group's reason goes in the same file:
+`["reply", "--group", "<id>", "<why>"]`.
 
 - **Which document:** `--doc <file.md>`, else `ACM_DOC`, else the one open editor. With several open, name it.
 - **Who signs:** `--author <name>` (default `claude`). ACM writes the `@author:` itself, so never start your
@@ -174,7 +180,12 @@ you proposed shows as a suggestion, not as plain text.
 
 ### Group edits that belong together
 
-Add `--group <id>` (any short id without spaces) to each `acm suggest`, `--after` ones too, and the person can apply or reject the set at once.
+Add `--group <id>` to each `acm suggest`, `--after` ones too, and the person can apply, reject or answer the set at once,
+from one card.
+The id is that card's heading: a few words with hyphens (`one-name`, `shorter-endings`). Then say why, once, for all of
+it: `acm reply --group one-name "The garden has four names on this page. I kept garden."`
+
+A thread marked `[about the group]` asks about all of it; `acm reply` to it answers for the whole group.
 
 - **A pass over the whole document** (typos, grammar): one suggestion per changed sentence, all in one group.
 - **A term renamed throughout, or a clause moved.**
@@ -182,6 +193,18 @@ Add `--group <id>` (any short id without spaces) to each `acm suggest`, `--after
   itself plus the new line. If that card shows raw markup, reject it, run `acm heal`, and add the definition directly.
 - **Notes of one kind** (sources, fact checks): `acm comment … --group <id>` gives one **Resolve all**. Leave a note
   ungrouped when it needs an answer.
+
+### Put a long review in order
+
+With more than about five things for them to decide or write, say in which order to take them: what the rest depends
+on first, wording last. They then go through them one at a time, in the page, when they choose to.
+
+`acm guide "<phrase>" "<what is wanted>" "<phrase>" "<what is wanted>" …`
+
+- Name only what needs them, not every thread. One edit of a group stands for the whole group.
+- What is wanted is one short line that starts with what to do: "Say which mill you mean", "Take or leave the
+  shorter ending".
+- Run it last, once the threads are in the document. `acm guide` alone shows where they are.
 
 ## Working through a review
 

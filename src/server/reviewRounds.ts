@@ -12,6 +12,7 @@ import { existsSync } from "node:fs";
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { ThreadSummary } from "../lib/agentEdits";
+import type { RoundPoint } from "../lib/types";
 import { countWords } from "../lib/criticmarkup";
 import { currentVersion, recordHistory, selfIgnoreAcmDir, showVersion } from "./history";
 
@@ -62,12 +63,46 @@ export async function readRounds(docPath: string): Promise<RoundEntry[]> {
   });
 }
 
+/** How many of `all` are not in `others`, where the same id can be there more than once. */
+function missing(all: readonly string[], others: readonly string[]): number {
+  const left = [...others];
+  return all.filter((id) => {
+    const at = left.indexOf(id);
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  }).length;
+}
+
+/** The review as a line to draw: what was open at each Send, and now when that has changed.
+ *  Sends with nothing closed between them are one (each comment sent by itself). */
+export function roundPoints(entries: readonly RoundEntry[], now: Pick<RoundEntry, "time" | "open" | "words">): RoundPoint[] {
+  const sends: RoundEntry[] = [];
+  for (const entry of entries) {
+    if (entry.event !== "sent") continue;
+    const before = sends.at(-1);
+    if (before && missing(before.open, entry.open) === 0) sends.pop();
+    sends.push(entry);
+  }
+  const last = sends.at(-1);
+  const changed = last && missing(last.open, now.open) + missing(now.open, last.open) > 0;
+  return [...sends, ...(changed ? [now] : [])].map((point, i, all) => ({
+    round: i < sends.length ? i + 1 : null,
+    time: point.time,
+    open: point.open.length,
+    words: point.words,
+    opened: missing(point.open, all[i - 1]?.open ?? []),
+    closed: missing(all[i - 1]?.open ?? [], point.open),
+  }));
+}
+
 function threadId(thread: ThreadSummary): string {
   const [first] = JSON.parse(thread.contentKey) as unknown[];
   return createHash("sha256").update(JSON.stringify(first)).digest("hex").slice(0, 12);
 }
 
 export class ReviewRounds {
+  /** How many times work was handed over since this editor started. */
+  sends = 0;
   /** Lines are written in the order things happened. */
   private writes: Promise<void> = Promise.resolve();
 
@@ -94,7 +129,15 @@ export class ReviewRounds {
   /** Work was handed over; `pending` is everything that waits on the agent now. */
   sent(summary: ThreadSummary[], pending: ThreadSummary[], content: string): Promise<void> {
     this.round = "ours";
+    this.sends += 1;
     return this.record("sent", summary, pending.length, content);
+  }
+
+  /** The line to draw, with what was just sent in it. */
+  async points(summary: ThreadSummary[], content: string): Promise<RoundPoint[]> {
+    await this.writes;
+    const now = { time: new Date().toISOString(), words: countWords(content), open: summary.map(threadId) };
+    return roundPoints(await readRounds(this.docPath), now);
   }
 
   private record(

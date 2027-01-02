@@ -16,12 +16,13 @@ import {
   nestedCommentIssues,
   validateMarkup,
   healDocument,
+  inLiteral,
   anchorHighlightFor,
 } from "../lib/criticmarkup";
 import type { SuggestionGroupMember } from "../lib/criticmarkup";
 import { documentHeadings } from "../lib/headings";
 import { isComment } from "../lib/types";
-import { noteGroupMembers } from "../lib/commentGroups";
+import { groupTalk, noteGroupMembers } from "../lib/commentGroups";
 import type { ReviewGroupInfo } from "../lib/commentGroups";
 import { cardAnchorRanges } from "../lib/commentRail";
 import { canMarkSeen, isCardSeen } from "../lib/seenState";
@@ -123,6 +124,12 @@ export function useDocDerived(doc: string) {
     return map;
   }, [realGroupIds, doc, tokens]);
 
+  // groupId → what is said about the whole of it (#97), on its card and in the phone's sheet.
+  const groupTalkOf = useMemo(() => {
+    const live = realGroupIds.size ? cards.filter((card) => !inLiteral(doc, card.from)) : [];
+    return new Map([...realGroupIds.keys()].map((id) => [id, groupTalk(live, id)] as const));
+  }, [realGroupIds, cards, doc]);
+
   // groupId → its notes, for the group surface's note rows and Resolve all.
   const groupNotesOf = useMemo(
     () => new Map([...noteMembersOf].filter(([id]) => realGroupIds.has(id))),
@@ -143,6 +150,7 @@ export function useDocDerived(doc: string) {
     diagnostics,
     fixableCount,
     groupOf,
+    groupTalkOf,
     groupMembersOf,
     groupNotesOf,
     anchoredCardIds,

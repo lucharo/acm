@@ -135,6 +135,12 @@ running ACM editor; snapshot before every write):
   acm threads [--your-turn] [--json]
                                     List threads: #id, anchor, authors, count, flags;
                                     --json has each whole conversation
+  acm status working ["<what>"]     Say on the open page that you are still at it
+  acm status ready                  Say there that it is the person's turn
+  acm guide "<phrase>" "<what is wanted>" […]
+                                    Put threads in the order to take them: the page offers
+                                     to go through them one by one. No words: where
+                                     it stands; --clear: none
   acm threads --resolved [words…]   Past threads in full, newest first; words search
                                      the text, comments, names and dates
   acm comment "<span>" "<text>"     New comment anchored on the unique prose <span>
@@ -198,7 +204,7 @@ Serve options (acm serve; see the docs: Serving behind a proxy):
 const VERB_OPTIONS = `Options:
   --doc <file.md>    The document (else $ACM_DOC, else the doc open in the running ACM editor)
   --author <name>    Who the comment or decision is from (default: $ACM_AUTHOR, else claude)
-  --group <id>       comment, suggest: tag a set; accept, reject: act on the whole set
+  --group <id>       comment, suggest: tag a set; reply, accept, reject: the whole set
   --json             threads, spell list, decisions, heal --check: machine-readable output
   --                 End of options: text after it may start with --
   (--doc, --author and --group also take --flag=value; every write snapshots the doc first)`;
