@@ -131,6 +131,10 @@ Lists every comment thread, SUGGEST cards included: id, message count, authors, 
 - `--your-turn` lists only the `[your turn]` threads. The last line still counts the whole document.
 - `--json` prints the same list as JSON, with every comment of a thread in full under `comments` (`author`, `body`). A thread not sent yet has `awaitingSend: true` and `awaitingAgent: false`.
 
+## acm status { data-toc-label="status" }
+
+Tells the page open on the document how the agent is getting on: `acm status working "redrawing the charts"` while it is at it, `acm status ready` when it is your turn. ACM counts the answers to what you sent by itself; this adds what the document can't show, since an agent often writes all its answers at once, or is still at work after the last one. The note is optional and kept to 80 characters. Nothing is written to the document, and with no editor open the command says so and does nothing.
+
 ## acm comment { data-toc-label="comment" }
 
 Adds a new comment on a span of prose: `acm comment "<span>" "<text>"`.

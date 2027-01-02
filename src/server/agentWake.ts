@@ -122,7 +122,7 @@ export class AgentWake {
   /** Take in the document as it is now, and forget what no longer waits. Only detect
    *  and review do: a status read may hold older content than the last Send. When one of
    *  several identical threads goes, nothing says which, so it counts as a sent one. */
-  private look(summary: ThreadSummary[]) {
+  look(summary: ThreadSummary[]) {
     const states = waitingStates(summary);
     const now = new Map<string, number>();
     for (const { key, nth } of states) now.set(key, nth);

@@ -39,6 +39,8 @@ import {
   cardAnchorRanges,
   commentEdgeVisible,
   commentRailExpanded,
+  RAIL_TRACK_WIDTH,
+  railTrackWidth,
   readingGridColumns,
   reviewAnchorPos,
   stepReviewCard,
@@ -70,6 +72,23 @@ import { useRounds } from "./client/useRounds";
 import type { ToastItem } from "./components/Toast";
 import PrintDocument, { waitForPrintImages } from "./components/PrintDocument";
 import Launcher from "./components/Launcher";
+import { isHosted, isHostKey, useHostReport } from "./host/host";
+import UnpostedStrip from "./components/UnpostedStrip";
+import { followIds, mayMove } from "./lib/activeCard";
+import type { FollowIds } from "./lib/activeCard";
+import {
+  NEW_COMMENT,
+  dropUnposted,
+  followUnposted,
+  openUnposted,
+  lastTypedInto,
+  readUnposted,
+  respotUnposted,
+  shortWords,
+  spotOf,
+  strandedUnposted,
+  useKeepUnposted,
+} from "./lib/unposted";
 import { pendingFormatField, toggleStrong, toggleEmphasis } from "./editor/formatting";
 import { insertLink } from "./editor/blockFormat";
 import { editableLinkAtPos } from "./editor/inlineEditModels";
@@ -328,13 +347,18 @@ function Workspace({
 }: WorkspaceProps) {
   // `doc` mirrors the editor buffer so review surfaces can scan tokens.
   const [doc, setDoc] = useState(initialDoc);
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeId, setOpenId] = useState<string | null>(null);
+  const openedIn = useRef<unknown>(null); // the document's text as the open card was opened in it
+  const setActiveId = useCallback((id: string | null) => {
+    openedIn.current = editor.viewRef.current?.state.doc;
+    setOpenId(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // The ids of seen cards opened from their text while seen cards are hidden.
   const [openedSeen, setOpenedSeen] = useState<readonly string[]>([]);
   const [repositionKey, setRepositionKey] = useState(0);
   const [view, setView] = useState<EditorView | null>(null);
   const [tocOpen, setTocOpen] = useState(false);
-  const [tocActiveFrom, setTocActiveFrom] = useState<number | null>(null);
   // Extra scroll reach (px of scroller bottom padding) so cards stacked below the
   // last line stay reachable — reported by the sidebar as overflow past the last
   // text line. 0 = no overflow. Padding, not content min-height: the page sheet
@@ -342,18 +366,20 @@ function Workspace({
   const [scrollReach, setScrollReach] = useState(0);
 
   // Hide the right-margin comment column when the reading area is too narrow to
-  // fit both the prose and the ~320px comments — below this the editor is
-  // unreadably cramped. The inline comment dots and mobile comments sheet keep
-  // comments reachable. Driven by the reading area's actual width.
+  // fit both the prose and the comments (`railTrackWidth`). The inline comment dots
+  // and mobile comments sheet keep comments reachable. Driven by the reading area's
+  // actual width.
   const readingRef = useRef<HTMLDivElement | null>(null);
-  const [commentRailWideEnough, setCommentRailWideEnough] = useState(true);
+  const [railTrack, setRailTrack] = useState(RAIL_TRACK_WIDTH);
+  const commentRailWideEnough = railTrack > 0;
+  const railWide = useRef(true);
+  railWide.current = commentRailWideEnough;
   useEffect(() => {
     const el = readingRef.current;
     if (!el) return;
-    const COMMENTS_MIN_WIDTH = 800;
     const ro = new ResizeObserver((entries) => {
       const w = entries[entries.length - 1].contentRect.width;
-      setCommentRailWideEnough(w >= COMMENTS_MIN_WIDTH);
+      setRailTrack(railTrackWidth(w, isHosted));
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -673,6 +699,45 @@ function Workspace({
   useOpenDraft(() => !composing || !draft.trim() || postComment());
   const agentPill = useRef<AgentPillHandle>(null);
 
+  const selected = composing ? editor.viewRef.current?.state.selection.main : undefined;
+  useKeepUnposted(documentPath, {
+    key: NEW_COMMENT,
+    text: draft,
+    mode: composerKind === "suggestion" ? "suggestion" : "reply",
+    quote: selected ? shortWords(editor.viewRef.current!.state.sliceDoc(selected.from, selected.to)) : "",
+    spot: null,
+  });
+  useHostReport(view, documentPath, doc, saveState, connected);
+  // (as the first render draws the boxes, before one shows what was kept)
+  useState(() => openUnposted(documentPath, doc));
+  const spotOfToken = (tokenId: string) => spotOf(doc, tokens, tokenId);
+  const followOpenBoxes = useRef<((follow: FollowIds) => void) | null>(null);
+  // An id can come to name another copy of the same markup, by an agent's write, a paste or
+  // an undo, and a stray Alt+Y must never accept the wrong suggestion: the open card stays
+  // open only where it is certainly the same one, and what is typed in its box goes with it.
+  const [discards, setDiscards] = useState(0);
+  const drawn = useRef({ doc, tokens, cards, activeId });
+  useLayoutEffect(() => {
+    const before = drawn.current;
+    drawn.current = { doc, tokens, cards, activeId };
+    if (before.doc === doc) return;
+    if (!mayMove(before.cards, cards)) return respotUnposted(documentPath, doc, tokens);
+    followUnposted(documentPath, before.doc, doc, undefined, before.tokens, tokens);
+    const follow = followIds(before.doc, doc, before.tokens, tokens);
+    followOpenBoxes.current?.(follow);
+    setOpenedSeen((ids) => (ids.length ? ids.flatMap((id) => follow.card(id) ?? []) : ids));
+    // (the card is found by any comment in it: its own id can be another suggestion's by now.
+    // A decision made here has opened the next card in the document as it is now)
+    if (openedIn.current !== editor.viewRef.current?.state.doc) setActiveId(follow.comment(activeId));
+    setDiscards((n) => n + 1);
+  }, [doc, cards, tokens, activeId, documentPath, editor.viewRef, setActiveId]);
+  // Words whose comment has gone: read again whenever the document's comments change.
+  const stranded = useMemo(
+    () => strandedUnposted(readUnposted(documentPath), new Set(tokens.map((t) => t.id))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [documentPath, tokens, discards],
+  );
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const action = selectionAuthoringShortcut(event);
@@ -910,17 +975,31 @@ function Workspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // A reload comes back to the card a reply was being typed on, over the landing above.
+  useEffect(() => {
+    const typedInto = lastTypedInto(readUnposted(documentPath), new Set(tokens.map((t) => t.id)));
+    const card = typedInto && cards.find((c) => c.id === typedInto || c.comments.some((t) => t.id === typedInto));
+    if (!card) return;
+    setOpenedSeen([card.id]); // (a seen one would be hidden, and the words with it)
+    setActiveId(card.id);
+    const at = tokenAnchorPos(card, cards, anchorRangeByCardId);
+    // (a frame later still, the page knows whether its comments open beside the text or over the lower half of it)
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const v = editor.viewRef.current;
+      if (!v) return;
+      const place = railWide.current ? ({ y: "center" } as const) : mobileReviewScrollOptions();
+      v.dispatch({ effects: [...unfoldDetailsEffects(v.state, at), EditorView.scrollIntoView(at, place)] });
+    }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Register the remote-update handler: rebase the editor (scroll-preserving) and
   // mirror into `doc`. applyRemote tags the transaction so it won't echo-save.
-  // Clearing activeId is essential: token ids are positional, so a background
-  // agent edit that adds/removes a token above the active one would otherwise
-  // leave activeId pointing at a DIFFERENT token (a stray Alt+Y could then accept
-  // the wrong suggestion). Also drains any update buffered before this ran.
+  // Also drains any update buffered before this ran.
   useEffect(() => {
     const handler = (content: string) => {
       editor.applyRemote(content);
       setDoc(content);
-      setActiveId(null);
       setActivePopover(null);
     };
     remoteRef.current = handler;
@@ -1156,6 +1235,15 @@ function Workspace({
     [seen, settings.author, cards, editor.viewRef, commentRailWideEnough, revealReviewAnchor, anchorRangeByCardId],
   );
 
+  // "Ready for you" in the agent pill (#119).
+  const goToFirstOpen = useCallback(() => {
+    const first = nextUnseenCard(cards, -1, seen, settings.author);
+    if (!first) return;
+    if (settings.commentRail === "hide") onChangeSettings({ commentRail: "auto" }); // it is what they asked to see
+    if (commentRailWideEnough) focusThread(first);
+    else focusMobileReviewCard(first);
+  }, [cards, seen, settings.author, settings.commentRail, onChangeSettings, commentRailWideEnough, focusThread, focusMobileReviewCard]);
+
   // Focus a card from its text. A seen one that is hidden comes back into view, alone,
   // for as long as it is the active card.
   const openFromText = useCallback(
@@ -1227,7 +1315,7 @@ function Workspace({
     const inText = editor.viewRef.current?.dom.contains(target);
     if (inText && focusCommentAtPoint(e.clientX, e.clientY, target)) return;
     // A dot has already opened its card on mousedown.
-    if (target.closest("[data-review-card], .cm-crit-comment-anchor, button, input, textarea, [role=menu]")) return;
+    if (target.closest("[data-review-card], [data-toc], .cm-crit-comment-anchor, button, input, textarea, [role=menu]")) return;
     hideOpenedSeen();
   };
 
@@ -1322,6 +1410,7 @@ function Workspace({
   }, [spellReviewOpen, settingsOpen, refreshFlagged]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (isHostKey(e)) return;
       const mod = e.metaKey || e.ctrlKey;
       if (isPrintShortcut(e)) {
         e.preventDefault();
@@ -1393,25 +1482,6 @@ function Workspace({
       ],
     });
   }, [editor.viewRef]);
-
-  // Highlight the heading the reader is currently under: the last one at/above the
-  // top of the viewport. Cheap — reads view.viewport.from on scroll (only while open).
-  useEffect(() => {
-    if (!view || !tocOpen || headings.length === 0) return;
-    const update = () => {
-      const top = view.viewport.from;
-      let active: number | null = null;
-      for (const h of headings) {
-        if (h.from <= top) active = h.from;
-        else break;
-      }
-      setTocActiveFrom(active);
-    };
-    update();
-    const el = view.scrollDOM;
-    el.addEventListener("scroll", update, { passive: true });
-    return () => el.removeEventListener("scroll", update);
-  }, [view, tocOpen, headings]);
 
   const [reviewOpen, setReviewOpen] = useState(false);
 
@@ -1653,6 +1723,7 @@ function Workspace({
       { id: "last-thread", label: "Go to the last comment", disabled: threads.length === 0, run: goToLastThread },
       { id: "first-issue", label: "Jump to first markup issue", hint: diagnostics.length ? String(diagnostics.length) : undefined, disabled: diagnostics.length === 0, run: goToFirstIssue },
       { id: "theme-light", label: "Use light theme", disabled: settings.theme === "light", run: () => onChangeSettings({ theme: "light" }) },
+      { id: "theme-warm", label: "Use warm white theme", disabled: settings.theme === "warm", run: () => onChangeSettings({ theme: "warm" }) },
       { id: "theme-dark", label: "Use dark theme", disabled: settings.theme === "dark", run: () => onChangeSettings({ theme: "dark" }) },
       { id: "theme-system", label: "Follow system theme", disabled: settings.theme === "system", run: () => onChangeSettings({ theme: "system" }) },
       { id: "page", label: settings.page ? "Disable page view" : "Enable page view", run: () => onChangeSettings({ page: !settings.page }) },
@@ -1782,9 +1853,10 @@ function Workspace({
       }
 
       // Plain ↓/↑ with a card selected step through the rail's cards (#43). Not
-      // inside a dialog, menu or group list, where the arrows scroll or choose.
+      // inside a dialog, menu or group list, where the arrows scroll or choose, nor after
+      // the table of contents has used the key itself.
       if (
-        (e.key === "ArrowDown" || e.key === "ArrowUp") &&
+        (e.key === "ArrowDown" || e.key === "ArrowUp") && !e.defaultPrevented &&
         !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey &&
         !el?.closest("[role=dialog], [role=menu], [data-group-ui]")
       ) {
@@ -1974,6 +2046,7 @@ function Workspace({
             onFeedback={pushToast}
             saveStatus={saveStatusOf(saveState, hasUnsavedContent())}
             flushSave={flushNow}
+            onReady={goToFirstOpen}
           />
         }
         toolbar={
@@ -1987,6 +2060,14 @@ function Workspace({
             onMakeSuggestion={openSuggestionComposer}
           />
         }
+      />
+
+      <UnpostedStrip
+        unposted={stranded}
+        onDiscard={(key) => {
+          dropUnposted(documentPath, key);
+          setDiscards((n) => n + 1);
+        }}
       />
 
       {/* Reading-progress bar — sits flush under the header, grows left→right as
@@ -2014,9 +2095,16 @@ function Workspace({
           <div
             className="grid min-w-0 w-full transition-[grid-template-columns] duration-200 ease-out"
             style={{
-              gridTemplateColumns: readingGridColumns(railExpanded),
+              gridTemplateColumns: readingGridColumns(railExpanded, railTrack),
             }}
           >
+            <Toc
+              view={view}
+              headings={headings}
+              pinned={tocOpen}
+              onClose={() => setTocOpen(false)}
+              onJump={jumpToHeading}
+            />
             <main className="relative col-start-2 min-w-0 overflow-hidden">
               <div
                 ref={editor.containerRef}
@@ -2048,15 +2136,19 @@ function Workspace({
             </main>
             {railSurfaceMounted ? (
               <aside
-                className={`col-start-3 w-full max-w-80 min-w-0 justify-self-start transition-opacity duration-200 ${
+                className={`col-start-3 w-full min-w-0 justify-self-start transition-opacity duration-200 ${
                   railExpanded
                     ? "overflow-x-visible overflow-y-clip opacity-100"
                     : "pointer-events-none overflow-hidden opacity-0"
                 }`}
+                style={{ maxWidth: railTrack }}
                 aria-hidden={!railExpanded}
               >
-                <div className="h-full w-80">
+                <div className="h-full" style={{ width: railTrack }}>
                   <CommentSidebar
+                    documentPath={documentPath}
+                    followOpenBoxes={followOpenBoxes}
+                    spotOfToken={spotOfToken}
                     view={view}
                     cards={cards}
                     richPreview={settings.richPreview}
@@ -2137,14 +2229,6 @@ function Workspace({
         </div>
       </div>
 
-      {tocOpen ? (
-        <Toc
-          headings={headings}
-          activeFrom={tocActiveFrom}
-          onJump={jumpToHeading}
-          onClose={() => setTocOpen(false)}
-        />
-      ) : null}
 
       {reviewOpen ? (
         <HealReview
@@ -2179,6 +2263,9 @@ function Workspace({
       {mobileReview ? (
         <>
           <MobileCommentSheet
+            followOpenBoxes={followOpenBoxes}
+            spotOfToken={spotOfToken}
+            documentPath={documentPath}
             active={activeCard}
             activeSeen={activeCard !== null && seenThreadIds.has(activeCard.id)}
             unseenCount={unseenCount}

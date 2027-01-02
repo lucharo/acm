@@ -13,6 +13,7 @@ import { documentFileName } from "../lib/documentTitle";
 import { canOpenReviewSkill, openReviewSkill, reviewSkillExists } from "../client/reviewSkill";
 import { ACM_BUILD, ACM_VERSION } from "../version";
 import { formatBuild } from "../buildInfo";
+import { isHosted } from "../host/host";
 import type { BuildInfo } from "../buildInfo";
 
 export interface HeaderProps {
@@ -131,12 +132,24 @@ export default function Header(props: HeaderProps) {
       current = false;
     };
   }, [settingsOpen]);
+  // Escape closes the settings, and nothing under them.
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("[aria-modal=true], [role=menu]")) return;
+      event.preventDefault();
+      onSetSettingsOpen(false);
+    };
+    document.addEventListener("keydown", onEscape);
+    return () => document.removeEventListener("keydown", onEscape);
+  }, [settingsOpen, onSetSettingsOpen]);
 
   return (
     <header className="relative flex min-h-14 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-[var(--line)] bg-[var(--panel)] py-1.5 pl-[calc(0.75rem+var(--side-button,0px))] pr-3">
       <div className="flex items-center gap-1">
         <button
           type="button"
+          data-toc-toggle
           onClick={onToggleToc}
           className={`${headerIconButtonClass} ${tocOpen ? "bg-[var(--line)] text-[var(--ink)]" : ""}`}
           title={tocOpen ? "Hide table of contents" : "Table of contents"}
@@ -222,7 +235,7 @@ export default function Header(props: HeaderProps) {
           type="button"
           onClick={() => onSetSettingsOpen(!settingsOpen)}
           className={`${headerIconButtonClass} ${settingsOpen ? "bg-[var(--line)] text-[var(--ink)]" : ""}`}
-          title={`Settings (${MOD},)`}
+          title={isHosted ? "Settings" : `Settings (${MOD},)`}
           aria-label="Settings"
           aria-haspopup="menu"
           aria-expanded={settingsOpen}
@@ -233,7 +246,7 @@ export default function Header(props: HeaderProps) {
         {settingsOpen ? (
           <>
             <div className="fixed inset-0 z-20" onClick={() => onSetSettingsOpen(false)} />
-            <div className="absolute right-3 top-11 z-30 max-h-[calc(100vh-4rem)] w-60 overflow-y-auto rounded-lg border border-[var(--line)] bg-[var(--panel)] p-1.5 shadow-lg">
+            <div data-over-page className="absolute right-3 top-11 z-30 max-h-[calc(100vh-4rem)] w-60 overflow-y-auto rounded-lg border border-[var(--line)] bg-[var(--panel)] p-1.5 shadow-lg">
               {/* Purpose-based tabs keep review behaviour distinct from visual
                   preferences and give the dictionary its own home. */}
               <div className="mb-1.5 flex gap-1 rounded-md bg-[var(--line)] p-0.5">
@@ -266,17 +279,20 @@ export default function Header(props: HeaderProps) {
               ) : null}
               {settingsTab === "display" ? (
               <>
+              {isHosted ? null : <>
               <FontPicker value={settings.font} onChange={(font) => onChangeSettings({ font })} />
               <Segmented<Theme>
                 label="Theme"
                 value={settings.theme}
                 options={[
                   { value: "light", label: "Light" },
+                  { value: "warm", label: "Warm" },
                   { value: "dark", label: "Dark" },
                   { value: "system", label: "System" },
                 ]}
                 onChange={(theme) => onChangeSettings({ theme })}
               />
+              </>}
               <div className="my-1 border-t border-[var(--line)]" />
               <div className="px-2 py-1.5">
                 <div className="mb-1 text-[10px] font-medium text-[var(--faint)]">
@@ -367,10 +383,10 @@ export default function Header(props: HeaderProps) {
                   onSetSettingsOpen(false);
                   onWrap();
                 }}
-                title="Reflow prose to 88 columns. Markup-safe (never splits a comment or suggestion) and undoable. Also in the ⌘K palette, or `acm wrap` from the shell."
+                title={`Reflow prose to 88 columns. Markup-safe (never splits a comment or suggestion) and undoable. Also ${isHosted ? "" : "in the ⌘K palette, or "}\`acm wrap\` from the shell.`}
                 className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-[13px] text-[var(--ink)] hover:bg-[var(--line)]"
               >
-                Hard-wrap prose <span className="text-[11px] text-[var(--faint)]">88 cols · ⌘K</span>
+                Hard-wrap prose <span className="text-[11px] text-[var(--faint)]">88 cols{isHosted ? "" : " · ⌘K"}</span>
               </button>
               <button
                 type="button"
@@ -760,8 +776,10 @@ function SaveBadge({
   connected: boolean;
   wordCount: number;
 }) {
-  const s = SAVE_BADGE[state];
-  const saved = state === "saved" && lastSavedAt
+  // Saved and out of reach: the file may have moved on, and what is typed next is not
+  // written, so the badge does not go on saying Saved.
+  const s = state === "saved" && !connected ? { ...SAVE_BADGE.offline, label: "Not connected" } : SAVE_BADGE[state];
+  const saved = state === "saved" && connected && lastSavedAt
     ? `Last written to disk at ${new Date(lastSavedAt).toLocaleTimeString()}`
     : s.title;
   const live = connected ? "Live: watching the file" : "Disconnected";

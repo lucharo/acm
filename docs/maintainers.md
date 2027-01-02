@@ -41,6 +41,21 @@ The history tests run real git. A document's history is a bare git repository at
 | `install.sh` | The `curl \| sh` installer for released binaries |
 | `scripts/` | Setup, the binary build, embed generators, the check runner, docs captures |
 
+## Inside another program's window
+
+A side panel or a card that shows the editor names itself in the address, and the page takes its colours and font:
+
+```text
+http://127.0.0.1:12000/?host=fluide&scheme=dark&font=Charter&ui=Inter&size=15&c.bg=1e1e1e&c.ink=eeeeee
+```
+
+`font` is the document's and `ui` the one for the buttons and comments around it (the document's, where left out).
+
+The page writes what that program needs to know into the address's fragment: `#acm=saved&typing=0&line=12`.
+`acm` is the save state (`disconnected` once the server is gone), `typing` is 1 while words sit in a comment box
+unposted, and `line` is the line at the top. Opened with that fragment, the page starts at the same line. `Cmd+K` and `Cmd+,` stay that program's own. The list of a project's documents beside the page stays out: that program has its own way between documents. The cards stay beside the page down to 560 px wide, in a narrower margin, where a page of its own moves them into the bottom sheet below 800 px. The names and
+the colours are in `src/host/host.ts`, and the layout is one stylesheet, `src/host/host.css`.
+
 ## Shipping
 
 - Users install with `install.sh`, which downloads a GitHub release; updating is running it again ([Getting started](getting-started.md#update)). Contributors run `bun run setup` from a clone.
