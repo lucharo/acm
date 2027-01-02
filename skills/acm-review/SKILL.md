@@ -101,6 +101,7 @@ acm status working ["<what>"] | acm status ready  # tell the open page you are s
 acm threads --resolved [words…]   # past threads in full: resolved, applied, rejected or deleted; words search them
 acm comment "<span>" "<text>"     # new comment on a unique span of prose
 acm reply "<phrase>" "<text>"     # reply to the thread whose comment contains <phrase>
+acm reply --group <id> "<text>"   # one reply for a whole group: its reason, or an answer
 acm suggest "<span>" "<new>"      # suggest replacing a unique span
 acm suggest --after "<span>" "<text>"    # suggest adding text after it
 acm suggest --edit "<phrase>" "<new>"    # reword your own pending suggestion; acm reject withdraws it
@@ -127,7 +128,8 @@ and every item at fault is named; fix those and run it again. Each item is match
  ["resolve", "#1x2y3z"]]
 ```
 
-It takes `reply`, `comment`, `suggest`, `accept`, `reject` and `resolve`.
+It takes `reply`, `comment`, `suggest`, `accept`, `reject` and `resolve`. A new group's reason goes in the same file:
+`["reply", "--group", "<id>", "<why>"]`.
 
 - **Which document:** `--doc <file.md>`, else `ACM_DOC`, else the one open editor. With several open, name it.
 - **Who signs:** `--author <name>` (default `claude`). ACM writes the `@author:` itself, so never start your
@@ -177,7 +179,12 @@ you proposed shows as a suggestion, not as plain text.
 
 ### Group edits that belong together
 
-Add `--group <id>` (any short id without spaces) to each `acm suggest`, `--after` ones too, and the person can apply or reject the set at once.
+Add `--group <id>` to each `acm suggest`, `--after` ones too, and the person can apply, reject or answer the set at once,
+from one card.
+The id is that card's heading: a few words with hyphens (`one-name`, `shorter-endings`). Then say why, once, for all of
+it: `acm reply --group one-name "The garden has four names on this page. I kept garden."`
+
+A thread marked `[about the group]` asks about all of it; `acm reply` to it answers for the whole group.
 
 - **A pass over the whole document** (typos, grammar): one suggestion per changed sentence, all in one group.
 - **A term renamed throughout, or a clause moved.**

@@ -80,6 +80,7 @@ import {
   NEW_COMMENT,
   dropUnposted,
   followUnposted,
+  groupReplyKey,
   openUnposted,
   lastTypedInto,
   readUnposted,
@@ -87,6 +88,7 @@ import {
   shortWords,
   spotOf,
   strandedUnposted,
+  unpostedFor,
   useKeepUnposted,
 } from "./lib/unposted";
 import { pendingFormatField, toggleStrong, toggleEmphasis } from "./editor/formatting";
@@ -117,6 +119,7 @@ import {
   countWords,
   resolveAnchorEdit,
   healDocument,
+  inLiteral,
   healOneNestedComment,
   nestedCommentIssues,
   validateMarkup,
@@ -129,7 +132,7 @@ import {
   type SuggestionDiscussion,
 } from "./lib/criticmarkup";
 import { isComment, isSuggestion } from "./lib/types";
-import { EDIT_REQUEST_TEXT, noteGroupResolveEdits } from "./lib/commentGroups";
+import { deleteFromGroup, EDIT_REQUEST_TEXT, groupIdsOf, groupThread, keepGroupTalk, noteGroupResolveEdits, withNoteGroup } from "./lib/commentGroups";
 import {
   activeVisibleReviewCard,
   mobileReviewScrollOptions,
@@ -400,6 +403,7 @@ function Workspace({
     diagnostics,
     fixableCount,
     groupOf,
+    groupTalkOf,
     groupMembersOf,
     groupNotesOf,
     anchoredCardIds,
@@ -476,6 +480,10 @@ function Workspace({
     () => activeVisibleReviewCard(cards, seenThreadIds, settings.showSeen, activeId, openedSeenIds),
     [cards, seenThreadIds, settings.showSeen, activeId, openedSeenIds],
   );
+  const activeGroups = useMemo(() => {
+    const infos = new Map((activeCard?.comments ?? []).flatMap((c) => groupOf.get(c.id) ?? []).map((info) => [info.id, info]));
+    return [...infos.values()].map((info) => ({ info, talk: groupTalkOf.get(info.id) ?? [] }));
+  }, [activeCard, groupTalkOf, groupOf]);
   const hasVisibleCards = visibleCards.length > 0;
   // Mutation callbacks invoked by editor widgets. They need the live view, which
   // useCodeMirror returns below — so widgets call through a stable proxy that
@@ -731,12 +739,17 @@ function Workspace({
     if (openedIn.current !== editor.viewRef.current?.state.doc) setActiveId(follow.comment(activeId));
     setDiscards((n) => n + 1);
   }, [doc, cards, tokens, activeId, documentPath, editor.viewRef, setActiveId]);
+  const keysThere = () => new Set([...tokens.map((t) => t.id), ...[...groupOf.values()].map((g) => groupReplyKey(g.id))]);
   // Words whose comment has gone: read again whenever the document's comments change.
   const stranded = useMemo(
-    () => strandedUnposted(readUnposted(documentPath), new Set(tokens.map((t) => t.id))),
+    () => strandedUnposted(readUnposted(documentPath), keysThere()),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [documentPath, tokens, discards],
   );
+  // (a box may take them in as it draws: a reply to a group that is down to one edit)
+  useEffect(() => {
+    if (stranded.some(({ key }) => !unpostedFor(documentPath, key))) setDiscards((n) => n + 1);
+  });
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -885,7 +898,8 @@ function Workspace({
   // A new composer belongs to the comment rail just like an existing thread. Keep
   // the surface mounted for its final fade, but collapse the column immediately
   // once neither a visible card nor a composer needs it.
-  const railNeeded = commentRailExpanded(settings.commentRail, hasVisibleCards, composing);
+  const [answering, setAnswering] = useState(false); // in the margin, with text already written
+  const railNeeded = commentRailExpanded(settings.commentRail, hasVisibleCards || answering, composing);
   const [railMounted, setRailMounted] = useState(railNeeded);
   useEffect(() => {
     if (railNeeded && commentRailWideEnough) {
@@ -977,8 +991,8 @@ function Workspace({
 
   // A reload comes back to the card a reply was being typed on, over the landing above.
   useEffect(() => {
-    const typedInto = lastTypedInto(readUnposted(documentPath), new Set(tokens.map((t) => t.id)));
-    const card = typedInto && cards.find((c) => c.id === typedInto || c.comments.some((t) => t.id === typedInto));
+    const typedInto = lastTypedInto(readUnposted(documentPath), keysThere());
+    const card = typedInto && cards.find((c) => c.id === typedInto || c.comments.some((t) => t.id === typedInto || groupReplyKey(groupOf.get(t.id)?.id ?? "") === typedInto));
     if (!card) return;
     setOpenedSeen([card.id]); // (a seen one would be hidden, and the words with it)
     setActiveId(card.id);
@@ -1150,7 +1164,8 @@ function Workspace({
           pushToast("Could not record every group decision. No changes were made.", "error");
           return;
         }
-        v.dispatch({ changes: edits, annotations: decisionAnnotations(events) });
+        const [kept] = keepGroupTalk(content, [{ edits, events }]);
+        v.dispatch({ changes: kept.edits, annotations: decisionAnnotations(kept.events) });
         setActiveId(null);
         if (skipped > 0) {
           pushToast(
@@ -1207,9 +1222,10 @@ function Workspace({
   );
 
   const toggleSeen = useCallback(
-    (card: SidebarCard) => {
-      const wasSeen = isCardSeen(card, seen, settings.author);
-      const next = withCardSeen(seen, card, !wasSeen);
+    // `members`: the cards marked with it, for a whole group (#97).
+    (card: SidebarCard, members: readonly SidebarCard[] = [card]) => {
+      const wasSeen = members.every((c) => isCardSeen(c, seen, settings.author));
+      const next = members.reduce((keys, c) => withCardSeen(keys, c, !wasSeen), seen);
       setSeen(next);
       if (!wasSeen) {
         // Just marked seen → advance to the NEXT still-unseen thread (inbox style):
@@ -1494,7 +1510,8 @@ function Workspace({
       const content = v.state.doc.toString();
       const edit = resolveAnchorEdit(content, thread.from, thread.to);
       const event = threadResolveDecision(content, thread, settings.author, "gui");
-      v.dispatch({ changes: edit, annotations: decisionAnnotations([event]) });
+      const [kept] = keepGroupTalk(content, [{ edits: [edit], events: [event] }]);
+      v.dispatch({ changes: kept.edits, annotations: decisionAnnotations(kept.events) });
       // Move on to the next card still in the rail (#43), read from the edited
       // buffer because every offset after the resolved span has shifted.
       const after = v.state.doc.toString();
@@ -1524,7 +1541,8 @@ function Workspace({
       const { edits, threads: resolved, skipped } = noteGroupResolveEdits(content, groupId, unticked);
       if (edits.length) {
         const events = resolved.map((thread) => threadResolveDecision(content, thread, settings.author, "gui"));
-        v.dispatch({ changes: edits, annotations: decisionAnnotations(events) });
+        const [kept] = keepGroupTalk(content, [{ edits, events }]);
+        v.dispatch({ changes: kept.edits, annotations: decisionAnnotations(kept.events) });
         setActiveId(null);
       }
       if (skipped > 0) {
@@ -1541,8 +1559,9 @@ function Workspace({
     (comment: CommentToken) => {
       const v = editor.viewRef.current;
       if (!v) return;
-      const { edit, event } = commentDeletion(v.state.doc.toString(), comment, settings.author, "gui");
-      v.dispatch({ changes: edit, annotations: decisionAnnotations([event]) });
+      const content = v.state.doc.toString();
+      const { edits, event } = deleteFromGroup(content, commentDeletion(content, comment, settings.author, "gui"));
+      v.dispatch({ changes: edits, annotations: decisionAnnotations([event]) });
       setActiveId(null);
     },
     [editor.viewRef, settings.author],
@@ -1619,11 +1638,11 @@ function Workspace({
   // KEYS come from the real tokens, matching exactly what the sidebar derives (no
   // brittle reconstruction of the reply's parsed author/body).
   const replyAndSeen = useCallback(
-    (card: SidebarCard, text: string) => {
+    (card: SidebarCard, text: string, members: readonly SidebarCard[] = [card]) => {
       const v = editor.viewRef.current;
       if (!v) return;
       const before = v.state.doc.toString();
-      const index = groupCards(scanTokens(before), before).findIndex((c) => c.from === card.from);
+      const places = groupCards(scanTokens(before), before).map((c) => c.from);
       v.dispatch({ changes: { from: card.to, insert: formatComment(settings.author, text) } });
       const content = v.state.doc.toString();
       const afterTokens = scanTokens(content);
@@ -1631,8 +1650,9 @@ function Workspace({
       const afterRanges = cardAnchorRanges(content, afterCards, afterTokens);
       // A reply adds no card, so its card keeps its place among them. Its offset can
       // move: the editor renumbers lists in the same step.
-      const grown = afterCards[index] ?? card;
-      const next = withCardSeen(seen, grown, true);
+      const now = (c: SidebarCard) => afterCards[places.indexOf(c.from)] ?? c;
+      const grown = now(card);
+      const next = members.reduce((keys, c) => withCardSeen(keys, now(c), true), seen);
       setSeen(next);
       // Advance to the next still-unseen thread (inbox flow). Use the re-scanned
       // cards — ids/offsets shift after the insert.
@@ -1652,6 +1672,18 @@ function Workspace({
       }
     },
     [editor.viewRef, settings.author, seen, revealReviewAnchor, commentRailWideEnough],
+  );
+
+  // One reply about a whole review group (#97), in the thread that holds its talk.
+  const replyToGroup = useCallback(
+    (groupId: string, text: string, markSeen: boolean) => {
+      const card = groupThread(cards.filter((c) => !inLiteral(doc, c.from)), groupId); // not an example in code
+      if (!card) return;
+      const note = withNoteGroup(groupId, text);
+      if (markSeen) replyAndSeen(card, note, cards.filter((c) => c.comments.some((cc) => groupOf.get(cc.id)?.id === groupId)));
+      else replyToThread(card, note);
+    },
+    [cards, doc, groupOf, replyAndSeen, replyToThread],
   );
 
   // Keep widget handlers fresh (they capture tokens for comment-click lookup).
@@ -1984,7 +2016,8 @@ function Workspace({
   // (Inline SUGGEST rendering needs no push: the editor derives the anchored
   // pairs from the document itself — see suggestCardsField.)
 
-  const mobileReview = !commentRailWideEnough && !composing && hasVisibleCards && settings.commentRail !== "hide";
+  // With cards that are only hidden too: the sheet may hold a reply to their group.
+  const mobileReview = !commentRailWideEnough && !composing && cards.length > 0 && settings.commentRail !== "hide";
   // Room below the document: for the margin cards past its end, or for its last lines to
   // scroll clear of the open sheet (the sheet's `max-h` in MobileCommentSheet).
   const mobileReach = mobileReview && activeCard ? "62vh" : null;
@@ -2156,6 +2189,7 @@ function Workspace({
                     seenIds={seenThreadIds}
                     showSeen={settings.showSeen}
                     openedSeenIds={openedSeenIds}
+                    onAnswering={setAnswering}
                     onReplyClosed={hideInactiveSeen}
                     unseenCount={unseenCount}
                     author={settings.author}
@@ -2168,6 +2202,7 @@ function Workspace({
                     onEditSuggestion={editSuggestion}
                     onReply={replyToThread}
                     onReplyAndSeen={replyAndSeen}
+                    onReplyToGroup={replyToGroup}
                     onSuggestEdit={(t, proposal) => replyAndSeen(t, `SUGGEST: ${proposal}`)}
                     agentAvailable={agentAvailable(agentStatus)}
                     notifyEachComment={settings.notifyEachComment}
@@ -2193,6 +2228,7 @@ function Workspace({
                     applicableSuggestionIds={applicableSuggestionIds}
                     suggestionAnchorTextById={suggestionAnchorTextById}
                     groupOf={groupOf}
+                    groupTalkOf={groupTalkOf}
                     groupMembersOf={groupMembersOf}
                     groupNotesOf={groupNotesOf}
                     onGroupResolveNotes={resolveNoteGroup}
@@ -2267,13 +2303,21 @@ function Workspace({
             spotOfToken={spotOfToken}
             documentPath={documentPath}
             active={activeCard}
+            groups={activeGroups}
+            onGroupEdit={(groupId, mode) =>
+              runGroupEdit(groupId, mode, mode === "accept" ? defaultApplyDiscussion : "keep-discussion")
+            }
+            onGroupResolveNotes={resolveNoteGroup}
+            onReplyToGroup={replyToGroup}
+            groupMember={(id) => cards.find((c) => groupIdsOf(c.comments).includes(id) && !inLiteral(doc, c.from)) ?? null}
+            isThere={(id) => cards.some((c) => c.id === id)}
             activeSeen={activeCard !== null && seenThreadIds.has(activeCard.id)}
             unseenCount={unseenCount}
             author={settings.author}
             richPreview={settings.richPreview}
             nextOpen={nextMobileCard}
             onClose={() => setActiveId(null)}
-            onGoTo={focusMobileReviewCard}
+            onGoTo={openFromText}
             onReply={replyToThread}
             onReplyAndSeen={replyAndSeen}
             onResolveThread={resolveThread}

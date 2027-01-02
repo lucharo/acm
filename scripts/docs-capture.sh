@@ -135,12 +135,10 @@ ab open "http://127.0.0.1:$port/"
 sleep 2
 ab screenshot "$assets/editor-desktop.png"
 
-# A suggestion group's card with its "Apply all" popover open, cropped from a tall view.
+# A suggestion group's card and the line of each of its edits, cropped from a tall view.
 ab set viewport 1440 1500 2
 ab reload
 sleep 2
-ab eval "[...document.querySelectorAll('button')].find(b => /· \\d+ edits/.test(b.textContent)).click()"
-sleep 1
 rect="$(agent-browser --session acm-docs-capture eval "(() => { const b = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Apply all')); const r = b.parentElement.parentElement.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(' '); })()" | tr -d '"')"
 read -r rx ry rw rh <<< "$rect"
 ab screenshot "$work/tall.png"

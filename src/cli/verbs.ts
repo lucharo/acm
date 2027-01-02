@@ -20,6 +20,8 @@ import {
   replyEdit,
   anchoredCommentEdit,
   suggestionEdit,
+  groupReplyEdit,
+  groupReplyMarker,
   addSuggestionsAt,
   type SuggestionAt,
   decisionEdit,
@@ -41,10 +43,12 @@ import {
   applyRangedEdits,
   canonicalizeCommentMarker,
   hardWrap,
+  suggestionGroupId,
   healDocument,
   scanTokens,
   validateMarkup,
 } from "../lib/criticmarkup";
+import { keepGroupTalk, liveComments, noteGroupId } from "../lib/commentGroups";
 import { loadSpellEngine } from "./spellEngine";
 import type { SpellEngine } from "./spellEngine";
 import { matchCase } from "../lib/spellModel";
@@ -656,7 +660,7 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
       const anchor = t.anchor ? `⟦${t.anchor.slice(0, 40)}⟧ ` : "";
       // A thread on an inline suggestion says so, and can be [seen] as well once the
       // person has commented there.
-      const marks = `${t.applicable ? " [SUGGEST]" : ""}${t.onSuggestion ? " [suggestion]" : ""}${t.seen ? " [seen]" : ""}${t.editRequested ? " [edit requested]" : ""}${t.awaitingAgent ? " [your turn]" : ""}${t.awaitingSend ? " [not sent yet]" : ""}`;
+      const marks = `${t.applicable ? " [SUGGEST]" : ""}${t.onSuggestion ? " [suggestion]" : ""}${t.seen ? " [seen]" : ""}${t.editRequested ? " [edit requested]" : ""}${t.group ? ` [group ${t.group}]` : ""}${t.aboutGroup ? " [about the group]" : ""}${t.awaitingAgent ? " [your turn]" : ""}${t.awaitingSend ? " [not sent yet]" : ""}`;
       console.log(`#${t.id} (${t.count}) @${t.authors.join(" @")}${marks}  ${anchor}${t.preview}`);
     }
     // seen === null (a suggestion the person has not commented on) stays out of the
@@ -704,7 +708,8 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
       if (!file) throw new Error("usage: acm reply --batch <edits.json> [--doc <file>]");
       ({ after, note, decisionEvents } = await planRound(before, file, author));
     } else if (isReviewVerb(cmd)) {
-      const plan = planVerb(before, cmd, f, author);
+      const [plan] = keepGroupTalk(before, [planVerb(before, cmd, f, author)]);
+      if (plan.newGroup) throw new Error(noSuchGroup(plan.newGroup.id));
       after = applyRangedEdits(before, plan.edits);
       note = plan.note;
       decisionEvents = plan.events;
@@ -752,6 +757,8 @@ const isReviewVerb = (cmd: string): cmd is ReviewVerb => (REVIEW_VERBS as readon
 
 interface VerbPlan extends Plan {
   note: string;
+  /** A reply to a group the document does not hold yet: another item of the batch makes it. */
+  newGroup?: { id: string; marker: string };
 }
 
 function checkMode(cmd: string, f: Flags): void {
@@ -766,8 +773,19 @@ function planVerb(before: string, cmd: ReviewVerb, f: Flags, author: string): Ve
       if (cmd === "reply" || f.reply) {
         // Reply: thread onto the one existing comment whose body matches <phrase>.
         const usage = cmd === "reply" ? "acm reply" : "acm comment --reply";
+        if (f.group) {
+          // About the whole group (#97): its reason, or an answer to what was asked about it.
+          if (!phrase || text) throw new Error(`usage: ${usage} --group <id> "<text>" [--doc] [--author]  (one reply for the whole group)`);
+          const marker = groupReplyMarker(f.group, author, phrase);
+          const edit = groupReplyEdit(before, f.group, marker);
+          return {
+            edits: edit ? [edit] : [],
+            events: [],
+            note: `replied to group "${f.group}" as @${author}`,
+            newGroup: edit === undefined ? { id: f.group, marker } : undefined,
+          };
+        }
         if (!phrase || !text) throw new Error(`usage: ${usage} "<phrase>" "<text>" [--doc] [--author]`);
-        if (f.group) throw new Error(`--group tags a new comment; a reply joins its thread (drop --group)`);
         const edit = replyEdit(before, phrase, author, text);
         return { edits: edit ? [edit] : [], events: [], note: `replied to "${phrase.slice(0, 40)}" as @${author}` };
       }
@@ -813,6 +831,16 @@ function planVerb(before: string, cmd: ReviewVerb, f: Flags, author: string): Ve
       };
     }
   }
+}
+
+const noSuchGroup = (group: string) => `no edit or note is in group "${group}"`;
+
+/** Whether `edit` ends with a new edit or note of `group`, so that a reply can follow it. */
+function startsGroup(edit: Plan["edits"][number], group: string): boolean {
+  const last = liveComments(edit.insert).at(-1);
+  return (
+    last !== undefined && last.to === edit.insert.length && (suggestionGroupId(last.body) ?? noteGroupId(last.body)) === group
+  );
 }
 
 /** One item of a batch: a review command as a list of its words, or the older
@@ -866,7 +894,21 @@ async function planRound(
       plans.push({ edits: [], events: [], note: "" }); // so the others keep their places
     }
   }
-  const { content: after, events, conflicts, repeated, buried, buriesOld, formed } = combinePlans(before, plans);
+  // The reason for a group this batch makes goes with the group's first edit.
+  const joined = new Set<number>();
+  const said = new Set<string>();
+  for (const [index, { newGroup }] of plans.entries()) {
+    if (!newGroup) continue;
+    const host = plans.flatMap((plan) => plan.edits).find((edit) => startsGroup(edit, newGroup.id));
+    if (!host) errors.push(`${name(index)}: ${noSuchGroup(newGroup.id)}`);
+    else if (!said.has(`${newGroup.id} ${newGroup.marker}`)) {
+      said.add(`${newGroup.id} ${newGroup.marker}`);
+      host.insert += newGroup.marker;
+      joined.add(index);
+    }
+  }
+  const kept = keepGroupTalk(before, plans);
+  const { content: after, events, conflicts, repeated, buried, buriesOld, formed } = combinePlans(before, kept);
   errors.push(...conflicts.map(([a, b]) => `${name(a)} and ${name(b)} change the same text, or text that touches`));
   errors.push(...buried.map((index) => `${name(index)}: another item opens a code block over it, so it would show as code`));
   if (formed) errors.push("together these items would turn plain text into a comment or a suggestion, or break one");
@@ -889,7 +931,7 @@ async function planRound(
   if (errors.length === 0) errors.push(...writeProblems(before, after).map(problemLine));
   if (errors.length > 0) refuse(errors);
 
-  const skipped = plans.flatMap((plan, index) => (plan.edits.length === 0 || repeated.includes(index) ? [name(index)] : []));
+  const skipped = kept.flatMap((plan, index) => ((plan.edits.length === 0 && !joined.has(index)) || repeated.includes(index) ? [name(index)] : []));
   let note = `applied ${items.length - skipped.length}/${items.length} in one write`;
   if (skipped.length > 0) note += `, skipped ${skipped.length} (idempotent): ${skipped.join(", ")}`;
   // What a single command would have warned about, under the item it belongs to.

@@ -129,6 +129,7 @@ Lists every comment thread, SUGGEST cards included: id, message count, authors, 
 - `[not sent yet]` marks a thread whose latest comment is yours but that you have not sent to the agent: you are still writing, so an agent leaves it alone. It is counted on its own in the last line, never as `[your turn]`. The sent state lives in the open editor's memory, so with no editor open on the document every waiting thread reads as `[your turn]`, and after the editor restarts you press **Send** again. An editor that is open but does not answer makes every waiting thread read as `[not sent yet]`, with the reason on stderr: unknown never means the agent's turn.
 - `--resolved` lists the threads that are no longer in the document instead, newest first, with every comment in full: resolved ones, suggestions that were applied or rejected, and comments that were deleted or went with their text. Words after it search the text, the comments, the names and the dates: `acm threads --resolved towpath sam 2026-12-30`. A thread that is back in the document isn't listed.
 - `--your-turn` lists only the `[your turn]` threads. The last line still counts the whole document.
+- `[group <id>]` is the group a thread's edit or note belongs to, and `[about the group]` says its last comment is about all of it.
 - `--json` prints the same list as JSON, with every comment of a thread in full under `comments` (`author`, `body`). A thread not sent yet has `awaitingSend: true` and `awaitingAgent: false`.
 
 ## acm status { data-toc-label="status" }
@@ -156,6 +157,12 @@ Replies to the thread whose comment text matches `<phrase>`: `acm reply "<phrase
 --8<-- "reply.txt"
 ```
 
+| Option | Meaning |
+| --- | --- |
+| `--group <id>` | One reply about the whole group, its reason for example: `acm reply --group <id> "<text>"`. It names no thread, and shows on the group's card |
+
+A reply to something said about a whole group is about the group as well, without the option. A suggestion stays in its own thread.
+
 To answer a whole review in one write, pass a JSON file:
 
 ```bash
@@ -173,7 +180,7 @@ acm reply --batch round.json
 
 - Each item is a command as a list of its words: `reply`, `comment`, `suggest`, `accept`, `reject` or `resolve`, with their own options.
 - Either every item is written or none is. Items that can't be made are all named, and the command exits 1. That includes two items that change the same text, a `--direct` change that touches another item's change, and an item that would leave markup the editor can't show or apply.
-- Every item is matched and checked against the document as it was before the file ran, so an item can't match what another one adds. What someone else changes in that moment is merged, and a problem it causes is a warning, as for every command.
+- Every item is matched and checked against the document as it was before the file ran, so an item can't match what another one adds. Only `["reply", "--group", "route", "…"]` may name a group the same file makes, to say what it is for. What someone else changes in that moment is merged, and a problem it causes is a warning, as for every command.
 - An item can also be `{ "id": "bridge", "match": "Which bridge", "insert": "{>>@claude: The one by the lock.<<}" }`: a reply given as markup, author included.
 - A reply that is already there is skipped.
 

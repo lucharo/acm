@@ -34,11 +34,15 @@ This page is for the person deciding. Every comment and suggestion becomes a car
 
 ## Accept a group in one step
 
-![A suggestion group card with its Apply all popover open](assets/suggestion-group.webp)
+![A group's card in the margin: its reason, Apply all, Reject all and Reply, and one line for each edit](assets/suggestion-group.webp)
 
-Suggestions that only make sense together (a moved clause, a spelling pass) carry a shared group tag. In the page, a ⛓2 after a suggestion marks a member of a two-card group. Each card in the group shows a chip such as **time · 2 edits**; open it to see every member, then **Apply all**, **Apply & resolve all** or **Reject all**. A large group opens in a scrollable side panel. The whole group lands as one change, so one undo reverts it.
+Suggestions that only make sense together (a moved clause, a spelling pass) carry a shared group tag. In the page, a ⛓2 after a suggestion marks a member of a two-card group. In the margin a group has one card: what the change is, the reason for it, and **Apply all**, **Reject all** and **Reply**. Each of its edits is one line beside its place in the text; click one for its full card, to decide or answer that edit alone. The whole group lands as one change, so one undo reverts it.
 
-Comments can share a group too (an agent writes them with `acm comment --group <id>`). The group then offers **Resolve all N notes** in one step.
+- **Reply** on the group's card is one answer about all of it, and agents read it that way. **Mark seen** there covers the whole group.
+- **2 edits ▾** opens the list of them. Untick the ones to leave open; there is **Apply & resolve all** too.
+- On a phone the group stands at the top of the sheet of each of its edits.
+
+Comments can share a group too (an agent writes them with `acm comment --group <id>`). The group's card then offers **Resolve all N notes** in one step.
 
 ## Comment, reply and resolve
 

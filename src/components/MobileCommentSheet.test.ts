@@ -43,6 +43,12 @@ describe("mobile review state labels", () => {
     const html = renderToStaticMarkup(
       createElement(MobileCommentSheet, {
         active,
+        groups: [],
+        onGroupEdit: noop,
+        onGroupResolveNotes: noop,
+        onReplyToGroup: noop,
+        groupMember: () => null,
+        isThere: () => true,
         documentPath: "/docs/draft.md",
         activeSeen: false,
         unseenCount: 0,
@@ -96,6 +102,12 @@ describe("mobile review state labels", () => {
     const html = renderToStaticMarkup(
       createElement(MobileCommentSheet, {
         active,
+        groups: [],
+        onGroupEdit: noop,
+        onGroupResolveNotes: noop,
+        onReplyToGroup: noop,
+        groupMember: () => null,
+        isThere: () => true,
         documentPath: "/docs/draft.md",
         activeSeen: false,
         unseenCount: 1,
@@ -149,6 +161,12 @@ describe("mobile review state labels", () => {
     const html = renderToStaticMarkup(
       createElement(MobileCommentSheet, {
         active,
+        groups: [],
+        onGroupEdit: noop,
+        onGroupResolveNotes: noop,
+        onReplyToGroup: noop,
+        groupMember: () => null,
+        isThere: () => true,
         documentPath: "/docs/draft.md",
         activeSeen: false,
         unseenCount: 1,
@@ -183,6 +201,12 @@ describe("mobile review state labels", () => {
       return renderToStaticMarkup(
         createElement(MobileCommentSheet, {
           active: groupCards(scanTokens(text), text)[0],
+          groups: [],
+          onGroupEdit: noop,
+          onGroupResolveNotes: noop,
+          onReplyToGroup: noop,
+          groupMember: () => null,
+          isThere: () => true,
           documentPath: "/docs/draft.md",
           activeSeen,
           unseenCount: 0,

@@ -50,6 +50,12 @@ const sheet = (active: SidebarCard | null, more: Partial<Parameters<typeof Sheet
       createElement(Sheet, {
         documentPath: PATH,
         active,
+        groups: [],
+        onGroupEdit: nothing,
+        onGroupResolveNotes: nothing,
+        onReplyToGroup: nothing,
+        groupMember: () => null,
+        isThere: () => true,
         activeSeen: false,
         unseenCount: 2,
         author: "You",

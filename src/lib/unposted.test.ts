@@ -1,13 +1,16 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { scanTokens } from "./criticmarkup";
+import { groupCards, scanTokens } from "./criticmarkup";
 import {
   NEW_COMMENT,
+  cardWords,
   dropUnposted,
   followUnposted,
+  groupReplyKey,
   keepUnposted,
   lastTypedInto,
   onUnpostedChange,
   openUnposted,
+  passGroupReply,
   readUnposted,
   respotUnposted,
   rewordingKey,
@@ -272,4 +275,27 @@ describe("words not posted yet", () => {
     expect(unpostedFor(PATH, sam.id, store)?.text).toBe("to Sam");
     expect(strandedUnposted(readUnposted(PATH, store), new Set([sam.id, ann.id])).map((u) => u.text)).toEqual(["to Ann"]);
   });
+});
+
+test("a reply to a whole group stays with the group, whatever comes or goes around it", () => {
+  const a = "{==a==}{>>@claude: SUGGEST[g:names]: b<<}";
+  const before = `One ${a} and {==c==}{>>@claude: SUGGEST[g:names]: d<<}.`;
+  const key = groupReplyKey("names");
+  keepUnposted("/d.md", { key, text: "to all", mode: "reply", quote: "Names", spot: null }, 1, store);
+  followUnposted("/d.md", before, `New {>>@Ann: hi<<}. ${before}`, store);
+  openUnposted("/d.md", before, store);
+  expect(unpostedFor("/d.md", key, store)?.text).toBe("to all");
+  expect(strandedUnposted(readUnposted("/d.md", store), new Set([key]))).toEqual([]);
+  expect(strandedUnposted(readUnposted("/d.md", store), new Set()).map((u) => u.text)).toEqual(["to all"]);
+
+  // Down to one edit it is a reply to that one, after what was begun there.
+  keepUnposted("/d.md", { key: "c1", text: "to this one", mode: "reply", quote: "b", spot: null }, 2, store);
+  expect(passGroupReply("/d.md", key, { key: "c1", quote: "b", spot: null }, store)?.text).toBe("to this one\n\nto all");
+  expect(readUnposted("/d.md", store).map((u) => u.key)).toEqual(["c1"]);
+});
+
+test("a box is recognised by what its comment says, without the marks an agent's comment is written with", () => {
+  const words = (text: string) => cardWords(groupCards(scanTokens(text), text)[0]);
+  expect(words("{>>@claude: NOTE[g:names]: One name for it.<<}")).toBe("One name for it.");
+  expect(words("{==a==}{>>@claude: SUGGEST[g:names]: the garden<<}")).toBe("the garden");
 });

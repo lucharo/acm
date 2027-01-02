@@ -100,7 +100,7 @@ The agent writes comments and suggestions into the file, through the running edi
 - An agent session started before the install needs a restart to see the skill.
 - Claude Code asks before each `acm` command it runs. Choose "don't ask again" at the first prompt, or add `Bash(acm:*)` to `permissions.allow` in its settings.
 
-![A suggestion group card with its Apply all popover open](assets/suggestion-group.webp)
+![A group's card in the margin: its reason, Apply all, Reject all and Reply, and one line for each edit](assets/suggestion-group.webp)
 
 Then decide on each card: **Accept** or **Reject** a suggestion, **Resolve** a thread you are done with, or reply. [Reviewing](reviewing.md) covers every card and shortcut.
 
