@@ -67,6 +67,8 @@ import type { PaletteAction } from "./components/CommandPalette";
 import ShortcutsOverlay from "./components/ShortcutsOverlay";
 import SpellingReview from "./components/SpellingReview";
 import ToastStack from "./components/Toast";
+import RoundsChart from "./components/RoundsChart";
+import { useRounds } from "./client/useRounds";
 import type { ToastItem } from "./components/Toast";
 import PrintDocument, { waitForPrintImages } from "./components/PrintDocument";
 import Launcher from "./components/Launcher";
@@ -360,7 +362,6 @@ function Workspace({
   const [repositionKey, setRepositionKey] = useState(0);
   const [view, setView] = useState<EditorView | null>(null);
   const [tocOpen, setTocOpen] = useState(false);
-  const [tocActiveFrom, setTocActiveFrom] = useState<number | null>(null);
   // Extra scroll reach (px of scroller bottom padding) so cards stacked below the
   // last line stay reachable — reported by the sidebar as overflow past the last
   // text line. 0 = no overflow. Padding, not content min-height: the page sheet
@@ -411,6 +412,7 @@ function Workspace({
 
   // Who `@` offers in a comment box, and the names drawn as such in comment text (#99).
   const authorNames = JSON.stringify([...new Set(tokens.filter(isComment).map((c) => c.author?.trim() ?? ""))]);
+  const rounds = useRounds(doc, saveState === "saved", agentStatus?.rounds);
   const listeningNames = JSON.stringify(agentStatus?.names ?? []);
   const mentions = useMemo(() => {
     const people = mentionPeople(JSON.parse(authorNames), JSON.parse(listeningNames), settings.author);
@@ -1249,6 +1251,15 @@ function Workspace({
     [seen, settings.author, cards, editor.viewRef, commentRailWideEnough, revealReviewAnchor, anchorRangeByCardId],
   );
 
+  // "Ready for you" in the agent pill (#119).
+  const goToFirstOpen = useCallback(() => {
+    const first = nextUnseenCard(cards, -1, seen, settings.author);
+    if (!first) return;
+    if (settings.commentRail === "hide") onChangeSettings({ commentRail: "auto" }); // it is what they asked to see
+    if (commentRailWideEnough) focusThread(first);
+    else focusMobileReviewCard(first);
+  }, [cards, seen, settings.author, settings.commentRail, onChangeSettings, commentRailWideEnough, focusThread, focusMobileReviewCard]);
+
   // Focus a card from its text. A seen one that is hidden comes back into view, alone,
   // for as long as it is the active card.
   const openFromText = useCallback(
@@ -1320,7 +1331,7 @@ function Workspace({
     const inText = editor.viewRef.current?.dom.contains(target);
     if (inText && focusCommentAtPoint(e.clientX, e.clientY, target)) return;
     // A dot has already opened its card on mousedown.
-    if (target.closest("[data-review-card], .cm-crit-comment-anchor, button, input, textarea, [role=menu]")) return;
+    if (target.closest("[data-review-card], [data-toc], .cm-crit-comment-anchor, button, input, textarea, [role=menu]")) return;
     hideOpenedSeen();
   };
 
@@ -1487,25 +1498,6 @@ function Workspace({
       ],
     });
   }, [editor.viewRef]);
-
-  // Highlight the heading the reader is currently under: the last one at/above the
-  // top of the viewport. Cheap — reads view.viewport.from on scroll (only while open).
-  useEffect(() => {
-    if (!view || !tocOpen || headings.length === 0) return;
-    const update = () => {
-      const top = view.viewport.from;
-      let active: number | null = null;
-      for (const h of headings) {
-        if (h.from <= top) active = h.from;
-        else break;
-      }
-      setTocActiveFrom(active);
-    };
-    update();
-    const el = view.scrollDOM;
-    el.addEventListener("scroll", update, { passive: true });
-    return () => el.removeEventListener("scroll", update);
-  }, [view, tocOpen, headings]);
 
   const [reviewOpen, setReviewOpen] = useState(false);
 
@@ -1763,6 +1755,7 @@ function Workspace({
       { id: "last-thread", label: "Go to the last comment", disabled: threads.length === 0, run: goToLastThread },
       { id: "first-issue", label: "Jump to first markup issue", hint: diagnostics.length ? String(diagnostics.length) : undefined, disabled: diagnostics.length === 0, run: goToFirstIssue },
       { id: "theme-light", label: "Use light theme", disabled: settings.theme === "light", run: () => onChangeSettings({ theme: "light" }) },
+      { id: "theme-warm", label: "Use warm white theme", disabled: settings.theme === "warm", run: () => onChangeSettings({ theme: "warm" }) },
       { id: "theme-dark", label: "Use dark theme", disabled: settings.theme === "dark", run: () => onChangeSettings({ theme: "dark" }) },
       { id: "theme-system", label: "Follow system theme", disabled: settings.theme === "system", run: () => onChangeSettings({ theme: "system" }) },
       { id: "page", label: settings.page ? "Disable page view" : "Enable page view", run: () => onChangeSettings({ page: !settings.page }) },
@@ -1892,9 +1885,10 @@ function Workspace({
       }
 
       // Plain ↓/↑ with a card selected step through the rail's cards (#43). Not
-      // inside a dialog, menu or group list, where the arrows scroll or choose.
+      // inside a dialog, menu or group list, where the arrows scroll or choose, nor after
+      // the table of contents has used the key itself.
       if (
-        (e.key === "ArrowDown" || e.key === "ArrowUp") &&
+        (e.key === "ArrowDown" || e.key === "ArrowUp") && !e.defaultPrevented &&
         !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey &&
         !el?.closest("[role=dialog], [role=menu], [data-group-ui]")
       ) {
@@ -2085,6 +2079,7 @@ function Workspace({
             onFeedback={pushToast}
             saveStatus={saveStatusOf(saveState, hasUnsavedContent())}
             flushSave={flushNow}
+            onReady={goToFirstOpen}
           />
         }
         toolbar={
@@ -2136,6 +2131,13 @@ function Workspace({
               gridTemplateColumns: readingGridColumns(railExpanded, railTrack),
             }}
           >
+            <Toc
+              view={view}
+              headings={headings}
+              pinned={tocOpen}
+              onClose={() => setTocOpen(false)}
+              onJump={jumpToHeading}
+            />
             <main className="relative col-start-2 min-w-0 overflow-hidden">
               <div
                 ref={editor.containerRef}
@@ -2263,14 +2265,6 @@ function Workspace({
         </div>
       </div>
 
-      {tocOpen ? (
-        <Toc
-          headings={headings}
-          activeFrom={tocActiveFrom}
-          onJump={jumpToHeading}
-          onClose={() => setTocOpen(false)}
-        />
-      ) : null}
 
       {reviewOpen ? (
         <HealReview
@@ -2374,6 +2368,8 @@ function Workspace({
       ) : null}
 
       <ContextMenu menu={menu} onClose={() => setMenu(null)} />
+      {/* Not over the sheet of a comment on a phone. */}
+      {commentRailWideEnough || !activeCard ? <RoundsChart points={rounds} /> : null}
       <ToastStack toasts={toasts} />
       <PrintDocument
         result={printResult}

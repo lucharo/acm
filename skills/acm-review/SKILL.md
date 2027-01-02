@@ -38,11 +38,13 @@ starts a separate editor, and never run `acm stop`: it closes every document the
 ### When a line arrives
 
 1. Run `acm threads --your-turn --json` and read each thread's `comments` in full. Go by what it lists, not by the
-   line's words.
+   line's words. If the answers will take more than a minute or so, say what you are doing:
+   `acm status working "redrawing the charts"`.
 2. Answer every one, `editRequested` ones first. Those take a reply with a `SUGGEST:`; the rest, even a "nice!", need
    a reply or a resolve. For more than two or three, put all of it in one `acm reply --batch` file.
 3. Run `acm heal --check` and `acm threads --your-turn`: both should come back empty. After a large round, look at
-   the page they see too, if you can open a browser.
+   the page they see too, if you can open a browser. Then, if you said you are
+   working, run `acm status ready`.
 4. Go back to listening.
 
 **Leave `[not sent yet]` threads alone**, and the text they sit on: the person is still writing.
@@ -95,6 +97,7 @@ Use only the sections they have said something about:
 ```
 acm threads [--your-turn]         # every thread: #id, span, [SUGGEST] [seen] [edit requested] [your turn] [not sent yet]
 acm threads --json                # the same, with every comment in full
+acm status working ["<what>"] | acm status ready  # tell the open page you are still at it, or that it is their turn
 acm threads --resolved [words…]   # past threads in full: resolved, applied, rejected or deleted; words search them
 acm comment "<span>" "<text>"     # new comment on a unique span of prose
 acm reply "<phrase>" "<text>"     # reply to the thread whose comment contains <phrase>
