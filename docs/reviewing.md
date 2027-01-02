@@ -56,6 +56,10 @@ The pill in the header shows whether an agent is listening (a filled dot) and **
 
 Click the status side of the pill, or open **Settings > Review**, for **Notify agent on each comment**. Off (the default), your comments and edit requests wait for **Send**; on, each one wakes the agent as it saves. An agent listens with `acm edit <file.md> --notify`; see [Agents](agents.md#waking-the-agent-from-the-editor).
 
+### See whether it is settling
+
+Once you have sent comments more than once, or some have closed since you sent them, a small line stands in the bottom right corner. Click it for the chart: how many comments were in the document each time you pressed **Send**, how many are there now, and how many closed and came since the last time. Comments sent one after another with nothing closed between them count as one round.
+
 ## Move through the review by keyboard
 
 | Keys | Action |

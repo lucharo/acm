@@ -270,7 +270,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
     // Reads overlap (each awaits the settings file): only the latest may publish, so
     // an older summary resuming late cannot overwrite a newer count on the page.
     const revision = ++statusRevision;
-    const [wake, { summary }] = await Promise.all([agentWake, summarize(latestContent)]);
+    const [wake, rounds, { summary }] = await Promise.all([agentWake, reviewRounds, summarize(latestContent)]);
     if (revision !== statusRevision) return;
     const msg: ServerMessage = {
       type: "agent",
@@ -278,6 +278,7 @@ export function startServer(opts: StartServerOptions): AcmServer {
       toSend: wake.toSend(summary),
       names: listeningNames(),
       progress: progress.current(),
+      rounds: rounds.sends,
     };
     const text = JSON.stringify(msg);
     if (text === lastAgentMessage) return;
@@ -951,15 +952,22 @@ export function startServer(opts: StartServerOptions): AcmServer {
       // person has handed over, so a comment they are still writing is not called
       // the agent's turn. In memory only — a restart empties it.
       if (pathname === "/api/agent" && req.method === "GET") {
-        const [wake, { summary, settings }] = await Promise.all([agentWake, summarize(latestContent)]);
+        const [wake, rounds, { summary, settings }] = await Promise.all([agentWake, reviewRounds, summarize(latestContent)]);
         return Response.json({
           listening: listeningCount(),
           toSend: wake.toSend(summary),
           progress: progress.current(),
           names: listeningNames(),
+          rounds: rounds.sends,
           notifyEachComment: settings.notifyEachComment,
           sentKeys: wake.sentKeys(summary),
         });
+      }
+
+      // GET /api/rounds → what was open at each Send, and now (#109).
+      if (pathname === "/api/rounds" && req.method === "GET") {
+        const [rounds, { content, summary }] = await Promise.all([reviewRounds, summarizeLatest()]);
+        return Response.json({ points: await rounds.points(summary, content) });
       }
 
       // POST /api/agent/wake → Send to agent: one line for everything waiting.

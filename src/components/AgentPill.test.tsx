@@ -18,6 +18,7 @@ const status = (listening: number, comments: number, editRequests: number): Agen
   listening,
   toSend: { comments, editRequests },
   progress: null,
+  rounds: 0,
   names: [],
 });
 

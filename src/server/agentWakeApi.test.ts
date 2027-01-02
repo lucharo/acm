@@ -202,6 +202,7 @@ describe("the event stream acm edit --notify attaches to", () => {
       toSend: { comments: 1, editRequests: 0 },
       names: [],
       progress: null,
+      rounds: 0,
       notifyEachComment: false,
       sentKeys: [],
     });
@@ -210,6 +211,7 @@ describe("the event stream acm edit --notify attaches to", () => {
 
     const sent = await status();
     expect(sent.toSend).toEqual({ comments: 0, editRequests: 0 });
+    expect(sent.rounds).toBe(1);
     // What `acm threads` reads to tell a handed-over thread from one still being written.
     expect(sent.sentKeys).toHaveLength(1);
   });
@@ -257,7 +259,7 @@ describe("the event stream acm edit --notify attaches to", () => {
     settings({ author: "Luis" });
     const { base, comment } = await boot();
     const ws = new WebSocket(`${base.replace("http", "ws")}/ws`);
-    const messages: { type: string; listening?: number; toSend?: unknown; names?: string[]; progress?: unknown }[] = [];
+    const messages: { type: string; listening?: number; toSend?: unknown; names?: string[]; progress?: unknown; rounds?: number }[] = [];
     ws.onmessage = (ev) => messages.push(JSON.parse(String(ev.data)));
     await new Promise((done) => (ws.onopen = done));
 
@@ -272,6 +274,7 @@ describe("the event stream acm edit --notify attaches to", () => {
       toSend: { comments: 1, editRequests: 0 },
       names: [],
       progress: null,
+      rounds: 0,
     });
   });
 });

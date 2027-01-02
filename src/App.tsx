@@ -67,6 +67,8 @@ import type { PaletteAction } from "./components/CommandPalette";
 import ShortcutsOverlay from "./components/ShortcutsOverlay";
 import SpellingReview from "./components/SpellingReview";
 import ToastStack from "./components/Toast";
+import RoundsChart from "./components/RoundsChart";
+import { useRounds } from "./client/useRounds";
 import type { ToastItem } from "./components/Toast";
 import PrintDocument, { waitForPrintImages } from "./components/PrintDocument";
 import Launcher from "./components/Launcher";
@@ -406,6 +408,7 @@ function Workspace({
 
   // Who `@` offers in a comment box, and the names drawn as such in comment text (#99).
   const authorNames = JSON.stringify([...new Set(tokens.filter(isComment).map((c) => c.author?.trim() ?? ""))]);
+  const rounds = useRounds(doc, saveState === "saved", agentStatus?.rounds);
   const listeningNames = JSON.stringify(agentStatus?.names ?? []);
   const mentions = useMemo(() => {
     const people = mentionPeople(JSON.parse(authorNames), JSON.parse(listeningNames), settings.author);
@@ -2321,6 +2324,8 @@ function Workspace({
       ) : null}
 
       <ContextMenu menu={menu} onClose={() => setMenu(null)} />
+      {/* Not over the sheet of a comment on a phone. */}
+      {commentRailWideEnough || !activeCard ? <RoundsChart points={rounds} /> : null}
       <ToastStack toasts={toasts} />
       <PrintDocument
         result={printResult}
