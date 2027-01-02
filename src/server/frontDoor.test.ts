@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer, type AcmServer } from "../../server";
-import { documentId } from "./frontDoor";
+import { createFrontDoor, documentId } from "./frontDoor";
 import { liveInstances, registerInstance } from "./instances";
 import { startLauncherServer, type AcmLauncherServer } from "./launcher";
 import { createProject } from "./projects";
@@ -108,6 +108,27 @@ describe("every document at the home page's address", () => {
     end(started[0]);
     await closed;
   });
+
+  test("an agent that listens there is not cut off while nothing happens", async () => {
+    const doc = write("quiet.md", "Nothing yet.\n");
+    const editor = start(doc);
+    await listed(editor);
+    // The same door, where a quiet connection is closed after 1 s instead of Bun's 10.
+    const door = createFrontDoor(async () => editor.port);
+    const at = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 1, fetch: (req, server) => door.pass(req, server), websocket: door.websocket });
+    try {
+      const { url } = await door.open(doc);
+      const listen = new AbortController();
+      const answer = await fetch(`http://127.0.0.1:${at.port}${url}api/agent/events`, { headers: { "x-acm-agent": "1" }, signal: listen.signal });
+      const lines = answer.body!.getReader();
+      await lines.read(); // the blank first line
+      const next = lines.read().then(() => "ended", () => "ended");
+      expect(await Promise.race([next, Bun.sleep(8000).then(() => "still open")])).toBe("still open");
+      listen.abort();
+    } finally {
+      at.stop(true);
+    }
+  }, 20_000);
 
   test("an editor already open elsewhere is used, and taken over from when it ends", async () => {
     const path = write("one.md", "One.");
