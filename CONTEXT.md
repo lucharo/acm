@@ -76,6 +76,12 @@ group (`NOTE[g:id]:`); the group's notes are resolved as one unit. A
 `NOTE[g:id]:` beside one of its edits is no member: it is said about the whole group.
 _Avoid_: batch, changeset.
 
+**Guided review**:
+Threads an agent put in the order the person should take them, each with a line
+on what is wanted; the page goes through them one at a time. It points at
+threads and holds no text of theirs.
+_Avoid_: tour, walkthrough.
+
 **Edit request**:
 A reply asking an agent to write a SUGGEST card for a thread ("please suggest
 an edit", posted by the card's Ask agent to edit action). It stands until a SUGGEST

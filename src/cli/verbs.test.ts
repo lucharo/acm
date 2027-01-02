@@ -1275,6 +1275,37 @@ describe("acm write lint (#27)", () => {
   });
 });
 
+describe("acm guide (#96)", () => {
+  const GUIDE_DOC = "The {==mill==}{>>@claude: Which one?<<} closed {==in May==}{>>@claude: SUGGEST: in June<<}.\n";
+  test("keeps an order beside the document, says where it stands, and takes it away", () => {
+    writeFileSync(doc, GUIDE_DOC);
+    expect(run("guide").out).toBe("no guided review\n");
+
+    expect(run("guide", "in June", "Take or leave the month", "Which one", "Say which mill").code).toBe(0);
+    expect(readFileSync(doc, "utf8")).toBe(GUIDE_DOC);
+    expect(run("accept", "in June").code).toBe(0);
+
+    const shown = run("guide").out;
+    expect(shown).toContain("1. [settled] Take or leave the month\n2. [open] Say which mill  (#");
+    expect(shown).toContain("2 steps, 1 open");
+    expect(run("guide", "--clear").code).toBe(0);
+    expect(run("guide").out).toBe("no guided review\n");
+  });
+
+  test.each([
+    [["in June"], "usage: acm guide"],
+    [["in June", "x", "--clear"], "usage: acm guide"],
+    [["nothing like it", "x"], "matched 0 threads"],
+    [["in June", "x", "SUGGEST: in June", "y"], "in the guide twice"],
+  ])("%j is refused, and an earlier guide stays", (args, message) => {
+    writeFileSync(doc, GUIDE_DOC);
+    run("guide", "Which one", "Say which mill");
+    const r = run("guide", ...args);
+    expect([r.code, r.err]).toEqual([1, expect.stringContaining(message)]);
+    expect(run("guide").out).toContain("1 step, 1 open");
+  });
+});
+
 test("a direct write keeps the comments it drops, and a log that fails never undoes it (#108)", async () => {
   const before = "The {==old mill==}{>>@Luis: Which one?<<} closed.\n";
   const proposed = "The mill closed.\n";

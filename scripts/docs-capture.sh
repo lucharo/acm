@@ -149,8 +149,18 @@ ab set viewport 390 844 3
 ab reload
 sleep 2
 ab screenshot "$assets/editor-mobile.png"
-# Ship WebP: the three captures fit in a few hundred KB instead of ~1 MB of PNG.
-for png in editor-desktop editor-mobile suggestion-group; do
+# A guided review at its first step.
+ACM_AUTHOR=claude acm guide "worth saying how often" "Say how often you take the road" \
+  "I walk without headphones" "Take or leave the shorter sentence" \
+  --doc "$work/shots/morning-walk.md" >/dev/null
+ab set viewport 1280 760 2
+ab reload
+sleep 2
+ab find role button click --name Start
+sleep 1
+ab screenshot "$assets/guided-review.png"
+# Ship WebP: the captures fit in a few hundred KB instead of ~1 MB of PNG.
+for png in editor-desktop editor-mobile suggestion-group guided-review; do
   cwebp -quiet -q 85 "$assets/$png.png" -o "$assets/$png.webp" || { echo "cwebp failed on $png.png" >&2; exit 1; }
   rm "$assets/$png.png"
 done

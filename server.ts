@@ -31,6 +31,7 @@ import { registerInstance } from "./src/server/instances";
 import { recordHistory } from "./src/server/history";
 import { ReviewRounds } from "./src/server/reviewRounds";
 import { placeAfter, ProgressTracker, STATUS_NOTE_MAX } from "./src/server/agentProgress";
+import { readGuide } from "./src/server/guide";
 import { readDocText, startsWithBomChar, strictUtf8, writeDocText } from "./src/server/docText";
 import { saveAsset, assetRootFor, resolveAsset } from "./src/server/asset";
 import { IMAGE_EXTS_LABEL } from "./src/lib/imageTypes";
@@ -1013,6 +1014,19 @@ export function startServer(opts: StartServerOptions): AcmServer {
         if (progress.current()?.state === "ready") progress.clear();
         void publishAgentStatus();
         return Response.json({ progress: progress.current() });
+      }
+
+      // GET /api/guide → the guided review an agent made of this document (#96), or null.
+      if (pathname === "/api/guide" && req.method === "GET") {
+        return Response.json({ guide: await readGuide(docPath) });
+      }
+
+      // POST /api/guide → `acm guide` has written one, or taken it away: open pages take it
+      // up. They never start it by themselves.
+      if (pathname === "/api/guide" && req.method === "POST") {
+        const guide = await readGuide(docPath);
+        server.publish(DOC_TOPIC, JSON.stringify({ type: "guide", guide } satisfies ServerMessage));
+        return Response.json({ steps: guide?.steps.length ?? 0 });
       }
 
       // GET /api/agent/events → a text stream, one wake line each (acm edit --notify

@@ -42,6 +42,7 @@ import {
   applicableSuggestionIds,
   applyRangedEdits,
   canonicalizeCommentMarker,
+  groupCards,
   hardWrap,
   suggestionGroupId,
   healDocument,
@@ -78,8 +79,10 @@ import { merge3 } from "../lib/merge";
 import { recordProvenanceWrite } from "../server/provenance";
 import { agentAuthor } from "./agentListen";
 import { applySendState, wakeSettings } from "../server/agentWake";
+import { guideStep, guideStops, type Guide, type GuideStep } from "../lib/guide";
+import { readGuide, writeGuide } from "../server/guide";
 
-const VERBS = new Set(["reply", "apply", "comment", "suggest", "accept", "reject", "resolve", "threads", "wrap", "import", "heal", "history", "decisions", "restore", "spell", "status"]);
+const VERBS = new Set(["reply", "apply", "comment", "suggest", "accept", "reject", "resolve", "threads", "wrap", "import", "heal", "history", "decisions", "restore", "spell", "status", "guide"]);
 export function isAgentVerb(cmd?: string): boolean {
   return !!cmd && VERBS.has(cmd);
 }
@@ -93,6 +96,7 @@ interface Flags {
   resolved: boolean;
   reply: boolean;
   yourTurn: boolean;
+  clear: boolean;
   /** `acm suggest`: what to do instead of replacing a span. */
   mode?: SuggestMode;
   check: boolean;
@@ -109,7 +113,7 @@ class UsageError extends Error {}
  *  write to ACM_DOC instead. After a bare `--`, every word is positional, so
  *  text that looks like an option (`acm suggest -- "--verbose" …`) still works. */
 function parseFlags(argv: string[]): Flags {
-  const f: Flags = { json: false, reply: false, yourTurn: false, resolved: false, check: false, positional: [] };
+  const f: Flags = { json: false, reply: false, yourTurn: false, resolved: false, check: false, clear: false, positional: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--") {
@@ -129,6 +133,7 @@ function parseFlags(argv: string[]): Flags {
     else if (a === "--resolved") f.resolved = true;
     else if (a === "--reply" || a === "-r") f.reply = true;
     else if (a === "--your-turn") f.yourTurn = true;
+    else if (a === "--clear") f.clear = true;
     else if (a === "--check") f.check = true;
     else if ((SUGGEST_MODES as readonly (string | null)[]).includes(name) && !eq) {
       if (f.mode && f.mode !== name) {
@@ -136,7 +141,7 @@ function parseFlags(argv: string[]): Flags {
       }
       f.mode = name as SuggestMode;
     } else if (/^--[a-z]/i.test(a)) {
-      throw new UsageError(`acm: unknown option "${a.split("=")[0]}" (options: --doc --author --group --batch --json --reply --your-turn --resolved --after --edit --direct --check; put \`--\` before text that starts with --)`);
+      throw new UsageError(`acm: unknown option "${a.split("=")[0]}" (options: --doc --author --group --batch --json --reply --your-turn --resolved --after --edit --direct --check --clear; put \`--\` before text that starts with --)`);
     } else f.positional.push(a);
   }
   return f;
@@ -237,6 +242,21 @@ async function sentThreadKeys(docPath: string): Promise<Set<string> | null> {
       `threads are listed as not sent yet until it does`,
   );
   return new Set();
+}
+
+const steps = (n: number) => `${n} step${n === 1 ? "" : "s"}`;
+
+/** Have an open editor show the guide just written. One that can't be told reads it when
+ *  its page is next opened, so that is no failure. */
+async function announceGuide(docPath: string): Promise<void> {
+  const live = await liveServerFor(docPath);
+  if (!live) return;
+  const told =
+    !live.proxied &&
+    (await fetch(`http://127.0.0.1:${live.port}/api/guide`, { method: "POST", signal: AbortSignal.timeout(10_000) })
+      .then((res) => res.ok && !!res.headers.get("content-type")?.includes("json"))
+      .catch(() => false));
+  if (!told) console.error("acm guide: the open page shows it once it is reloaded");
 }
 
 /** The file's real path (symlinks resolved), or the resolved path when it doesn't exist. */
@@ -508,6 +528,10 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
   }
   const author = f.author ?? agentAuthor();
 
+  if (f.clear && cmd !== "guide") {
+    console.error(`acm ${cmd}: --clear goes with acm guide only`);
+    process.exit(1);
+  }
   if (f.check && cmd !== "heal") {
     console.error(`acm ${cmd}: --check goes with acm heal only`);
     process.exit(1);
@@ -621,6 +645,51 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
     }
     const { progress } = (await res.json()) as { progress: AgentProgress };
     console.log(state === "ready" ? "the page says it is their turn" : `the page says you are working${progress.note ? `: ${progress.note}` : ""}`);
+    return;
+  }
+
+  // ── Guided review (#96) ─────────────────────────────────────────────────────
+  // Changes nothing in the document: it only says in which order to take what is there.
+  if (cmd === "guide") {
+    const person = wakeSettings(await readConfig<Record<string, unknown>>("settings.json", {})).humanAuthor;
+    const content = await readDocText(docPath);
+    if (f.positional.length > 0 || f.clear) {
+      let guide: Guide | null = null;
+      try {
+        if (f.positional.length % 2 || (f.clear && f.positional.length)) {
+          throw new Error('usage: acm guide "<phrase>" "<what is wanted>" ["<phrase>" "<what is wanted>" …] | acm guide --clear');
+        }
+        const steps: GuideStep[] = [];
+        for (let i = 0; i < f.positional.length; i += 2) {
+          const step = guideStep(content, f.positional[i], f.positional[i + 1].replace(/\s+/g, " ").trim(), person);
+          if (steps.some((s) => s.targets.some(({ id }) => step.targets.some((target) => target.id === id)))) {
+            throw new Error(`"${f.positional[i].slice(0, 48)}" is in the guide twice${step.group ? ` (group ${step.group} is one step)` : ""}`);
+          }
+          steps.push(step);
+        }
+        if (steps.length) guide = { author, id: crypto.randomUUID(), steps };
+      } catch (error) {
+        console.error(`acm guide: ${(error as Error).message}`);
+        process.exit(1);
+      }
+      await writeGuide(docPath, guide);
+      await announceGuide(docPath);
+      console.log(guide ? `guided review of ${steps(guide.steps.length)}: the page offers it, and they start it` : "no guided review any more");
+      return;
+    }
+    const guide = await readGuide(docPath);
+    if (!guide) {
+      console.log("no guided review");
+      return;
+    }
+    const stops = guideStops(guide, content, groupCards(scanTokens(content), content), person);
+    for (const [i, { step, cards, state }] of stops.entries()) {
+      const id = cards[0]?.comments[0]?.id;
+      const what = step.group ? `group ${step.group}` : id ? `#${id}` : "";
+      console.log(`${i + 1}. [${state === "answered" ? "answered: your turn" : state}] ${step.ask}${what ? `  (${what})` : ""}`);
+    }
+    const left = stops.filter((stop) => stop.state === "open").length;
+    console.log(`\n${steps(stops.length)}, ${left} open`);
     return;
   }
 
@@ -852,7 +921,7 @@ function planItem(before: string, item: unknown, author: string): VerbPlan {
     if (!cmd || !isReviewVerb(cmd)) throw new Error(`a batch takes ${REVIEW_VERBS.join(", ")}`);
     const f = parseFlags(words);
     checkMode(cmd, f);
-    if (f.doc || f.batch || f.json || f.yourTurn || f.check)
+    if (f.doc || f.batch || f.json || f.yourTurn || f.check || f.clear)
       throw new Error("an item takes the command's own words, --author and --group only");
     return planVerb(before, cmd, f, f.author ?? author);
   }

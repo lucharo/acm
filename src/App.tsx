@@ -120,6 +120,7 @@ import {
   resolveAnchorEdit,
   healDocument,
   inLiteral,
+  suggestionGroupId,
   healOneNestedComment,
   nestedCommentIssues,
   validateMarkup,
@@ -160,10 +161,12 @@ import type {
   CommentThread,
   SidebarCard,
 } from "./lib/types";
-import { useOpenDraft } from "./lib/openDrafts";
+import { cardHasDraft, cardHoldsText, useOpenDraft } from "./lib/openDrafts";
 import { SEND_KEYS } from "./lib/shortcuts";
 import AgentPill, { type AgentPillHandle, agentAvailable, askFeedback, saveStatusOf } from "./components/AgentPill";
 import { MentionContext } from "./components/Mentions";
+import { GuidedItem, GuidedOffer, stopKind } from "./components/GuidedReview";
+import { type Guide, guideStops, nextOpenStop, settleGroup } from "./lib/guide";
 import { composerKeyOutsideBox } from "./components/commentKeys";
 import { at } from "./client/address";
 
@@ -260,6 +263,7 @@ function DocumentApp({
       saveState={sync.saveState}
       lastSavedAt={sync.lastSavedAt}
       agentStatus={sync.agentStatus}
+      guide={sync.guide}
       hasUnsavedContent={sync.hasUnsavedContent}
       remoteRef={remoteRef}
       pendingRemote={pendingRemote}
@@ -309,6 +313,7 @@ interface WorkspaceProps {
   saveState: SaveState;
   lastSavedAt: number | null;
   agentStatus: AgentStatus | null;
+  guide: Guide | null;
   hasUnsavedContent: () => boolean;
   remoteRef: React.MutableRefObject<
     ((content: string, version: number) => void) | null
@@ -322,13 +327,6 @@ interface WorkspaceProps {
   onRetrySettings: () => void;
 }
 
-/** Whether a card on screen holds text that has not been posted. */
-function cardHasDraft(cardId: string): boolean {
-  return [...document.querySelectorAll<HTMLElement>("[data-review-card]")].some(
-    (el) => el.dataset.reviewCard === cardId && [...el.querySelectorAll("textarea")].some((box) => box.value.trim()),
-  );
-}
-
 function Workspace({
   initialDoc,
   documentPath,
@@ -339,6 +337,7 @@ function Workspace({
   saveState,
   lastSavedAt,
   agentStatus,
+  guide: latestGuide,
   hasUnsavedContent,
   remoteRef,
   pendingRemote,
@@ -898,8 +897,28 @@ function Workspace({
   // A new composer belongs to the comment rail just like an existing thread. Keep
   // the surface mounted for its final fade, but collapse the column immediately
   // once neither a visible card nor a composer needs it.
+  // A guided review shows its items in the page (#96), so the margin cards step aside,
+  // unless the person opens one of them from the text or writes a comment.
+  const [guide, setGuide] = useState(latestGuide);
+  const [guideWriting, setGuideWriting] = useState(false);
+  const stops = useMemo(() => (guide ? guideStops(guide, doc, cards, settings.author) : []), [guide, doc, cards, settings.author]);
+  const [guideAt, setGuideAt] = useState<number | null>(null);
+  const [guideStarted, setGuideStarted] = useState(false);
+  const guidePutAwayKey = `acm-guide-put-away:${encodeURIComponent(documentPath)}`;
+  const [guidePutAway, setGuidePutAway] = useState(() => localStorage.getItem(guidePutAwayKey));
+  const guideId = guide?.id ?? null;
+  if ((latestGuide?.id ?? null) !== guideId && !guideWriting) {
+    // Another guide, or none any more: never go on with it by itself, and only once the
+    // reply being written in this one is sent or dropped.
+    setGuide(latestGuide);
+    setGuideAt(null);
+    setGuideStarted(false);
+  }
+  const guiding = guideAt !== null && guideAt < stops.length;
   const [answering, setAnswering] = useState(false); // in the margin, with text already written
-  const railNeeded = commentRailExpanded(settings.commentRail, hasVisibleCards || answering, composing);
+  const railNeeded =
+    commentRailExpanded(settings.commentRail, hasVisibleCards || answering, composing) &&
+    (!guiding || composing || activeCard !== null || answering || cardHoldsText());
   const [railMounted, setRailMounted] = useState(railNeeded);
   useEffect(() => {
     if (railNeeded && commentRailWideEnough) {
@@ -1502,7 +1521,8 @@ function Workspace({
   const [reviewOpen, setReviewOpen] = useState(false);
 
   const resolveThread = useCallback(
-    (thread: CommentThread) => {
+    // `stay`: leave the page where it is, and no other card opened.
+    (thread: CommentThread, stay = false) => {
       const v = editor.viewRef.current;
       if (!v) return;
       // Strip the whole anchor structure — outer `{==` opens, the highlight, and all
@@ -1512,6 +1532,7 @@ function Workspace({
       const event = threadResolveDecision(content, thread, settings.author, "gui");
       const [kept] = keepGroupTalk(content, [{ edits: [edit], events: [event] }]);
       v.dispatch({ changes: kept.edits, annotations: decisionAnnotations(kept.events) });
+      if (stay) return;
       // Move on to the next card still in the rail (#43), read from the edited
       // buffer because every offset after the resolved span has shifted.
       const after = v.state.doc.toString();
@@ -1550,6 +1571,18 @@ function Workspace({
       }
     },
     [editor.viewRef, settings.author, pushToast],
+  );
+
+  /** Settle a group of notes, or one whose edits cannot be applied, on these cards, in one step. */
+  const resolveCards = useCallback(
+    (ones: readonly SidebarCard[], group: string) => {
+      const v = editor.viewRef.current;
+      if (!v) return;
+      const content = v.state.doc.toString();
+      const { edits, events } = settleGroup(content, ones, group, settings.author);
+      v.dispatch({ changes: edits, annotations: decisionAnnotations(events) });
+    },
+    [editor.viewRef, settings.author],
   );
 
   // Delete a SINGLE comment (distinct from Resolve, which clears the whole anchor).
@@ -1686,6 +1719,57 @@ function Workspace({
     [cards, doc, groupOf, replyAndSeen, replyToThread],
   );
 
+  // ── Guided review (#96) ─────────────────────────────────────────────────────
+  const goToStop = useCallback((at: number | null) => {
+    // Deciding an item lets go of the open card, and a reply half written in it stays.
+    setActiveId(cardHoldsText() ? activeId : null);
+    setGuideAt(at);
+    if (at !== null) setGuideStarted(true);
+  }, [activeId]);
+  // One box for one reply: while it is written in the page, its card does not open beside it.
+  const replyInPage = guiding && guideWriting ? (stops[guideAt].step.group ? groupReplyKey(stops[guideAt].step.group!) : (stops[guideAt].cards[0]?.id ?? null)) : null;
+  const openTwice = replyInPage !== null && activeCard !== null && stops[guideAt!].cards.some((card) => card.id === activeCard.id);
+  useLayoutEffect(() => {
+    if (!openTwice) return;
+    setActiveId(null);
+    document.querySelector<HTMLElement>("[data-guided-item] textarea")?.focus();
+  }, [openTwice, setActiveId]);
+  const openStops = stops.filter((stop) => stop.state === "open").length;
+  const startGuide = useCallback(() => {
+    if (guiding) return; // already at an item, maybe with a reply half written
+    const first = nextOpenStop(stops, -1);
+    if (first === null) return;
+    setGuidePutAway(null);
+    localStorage.removeItem(guidePutAwayKey);
+    goToStop(first);
+  }, [guiding, stops, guidePutAwayKey, goToStop]);
+  const putGuideAway = () => {
+    setGuidePutAway(guideId);
+    if (guideId) localStorage.setItem(guidePutAwayKey, guideId);
+  };
+  /** Go on to the next item, read from the text as it now is. One that is still open stays
+   *  on show unless it is skipped: its edit was refused, or only some of a group went. */
+  const goOnFrom = (at: number, skip: boolean) => {
+    const v = editor.viewRef.current;
+    if (!v || !guide) return;
+    const text = v.state.doc.toString();
+    const now = guideStops(guide, text, groupCards(scanTokens(text), text), settings.author);
+    if (!skip && now[at].state === "open") {
+      if (cardHoldsText()) setActiveId(activeId);
+      return;
+    }
+    const next = nextOpenStop(now, at);
+    goToStop(next);
+    if (next !== null) return;
+    const left = now.filter((stop) => stop.state === "open").length;
+    pushToast(left > 0 ? `That was the last one. ${left} left open.` : "That was the last one.");
+  };
+  // Settled in another way while it is open (an undo elsewhere, the agent, a tab): pass on.
+  const guideGone = guiding && !guideWriting && stops[guideAt].state === "settled";
+  useEffect(() => {
+    if (guideGone && guideAt !== null) goToStop(nextOpenStop(stops, guideAt));
+  }, [guideGone, guideAt, stops, goToStop]);
+
   // Keep widget handlers fresh (they capture tokens for comment-click lookup).
   useEffect(() => {
     handlersRef.current = {
@@ -1752,6 +1836,7 @@ function Workspace({
       { id: "comment", label: "Comment on selection", hint: `${MOD}${ALT}M`, disabled: !hasSelection, run: openComposer },
       { id: "suggest", label: "Suggest replacement", hint: `${MOD}${ALT}S`, disabled: !hasSelection, run: openSuggestionComposer },
       { id: "send", label: "Send to agent", hint: SEND_KEYS, disabled: !agentAvailable(agentStatus), run: () => agentPill.current?.send() },
+      ...(openStops > 0 ? [{ id: "guide", label: `Guided review: ${openStops} to go`, run: startGuide }] : []),
       { id: "last-thread", label: "Go to the last comment", disabled: threads.length === 0, run: goToLastThread },
       { id: "first-issue", label: "Jump to first markup issue", hint: diagnostics.length ? String(diagnostics.length) : undefined, disabled: diagnostics.length === 0, run: goToFirstIssue },
       { id: "theme-light", label: "Use light theme", disabled: settings.theme === "light", run: () => onChangeSettings({ theme: "light" }) },
@@ -1770,7 +1855,7 @@ function Workspace({
       { id: "spell-review", label: "Review spelling", disabled: !settings.spellcheck, run: openSpellReview },
       { id: "toc", label: tocOpen ? "Hide table of contents" : "Show table of contents", run: () => setTocOpen((o) => !o) },
     ];
-  }, [editor.viewRef, threads, cards, anchorRangeByCardId, wrapDoc, formatTableSource, addFootnote, hasSelection, openComposer, openSuggestionComposer, diagnostics.length, goToFirstIssue, requestPrint, settings, onChangeSettings, tocOpen, openSpellReview, commentsEdgeVisible, toggleCommentRail, agentStatus]);
+  }, [editor.viewRef, threads, cards, anchorRangeByCardId, wrapDoc, formatTableSource, addFootnote, hasSelection, openComposer, openSuggestionComposer, diagnostics.length, goToFirstIssue, requestPrint, settings, onChangeSettings, tocOpen, openSpellReview, commentsEdgeVisible, toggleCommentRail, agentStatus, openStops, startGuide]);
 
 
   // ── Right-click context menu ──────────────────────────────────────────────────
@@ -2023,6 +2108,56 @@ function Workspace({
   const mobileReach = mobileReview && activeCard ? "62vh" : null;
   const editorScrollReach = railExpanded && scrollReach ? `${scrollReach}px` : mobileReach;
 
+  // What the buttons of a guided item do, each by the same path as on the item's own card.
+  const guideActions = (at: number) => {
+    const { step, ids, cards: mine } = stops[at];
+    const card = mine[0];
+    const edit = mine.flatMap((c) => c.comments).find((c) => ids.includes(c.id));
+    /** A reply begun in the item's own card would go with it: that card is shown instead. */
+    const beingWritten = () => {
+      // With the last of a group its own card goes too.
+      const groups = groupIdsOf(mine.flatMap((c) => c.comments)).filter((id) => cards.every((c) => mine.includes(c) || !groupIdsOf(c.comments).includes(id)));
+      const held = groups.some((id) => cardHasDraft(`group:${id}`))
+        ? mine[0]
+        : mine.find((c) => cardHasDraft(c.id) || (c.id === activeCard?.id && cardHoldsText()));
+      if (!held) return false;
+      openFromText(held);
+      pushToast("You have begun a reply in this comment. Send it or cancel it first.");
+      return true;
+    };
+    const decide = (mode: "accept" | "reject") => () => {
+      if (beingWritten()) return;
+      const discussion = mode === "accept" ? defaultApplyDiscussion : "keep-discussion";
+      if (step.group) runGroupEdit(step.group, mode, discussion);
+      else if (card?.kind === "suggestion") (mode === "accept" ? acceptToken : rejectToken)(card.suggestion);
+      else if (edit) runSuggestionEdit(edit, mode, discussion);
+      goOnFrom(at, false);
+    };
+    return {
+      onBegin: () => {
+        if (beingWritten()) return false;
+        // A suggested edit begun in the card is no reply: it goes on there.
+        if (step.group || !card || unpostedFor(documentPath, card.id)?.mode !== "suggestion") return true;
+        openFromText(card);
+        pushToast("You have begun a suggested edit in this comment. Send it or cancel it first.");
+        return false;
+      },
+      onApply: decide("accept"),
+      onReject: decide("reject"),
+      onDone: () => {
+        if (beingWritten()) return;
+        if (step.group) resolveCards(mine, step.group);
+        else if (card?.kind === "comment") resolveThread(card, true);
+        goOnFrom(at, false);
+      },
+      onReply: (text: string) => {
+        if (step.group) replyToGroup(step.group, text, false);
+        else if (card) replyToThread(card, text);
+        goOnFrom(at, false);
+      },
+    };
+  };
+
   // ── Mobile comment surface ────────────────────────────────────────────────────
   // On a phone the right-margin column is hidden (commentsVisible=false), so the
   // active thread/suggestion is shown in a bottom sheet instead. Navigation follows
@@ -2190,6 +2325,7 @@ function Workspace({
                     showSeen={settings.showSeen}
                     openedSeenIds={openedSeenIds}
                     onAnswering={setAnswering}
+                    replyInPage={replyInPage}
                     onReplyClosed={hideInactiveSeen}
                     unseenCount={unseenCount}
                     author={settings.author}
@@ -2265,6 +2401,31 @@ function Workspace({
         </div>
       </div>
 
+      {view && guiding ? (
+        <GuidedItem
+          view={view}
+          stops={stops}
+          at={guideAt}
+          kind={stopKind(stops[guideAt], applicableSuggestionIds)}
+          onGo={goToStop}
+          onLeave={() => goToStop(null)}
+          onSkip={() => goOnFrom(guideAt, true)}
+          onWriting={setGuideWriting}
+          documentPath={documentPath}
+          spotOfToken={spotOfToken}
+          {...guideActions(guideAt)}
+        />
+      ) : null}
+      {guide && !guiding && openStops > 0 && guidePutAway !== guideId && !composing && !(mobileReview && activeCard) ? (
+        <GuidedOffer
+          author={guide.author}
+          total={stops.length}
+          left={openStops}
+          started={guideStarted}
+          onStart={startGuide}
+          onDismiss={putGuideAway}
+        />
+      ) : null}
 
       {reviewOpen ? (
         <HealReview
@@ -2341,7 +2502,7 @@ function Workspace({
             onAcceptSuggestion={(c) => c.kind === "suggestion" && acceptToken(c.suggestion)}
             onRejectSuggestion={(c) => c.kind === "suggestion" && rejectToken(c.suggestion)}
           />
-          {!activeCard && mobileCards.length > 0 ? (
+          {!activeCard && !guiding && mobileCards.length > 0 ? (
             <button
               type="button"
               onClick={() => nextMobileCard && focusMobileReviewCard(nextMobileCard)}
