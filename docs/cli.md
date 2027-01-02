@@ -132,6 +132,10 @@ Lists every comment thread, SUGGEST cards included: id, message count, authors, 
 - `[group <id>]` is the group a thread's edit or note belongs to, and `[about the group]` says its last comment is about all of it.
 - `--json` prints the same list as JSON, with every comment of a thread in full under `comments` (`author`, `body`). A thread not sent yet has `awaitingSend: true` and `awaitingAgent: false`.
 
+## acm status { data-toc-label="status" }
+
+Tells the page open on the document how the agent is getting on: `acm status working "redrawing the charts"` while it is at it, `acm status ready` when it is your turn. ACM counts the answers to what you sent by itself; this adds what the document can't show, since an agent often writes all its answers at once, or is still at work after the last one. The note is optional and kept to 80 characters. Nothing is written to the document, and with no editor open the command says so and does nothing.
+
 ## acm guide { data-toc-label="guide" }
 
 Puts threads in the order the person should take them, each with a line on what is wanted: `acm guide "<phrase>" "<what is wanted>" ["<phrase>" "<what is wanted>" …]`. The open page then offers a [guided review](reviewing.md#go-through-a-review-one-item-at-a-time).

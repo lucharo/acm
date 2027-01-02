@@ -6,6 +6,7 @@
 // edits and the HTTP API stay available for one-offs; these verbs are for the common
 // review ops so agents don't hand-roll a script per batch.
 
+import type { AgentProgress } from "../lib/types";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { snapshot } from "../server/snapshot";
@@ -81,7 +82,7 @@ import { applySendState, wakeSettings } from "../server/agentWake";
 import { guideStep, guideStops, type Guide, type GuideStep } from "../lib/guide";
 import { readGuide, writeGuide } from "../server/guide";
 
-const VERBS = new Set(["reply", "apply", "comment", "suggest", "accept", "reject", "resolve", "threads", "wrap", "import", "heal", "history", "decisions", "restore", "spell", "guide"]);
+const VERBS = new Set(["reply", "apply", "comment", "suggest", "accept", "reject", "resolve", "threads", "wrap", "import", "heal", "history", "decisions", "restore", "spell", "status", "guide"]);
 export function isAgentVerb(cmd?: string): boolean {
   return !!cmd && VERBS.has(cmd);
 }
@@ -612,6 +613,38 @@ export async function runAgentVerb(cmd: string, argv: string[]): Promise<void> {
     const before = await readDocText(docPath);
     await recordHistory(docPath, "pre-restore");
     await commitWrite(docPath, before, content, "restore", `doc restored to ${ref}`, [], author, "restore");
+    return;
+  }
+
+  if (cmd === "status") {
+    const [state, note] = f.positional;
+    if ((state !== "working" && state !== "ready") || f.positional.length > 2) {
+      console.error('usage: acm status working ["<what you are doing>"] | acm status ready');
+      process.exit(1);
+    }
+    // Only the open page shows it, so with none there is nothing to do, and nothing wrong.
+    const live = await liveServerFor(docPath);
+    if (!live || live.proxied) {
+      console.error(
+        live
+          ? `acm status: ${docPath} is open through acm serve, whose page does not show this`
+          : `acm status: no editor is open on ${docPath}, so there is no page to show it on`,
+      );
+      return;
+    }
+    const res = await fetch(`http://127.0.0.1:${live.port}/api/agent/status`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-ACM-Agent": "1" },
+      body: JSON.stringify({ documentPath: live.doc, author, state, note }),
+      signal: AbortSignal.timeout(10_000),
+    }).catch((error: Error) => error);
+    if (res instanceof Error || !res.ok || !res.headers.get("content-type")?.includes("json")) {
+      const why = res instanceof Error ? res.message : res.ok ? "it is older than this acm" : `HTTP ${res.status}`;
+      console.error(`acm status: the editor on :${live.port} did not take it (${why})`);
+      process.exit(1);
+    }
+    const { progress } = (await res.json()) as { progress: AgentProgress };
+    console.log(state === "ready" ? "the page says it is their turn" : `the page says you are working${progress.note ? `: ${progress.note}` : ""}`);
     return;
   }
 

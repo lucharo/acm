@@ -74,6 +74,10 @@ The pill in the header shows whether an agent is listening (a filled dot) and **
 
 Click the status side of the pill, or open **Settings > Review**, for **Notify agent on each comment**. Off (the default), your comments and edit requests wait for **Send**; on, each one wakes the agent as it saves. An agent listens with `acm edit <file.md> --notify`; see [Agents](agents.md#waking-the-agent-from-the-editor).
 
+### See whether it is settling
+
+Once you have sent comments more than once, or some have closed since you sent them, a small line stands in the bottom right corner. Click it for the chart: how many comments were in the document each time you pressed **Send**, how many are there now, and how many closed and came since the last time. Comments sent one after another with nothing closed between them count as one round.
+
 ## Move through the review by keyboard
 
 | Keys | Action |
@@ -100,6 +104,7 @@ The review keys work only when the focus is outside the text (click the card, or
 - **Pasted text**: a draft copied from Google Docs, Word, a writing app or a web page keeps its headings, lists, links, tables and emphasis as Markdown. `Cmd+Shift+V` pastes the words alone.
 - **Images**: drag an image onto the page or paste a screenshot. ACM saves it in an `assets/` folder beside the document and inserts the reference. Relative image paths may point anywhere in the document's git repository (or, outside a repository, its folder); `acm edit --asset-root <dir>` names another folder.
 - **Toolbar**: the title bar holds undo, redo, the paragraph style (Normal text, Heading 1 to 3), bold, italic, underline (⌘U, written to the file as `<u>…</u>`, since Markdown has no underline of its own), link (opens the link popover in visual mode), bulleted, numbered and checklist lists, and Add comment / Suggest replacement. Each edits the Markdown, the same as the keyboard.
+- **Table of contents**: the bars at the left of the page are the headings, indented by level, and the thick one is the section you are in. Point at them to open the list, and click a heading to go there. The header's list button keeps it open; in a narrow window, where the bars don't fit, it is the way to open it.
 - **Page view** (on by default in Settings) shows the page's edges on a light grey background, marks where A4 page breaks fall and shows a page count.
 - **Unsaved changes**: refreshing or closing the tab before an edit is saved asks first.
 - **Raw Markdown**: the `</>` button in the header switches to the exact source with every marker visible.

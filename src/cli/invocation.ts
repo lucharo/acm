@@ -135,6 +135,8 @@ running ACM editor; snapshot before every write):
   acm threads [--your-turn] [--json]
                                     List threads: #id, anchor, authors, count, flags;
                                     --json has each whole conversation
+  acm status working ["<what>"]     Say on the open page that you are still at it
+  acm status ready                  Say there that it is the person's turn
   acm guide "<phrase>" "<what is wanted>" […]
                                     Put threads in the order to take them: the page offers
                                      to go through them one by one. No words: where

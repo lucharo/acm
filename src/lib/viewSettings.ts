@@ -3,7 +3,7 @@
 // server file (~/.config/acm/settings.json) is the cross-instance truth — see
 // the sync wiring in App.
 
-export type Theme = "light" | "dark" | "system";
+export type Theme = "light" | "warm" | "dark" | "system";
 export type Font = "serif" | "sans" | "mono";
 export type SpellVariant = "uk" | "us"; // British vs American spelling dictionary
 export type CommentRailMode = "auto" | "show" | "hide";

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { threadsSummary } from "../lib/agentEdits";
 import { showVersion } from "./history";
-import { readRounds, ReviewRounds, roundLogPath } from "./reviewRounds";
+import { readRounds, ReviewRounds, roundLogPath, roundPoints, type RoundEntry } from "./reviewRounds";
 
 let doc: string;
 beforeEach(() => {
@@ -128,5 +128,37 @@ describe("review rounds (#109)", () => {
 
     expect(await send(rounds, ASKED)).toBeUndefined();
     expect(await look(rounds, DONE)).toBeUndefined();
+  });
+});
+
+describe("the line that is drawn of them (#109)", () => {
+  const entry = (event: RoundEntry["event"], open: string, words = 10) => ({ event, time: "", words, open: [...open], waiting: 0, version: null });
+  const line = (entries: RoundEntry[], now: string, words = 10) =>
+    roundPoints(entries, { time: "", open: [...now], words }).map((p) => [p.round, p.open, `+${p.opened} -${p.closed}`]);
+
+  test("has a point for each Send and one for now, with what came and went between them", () => {
+    expect(line([entry("sent", "abc"), entry("answered", "abc"), entry("sent", "cde")], "e")).toEqual([
+      [1, 3, "+3 -0"],
+      [2, 3, "+2 -2"],
+      [null, 1, "+0 -2"],
+    ]);
+  });
+
+  test("has no point for now while nothing changed since the Send", () => {
+    expect(line([entry("sent", "ab")], "ba")).toEqual([[1, 2, "+2 -0"]]);
+    expect(line([], "ab")).toEqual([]);
+  });
+
+  test("takes Sends with nothing closed between them as one, and counts comments that begin the same", () => {
+    expect(line([entry("sent", "a"), entry("sent", "aa"), entry("sent", "aab")], "ab")).toEqual([
+      [1, 3, "+3 -0"],
+      [null, 2, "+0 -1"],
+    ]);
+  });
+
+  test("includes a Send that is still being written", async () => {
+    const rounds = await ReviewRounds.open(doc);
+    void send(rounds, ASKED);
+    expect(await rounds.points(summary(ASKED), ASKED)).toMatchObject([{ round: 1, open: 2, words: 3 }]);
   });
 });
