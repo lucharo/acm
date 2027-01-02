@@ -65,7 +65,8 @@ What you or an agent settled meanwhile is passed over. The items are ordinary co
 - Type `@` in a comment or reply to list everyone who has commented in the document, and any agent listening now. Type more to narrow the list, move with the arrows and pick with Enter or Tab; Esc closes the list and keeps your text. The name stands out in the comment, and the file keeps plain `@name`. It does not direct the comment to that person yet.
 - **Mark seen** records that you have read a thread, and hides its card unless **Show seen comments** is on. To read one hidden card again, click its text in the document: it shows until you click elsewhere or press Escape, still marked seen, and the others stay hidden. Agents see the same seen state in `acm threads`.
 - An inline suggestion you have replied to has **Mark seen** too. It stays in the document, still to accept or reject, and becomes unseen again when someone else comments on it or its wording changes. A suggestion you have not replied to stays visible until you decide it.
-- **Resolve** removes the whole thread, comments and anchor markup, keeps the prose and moves to the next card. A resolved thread is gone from the file; [history](#undo-and-history) still has it.
+- **Resolve** removes the whole thread, comments and anchor markup, keeps the prose and moves to the next card. It is gone from the file and kept in the **Resolved** list; **Undo** in the message takes it back.
+- **Resolved** beside **Open** at the top of the comments lists the comments that are no longer in the document, newest first: what each was about, what was said and how it ended. Suggestions you applied or rejected and comments that were deleted are there too. Search it by a word, a name or a date. **Put back** returns a comment to its text, where it was, or to the end of the document when those words are gone. A suggestion you applied is in the text already, so only what was said about it comes back.
 - **Ask agent to edit** on a comment thread with a highlighted span replies "please suggest an edit" and marks the thread seen. An agent running `acm threads` sees it marked `[edit requested]` and answers with a SUGGEST card. Like a comment, it waits for **Send**, and is counted in it; with **Notify agent on each comment** on, a listening agent is woken at once. The button is on only while an agent is listening. With none, it is greyed out and its tooltip says how to start one. To leave a request for an agent that reads `acm threads` later, reply "please suggest an edit" yourself.
 
 ## Send your comments to the agent
@@ -116,13 +117,13 @@ The review keys work only when the focus is outside the text (click the card, or
 
 - `Cmd+Z` undoes in the editor, including a group applied in one step.
 - While ACM edits a document it records a history of versions. Every agent write through `acm` also takes a snapshot first. See `acm history` and `acm restore` in the [CLI reference](cli.md#acm-history).
-- Every accept, reject and resolve, and every deleted comment, is logged with what was said, so resolving a thread doesn't lose it. Comments that go without a decision are kept too, as when an agent rewrites a passage. `acm threads --resolved` lists them all in full, for you and your agent.
+- Every accept, reject and resolve, and every deleted comment, is logged with what was said, so resolving a thread doesn't lose it. Comments that go without a decision are kept too, as when an agent rewrites a passage. The **Resolved** list shows them, and `acm threads --resolved` gives them all in full to you or your agent.
 
 **What you type and have not posted is kept** in this browser: it is still there when the document changes, when you open another card and after a reload. If its comment goes away first, your words show at the top of the page until you discard them.
 
 ## Narrow screens
 
-On a phone the margin cards move into a bottom sheet behind the "4 open" pill, and the page uses the full width. Every decision stays available.
+On a phone the margin cards move into a bottom sheet behind the "4 open" pill, and the page uses the full width. Every decision stays available. The **Resolved** list opens from that sheet, or from its own pill when no comment is open.
 
 ![ACM on a phone-sized screen with the open-cards pill at the bottom](assets/editor-mobile.webp){ .phone }
 

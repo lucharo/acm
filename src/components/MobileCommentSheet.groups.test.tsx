@@ -51,6 +51,8 @@ beforeEach(async () => {
         isThere={(id) => cards.some((c) => c.id === id)}
         activeSeen={false}
         unseenCount={1}
+        resolvedCount={0}
+        onShowResolved={noop}
         author="Sam"
         richPreview
         nextOpen={null}

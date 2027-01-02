@@ -4,9 +4,12 @@
 import type { CommentThread, CommentToken, SuggestionToken } from "./types";
 import { textChangeHunks } from "./merge";
 import {
+  groupCards,
+  hashId,
   acceptedMarkdown,
   commentKey,
   groupThreads,
+  inLiteral,
   resolveAnchorEdit,
   scanTokens,
   suggestionGroupId,
@@ -71,8 +74,14 @@ export interface DecisionEvent {
   moved?: DecisionComment[];
   /** For a comment on no highlighted text (`anchor` is ""): the paragraph it stood in. */
   paragraph?: string;
-  /** How many other threads with these comments were open on the same words after it. Set
-   *  when the write is committed, from the text that is on disk then. */
+  /** For a comment of a thread that stays: all that were in it, as `threadOrder` names them,
+   *  and which of them each of `comments` is. */
+  thread?: string[];
+  turns?: number[];
+  /** For a comment on a tracked change: the change, as the document has it. */
+  change?: string;
+  /** How many other threads like it were open after it: with these comments on the same
+   *  words, or with what is left of them where it would be put back. Set when the write is committed, from the text that is on disk then. */
   alike?: number;
 }
 
@@ -160,6 +169,9 @@ export function isDecisionEvent(value: unknown): value is DecisionEvent {
     (event.comments === undefined || (Array.isArray(event.comments) && event.comments.every(isDecisionComment))) &&
     (event.moved === undefined || (Array.isArray(event.moved) && event.moved.every(isDecisionComment))) &&
     optionalString(event.paragraph) &&
+    (event.turns === undefined || (Array.isArray(event.turns) && event.turns.every((one) => Number.isInteger(one)))) &&
+    optionalString(event.change) &&
+    (event.thread === undefined || (Array.isArray(event.thread) && event.thread.every((one) => typeof one === "string"))) &&
     (event.alike === undefined || typeof event.alike === "number")
   );
 }
@@ -206,9 +218,9 @@ function commentsTakenOut(
   content: string,
   edit: { from: number; to: number; insert: string },
   decided?: CommentToken,
-): Pick<DecisionEvent, "comments"> {
+): CommentToken[] {
   const kept = scanTokens(edit.insert).filter(isCommentToken).map((comment) => comment.raw);
-  const comments = scanTokens(content)
+  return scanTokens(content)
     .filter(isCommentToken)
     .filter((comment) => comment.from >= edit.from && comment.to <= edit.to)
     .reverse()
@@ -218,9 +230,18 @@ function commentsTakenOut(
       if (index >= 0) kept.splice(index, 1);
       return index < 0;
     })
-    .reverse()
-    .map(({ author, body }) => ({ author, body }));
-  return comments.length > 0 ? { comments } : {};
+    .reverse();
+}
+
+/** The `taken` comments as the log keeps them, with their places in a `thread` that stays. */
+function takenRecord(taken: readonly CommentToken[], thread?: CommentThread): Pick<DecisionEvent, "comments" | "thread" | "turns"> {
+  if (taken.length === 0) return {};
+  const turns = taken.map(({ from }) => thread?.comments.findIndex((comment) => comment.from === from) ?? -1);
+  const stays = thread && taken.length < thread.comments.length && !turns.includes(-1);
+  return {
+    comments: taken.map(({ author, body }) => ({ author, body })),
+    ...(stays ? { thread: threadOrder(thread.comments), turns } : {}),
+  };
 }
 
 /** The paragraph around `[from, to)` as a reader would see it, without that range and
@@ -317,7 +338,7 @@ function withLikeThreads(events: readonly DecisionEvent[], after: string, last: 
     if (!event.comments?.length) return event;
     const { alike: _, ...rest } = event;
     const key = likeKey(event, event.comments);
-    const alike = threadsLike(open, eventPlace(event), event.comments) + (later.get(key) ?? 0);
+    const alike = openLike(open, event, event.comments, after) + (later.get(key) ?? 0);
     later.set(key, (later.get(key) ?? 0) + 1);
     return alike ? { ...rest, alike } : rest;
   }).reverse();
@@ -420,7 +441,7 @@ export function structuredSuggestionDecision(
   const edit = suggestionThreadEdit(content, comment, mode, discussion);
   if (!edit) return null;
   const resultingText = mode === "accept" ? proposedText : highlight.inner;
-  const taken = commentsTakenOut(content, edit, comment);
+  const taken = takenRecord(commentsTakenOut(content, edit, comment), thread);
   const resultOffset = resultingText.length === 0 ? 0 : edit.insert.indexOf(resultingText);
   if (resultOffset < 0) return null;
   return createDecisionEvent({
@@ -501,16 +522,20 @@ function removalRecord(
   content: string,
   anchor: string,
   edit: { from: number; to: number; insert: string },
-  comments?: DecisionComment[],
+  thread?: CommentThread,
+  comments: readonly CommentToken[] = commentsTakenOut(content, edit),
 ): Omit<DecisionEventDraft, "action" | "actor" | "source" | "target"> {
   const paragraph = anchor ? "" : paragraphAround(content, edit.from, edit.to);
-  const taken = comments ? { comments } : commentsTakenOut(content, edit);
+  const change = anchor ? undefined : groupCards(scanTokens(content), content).find((card) =>
+    card.kind === "suggestion" && card.comments.some(({ from }) => comments.some((comment) => comment.from === from)),
+  );
   return {
     anchor,
     originalText: content.slice(edit.from, edit.to),
     proposedText: null,
     resultingText: edit.insert,
-    ...taken,
+    ...takenRecord(comments, thread),
+    ...(change?.kind === "suggestion" ? { change: change.suggestion.raw } : {}),
     ...(paragraph ? { paragraph } : {}),
   };
 }
@@ -525,6 +550,7 @@ export function threadResolveDecision(
   const root = thread.comments[0];
   const tokens = scanTokens(content);
   const highlight = root ? threadAnchorHighlightFor(content, root, tokens, [thread]) : null;
+  const edit = resolveAnchorEdit(content, thread.from, thread.to);
   return createDecisionEvent({
     action: "resolve",
     actor,
@@ -534,11 +560,13 @@ export function threadResolveDecision(
       id: thread.id,
       threadId: thread.id,
       ...(root ? { commentId: root.id } : {}),
+      beforeFrom: edit.from, // where to put it back
+      beforeTo: edit.to,
     },
     ...removalRecord(
       content,
       highlight?.type === "highlight" ? highlight.inner : "",
-      resolveAnchorEdit(content, thread.from, thread.to),
+      edit,
     ),
   });
 }
@@ -592,13 +620,21 @@ function singleCommentDecision(
       id: comment.id,
       commentId: comment.id,
       ...(thread ? { threadId: thread.id } : {}),
+      beforeFrom: edit.from, // where to put it back
+      beforeTo: edit.to,
     },
-    ...removalRecord(content, highlight?.type === "highlight" ? highlight.inner : "", edit),
+    ...removalRecord(content, highlight?.type === "highlight" ? highlight.inner : "", edit, thread),
   });
 }
 
 /** Who an edit made outside ACM is recorded as. */
 export const OUTSIDE_EDIT = "External edit";
+
+/** The comments of a thread by name, to keep their order without their words. */
+export function threadOrder(comments: readonly { author: string | null; body: string }[]): string[] {
+  const names = comments.map((comment) => hashId(commentKey(comment)));
+  return names.map((name, i) => `${name}.${names.slice(0, i).filter((one) => one === name).length}`);
+}
 
 /** What is left of `items` once one of each `taken` key is taken away. */
 export function without<T>(items: readonly T[], key: (item: T) => string, taken: readonly string[]): T[] {
@@ -610,27 +646,85 @@ export function without<T>(items: readonly T[], key: (item: T) => string, taken:
   });
 }
 
+interface OpenThread {
+  thread: CommentThread;
+  anchor: string;
+  place: string;
+}
+
 /** Each thread in `content` with the place it is about, as its event records it: the text it
  * is on, or its paragraph when it is on none. Tells apart threads that say the same. */
-export function threadPlaces(content: string): { thread: CommentThread; anchor: string; place: string }[] {
+export function threadPlaces(content: string): OpenThread[] {
   const tokens = scanTokens(content);
   const threads = groupThreads(tokens.filter(isCommentToken), content);
-  return threads.map((thread) => {
+  // An example in code is no thread.
+  return threads.filter((thread) => !inLiteral(content, thread.from)).map((thread) => {
     const highlight = threadAnchorHighlightFor(content, thread.comments[0], tokens, threads);
     const anchor = highlight?.type === "highlight" ? highlight.inner : "";
     return { thread, anchor, place: anchor || paragraphAround(content, thread.from, thread.to) };
   });
 }
 
+/** How many times a thread holds all of `comments`. */
+export function timesIn(thread: { comments: readonly DecisionComment[] }, comments: readonly DecisionComment[]): number {
+  const keys = thread.comments.map(commentKey);
+  const wanted = comments.map(commentKey);
+  const count = (all: string[], key: string) => all.filter((one) => one === key).length;
+  return Math.min(...wanted.map((key) => Math.floor(count(keys, key) / count(wanted, key))));
+}
+
 /** How many times the `open` threads at `place` hold all of `comments`. */
-export function threadsLike(open: ReturnType<typeof threadPlaces>, place: string, comments: readonly DecisionComment[]): number {
-  const times = (keys: string[]) => Math.min(
-    ...comments.map((comment) => {
-      const count = (all: string[]) => all.filter((key) => key === commentKey(comment)).length;
-      return Math.floor(count(keys) / count(comments.map(commentKey)));
-    }),
-  );
-  return open.reduce((sum, one) => sum + (one.place === place ? times(one.thread.comments.map(commentKey)) : 0), 0);
+export function threadsLike(open: readonly OpenThread[], place: string, comments: readonly DecisionComment[]): number {
+  return open.reduce((sum, one) => sum + (one.place === place ? timesIn(one.thread, comments) : 0), 0);
+}
+
+export const isApplied = ({ action }: DecisionEvent) => action === "accept" || action === "apply" || action === "apply-resolve";
+
+/** What would be put back: the conversation, without the one suggestion the decision applied. */
+export function talkOf(event: DecisionEvent, comments: readonly DecisionComment[]): DecisionComment[] {
+  const applied = isApplied(event)
+    ? comments.findIndex(
+        ({ author, body }) =>
+          suggestionReplacement(body) === (event.proposedText ?? event.resultingText) &&
+          (event.proposer === undefined || author === event.proposer), // two can suggest the same
+      )
+    : -1;
+  return comments.filter((_, i) => i !== applied);
+}
+
+/** The text of a document as it is searched for a place: what comments say is not in it. */
+export const withoutComments = (content: string) => content.replace(/\{>>[\s\S]*?<<\}/g, "");
+
+/** Whether a thread stands by itself, as one put at the end of the document does. */
+const isAlone = (content: string, { from, to }: { from: number; to: number }) =>
+  /(^|\n[^\S\n]*\n)\s*$/.test(content.slice(0, from)) && /^[^\S\n]*($|\n\s*($|\n))/.test(content.slice(to));
+
+/** Whether `text` stands in the document, and not only in an example in code. */
+export function standsIn(content: string, text: string): boolean {
+  const read = withoutComments(content);
+  for (let at = read.indexOf(text); at >= 0; at = read.indexOf(text, at + 1)) {
+    if (!text || !inLiteral(read, at) || !inLiteral(read, at + text.length - 1)) return true;
+  }
+  return false;
+}
+
+/** Which open threads are a past one put back where it could not go on its own words: on
+ *  what they became, or by itself. One in another paragraph was always there. */
+export function isElsewhere(event: DecisionEvent, talk: readonly DecisionComment[], content: string) {
+  const about = eventPlace(event);
+  return ({ thread, anchor, place }: OpenThread) =>
+    talk.length > 0 &&
+    place !== about &&
+    (anchor ? anchor === event.resultingText : isAlone(content, thread)) &&
+    timesIn(thread, talk) > 0;
+}
+
+/** How many threads like the one `event` took are in the document, on its words or where it
+ *  would be put back: with all of its comments, or without the suggestion it applied. */
+export function openLike(open: readonly OpenThread[], event: DecisionEvent, comments: readonly DecisionComment[], content: string): number {
+  const talk = talkOf(event, comments);
+  const back = open.filter(isElsewhere(event, talk, content));
+  return threadsLike(open, eventPlace(event), talk.length > 0 ? talk : comments) + back.reduce((sum, { thread }) => sum + timesIn(thread, talk), 0);
 }
 
 /** The place of a recorded event, to compare with `threadPlaces`. */
@@ -650,8 +744,9 @@ export function undecidedRemovals(
   actor: string,
   source: DecisionSource,
 ): DecisionEvent[] {
-  const was = scanTokens(before).filter(isCommentToken);
-  const is = scanTokens(after).filter(isCommentToken);
+  const live = (content: string) => scanTokens(content).filter(isCommentToken).filter((c) => !inLiteral(content, c.from));
+  const was = live(before);
+  const is = live(after);
   if (was.length === 0) return [];
   const threads = threadPlaces(before);
   const threadsAfter = threadPlaces(after);
@@ -732,7 +827,7 @@ export function undecidedRemovals(
       from: thread.from,
       to: thread.to,
       insert: "",
-    }, comments.map(({ author, body }) => ({ author, body })));
+    }, thread, comments);
     return [
       createDecisionEvent({
         action: "delete",

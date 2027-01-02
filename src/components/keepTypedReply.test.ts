@@ -58,6 +58,8 @@ const sheet = (active: SidebarCard | null, more: Partial<Parameters<typeof Sheet
         isThere: () => true,
         activeSeen: false,
         unseenCount: 2,
+        resolvedCount: 0,
+        onShowResolved: nothing,
         author: "You",
         richPreview: true,
         nextOpen: null,

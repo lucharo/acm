@@ -46,6 +46,7 @@ import {
 import {
   appendDecisionEvent as appendDecisionEventToStore,
   appendDecisionEvents as appendDecisionEventsToStore,
+  decisionLogPath,
   readDecisionHistory,
 } from "./src/server/decisions";
 import { isLoopbackHost, MAX_REQUEST_BYTES, refuseOutsideBoundary, resolveAllowedHosts, serveAppAsset } from "./src/server/http";
@@ -745,10 +746,19 @@ export function startServer(opts: StartServerOptions): AcmServer {
 
       if (pathname === "/api/decisions" && req.method === "GET") {
         try {
-          const history = await readDecisionHistory(docPath);
-          return Response.json({
-            decisionEvents: history.decisionEvents,
-            ...(history.issues.length > 0 ? { decisionHistoryIssues: history.issues } : {}),
+          // A page hears of a write before its removed comments are in the log: let that finish.
+          return await withLock(async () => {
+            const log = await stat(decisionLogPath(docPath)).catch(() => null);
+            const etag = `"${log?.mtimeMs ?? 0}-${log?.size ?? 0}"`;
+            if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers: { etag } });
+            const history = await readDecisionHistory(docPath);
+            return Response.json(
+              {
+                decisionEvents: history.decisionEvents,
+                ...(history.issues.length > 0 ? { decisionHistoryIssues: history.issues } : {}),
+              },
+              { headers: { etag } },
+            );
           });
         } catch (err) {
           return Response.json(
