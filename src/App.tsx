@@ -1232,6 +1232,15 @@ function Workspace({
     [seen, settings.author, cards, editor.viewRef, commentRailWideEnough, revealReviewAnchor, anchorRangeByCardId],
   );
 
+  // "Ready for you" in the agent pill (#119).
+  const goToFirstOpen = useCallback(() => {
+    const first = nextUnseenCard(cards, -1, seen, settings.author);
+    if (!first) return;
+    if (settings.commentRail === "hide") onChangeSettings({ commentRail: "auto" }); // it is what they asked to see
+    if (commentRailWideEnough) focusThread(first);
+    else focusMobileReviewCard(first);
+  }, [cards, seen, settings.author, settings.commentRail, onChangeSettings, commentRailWideEnough, focusThread, focusMobileReviewCard]);
+
   // Focus a card from its text. A seen one that is hidden comes back into view, alone,
   // for as long as it is the active card.
   const openFromText = useCallback(
@@ -2034,6 +2043,7 @@ function Workspace({
             onFeedback={pushToast}
             saveStatus={saveStatusOf(saveState, hasUnsavedContent())}
             flushSave={flushNow}
+            onReady={goToFirstOpen}
           />
         }
         toolbar={

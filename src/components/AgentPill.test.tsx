@@ -7,15 +7,17 @@ import AgentPill, {
   agentPillLabels,
   askFeedback,
   notifyCommand,
+  progressLabels,
   saveStatusOf,
   sendDecision,
   sendFeedback,
 } from "./AgentPill";
-import type { AgentStatus } from "../lib/types";
+import type { AgentProgress, AgentStatus } from "../lib/types";
 
 const status = (listening: number, comments: number, editRequests: number): AgentStatus => ({
   listening,
   toSend: { comments, editRequests },
+  progress: null,
   names: [],
 });
 
@@ -135,6 +137,7 @@ describe("AgentPill markup", () => {
         onFeedback={() => {}}
         saveStatus="saved"
         flushSave={() => {}}
+        onReady={() => {}}
       />,
     );
     expect(html).toContain("Agent listening");
@@ -152,6 +155,7 @@ describe("AgentPill markup", () => {
         onFeedback={() => {}}
         saveStatus="saved"
         flushSave={() => {}}
+        onReady={() => {}}
       />,
     );
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Nothing to send<\/button>/);
@@ -193,5 +197,50 @@ describe("the agent popover's notify setting", () => {
     expect(notifyCommand("/My Notes/it's.md")).toBe("acm edit '/My Notes/it'\\''s.md' --notify");
     expect(notifyCommand(null)).toBe("acm edit <file.md> --notify");
     expect(settings(false, false, null)).toContain(">acm edit &lt;file.md&gt; --notify</code>");
+  });
+});
+
+describe("how far the agent is with what was sent (#119)", () => {
+  const since = "2027-01-01T12:00:00.000Z";
+  const working: AgentProgress = { state: "working", sent: 13, answered: 5, by: "claude", note: null, since };
+  const minutesLater = (n: number) => new Date(Date.parse(since) + n * 60_000);
+  const at = new Date(since).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const pill = (progress: AgentProgress, unsent: number) =>
+    renderToStaticMarkup(
+      <AgentPill
+        status={{ ...status(1, unsent, 0), progress }}
+        documentPath="/doc.md"
+        notifyEach={false}
+        onToggleNotifyEach={() => {}}
+        onFeedback={() => {}}
+        saveStatus="saved"
+        flushSave={() => {}}
+        onReady={() => {}}
+      />,
+    );
+
+  test("counts the answers, and after ten quiet minutes says since when", () => {
+    expect(progressLabels(working, minutesLater(9)).label).toBe("claude is working · 5 of 13");
+    expect(progressLabels(working, minutesLater(10)).label).toBe(`claude · 5 of 13 · no news since ${at}`);
+  });
+
+  test("an agent that only said it is working has no count", () => {
+    expect(progressLabels({ ...working, sent: 0, answered: 0, by: null }, minutesLater(0))).toMatchObject({
+      label: "Agent is working",
+      short: "Working",
+    });
+  });
+
+  test("when it is the person's turn it stays so, however long ago", () => {
+    expect(progressLabels({ ...working, state: "ready", answered: 13 }, minutesLater(600)).label).toBe(
+      "Ready for you · 13 answered",
+    );
+  });
+
+  test("the progress has the whole pill until something new is written", () => {
+    expect(pill({ ...working, state: "ready", answered: 13 }, 0)).not.toContain("to send");
+    const html = pill({ ...working, state: "ready", answered: 13 }, 2);
+    expect(html).toContain("Ready for you");
+    expect(html).toContain("Send 2 to agent");
   });
 });

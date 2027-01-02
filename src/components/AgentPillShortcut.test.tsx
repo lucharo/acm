@@ -61,13 +61,14 @@ function Page({ listening, draft: typed, postable }: { listening: number; draft:
     <>
       <textarea onKeyDown={(e) => log.push(`box ${e.key}`)} defaultValue={draft} />
       <AgentPill
-        status={{ listening, names: [], toSend: { comments: 0, editRequests: 0 } }}
+        status={{ listening, names: [], progress: null, toSend: { comments: 0, editRequests: 0 } }}
         documentPath="/doc.md"
         notifyEach={false}
         onToggleNotifyEach={() => {}}
         onFeedback={(message) => log.push(message)}
         saveStatus={save}
         flushSave={() => {}}
+        onReady={() => {}}
       />
     </>
   );
