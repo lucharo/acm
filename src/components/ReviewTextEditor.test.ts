@@ -12,6 +12,7 @@ describe("review text editor", () => {
     const html = renderToStaticMarkup(
       createElement(ReviewTextEditor, {
         value: "revised wording",
+        original: "revised wording",
         label: "Edit suggestion",
         onChange: () => {},
         onSave: () => true,

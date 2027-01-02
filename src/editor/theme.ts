@@ -1198,6 +1198,11 @@ export const acmTheme: Extension = EditorView.theme(
       ".cm-md-table-comment-add, .cm-md-image-edit, .cm-md-details-edit": {
         opacity: "1",
       },
+      // (always on show here, so it follows the cell's words instead of lying on them)
+      ".cm-md-table-comment-add": {
+        position: "static",
+        marginLeft: "0.35em",
+      },
       ".cm-crit-controls": {
         position: "static",
         transform: "none",
